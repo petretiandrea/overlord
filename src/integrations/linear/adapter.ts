@@ -1,0 +1,352 @@
+import { randomBytes } from "node:crypto";
+import { Coordinator } from "../../coordinator.js";
+import { Store } from "../../store.js";
+import {
+  authorizationUrl,
+  exchangeOAuthCode,
+  LinearClient,
+  parseAgentEvent,
+  refreshOAuthToken,
+  type LinearAgentClient,
+} from "./client.js";
+import type { LinearProjectMapping } from "./config.js";
+import { LinearStore } from "./store.js";
+
+export interface LinearConfig {
+  accessToken?: string;
+  clientId?: string;
+  clientSecret?: string;
+  redirectUri?: string;
+}
+
+interface Webhook {
+  deliveryId: string;
+  payload: string;
+}
+
+/** Owns Linear credentials, webhook inbox, and event outbox. Core remains Linear-free. */
+export class LinearAdapter {
+  private readonly oauthStates = new Map<string, number>();
+  private readonly processing = new Set<string>();
+  private readonly activeWebhooks = new Set<Promise<void>>();
+  private readonly sessionTails = new Map<string, Promise<void>>();
+  private staticOrganizationId: Promise<string> | undefined;
+  private delivering = false;
+  private timer: NodeJS.Timeout | undefined;
+  private readonly unsubscribe: () => void;
+
+  constructor(
+    private readonly coordinator: Coordinator,
+    private readonly store: Store,
+    private readonly linearStore: LinearStore,
+    private mappings: LinearProjectMapping[],
+    private readonly config: LinearConfig,
+    private readonly request: typeof fetch = fetch,
+    private readonly makeClient: (token: string) => LinearAgentClient = (token) =>
+      new LinearClient(token),
+  ) {
+    this.unsubscribe = coordinator.onEvent(() => void this.deliverEvents());
+    this.timer = setInterval(() => {
+      this.processWebhooks();
+      void this.deliverEvents();
+    }, 1000);
+
+    this.processWebhooks();
+    void this.deliverEvents();
+  }
+
+  receiveWebhook(deliveryId: string, payload: string): boolean {
+    const inserted = this.linearStore.receiveWebhook(deliveryId, payload);
+    if (!inserted) return false;
+
+    const event = parseAgentEvent(JSON.parse(payload));
+    if (event?.action === "stop" && event.organizationId) {
+      const boundOrganization = this.linearStore.getLinearOrganization(event.sessionId);
+      if (!boundOrganization || boundOrganization === event.organizationId) {
+        this.linearStore.stopLinearSession(event.sessionId);
+        const task = this.store.getTaskBySource("linear", event.sessionId);
+        if (task) this.coordinator.cancelTask(task.id);
+      }
+    }
+
+    this.enqueueWebhook({ deliveryId, payload });
+    return true;
+  }
+
+  installationUrl(): string {
+    if (!this.config.clientId || !this.config.redirectUri)
+      throw new Error("Linear OAuth not configured");
+
+    const state = randomBytes(24).toString("hex");
+    this.oauthStates.set(state, Date.now());
+
+    return authorizationUrl({
+      clientId: this.config.clientId,
+      redirectUri: this.config.redirectUri,
+      state,
+      scopes: ["read", "write", "app:assignable", "app:mentionable"],
+    });
+  }
+
+  installedOrganizations(): string[] {
+    return this.linearStore.installedOrganizations();
+  }
+
+  replaceMappings(mappings: LinearProjectMapping[]): void {
+    this.mappings = mappings;
+  }
+
+  async catalog(): Promise<Awaited<ReturnType<LinearAgentClient["getCatalog"]>>> {
+    const organizations = this.linearStore.installedOrganizations();
+    if (organizations.length === 0 && this.config.accessToken)
+      return (await this.client()).getCatalog();
+    if (organizations.length !== 1)
+      throw new Error("Exactly one Linear installation required to list teams and projects");
+    return (await this.client(organizations[0])).getCatalog();
+  }
+
+  async completeInstallation(state: string, code: string): Promise<string> {
+    const created = this.oauthStates.get(state);
+    this.oauthStates.delete(state);
+    if (!created || Date.now() - created > 10 * 60_000) throw new Error("Invalid OAuth state");
+    if (!code || !this.config.clientId || !this.config.clientSecret || !this.config.redirectUri)
+      throw new Error("Invalid OAuth callback");
+
+    const tokens = await exchangeOAuthCode(
+      {
+        clientId: this.config.clientId,
+        clientSecret: this.config.clientSecret,
+        redirectUri: this.config.redirectUri,
+        code,
+      },
+      this.request,
+    );
+
+    const organizationId = await this.makeClient(tokens.access_token).getOrganizationId();
+    this.linearStore.saveCredential(
+      organizationId,
+      tokens.access_token,
+      tokens.refresh_token,
+      Date.now() + tokens.expires_in * 1000,
+    );
+
+    return organizationId;
+  }
+
+  async close(): Promise<void> {
+    if (this.timer) clearInterval(this.timer);
+    this.timer = undefined;
+    this.unsubscribe();
+
+    await Promise.allSettled([...this.activeWebhooks]);
+    while (this.delivering) await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+
+  private async client(organizationId?: string): Promise<LinearAgentClient> {
+    const credential = organizationId ? this.linearStore.getCredential(organizationId) : null;
+    if (!credential) {
+      if (!this.config.accessToken) throw new Error("Linear installation token missing");
+
+      const client = this.makeClient(this.config.accessToken);
+      if (organizationId) {
+        this.staticOrganizationId ??= client.getOrganizationId().catch((error) => {
+          this.staticOrganizationId = undefined;
+          throw error;
+        });
+        if ((await this.staticOrganizationId) !== organizationId)
+          throw new Error("Linear installation belongs to another organization");
+      }
+
+      return client;
+    }
+
+    if (credential.expiresAt && credential.expiresAt < Date.now() + 60_000) {
+      if (!credential.refreshToken || !this.config.clientId || !this.config.clientSecret)
+        throw new Error("Linear token expired");
+      const refreshed = await refreshOAuthToken(
+        {
+          clientId: this.config.clientId,
+          clientSecret: this.config.clientSecret,
+          refreshToken: credential.refreshToken,
+        },
+        this.request,
+      );
+      this.linearStore.saveCredential(
+        organizationId!,
+        refreshed.access_token,
+        refreshed.refresh_token,
+        Date.now() + refreshed.expires_in * 1000,
+      );
+
+      return this.makeClient(refreshed.access_token);
+    }
+
+    return this.makeClient(credential.accessToken);
+  }
+
+  private enqueueWebhook(item: Webhook): void {
+    if (this.processing.has(item.deliveryId)) return;
+    this.processing.add(item.deliveryId);
+
+    const sessionId = parseAgentEvent(JSON.parse(item.payload))?.sessionId ?? item.deliveryId;
+    const previous = this.sessionTails.get(sessionId);
+    const work = (previous ?? Promise.resolve())
+      .catch(() => undefined)
+      .then(() => this.processWebhook(item))
+      .finally(() => {
+        this.processing.delete(item.deliveryId);
+        this.activeWebhooks.delete(work);
+        if (this.sessionTails.get(sessionId) === work) this.sessionTails.delete(sessionId);
+      });
+
+    this.activeWebhooks.add(work);
+    this.sessionTails.set(sessionId, work);
+  }
+
+  private processWebhooks(): void {
+    for (const item of this.linearStore.pendingWebhooks()) this.enqueueWebhook(item);
+  }
+
+  private async processWebhook(item: Webhook): Promise<void> {
+    try {
+      const event = parseAgentEvent(JSON.parse(item.payload));
+      if (!event) {
+        this.linearStore.markWebhookDone(item.deliveryId);
+        return;
+      }
+      if (!event.organizationId) throw new Error("Linear webhook missing organizationId");
+
+      const boundOrganization = this.linearStore.getLinearOrganization(event.sessionId);
+      if (boundOrganization && boundOrganization !== event.organizationId)
+        throw new Error("Linear session belongs to another organization");
+
+      const task = this.store.getTaskBySource("linear", event.sessionId);
+      if (event.action === "stop") {
+        this.linearStore.stopLinearSession(event.sessionId);
+        if (task) this.coordinator.cancelTask(task.id);
+      }
+
+      const client = await this.client(event.organizationId);
+      this.linearStore.bindLinearSession(event.sessionId, event.organizationId);
+
+      if (event.action === "created") {
+        await client.createActivity(
+          event.sessionId,
+          "thought",
+          "Request received; resolving project",
+        );
+        if (!task && !this.linearStore.isLinearSessionStopped(event.sessionId)) {
+          const session = await client.getSession(event.sessionId);
+          const issue = session.issue;
+          const teamId = event.teamId ?? issue?.team.id;
+          const projectId = event.projectId ?? issue?.project?.id;
+
+          const exact = projectId
+            ? this.mappings.filter((mapping) => mapping.linearProjectId === projectId)
+            : [];
+          const mapped = exact.length
+            ? exact
+            : this.mappings.filter(
+                (mapping) => !mapping.linearProjectId && mapping.teamId === teamId,
+              );
+          if (mapped.length !== 1) {
+            await client.createActivity(
+              event.sessionId,
+              "error",
+              "No Overlord project mapped to this Linear issue",
+            );
+            this.linearStore.markWebhookDone(item.deliveryId);
+            return;
+          }
+
+          const prompt = [
+            event.prompt,
+            issue && `Issue ${issue.identifier}: ${issue.title}\n${issue.description ?? ""}`,
+          ]
+            .filter(Boolean)
+            .join("\n\n");
+
+          if (!this.linearStore.isLinearSessionStopped(event.sessionId))
+            this.coordinator.submitTask(
+              mapped[0].projectId,
+              prompt,
+              "linear",
+              event.sessionId,
+              item.deliveryId,
+            );
+        }
+      } else {
+        if (!task && event.action !== "stop") {
+          if (this.linearStore.isLinearSessionStopped(event.sessionId)) {
+            this.linearStore.markWebhookDone(item.deliveryId);
+            return;
+          }
+          throw new Error("Overlord task not yet created for session");
+        }
+
+        if (event.action === "stop") {
+          await client.createActivity(event.sessionId, "response", "Stopped");
+        } else if (task && event.prompt) {
+          this.coordinator.addInstruction(task.id, event.prompt, item.deliveryId);
+          await client.createActivity(event.sessionId, "thought", "Follow-up queued");
+        }
+      }
+
+      this.linearStore.markWebhookDone(item.deliveryId);
+    } catch (error) {
+      console.error("Linear webhook processing failed", item.deliveryId, error);
+      this.linearStore.deferWebhook(item.deliveryId);
+    }
+  }
+
+  private async deliverEvents(): Promise<void> {
+    if (this.delivering) return;
+    this.delivering = true;
+    try {
+      for (const event of this.linearStore.pendingLinearEvents()) {
+        const task = this.store.getTask(event.taskId);
+        if (!task?.sourceId || (task.status === "cancelled" && event.type !== "artifact.pr")) {
+          this.linearStore.markLinearDelivered(event.id);
+          continue;
+        }
+
+        try {
+          const client = await this.client(
+            this.linearStore.getLinearOrganization(task.sourceId) ?? undefined,
+          );
+          if (this.store.getTask(task.id)?.status === "cancelled" && event.type !== "artifact.pr") {
+            this.linearStore.markLinearDelivered(event.id);
+            continue;
+          }
+
+          if (event.type === "artifact.pr")
+            await client.setExternalUrls(task.sourceId, [
+              { label: "Pull request", url: event.body },
+            ]);
+          else {
+            const type =
+              event.type === "run.failed"
+                ? "error"
+                : event.type === "run.completed"
+                  ? "response"
+                  : "thought";
+            const body =
+              event.type === "run.started"
+                ? "Running Codex in Dev Container"
+                : event.body || event.type;
+
+            const activityBody = body.replace(/\[([^\]]+)\]\(\/workspaces\/[^)]+\)/g, "$1");
+            await client.createActivity(task.sourceId, type, activityBody);
+          }
+
+          this.linearStore.markLinearDelivered(event.id);
+        } catch (error) {
+          console.error("Linear event delivery failed", event.id, error);
+          this.linearStore.deferLinearEvent(event.id);
+        }
+      }
+    } finally {
+      this.delivering = false;
+    }
+  }
+}

@@ -1,0 +1,157 @@
+import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
+import { test } from "node:test";
+import type { LinearClient as SdkLinearClient } from "@linear/sdk";
+import {
+  LinearClient,
+  authorizationUrl,
+  exchangeOAuthCode,
+  parseAgentEvent,
+  refreshOAuthToken,
+  verifyWebhook,
+} from "../src/integrations/linear/client.js";
+
+test("webhook signature uses exact bytes and rejects malformed signatures", () => {
+  const raw = Buffer.from('{"text":"café"}');
+  const signature = createHmac("sha256", "secret").update(raw).digest("hex");
+  assert.equal(verifyWebhook(raw, signature, "secret"), true);
+  assert.equal(verifyWebhook(Buffer.from('{"text":"cafe"}'), signature, "secret"), false);
+  assert.equal(verifyWebhook(raw, "xyz", "secret"), false);
+  assert.equal(verifyWebhook(raw, signature, ""), false);
+});
+
+test("agent events normalize created, prompted and stop", () => {
+  const agentSession = {
+    id: "session-1",
+    issue: {
+      id: "issue-1",
+      team: { id: "team-1" },
+      project: { id: "project-1" },
+    },
+  };
+  assert.deepEqual(
+    parseAgentEvent({
+      type: "AgentSessionEvent",
+      action: "created",
+      agentSession,
+      promptContext: "Fix bug",
+      organizationId: "org-1",
+      deliveryId: "delivery-1",
+    }),
+    {
+      action: "created",
+      sessionId: "session-1",
+      issueId: "issue-1",
+      prompt: "Fix bug",
+      teamId: "team-1",
+      projectId: "project-1",
+      organizationId: "org-1",
+      deliveryId: "delivery-1",
+    },
+  );
+  assert.deepEqual(
+    parseAgentEvent({
+      type: "AgentSessionEvent",
+      action: "prompted",
+      agentSession,
+      agentActivity: { body: "More detail" },
+    }),
+    {
+      action: "prompted",
+      sessionId: "session-1",
+      issueId: "issue-1",
+      prompt: "More detail",
+      teamId: "team-1",
+      projectId: "project-1",
+    },
+  );
+  assert.equal(
+    parseAgentEvent({
+      type: "AgentSessionEvent",
+      action: "prompted",
+      agentSession,
+      agentActivity: { body: "Stop", signal: "stop" },
+    })?.action,
+    "stop",
+  );
+  assert.equal(parseAgentEvent({ type: "Issue", action: "created", agentSession }), null);
+  assert.equal(parseAgentEvent({ type: "AgentSessionEvent", action: "created" }), null);
+});
+
+test("SDK wrapper sends agent activities and appends external URLs", async () => {
+  const sent: unknown[] = [];
+  const sdk = {
+    async createAgentActivity(input: unknown) {
+      sent.push(input);
+      return { success: true };
+    },
+    async updateAgentSession(id: string, input: unknown) {
+      sent.push({ id, input });
+      return { success: true };
+    },
+    async agentSession(id: string) {
+      return {
+        id,
+        issue: Promise.resolve({
+          id: "issue-1",
+          identifier: "ISS-1",
+          title: "Fix",
+          description: null,
+          url: "https://linear.app/issue",
+          teamId: "team-1",
+          projectId: "project-1",
+        }),
+      };
+    },
+    organization: Promise.resolve({ id: "org-1" }),
+  } as unknown as SdkLinearClient;
+  const client = new LinearClient("token", sdk);
+  await client.createActivity("s1", "response", "Done");
+  await client.setExternalUrls("s1", [{ label: "PR", url: "https://github.com/x/y/pull/1" }]);
+  assert.deepEqual(sent[0], { agentSessionId: "s1", content: { type: "response", body: "Done" } });
+  assert.deepEqual(sent[1], {
+    id: "s1",
+    input: { addedExternalUrls: [{ label: "PR", url: "https://github.com/x/y/pull/1" }] },
+  });
+  assert.equal((await client.getSession("s1")).issue?.team.id, "team-1");
+  assert.equal(await client.getOrganizationId(), "org-1");
+});
+
+test("OAuth helpers use app actor and form encoded token grants", async () => {
+  const url = new URL(
+    authorizationUrl({
+      clientId: "client",
+      redirectUri: "https://example.com/callback",
+      state: "state",
+      scopes: ["read", "write", "app:assignable"],
+    }),
+  );
+  assert.equal(url.searchParams.get("actor"), "app");
+  assert.equal(url.searchParams.get("scope"), "read,write,app:assignable");
+  const bodies: string[] = [];
+  const request = (async (_url: string | URL | Request, init?: RequestInit) => {
+    bodies.push(String(init?.body));
+    return Response.json({
+      access_token: "access",
+      refresh_token: "refresh",
+      token_type: "Bearer",
+      expires_in: 3600,
+      scope: "read",
+    });
+  }) as typeof fetch;
+  await exchangeOAuthCode(
+    {
+      clientId: "client",
+      clientSecret: "secret",
+      redirectUri: "https://example.com/callback",
+      code: "code",
+    },
+    request,
+  );
+  await refreshOAuthToken(
+    { clientId: "client", clientSecret: "secret", refreshToken: "refresh" },
+    request,
+  );
+  assert.equal(new URLSearchParams(bodies[0]).get("grant_type"), "authorization_code");
+  assert.equal(new URLSearchParams(bodies[1]).get("grant_type"), "refresh_token");
+});

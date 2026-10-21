@@ -1,0 +1,159 @@
+import { createServer, type Server } from "node:http";
+import { timingSafeEqual } from "node:crypto";
+import express, { type ErrorRequestHandler, type Request, type Router } from "express";
+import { Coordinator } from "./coordinator.js";
+import { Store } from "./store.js";
+
+export interface ServerConfig {
+  apiToken: string;
+}
+
+export interface HttpExtension {
+  publicRouter?: Router;
+  protectedRouter?: Router;
+  close(): Promise<void>;
+}
+
+function authorized(request: Request, token: string): boolean {
+  const provided = request.headers.authorization?.replace(/^Bearer /i, "") ?? "";
+  const a = Buffer.from(provided);
+  const b = Buffer.from(token);
+
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+function jsonObject(value: unknown): Record<string, unknown> {
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    throw new Error("JSON object required");
+
+  return value as Record<string, unknown>;
+}
+
+function stringField(body: Record<string, unknown>, key: string): string | undefined {
+  const value = body[key];
+  if (value === undefined) return undefined;
+  if (typeof value !== "string") throw new Error(`${key} must be a string`);
+
+  return value;
+}
+
+export function createOverlordServer(
+  coordinator: Coordinator,
+  store: Store,
+  config: ServerConfig,
+  extensions: HttpExtension[] = [],
+): { server: Server; close: () => Promise<void> } {
+  if (!config.apiToken) throw new Error("OVERLORD_API_TOKEN required");
+  const app = express();
+
+  app.get("/health", (_request, response) => {
+    response.json({ ok: true });
+  });
+
+  for (const extension of extensions) if (extension.publicRouter) app.use(extension.publicRouter);
+
+  app.use(express.json({ limit: "1mb" }));
+  app.use((request, response, next) => {
+    if (!authorized(request, config.apiToken)) {
+      response.status(401).json({ error: "Unauthorized" });
+      return;
+    }
+
+    next();
+  });
+
+  for (const extension of extensions)
+    if (extension.protectedRouter) app.use(extension.protectedRouter);
+
+  app.get("/projects", (_request, response) => {
+    response.json(coordinator.listProjects());
+  });
+
+  app.post("/projects", (request, response) => {
+    const project = store.saveProject(request.body);
+    coordinator.upsertProject(project);
+    response.status(201).json(project);
+  });
+
+  app.post("/tasks", (request, response) => {
+    const body = jsonObject(request.body);
+    const task = coordinator.submitTask(
+      stringField(body, "projectId") ?? "",
+      stringField(body, "prompt") ?? "",
+      "api",
+      null,
+      stringField(body, "idempotencyKey"),
+    );
+
+    response.status(202).json(task);
+  });
+
+  app.get("/tasks/:id", (request, response) => {
+    const task = store.getTask(String(request.params.id));
+    if (!task) {
+      response.status(404).json({ error: "Task not found" });
+      return;
+    }
+
+    response.json({ ...task, runs: store.getRuns(task.id) });
+  });
+
+  app.get("/tasks/:id/events", (request, response) => {
+    const task = store.getTask(String(request.params.id));
+    if (!task) {
+      response.status(404).json({ error: "Task not found" });
+      return;
+    }
+
+    const after = Number(request.query.after ?? 0);
+    if (!Number.isSafeInteger(after) || after < 0) {
+      response.status(400).json({ error: "Invalid event cursor" });
+      return;
+    }
+
+    response.json(store.getEvents(task.id, after));
+  });
+
+  app.post("/tasks/:id/instructions", (request, response) => {
+    const body = jsonObject(request.body);
+    const run = coordinator.addInstruction(
+      String(request.params.id),
+      stringField(body, "prompt") ?? "",
+      stringField(body, "idempotencyKey"),
+    );
+
+    response.status(202).json(run);
+  });
+
+  app.post("/tasks/:id/cancel", (request, response) => {
+    coordinator.cancelTask(String(request.params.id));
+
+    response.json({ cancelled: true });
+  });
+
+  const handleError: ErrorRequestHandler = (error: unknown, _request, response, _next) => {
+    const message = error instanceof Error ? error.message : String(error);
+    const status =
+      (error as { status?: number })?.status === 413 || message === "Request body too large"
+        ? 413
+        : 400;
+
+    response.status(status).json({ error: message });
+  };
+
+  app.use(handleError);
+
+  const server = createServer(app);
+  return {
+    server,
+    close: async () => {
+      try {
+        await new Promise<void>((resolve, reject) =>
+          server.close((error) => (error ? reject(error) : resolve())),
+        );
+      } finally {
+        await Promise.all(extensions.map((extension) => extension.close()));
+      }
+    },
+  };
+}

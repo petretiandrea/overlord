@@ -1,0 +1,111 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { WorkspaceRunner } from "../src/runner.js";
+import { DevContainerEnvironment } from "../src/integrations/devcontainer/runtime.js";
+import { CodexChatGptCredentials } from "../src/integrations/codex/auth.js";
+import type { Project, Recipe } from "../src/types.js";
+
+test(
+  "real Dev Container runs Codex process inside Docker",
+  { skip: process.env.RUN_DOCKER_INTEGRATION !== "1" },
+  async () => {
+    const root = mkdtempSync(join(tmpdir(), "overlord-docker-"));
+    const source = join(root, "source");
+    const authFile = join(root, "auth.json");
+    writeFileSync(authFile, "test-login", { mode: 0o600 });
+    mkdirSync(join(source, ".devcontainer"), { recursive: true });
+    writeFileSync(
+      join(source, ".devcontainer", "devcontainer.json"),
+      JSON.stringify({
+        image: "node:24-bookworm-slim",
+        postCreateCommand: "install -m 755 .devcontainer/fake-codex /usr/local/bin/codex",
+      }),
+    );
+    writeFileSync(
+      join(source, ".devcontainer", "fake-codex"),
+      [
+        "#!/bin/sh",
+        'if [ "$1" = "--version" ]; then echo fake-codex; exit 0; fi',
+        'if [ "$1" = "login" ]; then test "$(cat "$CODEX_HOME/auth.json")" = test-login || exit 1; echo "Logged in using ChatGPT"; exit 0; fi',
+        'echo \'{"type":"thread.started","thread_id":"fake-thread"}\'',
+        'echo \'{"type":"item.completed","item":{"type":"agent_message","text":"done"}}\'',
+        "touch result.txt",
+        "printf '%s' \"${OPENAI_API_KEY:-}\" > auth.txt",
+      ].join("\n"),
+    );
+    execFileSync("git", ["init", "-b", "main", source]);
+    execFileSync("git", ["-C", source, "add", "-A"]);
+    execFileSync("git", [
+      "-C",
+      source,
+      "-c",
+      "user.name=Test",
+      "-c",
+      "user.email=test@example.com",
+      "commit",
+      "-m",
+      "init",
+    ]);
+    const project: Project = {
+      id: "sample",
+      repository: source,
+      baseBranch: "main",
+      recipePath: "overlord.yaml",
+      maxConcurrentRuns: 1,
+    };
+    const recipe: Recipe = {
+      version: 1,
+      environment: { type: "devcontainer", config: ".devcontainer/devcontainer.json" },
+      agent: { type: "codex", executable: "codex" },
+      checks: ['test -f result.txt && test -z "${OPENAI_API_KEY:-}"'],
+      limits: { timeoutMinutes: 5, retainWorkspaceHours: 1 },
+    };
+    const runner = new WorkspaceRunner(
+      join(root, "work"),
+      new DevContainerEnvironment(
+        join(root, "work"),
+        new CodexChatGptCredentials(join(root, "data"), authFile),
+      ),
+    );
+    let workspace = "";
+    try {
+      workspace = await runner.prepare("task-1", project);
+      const events: unknown[] = [];
+      const result = await runner.execute(
+        workspace,
+        recipe,
+        "do work",
+        (event) => events.push(event),
+        new AbortController().signal,
+        undefined,
+      );
+      assert.equal(result.summary, "done");
+      assert.equal(result.threadId, "fake-thread");
+      assert.equal(result.checks[0].exitCode, 0);
+      assert.equal(readFileSync(join(workspace, "result.txt"), "utf8"), "");
+      assert.equal(readFileSync(join(workspace, "auth.txt"), "utf8"), "");
+      assert.equal(
+        readFileSync(join(root, "data", "codex-home", "auth.json"), "utf8"),
+        "test-login",
+      );
+      assert.equal(events.length, 2);
+      writeFileSync(join(workspace, ".devcontainer", "devcontainer.json"), "{ invalid on purpose");
+      const followup = await runner.execute(
+        workspace,
+        recipe,
+        "follow-up",
+        () => {},
+        new AbortController().signal,
+        result.threadId,
+      );
+      assert.equal(followup.summary, "done");
+    } finally {
+      if (workspace) await runner.dispose(workspace);
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+);

@@ -1,0 +1,8 @@
+projects:
+  - id: backend
+    git:
+      repository: https://github.com/example/backend.git
+      baseBranch: main
+    recipePath: overlord.yaml
+    maxConcurrentRuns: 2
+    publishPullRequest: true

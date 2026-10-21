@@ -1,0 +1,38 @@
+{
+  "name": "overlord",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "tsx src/main.ts",
+    "auth": "tsx src/auth-cli.ts",
+    "build": "tsc",
+    "start": "node dist/main.js",
+    "test": "node --import tsx --test test/*.test.ts",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint src test && prettier --check \"src/**/*.ts\" \"test/**/*.ts\" eslint.config.js package.json",
+    "format": "prettier --write \"src/**/*.ts\" \"test/**/*.ts\" eslint.config.js package.json"
+  },
+  "dependencies": {
+    "@devcontainers/cli": "^0.89.0",
+    "@linear/sdk": "^96.0.0",
+    "better-sqlite3": "^12.0.0",
+    "express": "^5.3.0",
+    "yaml": "^2.8.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.39.5",
+    "@types/better-sqlite3": "^7.6.13",
+    "@types/express": "5.0.6",
+    "@types/node": "^22.0.0",
+    "eslint": "^9.39.5",
+    "prettier": "^3.9.10",
+    "tsx": "^4.20.0",
+    "typescript": "^5.9.0",
+    "typescript-eslint": "8.48.1"
+  }
+}

@@ -1,0 +1,221 @@
+import { createHmac, timingSafeEqual } from "node:crypto";
+import { LinearClient as SdkLinearClient } from "@linear/sdk";
+
+export interface LinearAgentEvent {
+  action: "created" | "prompted" | "stop";
+  sessionId: string;
+  issueId?: string;
+  prompt?: string;
+  teamId?: string;
+  projectId?: string;
+  organizationId?: string;
+  deliveryId?: string;
+}
+
+type RecordValue = Record<string, unknown>;
+const object = (value: unknown): RecordValue =>
+  value !== null && typeof value === "object" && !Array.isArray(value)
+    ? (value as RecordValue)
+    : {};
+const string = (value: unknown): string | undefined =>
+  typeof value === "string" && value.length > 0 ? value : undefined;
+
+/** Verify Linear-Signature against unmodified webhook bytes. */
+export function verifyWebhook(raw: Buffer, signature: string, secret: string): boolean {
+  if (!/^[\da-f]{64}$/i.test(signature) || !secret) return false;
+  const expected = createHmac("sha256", secret).update(raw).digest();
+  return timingSafeEqual(expected, Buffer.from(signature, "hex"));
+}
+
+/** Return actionable AgentSessionEvent data; ignore unrelated or malformed webhooks. */
+export function parseAgentEvent(payload: unknown): LinearAgentEvent | null {
+  const event = object(payload);
+  if (event.type !== "AgentSessionEvent") return null;
+  const session = object(event.agentSession);
+  const issue = object(session.issue);
+  const activity = object(event.agentActivity);
+  const action = event.action;
+  const sessionId = string(session.id);
+  if (!sessionId || (action !== "created" && action !== "prompted")) return null;
+  const normalizedAction = action === "prompted" && activity.signal === "stop" ? "stop" : action;
+  const result: LinearAgentEvent = { action: normalizedAction, sessionId };
+  const issueId = string(issue.id) ?? string(session.issueId);
+  const prompt = action === "created" ? string(event.promptContext) : string(activity.body);
+  const teamId = string(object(issue.team).id) ?? string(issue.teamId);
+  const projectId = string(object(issue.project).id) ?? string(issue.projectId);
+  const organizationId = string(event.organizationId) ?? string(object(event.organization).id);
+  const deliveryId = string(event.deliveryId);
+  if (issueId) result.issueId = issueId;
+  if (prompt) result.prompt = prompt;
+  if (teamId) result.teamId = teamId;
+  if (projectId) result.projectId = projectId;
+  if (organizationId) result.organizationId = organizationId;
+  if (deliveryId) result.deliveryId = deliveryId;
+  return result;
+}
+
+export type LinearActivityType = "thought" | "action" | "elicitation" | "response" | "error";
+export interface LinearExternalUrl {
+  label: string;
+  url: string;
+}
+export interface LinearIssue {
+  id: string;
+  identifier: string;
+  title: string;
+  description: string | null;
+  url: string;
+  team: { id: string };
+  project: { id: string } | null;
+}
+export interface LinearSession {
+  id: string;
+  issue: LinearIssue | null;
+}
+
+/** Narrow adapter around official SDK; callers never depend on SDK models. */
+export class LinearClient {
+  constructor(
+    private readonly accessToken: string,
+    private readonly testClient?: SdkLinearClient,
+  ) {}
+
+  private sdk(): SdkLinearClient {
+    return (
+      this.testClient ??
+      new SdkLinearClient({ accessToken: this.accessToken, signal: AbortSignal.timeout(10_000) })
+    );
+  }
+
+  async createActivity(sessionId: string, type: LinearActivityType, body: string): Promise<void> {
+    const result = await this.sdk().createAgentActivity({
+      agentSessionId: sessionId,
+      content: { type, body },
+    });
+    if (!result.success) throw new Error("Linear agentActivityCreate failed");
+  }
+
+  async setExternalUrls(sessionId: string, urls: LinearExternalUrl[]): Promise<void> {
+    const result = await this.sdk().updateAgentSession(sessionId, { addedExternalUrls: urls });
+    if (!result.success) throw new Error("Linear agentSessionUpdate failed");
+  }
+
+  async getSession(sessionId: string): Promise<LinearSession> {
+    const session = await this.sdk().agentSession(sessionId);
+    const issue = await session.issue;
+    return {
+      id: session.id,
+      issue: issue
+        ? {
+            id: issue.id,
+            identifier: issue.identifier,
+            title: issue.title,
+            description: issue.description ?? null,
+            url: issue.url,
+            team: { id: issue.teamId ?? "" },
+            project: issue.projectId ? { id: issue.projectId } : null,
+          }
+        : null,
+    };
+  }
+
+  async getOrganizationId(): Promise<string> {
+    const organization = await this.sdk().organization;
+    if (!organization?.id) throw new Error("Linear organization missing");
+    return organization.id;
+  }
+
+  async getCatalog(): Promise<{
+    teams: { id: string; key: string; name: string }[];
+    projects: { id: string; name: string }[];
+  }> {
+    const [teams, projects] = await Promise.all([this.sdk().teams(), this.sdk().projects()]);
+    return {
+      teams: teams.nodes.map((team) => ({ id: team.id, key: team.key, name: team.name })),
+      projects: projects.nodes.map((project) => ({ id: project.id, name: project.name })),
+    };
+  }
+}
+
+export type LinearAgentClient = Pick<
+  LinearClient,
+  "createActivity" | "setExternalUrls" | "getSession" | "getOrganizationId" | "getCatalog"
+>;
+
+export interface LinearOAuthOptions {
+  clientId: string;
+  clientSecret: string;
+  redirectUri: string;
+}
+export interface LinearOAuthTokens {
+  access_token: string;
+  token_type: string;
+  expires_in: number;
+  refresh_token: string;
+  scope: string | string[];
+}
+
+/** Caller must generate and validate unpredictable OAuth state. */
+export function authorizationUrl(
+  options: Pick<LinearOAuthOptions, "clientId" | "redirectUri"> & {
+    state: string;
+    scopes: string[];
+  },
+): string {
+  const url = new URL("https://linear.app/oauth/authorize");
+  url.searchParams.set("client_id", options.clientId);
+  url.searchParams.set("redirect_uri", options.redirectUri);
+  url.searchParams.set("response_type", "code");
+  url.searchParams.set("scope", options.scopes.join(","));
+  url.searchParams.set("state", options.state);
+  url.searchParams.set("actor", "app");
+  return url.href;
+}
+
+async function oauthToken(
+  params: URLSearchParams,
+  request: typeof fetch,
+): Promise<LinearOAuthTokens> {
+  const response = await request("https://api.linear.app/oauth/token", {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: params,
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (!response.ok) throw new Error(`Linear OAuth HTTP ${response.status}`);
+  const tokens = (await response.json()) as LinearOAuthTokens;
+  if (!tokens.access_token || !tokens.refresh_token)
+    throw new Error("Linear OAuth: missing tokens");
+  return tokens;
+}
+
+export function exchangeOAuthCode(
+  options: LinearOAuthOptions & { code: string },
+  request: typeof fetch = fetch,
+): Promise<LinearOAuthTokens> {
+  return oauthToken(
+    new URLSearchParams({
+      code: options.code,
+      client_id: options.clientId,
+      client_secret: options.clientSecret,
+      redirect_uri: options.redirectUri,
+      grant_type: "authorization_code",
+    }),
+    request,
+  );
+}
+
+export function refreshOAuthToken(
+  options: Pick<LinearOAuthOptions, "clientId" | "clientSecret"> & { refreshToken: string },
+  request: typeof fetch = fetch,
+): Promise<LinearOAuthTokens> {
+  return oauthToken(
+    new URLSearchParams({
+      refresh_token: options.refreshToken,
+      client_id: options.clientId,
+      client_secret: options.clientSecret,
+      grant_type: "refresh_token",
+    }),
+    request,
+  );
+}

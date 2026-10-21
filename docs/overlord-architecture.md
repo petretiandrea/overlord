@@ -1,0 +1,123 @@
+# Overlord: orchestratore indipendente per agenti di sviluppo
+
+## Obiettivo
+
+Overlord riceve un task, sceglie un progetto configurato, prepara un workspace isolato, avvia l'ambiente Docker del progetto ed esegue un agente al suo interno. Espone stato, eventi, risultati e comandi di controllo. Linear è primo ingresso operativo; CLI, API HTTP e altri trigger potranno usare lo stesso core.
+
+Linear è integrazione principale nella prima versione. Nessun modello o modulo del core richiede issue, webhook, OAuth o `AgentSession`.
+
+## Modello
+
+| Concetto | Responsabilità |
+| --- | --- |
+| Project | Repository e branch base registrati in Overlord, più policy amministrativa. |
+| Recipe | `overlord.yaml` del repository: ambiente Docker, agente, verifiche e limiti richiesti. Snapshot per Task. |
+| Task | Richiesta persistente per un Project; testo, contesto e istruzioni successive. |
+| Run | Un'esecuzione del Task; stato, log, eventi, risultato, errori. |
+| Workspace | Clone/branch e container dedicati al Task; recuperabili per follow-up. |
+
+Il [contratto `overlord.yaml`](recipe-v1.md) seleziona ambiente e agente. `devcontainer.json` nel repository definisce strumenti e dipendenze. Configurazione amministrativa seleziona repository, concorrenza, segreti ammessi e pubblicazione PR.
+
+## Interfaccia del core
+
+```text
+submitTask(projectId, prompt, idempotencyKey?) -> taskId
+addInstruction(taskId, prompt, idempotencyKey?) -> runId
+cancelTask(taskId)
+getTask(taskId) -> stato, run, risultati
+getEvents(taskId, after?) -> eventi ordinati
+```
+
+Un adapter traduce input esterno in questi comandi. Un adapter di uscita consuma eventi e li presenta nel proprio sistema. `projectId` deve riferirsi a un Project già autorizzato: testo non fidato del task non sceglie repository, immagine o segreti.
+
+```mermaid
+flowchart LR
+  HTTP[API HTTP] --> C
+  LINEAR[Adapter Linear] --> C
+  OTHER[Altri trigger] --> C
+  C --> DB[(Task, run, eventi)]
+  C --> WM[Workspace manager]
+  WM --> DC[Container per task]
+  DC --> AG[Agente e test]
+  C --> EV[Eventi e risultati]
+  EV --> HTTP
+  EV --> LINEAR
+```
+
+## Ciclo di vita
+
+1. Adapter o utente invia task con Project esplicito. Core registra richiesta e restituisce `taskId` subito.
+2. Scheduler deduplica, applica concorrenza per Project e crea Run.
+3. Workspace manager prepara clone isolato e avvia ambiente Docker della recipe.
+4. Runner esegue agente e verifiche nel container; eventi e log persistono fuori dal container.
+5. Run termina con risultato, artefatti e URL opzionali, per esempio pull request. Adapter presenta risultato nel canale d'origine.
+6. Istruzione successiva crea nuovo Run sul Task; cancellazione ferma processo e blocca nuove modifiche.
+
+Un Task ha al massimo un Run attivo. Dopo riavvio, Run interrotto diventa `failed` e container viene fermato; un follow-up sul container fermato fallisce. Nuovo Task riparte da clone nuovo.
+
+## Moduli e seam
+
+- `ProjectCatalog`: carica Project e Recipe, valida policy e risolve configurazione immutabile per ogni Run.
+- `RunCoordinator`: stato persistente, coda, deduplica, retry, timeout e cancellazione.
+- `WorkspaceManager`: `prepare(task, recipe)`, `execute(workspace, command)`, `dispose(workspace)`; nasconde clone e container.
+- `ExecutionEnvironment`: interfaccia di avvio, esecuzione comandi e arresto. Modulo `src/integrations/devcontainer/` implementa Dev Container CLI, ripresa e cleanup Docker; `src/main.ts` lo collega al runner.
+- `AgentRunner`: `run(task, workspace, input, signal)` → eventi strutturati e risultato. Primo adapter: un CLI agente.
+- `TaskEventStream`: pubblica eventi stabili, indipendenti dal formato di Linear o altri trigger.
+
+Introdurre adapter multipli quando esistono implementazioni reali. Prima versione: un Git provider, un host Docker, un agente.
+
+## Configurazione amministrativa indicativa
+
+```yaml
+projects:
+  - id: backend
+    git:
+      repository: "https://github.com/owner/repo.git"
+      baseBranch: main
+    recipePath: overlord.yaml
+    maxConcurrentRuns: 2
+```
+
+Recipe effettiva vive nel repo: [specifica v1](recipe-v1.md) ed [esempio YAML](examples/overlord.yaml). Mapping Linear vive nel file separato [linear.yaml](examples/linear.yaml): team o progetto Linear punta a `backend`. API HTTP accetta `projectId: backend`; entrambi invocano `submitTask`.
+
+## Prima integrazione: Linear
+
+Adapter Linear gestisce OAuth, webhook, firma, retry e mapping `AgentSession ↔ taskId`. Traduce `created` in `submitTask`, `prompted` in `addInstruction`, `stop` in `cancelTask`. Traduce eventi core in attività e URL Linear.
+
+Vincoli specifici Linear restano nell'adapter: webhook HTTP 200 entro 5 secondi; per `created`, attività o URL entro 10 secondi. [Dettagli API](linear-agent-research.md).
+
+## Invarianti operative
+
+- Project e Recipe controllano repository, container e segreti. Input esterno non li sovrascrive.
+- Workspace isolato per Task. Agente e test girano nel container. `devcontainer.json` di repository registrato è configurazione attendibile e va revisionata da admin.
+- Eventi, run e log persistono fuori dal container. Idempotency key impedisce run duplicati.
+- Follow-up riusa container esistente; se container manca, Run fallisce senza costruire ambiente da configurazione modificata.
+- Retention elimina container e clone dopo periodo definito. Risultati e PR restano revisionabili.
+
+## MVP consigliato
+
+1. Core con Project, Recipe, Task, Run, stato persistente e comandi `submit/addInstruction/cancel/get`.
+2. Adapter Linear come primo ingresso: delega issue, follow-up, stop e pubblicazione attività. Un'organizzazione Linear, un progetto, un repository.
+3. Clone per Task; `devcontainer up` e `devcontainer exec` tramite [Dev Container CLI](https://github.com/devcontainers/cli). Codex CLI nel container, un host Docker. Cleanup tramite Docker: CLI indica `stop`/`down` come non implementati.
+4. Eventi strutturati, timeout, cancellazione, recupero dopo crash, branch e PR.
+5. API HTTP come secondo ingresso per verificare riuso del core; poi altri canali e più progetti.
+
+## Riferimenti e decisione build vs reuse
+
+[Confronto Cyrus, Merlin e Orca](comparable-agents.md). Cyrus è riferimento forte per adapter Linear; Orca per recipe e workspace; Merlin per continuità del task su runtime. Nessuno definisce confine del core di Overlord.
+
+Uno spike su Cyrus può mostrare come riusare parti dell'integrazione Linear. Forkare Cyrus come **core** rischia di ereditare modelli legati a Linear: decidere dopo aver verificato separazione effettiva di workspace e runner. Licenza root Apache-2.0 e metadata `package.json` MIT discordano; verificare prima di distribuire codice derivato.
+
+## Decisioni aperte
+
+1. Host iniziale: macchina locale sempre accesa o server Linux?
+2. Host e progetto pilota devono offrire Docker e recipe `overlord.yaml`; Codex CLI è primo runner.
+3. Git provider iniziale e policy: commit, push e PR automatici?
+4. Retention iniziale del container per follow-up: 48 ore nell'esempio.
+5. Secondo trigger dopo Linear: CLI locale, API HTTP o altro?
+
+## Fonti
+
+- [Dev Container specification](https://containers.dev/implementors/spec/)
+- [Dev Container CLI](https://github.com/devcontainers/cli#readme)
+- [Ricerca Agent API Linear](linear-agent-research.md)
