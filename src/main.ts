@@ -5,8 +5,12 @@ import { loadProjects, Coordinator, WorkspaceRunner, Store } from "@overlord/cor
 import { createOverlordServer } from "./server.js";
 import { DevContainerEnvironment } from "@overlord/devcontainer";
 import { CodexAgent, CodexChatGptCredentials } from "@overlord/codex";
-import { publishChanges } from "@overlord/github";
-import { createLinearIntegration, loadLinearMappings } from "@overlord/linear";
+import {
+  createGitHubAuthIntegration,
+  createGitHubPublisher,
+  GitHubAppAuth,
+} from "@overlord/github";
+import { createManagedLinearIntegration, loadLinearMappings } from "@overlord/linear";
 import { createSetupIntegration } from "./setup.js";
 
 const configPath = resolve(process.env.OVERLORD_CONFIG ?? "projects.yaml");
@@ -16,6 +20,8 @@ process.env.GH_CONFIG_DIR = join(dataDir, "github");
 await mkdir(dataDir, { recursive: true, mode: 0o700 });
 
 const codexCredentials = new CodexChatGptCredentials(dataDir);
+const githubAuth = new GitHubAppAuth(dataDir);
+await githubAuth.load();
 const databasePath = join(dataDir, "state.db");
 const store = new Store(databasePath);
 if (store.listProjects().length === 0 && process.env.OVERLORD_CONFIG && !existsSync(configPath))
@@ -30,34 +36,24 @@ const coordinator = new Coordinator(
     join(dataDir, "workspaces"),
     new DevContainerEnvironment(join(dataDir, "workspaces"), codexCredentials),
     new CodexAgent(),
+    githubAuth,
   ),
-  publishChanges,
+  createGitHubPublisher(githubAuth),
 );
 
+const linear = await createManagedLinearIntegration(
+  coordinator,
+  store,
+  databasePath,
+  dataDir,
+  existsSync(resolve(process.env.LINEAR_CONFIG ?? "linear.yaml"))
+    ? await loadLinearMappings(resolve(process.env.LINEAR_CONFIG ?? "linear.yaml"), projects)
+    : [],
+);
 const extensions = [
   createSetupIntegration(dataDir),
-  ...(process.env.LINEAR_WEBHOOK_SECRET
-    ? [
-        createLinearIntegration(
-          coordinator,
-          store,
-          databasePath,
-          existsSync(resolve(process.env.LINEAR_CONFIG ?? "linear.yaml"))
-            ? await loadLinearMappings(
-                resolve(process.env.LINEAR_CONFIG ?? "linear.yaml"),
-                projects,
-              )
-            : [],
-          {
-            webhookSecret: process.env.LINEAR_WEBHOOK_SECRET,
-            accessToken: process.env.LINEAR_ACCESS_TOKEN,
-            clientId: process.env.LINEAR_CLIENT_ID,
-            clientSecret: process.env.LINEAR_CLIENT_SECRET,
-            redirectUri: process.env.LINEAR_REDIRECT_URI,
-          },
-        ),
-      ]
-    : []),
+  createGitHubAuthIntegration(githubAuth, () => coordinator.listProjects()),
+  linear,
 ];
 
 const { server, close } = createOverlordServer(

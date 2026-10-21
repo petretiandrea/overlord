@@ -37,9 +37,42 @@ button{margin:.3rem .3rem .3rem 0;cursor:pointer}pre{white-space:pre-wrap;overfl
 <p>Inserisci token amministrativo Overlord. Resta solo in questa scheda.</p>
 <input id="token" type="password" autocomplete="off" aria-label="Token amministrativo">
 <button id="connect">Connetti</button>
-<section><h2>Codex ChatGPT</h2><p id="codex">—</p><button id="login-codex">Accedi</button></section>
-<section><h2>GitHub</h2><p id="github">—</p><button id="login-github">Accedi</button></section>
-<section><h2>Linear</h2><p id="linear">—</p><button id="login-linear">Installa app</button><p>Richiede app OAuth Agent e callback HTTPS pubblico.</p></section>
+<section><h2>Codex ChatGPT</h2><p id="codex">—</p><button id="login-codex">Connetti Codex</button><p><a id="codex-link" href="https://auth.openai.com/codex/device" target="_blank" rel="noopener noreferrer" hidden>Apri pagina Codex</a></p></section>
+<section>
+<h2>GitHub</h2><p id="github">—</p><p id="github-app">GitHub App: —</p>
+<button id="login-github">Connetti con gh CLI</button>
+<p><a id="github-link" href="https://github.com/login/device" target="_blank" rel="noopener noreferrer" hidden>Apri pagina GitHub</a></p>
+<h3>GitHub App</h3>
+<p>App globale per clone, push e PR. Manifest crea app privata con permessi <code>Contents</code> e <code>Pull requests</code>. Nessun webhook richiesto.</p>
+<label>Nome app <input id="github-app-name" value="Overlord"></label>
+<label>Organizzazione GitHub (facoltativa) <input id="github-app-owner" placeholder="org"></label>
+<button id="create-github-app">Crea GitHub App</button>
+<p>Fallback: collega app esistente con App ID e chiave privata PEM.</p>
+<form id="github-app-form">
+<label>App ID <input id="github-app-id" inputmode="numeric" required></label>
+<label>Chiave privata PEM <input id="github-app-key" type="file" accept=".pem" required></label>
+<button type="submit">Connetti GitHub App</button>
+</form>
+<button id="install-github-app">Installa app sui repository</button>
+<button id="check-github-app">Verifica accesso repository</button>
+<p id="github-app-message"></p>
+<pre id="github-app-projects"></pre>
+</section>
+<section>
+<h2>Linear</h2><p id="linear">—</p>
+<p>1. Usa endpoint HTTPS pubblico raggiungibile da Linear. Manifest crea app Agent con callback e webhook corretti.</p>
+<label>URL pubblico <input id="linear-public-url" type="url" placeholder="https://overlord.example.com"></label>
+<button id="create-linear-app">Crea app Linear</button>
+<p>2. Copia credenziali dalla pagina dell'app. Overlord le conserva nella directory dati globale.</p>
+<form id="linear-config-form">
+<label>Client ID <input id="linear-client-id" required autocomplete="off"></label>
+<label>Client secret <input id="linear-client-secret" type="password" required autocomplete="off"></label>
+<label>Webhook signing secret <input id="linear-webhook-secret" type="password" required autocomplete="off"></label>
+<button type="submit">Salva app Linear</button>
+</form>
+<button id="login-linear">Connetti workspace Linear</button>
+<p id="linear-message"></p><p><a id="linear-link" target="_blank" rel="noopener noreferrer" hidden>Apri autorizzazione Linear</a></p>
+</section>
 <section>
 <h2>Progetti</h2>
 <div id="projects">Connetti per caricare progetti.</div>
@@ -70,6 +103,7 @@ async function api(path, options = {}) {
 }
 let linearCatalog = null;
 let catalogAttempted = false;
+let linearConfigLoaded = false;
 function fillTargets(selected = '') {
   const kind = document.getElementById('linear-kind').value;
   const target = document.getElementById('linear-target');
@@ -127,22 +161,121 @@ async function refreshProjects() {
 }
 async function refresh() {
   try {
-    const [status, linear, job] = await Promise.all([
+    const [status, linear, job, config, githubApp] = await Promise.all([
       api('/setup/status'),
       api('/linear/status').catch(() => null),
-      api('/setup/job')
+      api('/setup/job'),
+      api('/linear/config').catch(() => ({configured: false, publicUrl: '', clientId: ''})),
+      api('/github/app/status').catch(() => null)
     ]);
+    if (!linearConfigLoaded) {
+      document.getElementById('linear-public-url').value = config.publicUrl;
+      document.getElementById('linear-client-id').value = config.clientId;
+      linearConfigLoaded = true;
+    }
     document.getElementById('codex').textContent = status.codex ? 'Connesso' : 'Da connettere';
     document.getElementById('github').textContent = status.github ? 'Connesso' : 'Da connettere';
+    document.getElementById('github-app').textContent = githubApp?.configured
+      ? 'GitHub App connessa: ' + (githubApp.slug || githubApp.appId)
+      : 'GitHub App: da connettere';
     document.getElementById('linear').textContent = linear
       ? linear.organizations.length ? 'Connesso: ' + linear.organizations.join(', ') : 'Da installare'
-      : 'Configura app OAuth e LINEAR_WEBHOOK_SECRET';
+      : config.configured ? 'Da installare' : 'Configura app Agent';
     output.textContent = job ? job.output + ' (' + job.state + ')' : 'Nessun login in corso';
     sessionStorage.setItem('overlord-token', token.value);
     await refreshProjects();
   } catch (error) { output.textContent = String(error); }
 }
 document.getElementById('connect').onclick = refresh;
+document.getElementById('create-github-app').onclick = async () => {
+  const popup = window.open('about:blank', 'overlord-github-manifest');
+  const message = document.getElementById('github-app-message');
+  if (!popup) { message.textContent = 'Consenti popup per creare GitHub App.'; return; }
+  try {
+    const {action, manifest} = await api('/github/app/manifest', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({
+      origin: window.location.origin,
+      name: document.getElementById('github-app-name').value.trim(),
+      owner: document.getElementById('github-app-owner').value.trim()
+    })});
+    const form = document.createElement('form');
+    form.method = 'POST';
+    form.action = action;
+    form.target = popup.name;
+    const field = document.createElement('input');
+    field.type = 'hidden';
+    field.name = 'manifest';
+    field.value = JSON.stringify(manifest);
+    form.append(field);
+    document.body.append(form);
+    form.submit();
+    message.textContent = 'Conferma creazione app su GitHub. Overlord acquisirà credenziali al callback.';
+  } catch (error) { popup.close(); message.textContent = String(error); }
+};
+document.getElementById('github-app-form').onsubmit = async event => {
+  event.preventDefault();
+  const message = document.getElementById('github-app-message');
+  const file = document.getElementById('github-app-key').files[0];
+  if (!file) { message.textContent = 'Seleziona chiave PEM'; return; }
+  try {
+    const result = await api('/github/app/config', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({
+      appId: document.getElementById('github-app-id').value.trim(),
+      privateKey: await file.text()
+    })});
+    document.getElementById('github-app-key').value = '';
+    message.textContent = 'App ' + result.slug + ' connessa. Installa app sui repository.';
+    await refresh();
+  } catch (error) { message.textContent = String(error); }
+};
+document.getElementById('install-github-app').onclick = async () => {
+  const popup = window.open('about:blank', '_blank');
+  const message = document.getElementById('github-app-message');
+  try {
+    const {url} = await api('/github/app/install-url');
+    if (popup) popup.location.href = url;
+    else message.textContent = 'Popup bloccato. Consenti popup per installare app.';
+  } catch (error) { popup?.close(); message.textContent = String(error); }
+};
+document.getElementById('check-github-app').onclick = async () => {
+  const result = document.getElementById('github-app-projects');
+  try {
+    const projects = await api('/github/app/projects');
+    result.textContent = projects.length
+      ? projects.map(project => project.id + ': ' + (project.installed ? 'accesso verificato' : project.error)).join('\\n')
+      : 'Nessun progetto registrato';
+  } catch (error) { result.textContent = String(error); }
+};
+document.getElementById('create-linear-app').onclick = async () => {
+  const popup = window.open('about:blank', '_blank');
+  const message = document.getElementById('linear-message');
+  try {
+    const publicUrl = document.getElementById('linear-public-url').value.trim();
+    const {url} = await api('/linear/manifest-url?publicUrl=' + encodeURIComponent(publicUrl));
+    if (popup) popup.location.href = url;
+    else {
+      const link = document.getElementById('linear-link');
+      link.href = url;
+      link.hidden = false;
+    }
+    message.textContent = 'Crea app in Linear, poi copia Client ID, Client secret e Webhook signing secret.';
+  } catch (error) { popup?.close(); message.textContent = String(error); }
+};
+document.getElementById('linear-config-form').onsubmit = async event => {
+  event.preventDefault();
+  const message = document.getElementById('linear-message');
+  try {
+    await api('/linear/config', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({
+      publicUrl: document.getElementById('linear-public-url').value.trim(),
+      clientId: document.getElementById('linear-client-id').value.trim(),
+      clientSecret: document.getElementById('linear-client-secret').value,
+      webhookSecret: document.getElementById('linear-webhook-secret').value
+    })});
+    document.getElementById('linear-client-secret').value = '';
+    document.getElementById('linear-webhook-secret').value = '';
+    message.textContent = 'App salvata. Connetti workspace Linear.';
+    catalogAttempted = false;
+    await refresh();
+  } catch (error) { message.textContent = String(error); }
+};
 document.getElementById('project-form').onsubmit = async event => {
   event.preventDefault();
   const message = document.getElementById('project-message');
@@ -169,13 +302,32 @@ document.getElementById('project-form').onsubmit = async event => {
 };
 for (const provider of ['codex', 'github']) {
   document.getElementById('login-' + provider).onclick = async () => {
-    try { await api('/setup/login/' + provider, {method: 'POST'}); await refresh(); }
-    catch (error) { output.textContent = String(error); }
+    const link = document.getElementById(provider + '-link');
+    const popup = window.open(link.href, '_blank', 'noopener,noreferrer');
+    link.hidden = false;
+    try {
+      await api('/setup/login/' + provider, {method: 'POST'});
+      output.textContent = 'Completa autorizzazione nella nuova scheda. Codice di verifica in arrivo…';
+      await refresh();
+    } catch (error) {
+      popup?.close();
+      output.textContent = String(error);
+    }
   };
 }
 document.getElementById('login-linear').onclick = async () => {
-  try { const {url} = await api('/linear/install-url'); window.location.href = url; }
-  catch (error) { output.textContent = String(error); }
+  const popup = window.open('about:blank', '_blank');
+  try {
+    const {url} = await api('/linear/install-url');
+    const link = document.getElementById('linear-link');
+    link.href = url;
+    link.hidden = false;
+    if (popup) popup.location.href = url;
+    else output.textContent = 'Popup bloccato. Usa link autorizzazione Linear.';
+  } catch (error) {
+    popup?.close();
+    output.textContent = String(error);
+  }
 };
 document.getElementById('cancel').onclick = async () => {
   try { await api('/setup/job', {method: 'DELETE'}); await refresh(); }

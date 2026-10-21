@@ -10,6 +10,7 @@
     }
   },
   "dependencies": {
-    "@overlord/core": "0.1.0"
+    "@overlord/core": "0.1.0",
+    "express": "^5.3.0"
   }
 }

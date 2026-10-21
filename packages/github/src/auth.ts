@@ -1,0 +1,202 @@
+import { createPrivateKey, createSign, randomUUID } from "node:crypto";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import type { RepositoryCredentials } from "@overlord/core";
+
+export interface GitHubAppSettings {
+  appId: string;
+  privateKey: string;
+}
+
+interface InstallationToken {
+  token: string;
+  expiresAt: number;
+}
+
+const askpass = `#!/bin/sh
+case "$1" in
+  *Username*) printf '%s\\n' 'x-access-token' ;;
+  *) printf '%s\\n' "$GH_TOKEN" ;;
+esac
+`;
+
+function repositoryName(repository: string): { owner: string; name: string } {
+  const ssh = /^git@github\.com:([^/]+\/[^/]+)$/.exec(repository);
+  const url = ssh ? new URL(`https://github.com/${ssh[1]}`) : new URL(repository);
+  if (
+    url.hostname !== "github.com" ||
+    !(
+      (url.protocol === "https:" && !url.username) ||
+      (url.protocol === "ssh:" && url.username === "git")
+    ) ||
+    url.password
+  )
+    throw new Error("GitHub App requires github.com repository URL");
+  const parts = url.pathname
+    .replace(/\.git$/, "")
+    .split("/")
+    .filter(Boolean);
+  if (parts.length !== 2 || !parts.every((part) => /^[A-Za-z0-9_.-]+$/.test(part)))
+    throw new Error("Invalid GitHub repository URL");
+  return { owner: parts[0], name: parts[1] };
+}
+
+function appJwt(settings: GitHubAppSettings): string {
+  const now = Math.floor(Date.now() / 1000);
+  const header = Buffer.from(JSON.stringify({ alg: "RS256", typ: "JWT" })).toString("base64url");
+  const payload = Buffer.from(
+    JSON.stringify({ iat: now - 60, exp: now + 9 * 60, iss: settings.appId }),
+  ).toString("base64url");
+  const input = `${header}.${payload}`;
+  const signature = createSign("RSA-SHA256").update(input).sign(settings.privateKey, "base64url");
+  return `${input}.${signature}`;
+}
+
+/** Global GitHub App auth with repository-scoped installation tokens. */
+export class GitHubAppAuth implements RepositoryCredentials {
+  private settings: GitHubAppSettings | null = null;
+  private slug: string | null = null;
+  private readonly tokens = new Map<number, InstallationToken>();
+  private readonly settingsPath: string;
+  private readonly askpassPath: string;
+
+  constructor(
+    private readonly dataDir: string,
+    private readonly request: typeof fetch = fetch,
+    private readonly apiBase = "https://api.github.com",
+  ) {
+    this.settingsPath = join(dataDir, "github-app.json");
+    this.askpassPath = join(dataDir, "github-askpass.sh");
+  }
+
+  async load(): Promise<void> {
+    try {
+      const parsed = JSON.parse(await readFile(this.settingsPath, "utf8")) as GitHubAppSettings;
+      this.validate(parsed);
+      this.settings = parsed;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+  }
+
+  status(): { configured: boolean; appId: string | null; slug: string | null } {
+    return {
+      configured: this.settings !== null,
+      appId: this.settings?.appId ?? null,
+      slug: this.slug,
+    };
+  }
+
+  async configure(settings: GitHubAppSettings): Promise<{ slug: string }> {
+    this.validate(settings);
+    const app = await this.getApp(settings);
+    const temporary = `${this.settingsPath}.${randomUUID()}.tmp`;
+    await mkdir(this.dataDir, { recursive: true, mode: 0o700 });
+    try {
+      await writeFile(temporary, `${JSON.stringify(settings)}\n`, { mode: 0o600 });
+      await rename(temporary, this.settingsPath);
+    } catch (error) {
+      await rm(temporary, { force: true });
+      throw error;
+    }
+    this.settings = settings;
+    this.slug = app.slug;
+    this.tokens.clear();
+    return app;
+  }
+
+  async configureFromManifest(code: string): Promise<{ slug: string }> {
+    if (!/^[A-Za-z0-9_-]+$/.test(code)) throw new Error("Invalid GitHub manifest code");
+    const response = await this.request(
+      `${this.apiBase}/app-manifests/${encodeURIComponent(code)}/conversions`,
+      {
+        method: "POST",
+        headers: {
+          accept: "application/vnd.github+json",
+          "x-github-api-version": "2022-11-28",
+        },
+        signal: AbortSignal.timeout(10_000),
+      },
+    );
+    if (!response.ok) throw new Error(`GitHub App conversion failed (${response.status})`);
+    const result = (await response.json()) as { id?: number; pem?: string };
+    if (!Number.isSafeInteger(result.id) || !result.pem)
+      throw new Error("GitHub App conversion returned incomplete credentials");
+    return this.configure({ appId: String(result.id), privateKey: result.pem });
+  }
+
+  async installationUrl(): Promise<string> {
+    if (!this.settings) throw new Error("GitHub App not configured");
+    this.slug ??= (await this.getApp(this.settings)).slug;
+    return `https://github.com/apps/${encodeURIComponent(this.slug)}/installations/new`;
+  }
+
+  async environment(repository: string): Promise<NodeJS.ProcessEnv | undefined> {
+    if (!this.settings) return undefined;
+    const { owner, name } = repositoryName(repository);
+    const installation = await this.api<{ id: number }>(
+      `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/installation`,
+      this.settings,
+    );
+    if (!Number.isSafeInteger(installation.id)) throw new Error("Invalid GitHub installation ID");
+    const token = await this.installationToken(installation.id, this.settings);
+    await mkdir(this.dataDir, { recursive: true, mode: 0o700 });
+    await writeFile(this.askpassPath, askpass, { mode: 0o700 });
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      GH_TOKEN: token,
+      GIT_ASKPASS: this.askpassPath,
+      GIT_TERMINAL_PROMPT: "0",
+    };
+    const count = Number(env.GIT_CONFIG_COUNT ?? 0);
+    if (!Number.isSafeInteger(count) || count < 0) throw new Error("Invalid GIT_CONFIG_COUNT");
+    env.GIT_CONFIG_COUNT = String(count + 2);
+    env[`GIT_CONFIG_KEY_${count}`] = "url.https://github.com/.insteadOf";
+    env[`GIT_CONFIG_VALUE_${count}`] = "git@github.com:";
+    env[`GIT_CONFIG_KEY_${count + 1}`] = "url.https://github.com/.insteadOf";
+    env[`GIT_CONFIG_VALUE_${count + 1}`] = "ssh://git@github.com/";
+    return env;
+  }
+
+  private validate(settings: GitHubAppSettings): void {
+    if (!settings || !/^[1-9]\d*$/.test(settings.appId)) throw new Error("Invalid GitHub App ID");
+    if (typeof settings.privateKey !== "string") throw new Error("GitHub private key required");
+    const key = createPrivateKey(settings.privateKey);
+    if (key.asymmetricKeyType !== "rsa") throw new Error("GitHub App requires RSA private key");
+  }
+
+  private async getApp(settings: GitHubAppSettings): Promise<{ slug: string }> {
+    const app = await this.api<{ slug: string }>("/app", settings);
+    if (typeof app.slug !== "string" || !app.slug) throw new Error("GitHub App slug missing");
+    return app;
+  }
+
+  private async installationToken(id: number, settings: GitHubAppSettings): Promise<string> {
+    const cached = this.tokens.get(id);
+    if (cached && cached.expiresAt > Date.now() + 5 * 60_000) return cached.token;
+    const result = await this.api<{ token: string; expires_at: string }>(
+      `/app/installations/${id}/access_tokens`,
+      settings,
+      "POST",
+    );
+    const expiresAt = Date.parse(result.expires_at);
+    if (!result.token || !Number.isFinite(expiresAt) || expiresAt <= Date.now())
+      throw new Error("Invalid GitHub installation token response");
+    this.tokens.set(id, { token: result.token, expiresAt });
+    return result.token;
+  }
+
+  private async api<T>(path: string, settings: GitHubAppSettings, method = "GET"): Promise<T> {
+    const response = await this.request(`${this.apiBase}${path}`, {
+      method,
+      headers: {
+        authorization: `Bearer ${appJwt(settings)}`,
+        accept: "application/vnd.github+json",
+        "x-github-api-version": "2022-11-28",
+      },
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!response.ok) throw new Error(`GitHub App API failed (${response.status}) at ${path}`);
+    return (await response.json()) as T;
+  }
+}

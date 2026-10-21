@@ -148,7 +148,11 @@ export function createOverlordServer(
     close: async () => {
       try {
         await new Promise<void>((resolve, reject) =>
-          server.close((error) => (error ? reject(error) : resolve())),
+          server.close((error) =>
+            error && (error as NodeJS.ErrnoException).code !== "ERR_SERVER_NOT_RUNNING"
+              ? reject(error)
+              : resolve(),
+          ),
         );
       } finally {
         await Promise.all(extensions.map((extension) => extension.close()));

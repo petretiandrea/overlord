@@ -19,11 +19,16 @@ export interface TaskRunner {
   dispose(workspace: string): Promise<void>;
 }
 
+export interface RepositoryCredentials {
+  environment(repository: string): Promise<NodeJS.ProcessEnv | undefined>;
+}
+
 export class WorkspaceRunner implements TaskRunner {
   constructor(
     private readonly workRoot: string,
     private readonly environment: ExecutionEnvironment,
     private readonly agent: AgentRunner,
+    private readonly repositoryCredentials?: RepositoryCredentials,
   ) {}
 
   async prepare(taskId: string, project: Project, signal?: AbortSignal): Promise<string> {
@@ -56,10 +61,11 @@ export class WorkspaceRunner implements TaskRunner {
 
     await mkdir(dirname(workspace), { recursive: true });
     try {
+      const authEnv = await this.repositoryCredentials?.environment(project.repository);
       await checked(
         "git",
         ["clone", "--branch", project.baseBranch, "--", project.repository, workspace],
-        { signal },
+        { signal, env: authEnv },
       );
       await checked("git", ["-C", workspace, "checkout", "-b", branch], { signal });
       signal?.throwIfAborted();

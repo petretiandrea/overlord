@@ -69,7 +69,15 @@ export function createLinearIntegration(
       String(request.query.code ?? ""),
     );
 
-    response.json({ installed: true, organizationId });
+    if (request.headers.accept?.includes("text/html")) {
+      response
+        .type("html")
+        .send(
+          '<!doctype html><html lang="it"><meta charset="utf-8"><title>Linear connesso</title><body><h1>Linear connesso</h1><p>Torna alla scheda Overlord setup.</p></body></html>',
+        );
+    } else {
+      response.json({ installed: true, organizationId });
+    }
   });
 
   protectedRouter.get("/linear/install", (_request, response) => {

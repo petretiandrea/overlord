@@ -9,6 +9,7 @@ export interface CommandOptions {
   signal?: AbortSignal;
   input?: string;
   onLine?: (line: string) => void;
+  env?: NodeJS.ProcessEnv;
 }
 
 export function run(
@@ -17,7 +18,11 @@ export function run(
   options: CommandOptions = {},
 ): Promise<CommandResult> {
   return new Promise((resolveRun, reject) => {
-    const child = spawn(command, args, { stdio: ["pipe", "pipe", "pipe"], signal: options.signal });
+    const child = spawn(command, args, {
+      stdio: ["pipe", "pipe", "pipe"],
+      signal: options.signal,
+      env: options.env,
+    });
     let output = "";
     let pending = "";
     let closed = false;
