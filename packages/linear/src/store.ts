@@ -1,5 +1,5 @@
 import Database from "better-sqlite3";
-import type { TaskEvent } from "../../store.js";
+import type { TaskEvent } from "@overlord/core";
 import { parseLinearMapping, type LinearProjectMapping } from "./config.js";
 
 /** Linear-owned inbox, credentials and delivery ledger in shared SQLite file. */

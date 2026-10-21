@@ -3,9 +3,9 @@ import { mkdtemp, mkdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
-import { loadProjects, loadRecipe } from "../src/config.js";
-import { loadLinearMappings } from "../src/integrations/linear/config.js";
-import type { Project } from "../src/types.js";
+import { loadProjects, loadRecipe } from "@overlord/core";
+import { loadLinearMappings } from "@overlord/linear";
+import type { Project } from "@overlord/core";
 
 let root: string;
 let repo: string;

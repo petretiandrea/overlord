@@ -9,7 +9,7 @@ import {
   parseAgentEvent,
   refreshOAuthToken,
   verifyWebhook,
-} from "../src/integrations/linear/client.js";
+} from "@overlord/linear";
 
 test("webhook signature uses exact bytes and rejects malformed signatures", () => {
   const raw = Buffer.from('{"text":"café"}');

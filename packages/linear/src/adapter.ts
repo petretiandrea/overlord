@@ -1,6 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { Coordinator } from "../../coordinator.js";
-import { Store } from "../../store.js";
+import { Coordinator, Store } from "@overlord/core";
 import {
   authorizationUrl,
   exchangeOAuthCode,

@@ -1,7 +1,5 @@
 import express from "express";
-import { Coordinator } from "../../coordinator.js";
-import type { HttpExtension } from "../../server.js";
-import { Store } from "../../store.js";
+import { Coordinator, Store } from "@overlord/core";
 import { LinearAdapter, type LinearConfig } from "./adapter.js";
 import { verifyWebhook } from "./client.js";
 import type { LinearProjectMapping } from "./config.js";
@@ -17,7 +15,7 @@ export function createLinearIntegration(
   databasePath: string,
   mappings: LinearProjectMapping[],
   config: LinearIntegrationConfig,
-): HttpExtension {
+) {
   if (!config.webhookSecret) throw new Error("LINEAR_WEBHOOK_SECRET required");
   const linearStore = new LinearStore(databasePath);
   linearStore.importMappingsOnce(mappings);

@@ -3,8 +3,16 @@ import { randomUUID } from "node:crypto";
 import type { Project, Task } from "./types.js";
 import { loadRecipe } from "./config.js";
 import type { TaskRunner } from "./runner.js";
-import { publishChanges } from "./publish.js";
 import { Store, type Run, type TaskEvent } from "./store.js";
+
+export type PublishChanges = (
+  workspace: string,
+  project: Project,
+  taskId: string,
+  prompt: string,
+  summary: string,
+  signal: AbortSignal,
+) => Promise<string | null>;
 
 export class Coordinator {
   private readonly projects: Map<string, Project>;
@@ -23,6 +31,7 @@ export class Coordinator {
     projects: Project[],
     readonly store: Store,
     private readonly runner: TaskRunner,
+    private readonly publishChanges: PublishChanges,
   ) {
     this.projects = new Map(projects.map((project) => [project.id, project]));
     this.interrupted = this.store.failInterruptedRuns();
@@ -184,7 +193,14 @@ export class Coordinator {
 
       if (controller.signal.aborted) throw new Error("Task cancelled");
       const prUrl = project.publishPullRequest
-        ? await publishChanges(workspace, project, task.id, task.prompt, summary, controller.signal)
+        ? await this.publishChanges(
+            workspace,
+            project,
+            task.id,
+            task.prompt,
+            summary,
+            controller.signal,
+          )
         : null;
       if (prUrl) {
         const saved = this.store.addEvent(task.id, runId, "artifact.pr", prUrl);

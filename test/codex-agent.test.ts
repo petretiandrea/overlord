@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { EnvironmentSession } from "../src/environment.js";
-import { runCodexTurn } from "../src/integrations/codex/agent.js";
+import type { EnvironmentSession } from "@overlord/core";
+import { runCodexTurn } from "@overlord/codex";
 
 test("Codex turn failure remains a failed run even when process exits zero", async () => {
   const session: EnvironmentSession = {

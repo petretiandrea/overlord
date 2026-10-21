@@ -4,12 +4,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import test from "node:test";
-import { Coordinator } from "../src/coordinator.js";
-import { LinearAdapter } from "../src/integrations/linear/adapter.js";
-import { LinearStore } from "../src/integrations/linear/store.js";
-import { WorkspaceRunner } from "../src/runner.js";
-import { DevContainerEnvironment } from "../src/integrations/devcontainer/runtime.js";
-import { Store } from "../src/store.js";
+import { Coordinator } from "@overlord/core";
+import { LinearAdapter } from "@overlord/linear";
+import { LinearStore } from "@overlord/linear";
+import { WorkspaceRunner } from "@overlord/core";
+import { DevContainerEnvironment } from "@overlord/devcontainer";
+import { Store } from "@overlord/core";
+import { CodexAgent } from "@overlord/codex";
 
 test("Linear follow-up waits for created session task", async () => {
   const dir = mkdtempSync(join(tmpdir(), "overlord-linear-adapter-"));
@@ -28,7 +29,12 @@ test("Linear follow-up waits for created session task", async () => {
       },
     ],
     store,
-    new WorkspaceRunner(join(dir, "work"), new DevContainerEnvironment(join(dir, "work"))),
+    new WorkspaceRunner(
+      join(dir, "work"),
+      new DevContainerEnvironment(join(dir, "work")),
+      new CodexAgent(),
+    ),
+    async () => null,
   );
   await coordinator.stop();
   let releaseAcknowledgement: () => void = () => {};
@@ -124,7 +130,16 @@ test("Linear response omits container-only file links", async () => {
   linearStore.bindLinearSession("session-1", "org-1");
   const task = store.createTask("project", "Review", "linear", "session-1", "task-1");
   store.addEvent(task.id, null, "run.completed", "See [publisher](/workspaces/repo/pub.go:10)");
-  const coordinator = new Coordinator([], store, new WorkspaceRunner(join(dir, "work")));
+  const coordinator = new Coordinator(
+    [],
+    store,
+    new WorkspaceRunner(
+      join(dir, "work"),
+      new DevContainerEnvironment(join(dir, "work")),
+      new CodexAgent(),
+    ),
+    async () => null,
+  );
   await coordinator.stop();
   const sent: string[] = [];
   const adapter = new LinearAdapter(coordinator, store, linearStore, [], {}, undefined, () => ({

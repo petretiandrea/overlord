@@ -1,15 +1,12 @@
 import { mkdir } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { resolve, join } from "node:path";
-import { loadProjects } from "./config.js";
-import { Coordinator } from "./coordinator.js";
-import { WorkspaceRunner } from "./runner.js";
+import { loadProjects, Coordinator, WorkspaceRunner, Store } from "@overlord/core";
 import { createOverlordServer } from "./server.js";
-import { Store } from "./store.js";
-import { DevContainerEnvironment } from "./integrations/devcontainer/runtime.js";
-import { CodexChatGptCredentials } from "./integrations/codex/auth.js";
-import { loadLinearMappings } from "./integrations/linear/config.js";
-import { createLinearIntegration } from "./integrations/linear/http.js";
+import { DevContainerEnvironment } from "@overlord/devcontainer";
+import { CodexAgent, CodexChatGptCredentials } from "@overlord/codex";
+import { publishChanges } from "@overlord/github";
+import { createLinearIntegration, loadLinearMappings } from "@overlord/linear";
 import { createSetupIntegration } from "./setup.js";
 
 const configPath = resolve(process.env.OVERLORD_CONFIG ?? "projects.yaml");
@@ -32,7 +29,9 @@ const coordinator = new Coordinator(
   new WorkspaceRunner(
     join(dataDir, "workspaces"),
     new DevContainerEnvironment(join(dataDir, "workspaces"), codexCredentials),
+    new CodexAgent(),
   ),
+  publishChanges,
 );
 
 const extensions = [

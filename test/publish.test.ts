@@ -4,8 +4,8 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { publishChanges } from "../src/publish.js";
-import type { Project } from "../src/types.js";
+import { publishChanges } from "@overlord/github";
+import type { Project } from "@overlord/core";
 
 test("publishes changed branch and returns PR URL", async () => {
   const root = mkdtempSync(join(tmpdir(), "overlord-publish-"));

@@ -1,6 +1,5 @@
 import { z } from "zod";
-import type { Project } from "../../types.js";
-import { readYaml } from "../../yaml.js";
+import { readYaml, type Project } from "@overlord/core";
 
 const nonEmpty = z.string().min(1);
 

@@ -1,14 +1,18 @@
 import { readFile, realpath, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { EnvironmentSession, ExecutionEnvironment } from "../../environment.js";
-import { checked, run } from "../../process.js";
-import type { Recipe } from "../../types.js";
-import type { ContainerCredentials } from "../codex/auth.js";
+import {
+  checked,
+  run,
+  type ContainerCredentials,
+  type EnvironmentSession,
+  type ExecutionEnvironment,
+  type Recipe,
+} from "@overlord/core";
 
 async function devcontainerBin(): Promise<string> {
   if (process.env.DEVCONTAINER_BIN) return process.env.DEVCONTAINER_BIN;
-  const local = fileURLToPath(new URL("../../../node_modules/.bin/devcontainer", import.meta.url));
+  const local = fileURLToPath(import.meta.resolve("@devcontainers/cli/devcontainer.js"));
 
   try {
     await stat(local);

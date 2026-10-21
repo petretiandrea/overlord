@@ -4,10 +4,11 @@ import { mkdtemp, mkdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { WorkspaceRunner } from "../src/runner.js";
-import { DevContainerEnvironment } from "../src/integrations/devcontainer/runtime.js";
-import type { ExecutionEnvironment } from "../src/environment.js";
-import type { Project, Recipe } from "../src/types.js";
+import { WorkspaceRunner } from "@overlord/core";
+import { DevContainerEnvironment } from "@overlord/devcontainer";
+import { CodexAgent } from "@overlord/codex";
+import type { ExecutionEnvironment } from "@overlord/core";
+import type { Project, Recipe } from "@overlord/core";
 
 test("prepares one isolated clone and reuses it", async () => {
   const root = await mkdtemp(join(tmpdir(), "overlord-runner-"));
@@ -37,6 +38,7 @@ test("prepares one isolated clone and reuses it", async () => {
   const runner = new WorkspaceRunner(
     join(root, "work"),
     new DevContainerEnvironment(join(root, "work")),
+    new CodexAgent(),
   );
   await assert.rejects(() => runner.prepare("../escape", project), /Invalid task ID/);
   const cancelled = new AbortController();
@@ -69,7 +71,7 @@ test("runner executes through environment interface", async () => {
     }),
     stop: async () => {},
   };
-  const runner = new WorkspaceRunner("unused", environment);
+  const runner = new WorkspaceRunner("unused", environment, new CodexAgent());
   const recipe: Recipe = {
     version: 1,
     environment: { type: "other", config: "environment.yaml" },
@@ -149,6 +151,7 @@ esac
     const runner = new WorkspaceRunner(
       join(root, "work"),
       new DevContainerEnvironment(join(root, "work")),
+      new CodexAgent(),
     );
     const result = await runner.execute(
       workspace,

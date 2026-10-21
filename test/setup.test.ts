@@ -4,11 +4,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { Script } from "node:vm";
-import { Coordinator } from "../src/coordinator.js";
-import { WorkspaceRunner } from "../src/runner.js";
+import { Coordinator } from "@overlord/core";
+import { WorkspaceRunner } from "@overlord/core";
 import { createOverlordServer } from "../src/server.js";
 import { createSetupIntegration } from "../src/setup.js";
-import { Store } from "../src/store.js";
+import { Store } from "@overlord/core";
+import { CodexAgent } from "@overlord/codex";
+import { DevContainerEnvironment } from "@overlord/devcontainer";
 
 test("setup UI protects login controls and starts Codex device flow", async () => {
   const dir = mkdtempSync(join(tmpdir(), "overlord-setup-"));
@@ -23,7 +25,16 @@ test("setup UI protects login controls and starts Codex device flow", async () =
   const oldPath = process.env.PATH;
   process.env.PATH = `${bin}:${oldPath}`;
   const store = new Store(join(dir, "state.db"));
-  const coordinator = new Coordinator([], store, new WorkspaceRunner(join(dir, "work")));
+  const coordinator = new Coordinator(
+    [],
+    store,
+    new WorkspaceRunner(
+      join(dir, "work"),
+      new DevContainerEnvironment(join(dir, "work")),
+      new CodexAgent(),
+    ),
+    async () => null,
+  );
   const app = createOverlordServer(coordinator, store, { apiToken: "admin" }, [
     createSetupIntegration(dir),
   ]);

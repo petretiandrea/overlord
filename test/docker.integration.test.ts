@@ -4,10 +4,11 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { WorkspaceRunner } from "../src/runner.js";
-import { DevContainerEnvironment } from "../src/integrations/devcontainer/runtime.js";
-import { CodexChatGptCredentials } from "../src/integrations/codex/auth.js";
-import type { Project, Recipe } from "../src/types.js";
+import { WorkspaceRunner } from "@overlord/core";
+import { DevContainerEnvironment } from "@overlord/devcontainer";
+import { CodexChatGptCredentials } from "@overlord/codex";
+import { CodexAgent } from "@overlord/codex";
+import type { Project, Recipe } from "@overlord/core";
 
 test(
   "real Dev Container runs Codex process inside Docker",
@@ -70,6 +71,7 @@ test(
         join(root, "work"),
         new CodexChatGptCredentials(join(root, "data"), authFile),
       ),
+      new CodexAgent(),
     );
     let workspace = "";
     try {

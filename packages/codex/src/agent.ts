@@ -1,8 +1,22 @@
-import type { EnvironmentSession } from "../../environment.js";
+import type { AgentRunner, EnvironmentSession, Recipe } from "@overlord/core";
 
 export interface CodexTurn {
   summary: string;
   threadId?: string;
+}
+
+export class CodexAgent implements AgentRunner {
+  run(
+    session: EnvironmentSession,
+    agent: Recipe["agent"],
+    prompt: string,
+    onEvent: (event: unknown) => void,
+    signal: AbortSignal,
+    threadId?: string,
+  ): Promise<CodexTurn> {
+    if (agent.type !== "codex") throw new Error(`Unsupported agent: ${agent.type}`);
+    return runCodexTurn(session, agent.executable, prompt, onEvent, signal, threadId);
+  }
 }
 
 /** Runs one Codex turn inside the selected execution environment. */

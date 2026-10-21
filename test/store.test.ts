@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { Store } from "../src/store.js";
+import { Store } from "@overlord/core";
 
 test("deduplicates source and follow-up; enforces one active run per task", () => {
   const dir = mkdtempSync(join(tmpdir(), "overlord-store-"));

@@ -3,10 +3,10 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { Coordinator } from "../src/coordinator.js";
-import type { TaskRunner } from "../src/runner.js";
-import { Store } from "../src/store.js";
-import type { Project, Recipe, RunResult } from "../src/types.js";
+import { Coordinator } from "@overlord/core";
+import type { TaskRunner } from "@overlord/core";
+import { Store } from "@overlord/core";
+import type { Project, Recipe, RunResult } from "@overlord/core";
 
 async function completed(store: Store, taskId: string): Promise<void> {
   for (let i = 0; i < 100; i++) {
@@ -64,7 +64,7 @@ test("core runs follow-up with original recipe snapshot, without Linear", async 
     dispose: async () => {},
   } satisfies TaskRunner;
   const store = new Store(join(root, "state.db"));
-  const coordinator = new Coordinator([project], store, fakeRunner);
+  const coordinator = new Coordinator([project], store, fakeRunner, async () => null);
   try {
     const task = coordinator.submitTask("sample", "first");
     await completed(store, task.id);

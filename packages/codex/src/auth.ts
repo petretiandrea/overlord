@@ -1,10 +1,7 @@
 import { chmod, copyFile, mkdir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
-
-export interface ContainerCredentials {
-  prepare(): Promise<{ source: string; target: string; env: string }>;
-}
+import type { ContainerCredentials } from "@overlord/core";
 
 /** Share one writable Codex session across tasks without mounting the host home. */
 export class CodexChatGptCredentials implements ContainerCredentials {

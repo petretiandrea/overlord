@@ -1,5 +1,6 @@
 node_modules/
 dist/
+*.tsbuildinfo
 .overlord/
 *.db
 *.db-shm

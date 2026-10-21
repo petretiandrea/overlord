@@ -1,8 +1,7 @@
 import { createServer, type Server } from "node:http";
 import { timingSafeEqual } from "node:crypto";
 import express, { type ErrorRequestHandler, type Request, type Router } from "express";
-import { Coordinator } from "./coordinator.js";
-import { Store } from "./store.js";
+import { Coordinator, Store } from "@overlord/core";
 
 export interface ServerConfig {
   apiToken: string;

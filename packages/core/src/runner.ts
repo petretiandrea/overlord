@@ -1,7 +1,7 @@
 import { mkdir, rm, stat } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
+import type { AgentRunner } from "./agent.js";
 import type { ExecutionEnvironment } from "./environment.js";
-import { runCodexTurn } from "./integrations/codex/agent.js";
 import { checked } from "./process.js";
 import type { Project, Recipe, RunResult } from "./types.js";
 
@@ -23,6 +23,7 @@ export class WorkspaceRunner implements TaskRunner {
   constructor(
     private readonly workRoot: string,
     private readonly environment: ExecutionEnvironment,
+    private readonly agent: AgentRunner,
   ) {}
 
   async prepare(taskId: string, project: Project, signal?: AbortSignal): Promise<string> {
@@ -83,14 +84,7 @@ export class WorkspaceRunner implements TaskRunner {
     const combined = AbortSignal.any([signal, timeout]);
     const session = await this.environment.start(workspace, recipe.environment, combined);
 
-    const agent = await runCodexTurn(
-      session,
-      recipe.agent.executable,
-      prompt,
-      onEvent,
-      combined,
-      threadId,
-    );
+    const agent = await this.agent.run(session, recipe.agent, prompt, onEvent, combined, threadId);
 
     const checks: RunResult["checks"] = [];
     for (const command of recipe.checks) {

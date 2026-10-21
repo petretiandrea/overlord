@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { CodexChatGptCredentials } from "../src/integrations/codex/auth.js";
+import { CodexChatGptCredentials } from "@overlord/codex";
 
 test("copies Codex login into private shared home and reuses refreshed session", async () => {
   const root = await mkdtemp(join(tmpdir(), "overlord-auth-"));

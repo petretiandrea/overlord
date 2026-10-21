@@ -60,9 +60,11 @@ Un Task ha al massimo un Run attivo. Dopo riavvio, Run interrotto diventa `faile
 - `ProjectCatalog`: carica Project e Recipe, valida policy e risolve configurazione immutabile per ogni Run.
 - `RunCoordinator`: stato persistente, coda, deduplica, retry, timeout e cancellazione.
 - `WorkspaceManager`: `prepare(task, recipe)`, `execute(workspace, command)`, `dispose(workspace)`; nasconde clone e container.
-- `ExecutionEnvironment`: interfaccia di avvio, esecuzione comandi e arresto. Modulo `src/integrations/devcontainer/` implementa Dev Container CLI, ripresa e cleanup Docker; `src/main.ts` lo collega al runner.
+- `ExecutionEnvironment`: interfaccia di avvio, esecuzione comandi e arresto. Package `packages/devcontainer/` implementa Dev Container CLI, ripresa e cleanup Docker; `src/main.ts` lo collega al runner.
 - `AgentRunner`: `run(task, workspace, input, signal)` → eventi strutturati e risultato. Primo adapter: un CLI agente.
 - `TaskEventStream`: pubblica eventi stabili, indipendenti dal formato di Linear o altri trigger.
+
+Package npm workspace: `core` definisce interfacce e stato; `codex`, `devcontainer`, `github` e `linear` dipendono da `core`; app in `src/` compone package e HTTP. Core non importa adapter. Nuovo agente implementa `AgentRunner`; nuovo ambiente implementa `ExecutionEnvironment`; publisher GitHub soddisfa `PublishChanges`.
 
 Introdurre adapter multipli quando esistono implementazioni reali. Prima versione: un Git provider, un host Docker, un agente.
 

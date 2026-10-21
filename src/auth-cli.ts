@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { mkdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { CodexChatGptCredentials } from "./integrations/codex/auth.js";
+import { CodexChatGptCredentials } from "@overlord/codex";
 
 type CommandResult = { exitCode: number; output: string };
 

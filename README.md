@@ -2,7 +2,7 @@
 
 Overlord esegue task di sviluppo in Dev Container dedicati. Linear è primo trigger; core task/run/workspace non dipende da Linear. Prima recipe: `overlord.yaml` nel repository; primo agente: Codex CLI. HTTP usa Express; [guida integrazione Linear Agents](docs/linear-agent-api-guide.md) documenta contratto API e scelta SDK.
 
-Dev Container è modulo di esecuzione in `src/integrations/devcontainer/`. `WorkspaceRunner` usa interfaccia `ExecutionEnvironment` per avvio, comandi e arresto; solo `src/main.ts` collega implementazione Docker al core. Esecuzione Codex vive in `src/integrations/codex/`. Codex esegue comandi senza sandbox interno: Docker fornisce isolamento, mentre `bubblewrap` interno richiede namespace non disponibili nel container.
+Moduli npm workspace: `packages/core` possiede task, run, store, recipe e interfacce; `packages/codex`, `packages/devcontainer`, `packages/github` e `packages/linear` implementano adapter. Solo `src/main.ts` li collega. `WorkspaceRunner` usa interfacce `AgentRunner` ed `ExecutionEnvironment`: Codex esegue dentro Dev Container. Docker fornisce isolamento; `bubblewrap` interno richiede namespace non disponibili nel container.
 
 [Confronto con Cyrus](docs/cyrus-runtime-review.md): login ChatGPT e scelta `codex exec`/app-server.
 

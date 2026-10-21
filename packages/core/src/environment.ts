@@ -5,6 +5,10 @@ export interface EnvironmentSession {
   run(args: string[], options?: CommandOptions): Promise<CommandResult>;
 }
 
+export interface ContainerCredentials {
+  prepare(): Promise<{ source: string; target: string; env: string }>;
+}
+
 export interface ExecutionEnvironment {
   start(
     workspace: string,
