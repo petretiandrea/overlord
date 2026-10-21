@@ -66,19 +66,11 @@ Un Task ha al massimo un Run attivo. Dopo riavvio, Run interrotto diventa `faile
 
 Introdurre adapter multipli quando esistono implementazioni reali. Prima versione: un Git provider, un host Docker, un agente.
 
-## Configurazione amministrativa indicativa
+## Configurazione amministrativa
 
-```yaml
-projects:
-  - id: backend
-    git:
-      repository: "https://github.com/owner/repo.git"
-      baseBranch: main
-    recipePath: overlord.yaml
-    maxConcurrentRuns: 2
-```
+Project e mapping Linear si registrano da `/setup` e persistono in SQLite. `projects.yaml` e `linear.yaml` servono solo come import iniziale per installazioni precedenti.
 
-Recipe effettiva vive nel repo: [specifica v1](recipe-v1.md) ed [esempio YAML](examples/overlord.yaml). Mapping Linear vive nel file separato [linear.yaml](examples/linear.yaml): team o progetto Linear punta a `backend`. API HTTP accetta `projectId: backend`; entrambi invocano `submitTask`.
+Recipe effettiva vive nel repo: [specifica v1](recipe-v1.md) ed [esempio YAML](examples/overlord.yaml). Mapping Linear punta da team o progetto Linear a ID Project Overlord. API HTTP accetta stesso `projectId`; entrambi invocano `submitTask`.
 
 ## Prima integrazione: Linear
 

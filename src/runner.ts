@@ -1,6 +1,7 @@
 import { mkdir, rm, stat } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import type { ExecutionEnvironment } from "./environment.js";
+import { runCodexTurn } from "./integrations/codex/agent.js";
 import { checked } from "./process.js";
 import type { Project, Recipe, RunResult } from "./types.js";
 
@@ -82,55 +83,14 @@ export class WorkspaceRunner implements TaskRunner {
     const combined = AbortSignal.any([signal, timeout]);
     const session = await this.environment.start(workspace, recipe.environment, combined);
 
-    const preflight = await session.run([recipe.agent.executable, "--version"], {
-      signal: combined,
-    });
-    if (preflight.exitCode !== 0)
-      throw new Error(`Codex preflight failed (${preflight.exitCode}): ${preflight.output.trim()}`);
-
-    const login = await session.run([recipe.agent.executable, "login", "status"], {
-      signal: combined,
-    });
-    if (login.exitCode !== 0 || !/Logged in using ChatGPT/i.test(login.output)) {
-      throw new Error(
-        "Codex ChatGPT login unavailable in Dev Container. Run `npm run auth -- setup`.",
-      );
-    }
-
-    // Docker is the sandbox; nested Codex bubblewrap needs unavailable user namespaces.
-    const codex = [recipe.agent.executable, "exec", "--json", "--sandbox", "danger-full-access"];
-    if (threadId) codex.push("resume", threadId);
-    codex.push(prompt);
-
-    let summary = "";
-    let resumedThread = threadId;
-    const agent = await session.run(codex, {
-      signal: combined,
-      onLine: (line) => {
-        let event: Record<string, unknown>;
-        try {
-          event = JSON.parse(line) as Record<string, unknown>;
-        } catch {
-          return;
-        }
-
-        onEvent(event);
-        if (event.type === "thread.started" && typeof event.thread_id === "string")
-          resumedThread = event.thread_id;
-        if (event.type === "turn.completed" && typeof event.summary === "string")
-          summary = event.summary;
-        if (
-          event.type === "item.completed" &&
-          typeof event.item === "object" &&
-          event.item !== null
-        ) {
-          const item = event.item as Record<string, unknown>;
-          if (item.type === "agent_message" && typeof item.text === "string") summary = item.text;
-        }
-      },
-    });
-    if (agent.exitCode !== 0)
-      throw new Error(`Codex failed (${agent.exitCode}): ${agent.output.trim()}`);
+    const agent = await runCodexTurn(
+      session,
+      recipe.agent.executable,
+      prompt,
+      onEvent,
+      combined,
+      threadId,
+    );
 
     const checks: RunResult["checks"] = [];
     for (const command of recipe.checks) {
@@ -140,7 +100,7 @@ export class WorkspaceRunner implements TaskRunner {
         throw new Error(`Check failed (${check.exitCode}): ${command}\n${check.output.trim()}`);
     }
 
-    return { summary, threadId: resumedThread, checks };
+    return { ...agent, checks };
   }
 
   async stopWorkspace(workspace: string): Promise<void> {
