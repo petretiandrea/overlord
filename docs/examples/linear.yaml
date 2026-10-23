@@ -1,4 +1,0 @@
-projects:
-  - projectId: backend
-    linearProjectId: linear-project-id
-    # Alternative: teamId: linear-team-id

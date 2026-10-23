@@ -1,16 +1,15 @@
 import { EventEmitter } from "node:events";
 import { randomUUID } from "node:crypto";
 import type { Project, Task } from "./types.js";
-import { loadRecipe } from "./config.js";
+import { resolveRecipe } from "./config.js";
 import type { TaskRunner } from "./runner.js";
 import { Store, type Run, type TaskEvent } from "./store.js";
 
-export type PublishChanges = (
+export type FindPullRequest = (
   workspace: string,
   project: Project,
   taskId: string,
   prompt: string,
-  summary: string,
   signal: AbortSignal,
 ) => Promise<string | null>;
 
@@ -31,7 +30,7 @@ export class Coordinator {
     projects: Project[],
     readonly store: Store,
     private readonly runner: TaskRunner,
-    private readonly publishChanges: PublishChanges,
+    private readonly findPullRequest: FindPullRequest,
   ) {
     this.projects = new Map(projects.map((project) => [project.id, project]));
     this.interrupted = this.store.failInterruptedRuns();
@@ -148,26 +147,74 @@ export class Coordinator {
     const project = this.projects.get(task.projectId)!;
     const controller = new AbortController();
     this.controllers.set(task.id, controller);
+    const progress = (stage: string) => {
+      const saved = this.store.addEvent(task.id, runId, "run.progress", stage);
+      this.events.emit("event", saved);
+    };
 
     try {
+      progress("repository.prepare");
       const workspace = await this.runner.prepare(
         task.id,
         project,
         AbortSignal.any([controller.signal, AbortSignal.timeout(5 * 60_000)]),
       );
       this.store.setWorkspace(task.id, workspace);
+      progress("repository.ready");
 
       let recipe = this.store.getRecipe(task.id);
-      if (!recipe) {
-        recipe = await loadRecipe(workspace, project);
-        this.store.setRecipe(task.id, recipe);
+      let invalidRecipe: string | undefined;
+      if (!recipe || recipe.environment.type === "devcontainer-default") {
+        const firstRecipe = !recipe;
+        const resolved = await resolveRecipe(workspace, project, { allowInvalid: true });
+        invalidRecipe = resolved.invalidReason;
+        if (!recipe) {
+          recipe = resolved.recipe;
+          this.store.setRecipe(task.id, recipe);
+        }
+        if (resolved.invalidReason || (resolved.usedDefault && firstRecipe)) {
+          const warning = this.store.addEvent(
+            task.id,
+            runId,
+            "run.warning",
+            resolved.invalidReason
+              ? `${project.recipePath} non valido: ${resolved.invalidReason}. Uso Dev Container predefinito per consentire correzione; pubblicazione richiede recipe valida.`
+              : `${project.recipePath} assente nel repository. Uso Dev Container e Codex predefiniti; aggiungi recipe al repository per personalizzare ambiente e verifiche.`,
+          );
+          this.events.emit("event", warning);
+        }
       }
+      progress("recipe.ready");
 
+      const startPrompt =
+        run.prompt === task.prompt
+          ? task.prompt
+          : `Original task:\n${task.prompt}\n\nCurrent instruction:\n${run.prompt}`;
+      const publishingInstruction = project.publishPullRequest
+        ? `\n\nGitHub App credentials are available in this Dev Container for this repository. You own publication with git and gh. If task names a Linked PR, use that PR and its head branch (gh pr checkout); do not create another PR. Otherwise commit changes, push branch overlord/${task.id}, and create a draft PR. For PR title/body follow-ups, use gh pr edit. Never push ${project.baseBranch}. Use a concise title based on the issue. Include PR URL in your final response.`
+        : "";
+      const repairInstruction = invalidRecipe
+        ? `\n\nRepair ${project.recipePath} before completing the task. Current error: ${invalidRecipe}\nOverlord recipe v1 format:\nversion: 1\nenvironment:\n  type: devcontainer\n  config: .devcontainer/devcontainer.json\nagent:\n  type: codex\n  executable: codex\nchecks: []\nlimits:\n  timeoutMinutes: 90\n  retainWorkspaceHours: 48\nUse a Dev Container config path that exists in this repository.`
+        : "";
+      const prompt =
+        (task.threadId ? run.prompt : startPrompt) + repairInstruction + publishingInstruction;
       const result = await this.runner.execute(
         workspace,
         recipe,
-        run.prompt,
+        prompt,
         (event) => {
+          if (
+            event &&
+            typeof event === "object" &&
+            "type" in event &&
+            event.type === "environment.warning" &&
+            "message" in event &&
+            typeof event.message === "string"
+          ) {
+            const saved = this.store.addEvent(task.id, runId, "run.warning", event.message);
+            this.events.emit("event", saved);
+            return;
+          }
           if (
             event &&
             typeof event === "object" &&
@@ -183,6 +230,8 @@ export class Coordinator {
         },
         controller.signal,
         task.threadId ?? undefined,
+        progress,
+        startPrompt + repairInstruction + publishingInstruction,
       );
 
       if (result.threadId) this.store.setThreadId(task.id, result.threadId);
@@ -192,16 +241,19 @@ export class Coordinator {
         .join("\n");
 
       if (controller.signal.aborted) throw new Error("Task cancelled");
+      if (project.publishPullRequest) await resolveRecipe(workspace, project);
+      if (project.publishPullRequest) progress("pr.verify");
       const prUrl = project.publishPullRequest
-        ? await this.publishChanges(
+        ? await this.findPullRequest(
             workspace,
             project,
             task.id,
-            task.prompt,
-            summary,
+            `${task.prompt}\n${run.prompt}`,
             controller.signal,
           )
         : null;
+      if (project.publishPullRequest && !prUrl)
+        throw new Error("Agent did not publish a pull request for this task");
       if (prUrl) {
         const saved = this.store.addEvent(task.id, runId, "artifact.pr", prUrl);
         this.events.emit("event", saved);

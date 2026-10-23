@@ -54,7 +54,7 @@ test("agent events normalize created, prompted and stop", () => {
       type: "AgentSessionEvent",
       action: "prompted",
       agentSession,
-      agentActivity: { body: "More detail" },
+      agentActivity: { content: { type: "prompt", body: "More detail" } },
     }),
     {
       action: "prompted",
@@ -100,6 +100,19 @@ test("SDK wrapper sends agent activities and appends external URLs", async () =>
           url: "https://linear.app/issue",
           teamId: "team-1",
           projectId: "project-1",
+          async labels() {
+            return { nodes: [{ name: "repo:alpha" }] };
+          },
+          async attachments() {
+            return {
+              nodes: [
+                {
+                  sourceType: "github",
+                  url: "https://github.com/acme/repo/pull/1012",
+                },
+              ],
+            };
+          },
         }),
       };
     },
@@ -108,12 +121,23 @@ test("SDK wrapper sends agent activities and appends external URLs", async () =>
   const client = new LinearClient("token", sdk);
   await client.createActivity("s1", "response", "Done");
   await client.setExternalUrls("s1", [{ label: "PR", url: "https://github.com/x/y/pull/1" }]);
+  await client.requestProjectSelection("s1", ["alpha", "beta"]);
   assert.deepEqual(sent[0], { agentSessionId: "s1", content: { type: "response", body: "Done" } });
   assert.deepEqual(sent[1], {
     id: "s1",
     input: { addedExternalUrls: [{ label: "PR", url: "https://github.com/x/y/pull/1" }] },
   });
+  assert.deepEqual(sent[2], {
+    agentSessionId: "s1",
+    content: { type: "elicitation", body: "Quale progetto Overlord deve gestire questo issue?" },
+    signal: "select",
+    signalMetadata: { options: [{ value: "alpha" }, { value: "beta" }] },
+  });
   assert.equal((await client.getSession("s1")).issue?.team.id, "team-1");
+  assert.deepEqual((await client.getSession("s1")).issue?.labels, ["repo:alpha"]);
+  assert.deepEqual((await client.getSession("s1")).issue?.linkedPullRequests, [
+    "https://github.com/acme/repo/pull/1012",
+  ]);
   assert.equal(await client.getOrganizationId(), "org-1");
 });
 

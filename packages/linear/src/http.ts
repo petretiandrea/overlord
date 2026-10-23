@@ -1,8 +1,7 @@
 import express from "express";
-import { Coordinator, Store } from "@overlord/core";
+import { Coordinator, Store, type RepositoryResolver } from "@overlord/core";
 import { LinearAdapter, type LinearConfig } from "./adapter.js";
 import { verifyWebhook } from "./client.js";
-import type { LinearProjectMapping } from "./config.js";
 import { LinearStore } from "./store.js";
 
 export interface LinearIntegrationConfig extends LinearConfig {
@@ -13,18 +12,20 @@ export function createLinearIntegration(
   coordinator: Coordinator,
   store: Store,
   databasePath: string,
-  mappings: LinearProjectMapping[],
   config: LinearIntegrationConfig,
+  repositoryResolver?: RepositoryResolver,
 ) {
   if (!config.webhookSecret) throw new Error("LINEAR_WEBHOOK_SECRET required");
   const linearStore = new LinearStore(databasePath);
-  linearStore.importMappingsOnce(mappings);
   const adapter = new LinearAdapter(
     coordinator,
     store,
     linearStore,
     linearStore.listMappings(),
     config,
+    undefined,
+    undefined,
+    repositoryResolver,
   );
   const publicRouter = express.Router();
   const protectedRouter = express.Router();

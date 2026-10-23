@@ -14,6 +14,8 @@ export interface TaskRunner {
     onEvent: (event: unknown) => void,
     signal: AbortSignal,
     threadId?: string,
+    onProgress?: (stage: string) => void,
+    startPrompt?: string,
   ): Promise<RunResult>;
   stopWorkspace(workspace: string): Promise<void>;
   dispose(workspace: string): Promise<void>;
@@ -51,7 +53,7 @@ export class WorkspaceRunner implements TaskRunner {
       ).output.trim();
       if (current === project.baseBranch)
         await checked("git", ["-C", workspace, "checkout", "-b", branch], { signal });
-      else if (current !== branch) throw new Error("Existing workspace is on another branch");
+      else if (!current) throw new Error("Existing workspace is detached from a branch");
 
       signal?.throwIfAborted();
       return workspace;
@@ -84,21 +86,48 @@ export class WorkspaceRunner implements TaskRunner {
     onEvent: (event: unknown) => void,
     signal: AbortSignal,
     threadId?: string,
+    onProgress?: (stage: string) => void,
+    startPrompt?: string,
   ): Promise<RunResult> {
     this.validateWorkspace(workspace);
     const timeout = AbortSignal.timeout(recipe.limits.timeoutMinutes * 60_000);
     const combined = AbortSignal.any([signal, timeout]);
-    const session = await this.environment.start(workspace, recipe.environment, combined);
+    onProgress?.("environment.start");
+    const session = await this.environment.start(
+      workspace,
+      recipe.environment,
+      combined,
+      onProgress,
+    );
+    onProgress?.("environment.ready");
+    if (session.startupWarning)
+      onEvent({ type: "environment.warning", message: session.startupWarning });
 
-    const agent = await this.agent.run(session, recipe.agent, prompt, onEvent, combined, threadId);
+    const recoveryInstruction = session.startupWarning
+      ? `\n\nEnvironment recovery: ${session.startupWarning}\nInvestigate and repair the project's Dev Container configuration. This run uses a recovery container without the project's lifecycle commands.`
+      : "";
+
+    onProgress?.("agent.start");
+    const agent = await this.agent.run(
+      session,
+      recipe.agent,
+      prompt + recoveryInstruction,
+      onEvent,
+      combined,
+      threadId,
+      startPrompt ? startPrompt + recoveryInstruction : undefined,
+    );
+    onProgress?.("agent.ready");
 
     const checks: RunResult["checks"] = [];
+    if (recipe.checks.length) onProgress?.("checks.start");
     for (const command of recipe.checks) {
       const check = await session.run(["sh", "-lc", command], { signal: combined });
       checks.push({ command, exitCode: check.exitCode, output: check.output });
       if (check.exitCode !== 0)
         throw new Error(`Check failed (${check.exitCode}): ${command}\n${check.output.trim()}`);
     }
+    if (recipe.checks.length) onProgress?.("checks.ready");
 
     return { ...agent, checks };
   }

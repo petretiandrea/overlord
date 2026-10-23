@@ -3,8 +3,7 @@ import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import express, { type RequestHandler } from "express";
 import { z } from "zod";
-import { Coordinator, Store } from "@overlord/core";
-import type { LinearProjectMapping } from "./config.js";
+import { Coordinator, Store, type RepositoryResolver } from "@overlord/core";
 import { createLinearIntegration, type LinearIntegrationConfig } from "./http.js";
 import { linearAppManifestUrl } from "./manifest.js";
 
@@ -34,8 +33,7 @@ export async function createManagedLinearIntegration(
   store: Store,
   databasePath: string,
   dataDir: string,
-  mappings: LinearProjectMapping[],
-  environment: NodeJS.ProcessEnv = process.env,
+  repositoryResolver?: RepositoryResolver,
 ) {
   const settingsPath = join(dataDir, "linear-app.json");
   let settings: Settings | null = null;
@@ -47,23 +45,13 @@ export async function createManagedLinearIntegration(
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
   }
 
-  if (!settings && environment.LINEAR_WEBHOOK_SECRET) {
-    active = createLinearIntegration(coordinator, store, databasePath, mappings, {
-      webhookSecret: environment.LINEAR_WEBHOOK_SECRET,
-      accessToken: environment.LINEAR_ACCESS_TOKEN,
-      clientId: environment.LINEAR_CLIENT_ID,
-      clientSecret: environment.LINEAR_CLIENT_SECRET,
-      redirectUri: environment.LINEAR_REDIRECT_URI,
-    });
-  }
-
   if (settings)
     active = createLinearIntegration(
       coordinator,
       store,
       databasePath,
-      mappings,
       integrationConfig(settings),
+      repositoryResolver,
     );
 
   const publicRouter = express.Router();
@@ -83,13 +71,10 @@ export async function createManagedLinearIntegration(
   protectedRouter.get("/linear/config", (_request, response) => {
     response.json({
       configured: active !== null,
-      publicUrl:
-        settings?.publicUrl ??
-        environment.OVERLORD_PUBLIC_URL ??
-        (environment.LINEAR_REDIRECT_URI ? new URL(environment.LINEAR_REDIRECT_URI).origin : ""),
-      clientId: settings?.clientId ?? environment.LINEAR_CLIENT_ID ?? "",
-      hasClientSecret: Boolean(settings?.clientSecret ?? environment.LINEAR_CLIENT_SECRET),
-      hasWebhookSecret: Boolean(settings?.webhookSecret ?? environment.LINEAR_WEBHOOK_SECRET),
+      publicUrl: settings?.publicUrl ?? "",
+      clientId: settings?.clientId ?? "",
+      hasClientSecret: Boolean(settings?.clientSecret),
+      hasWebhookSecret: Boolean(settings?.webhookSecret),
     });
   });
 
@@ -104,8 +89,8 @@ export async function createManagedLinearIntegration(
       coordinator,
       store,
       databasePath,
-      mappings,
       integrationConfig(nextSettings),
+      repositoryResolver,
     );
     const temporary = `${settingsPath}.${randomUUID()}.tmp`;
     try {

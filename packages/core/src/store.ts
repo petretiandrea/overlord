@@ -198,6 +198,14 @@ export class Store {
     return row ? taskFromRow(row) : null;
   }
 
+  listTasks(limit = 100): Task[] {
+    return (
+      this.db
+        .prepare("SELECT * FROM tasks ORDER BY updated_at DESC,id DESC LIMIT ?")
+        .all(limit) as Record<string, unknown>[]
+    ).map(taskFromRow);
+  }
+
   getTaskBySource(sourceType: string, sourceId: string): Task | null {
     const row = this.db
       .prepare("SELECT * FROM tasks WHERE source_type=? AND source_id=?")

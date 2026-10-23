@@ -2,6 +2,7 @@ import type { CommandOptions, CommandResult } from "./process.js";
 import type { Recipe } from "./types.js";
 
 export interface EnvironmentSession {
+  startupWarning?: string;
   run(args: string[], options?: CommandOptions): Promise<CommandResult>;
 }
 
@@ -14,6 +15,7 @@ export interface ExecutionEnvironment {
     workspace: string,
     config: Recipe["environment"],
     signal: AbortSignal,
+    onProgress?: (stage: string) => void,
   ): Promise<EnvironmentSession>;
   stop(workspace: string): Promise<void>;
 }

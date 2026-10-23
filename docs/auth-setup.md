@@ -1,10 +1,10 @@
 # Autenticazione globale Overlord
 
-`/setup` coordina login; ogni provider conserva credenziali nella directory dati globale (`OVERLORD_DATA_DIR`, default `.overlord`). Progetti e recipe non contengono segreti. Questo segue separazione Cyrus: Codex usa auth nativa CLI, Linear usa OAuth Agent, GitHub usa GitHub App o `gh` per operazioni in uscita.
+`/setup` coordina login; ogni provider conserva credenziali nella directory dati globale (`OVERLORD_DATA_DIR`, default `.overlord`). Progetti e recipe non contengono segreti. Codex usa auth nativa CLI, Linear usa OAuth Agent, GitHub usa GitHub App per operazioni in uscita.
 
 ## Codex ChatGPT
 
-Premere **Connetti Codex**. Overlord esegue `codex login --device-auth` con `CODEX_HOME` globale e apre pagina device nel browser. Copiare codice mostrato nella sezione *Login in corso*. Stato deriva da `codex login status`. Stesso `CODEX_HOME` viene montato nei Dev Container dei task. Login Codex non è OAuth gestito da Overlord: sessione e refresh restano responsabilità del CLI ufficiale.
+Premere **Genera codice Codex**. Overlord esegue `codex login --device-auth` con `CODEX_HOME` globale. Codice compare nella sezione Codex, accanto al pulsante **Copia codice**. Aprire pagina Codex dal link nella stessa sezione e inserire codice. Stato deriva da `codex login status`. Stesso `CODEX_HOME` viene montato nei Dev Container dei task. Login Codex non è OAuth gestito da Overlord: sessione e refresh restano responsabilità del CLI ufficiale.
 
 ## GitHub App
 
@@ -13,11 +13,11 @@ App autentica Overlord come installazione, con permessi per repository seleziona
 1. In `/setup`, scegliere nome app e, se serve, organizzazione. Premere **Crea GitHub App**. Browser invia manifest a GitHub con permessi **Contents: Read & write** e **Pull requests: Read & write**. Webhook resta disattivato: Linear è trigger principale.
 2. Confermare creazione su GitHub. Callback usa codice monouso per ottenere App ID e chiave PEM direttamente dal server GitHub; PEM non passa alla pagina. Overlord verifica app con `GET /app` e salva credenziali con permessi `0600` in `OVERLORD_DATA_DIR/github-app.json`. Per app esistente, modulo App ID + file PEM resta fallback.
 3. Premere **Installa app sui repository**. Selezionare repository destinati ai progetti Overlord, poi premere **Verifica accesso repository**. Sono supportati URL `https://github.com/owner/repo.git`, `git@github.com:owner/repo.git` e `ssh://git@github.com/owner/repo.git`.
-4. Overlord risolve installazione per repository, firma JWT App, richiede token di installazione e lo rinnova prima della scadenza. Passa token ai soli processi host `git` e `gh` per clone, push e PR. URL SSH vengono riscritti a HTTPS solo durante quei processi.
+4. Overlord risolve installazione per repository, firma JWT App e richiede token di installazione. Host usa token per clone e verifica PR in sola lettura. Dev Container riceve token temporaneo per repository tramite stdin; Codex usa `git` e `gh` nel container per commit, push, creazione e modifica PR. URL SSH vengono riscritti a HTTPS durante operazioni Git autenticate.
 
-App configurata ha precedenza su `gh` login. Se app non è installata su repository, task fallisce con errore GitHub: installarla oppure cambiare configurazione. Per fallback personale, premere **Connetti con gh CLI**: Overlord esegue `gh auth login --web` con `GH_CONFIG_DIR` globale e apre pagina device GitHub. Git identity (`user.name`, `user.email`) va configurata sull'host per firmare commit. `gh` CLI resta richiesto per creare PR anche in modalità App; riceve token di installazione tramite `GH_TOKEN`.
+Se app non è configurata o installata sul repository, task fallisce con errore GitHub. `gh` CLI serve nel Dev Container per creare o modificare PR; riceve token di installazione tramite `GH_TOKEN`, senza login personale. Host richiede `gh` solo per verifica PR. Identità Git dell'agente viene impostata nel container.
 
-Modello coerente con Cyrus: GitHub App fornisce token brevi per installazione; `gh` login resta percorso semplice per operazioni in uscita. Overlord al momento non riceve webhook GitHub, quindi non richiede permessi Issues né repository hooks.
+GitHub App fornisce token brevi per installazione. Token viene aggiornato all'avvio di ogni run; operazioni GitHub oltre scadenza durante run lungo possono richiedere nuovo run. Overlord al momento non riceve webhook GitHub, quindi non richiede permessi Issues né repository hooks.
 
 ## Linear Agent
 
@@ -26,7 +26,7 @@ Modello coerente con Cyrus: GitHub App fornisce token brevi per installazione; `
 3. Copiare Client ID, Client secret e Webhook signing secret dall'app Linear nel modulo `/setup`; premere **Salva app Linear**. File `OVERLORD_DATA_DIR/linear-app.json` usa permessi `0600`; adapter si attiva subito.
 4. Premere **Connetti workspace Linear**. Overlord apre OAuth `actor=app` con `state` casuale. Callback scambia code, salva access token e refresh token per organizzazione nel database Linear. Adapter rinnova token prima della scadenza.
 
-Variabili `LINEAR_*` esistenti continuano a funzionare; valori salvati da `/setup` hanno precedenza. I token di installazione Linear e mapping dei progetti sono separati da core e GitHub.
+Credenziali app Linear si salvano da `/setup` in `linear-app.json`; token di installazione e mapping dei progetti restano in SQLite, separati da core e GitHub.
 
 ## Accesso a `/setup`
 

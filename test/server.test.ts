@@ -3,6 +3,7 @@ import { createHmac } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Script } from "node:vm";
 import test from "node:test";
 import { Coordinator } from "@overlord/core";
 import { WorkspaceRunner } from "@overlord/core";
@@ -27,7 +28,7 @@ test("HTTP API requires token; Linear webhook checks raw signature and timestamp
     ),
     async () => null,
   );
-  const linear = createLinearIntegration(coordinator, store, databasePath, [], {
+  const linear = createLinearIntegration(coordinator, store, databasePath, {
     webhookSecret: "hook-secret",
   });
   const app = createOverlordServer(coordinator, store, { apiToken: "admin-secret" }, [linear]);
@@ -39,6 +40,12 @@ test("HTTP API requires token; Linear webhook checks raw signature and timestamp
     const base = `http://127.0.0.1:${address.port}`;
 
     assert.equal((await fetch(`${base}/health`)).status, 200);
+    const dashboard = await fetch(`${base}/dashboard`);
+    assert.equal(dashboard.status, 200);
+    const dashboardHtml = await dashboard.text();
+    assert.match(dashboardHtml, /Attività Overlord/);
+    new Script(dashboardHtml.match(/<script>([\s\S]*?)<\/script>/)?.[1] ?? "");
+    assert.equal((await fetch(`${base}/tasks`)).status, 401);
     assert.equal((await fetch(`${base}/tasks/00000000-0000-0000-0000-000000000000`)).status, 401);
 
     const raw = Buffer.from(JSON.stringify({ type: "Issue", action: "update" }));
@@ -97,7 +104,7 @@ test("Linear stop cancels task before credential lookup and records early stop",
     ),
     async () => null,
   );
-  const linear = createLinearIntegration(coordinator, store, databasePath, [], {
+  const linear = createLinearIntegration(coordinator, store, databasePath, {
     webhookSecret: "hook-secret",
   });
   const app = createOverlordServer(coordinator, store, { apiToken: "admin-secret" }, [linear]);
@@ -193,6 +200,12 @@ test("core API starts without Linear configuration", async () => {
 
     assert.equal(submitted.status, 202);
     const task = (await submitted.json()) as { id: string };
+    assert.deepEqual(
+      ((await (await fetch(`${base}/tasks`, { headers })).json()) as { id: string }[]).map(
+        (item) => item.id,
+      ),
+      [task.id],
+    );
     assert.equal((await fetch(`${base}/tasks/${task.id}`, { headers })).status, 200);
     assert.equal(
       (
@@ -236,13 +249,9 @@ test("project registry and Linear bindings persist through HTTP updates", async 
     async () => null,
   );
   await coordinator.stop();
-  const linear = createLinearIntegration(
-    coordinator,
-    store,
-    databasePath,
-    [{ projectId: "outbox-go", teamId: "team-old" }],
-    { webhookSecret: "hook-secret" },
-  );
+  const linear = createLinearIntegration(coordinator, store, databasePath, {
+    webhookSecret: "hook-secret",
+  });
   const app = createOverlordServer(coordinator, store, { apiToken: "admin" }, [linear]);
 
   try {

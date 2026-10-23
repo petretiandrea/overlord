@@ -18,7 +18,7 @@ test("setup UI protects login controls and starts Codex device flow", async () =
   mkdirSync(bin);
   writeFileSync(
     join(bin, "codex"),
-    '#!/bin/sh\nif [ "$2" = status ]; then echo "Logged in using ChatGPT"; else echo "Open device URL"; fi\n',
+    '#!/bin/sh\nif [ ! -d "$CODEX_HOME" ]; then echo "CODEX_HOME does not exist" >&2; exit 1; fi\nif [ "$2" = status ]; then echo "Logged in using ChatGPT"; else echo "Open device URL and enter code ABCD-EFGH"; fi\n',
     { mode: 0o755 },
   );
   writeFileSync(join(bin, "gh"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
@@ -46,7 +46,12 @@ test("setup UI protects login controls and starts Codex device flow", async () =
     const base = `http://127.0.0.1:${address.port}`;
     const page = await fetch(`${base}/setup`);
     assert.equal(page.status, 200);
-    const script = (await page.text()).match(/<script>([\s\S]*?)<\/script>/)?.[1];
+    const html = await page.text();
+    assert.match(html, /id="codex-code"/);
+    assert.match(html, /id="codex-login"/);
+    assert.match(html, /può importare automaticamente repository accessibile/);
+    assert.match(html, /Verifica accesso ai progetti Overlord/);
+    const script = html.match(/<script>([\s\S]*?)<\/script>/)?.[1];
     assert.ok(script);
     assert.doesNotThrow(() => new Script(script));
     assert.equal((await fetch(`${base}/setup/status`)).status, 401);
@@ -54,12 +59,12 @@ test("setup UI protects login controls and starts Codex device flow", async () =
 
     const headers = { authorization: "Bearer admin" };
     const status = await fetch(`${base}/setup/status`, { headers });
-    assert.deepEqual(await status.json(), { codex: true, github: false });
+    assert.deepEqual(await status.json(), { codex: true });
     assert.equal(
       (await fetch(`${base}/setup/login/codex`, { method: "POST", headers })).status,
       202,
     );
-    let job: { state: string; output: string } | null = null;
+    let job: { state: string; output: string; deviceCode?: string } | null = null;
     for (let attempt = 0; attempt < 20; attempt += 1) {
       job = (await (await fetch(`${base}/setup/job`, { headers })).json()) as typeof job;
       if (job?.state === "done") break;
@@ -67,6 +72,7 @@ test("setup UI protects login controls and starts Codex device flow", async () =
     }
     assert.equal(job?.state, "done");
     assert.match(job.output, /Open device URL/);
+    assert.equal(job.deviceCode, "ABCD-EFGH");
   } finally {
     await app.close();
     await coordinator.stop();

@@ -37,16 +37,30 @@ export class LinearStore {
       CREATE TABLE IF NOT EXISTS linear_stops (
         session_id TEXT PRIMARY KEY
       );
+      CREATE TABLE IF NOT EXISTS linear_issue_routes (
+        organization_id TEXT NOT NULL,
+        issue_id TEXT NOT NULL,
+        project_id TEXT NOT NULL,
+        PRIMARY KEY (organization_id, issue_id)
+      );
+      CREATE TABLE IF NOT EXISTS linear_pending_routes (
+        session_id TEXT PRIMARY KEY,
+        issue_id TEXT,
+        prompt TEXT NOT NULL,
+        kind TEXT NOT NULL DEFAULT 'project'
+      );
       CREATE TABLE IF NOT EXISTS linear_project_bindings (
         project_id TEXT PRIMARY KEY,
         team_id TEXT UNIQUE,
         linear_project_id TEXT UNIQUE,
         CHECK ((team_id IS NOT NULL) != (linear_project_id IS NOT NULL))
       );
-      CREATE TABLE IF NOT EXISTS linear_config_migrations (
-        name TEXT PRIMARY KEY
-      );
     `);
+    const columns = this.db.pragma("table_info(linear_pending_routes)") as { name: string }[];
+    if (!columns.some((column) => column.name === "kind"))
+      this.db.exec(
+        "ALTER TABLE linear_pending_routes ADD COLUMN kind TEXT NOT NULL DEFAULT 'project'",
+      );
   }
 
   close(): void {
@@ -80,18 +94,6 @@ export class LinearStore {
 
   deleteMapping(projectId: string): void {
     this.db.prepare("DELETE FROM linear_project_bindings WHERE project_id=?").run(projectId);
-  }
-
-  importMappingsOnce(mappings: LinearProjectMapping[]): void {
-    if (mappings.length === 0) return;
-    this.db.transaction(() => {
-      const imported = this.db
-        .prepare("SELECT 1 FROM linear_config_migrations WHERE name='yaml-v1'")
-        .get();
-      if (imported) return;
-      for (const mapping of mappings) this.saveMapping(mapping);
-      this.db.prepare("INSERT INTO linear_config_migrations (name) VALUES ('yaml-v1')").run();
-    })();
   }
 
   saveCredential(
@@ -176,7 +178,7 @@ export class LinearStore {
       JOIN tasks t ON t.id=e.task_id
       LEFT JOIN linear_deliveries d ON d.event_id=e.id
       WHERE t.source_type='linear'
-        AND e.type IN ('run.started','run.completed','run.failed','artifact.pr')
+        AND e.type IN ('run.started','run.warning','run.completed','run.failed','artifact.pr')
         AND (d.status IS NULL OR (d.status='pending' AND d.next_attempt_at<=?))
       ORDER BY e.id LIMIT 20
     `,
@@ -237,5 +239,47 @@ export class LinearStore {
 
   isLinearSessionStopped(sessionId: string): boolean {
     return Boolean(this.db.prepare("SELECT 1 FROM linear_stops WHERE session_id=?").get(sessionId));
+  }
+
+  getIssueRoute(organizationId: string, issueId: string): string | null {
+    const row = this.db
+      .prepare("SELECT project_id FROM linear_issue_routes WHERE organization_id=? AND issue_id=?")
+      .get(organizationId, issueId) as { project_id: string } | undefined;
+    return row?.project_id ?? null;
+  }
+
+  saveIssueRoute(organizationId: string, issueId: string, projectId: string): void {
+    this.db
+      .prepare(
+        "INSERT INTO linear_issue_routes VALUES (?,?,?) ON CONFLICT(organization_id,issue_id) DO UPDATE SET project_id=excluded.project_id",
+      )
+      .run(organizationId, issueId, projectId);
+  }
+
+  getPendingRoute(
+    sessionId: string,
+  ): { issueId: string | null; prompt: string; kind: "project" | "repository" } | null {
+    const row = this.db
+      .prepare("SELECT issue_id,prompt,kind FROM linear_pending_routes WHERE session_id=?")
+      .get(sessionId) as
+      { issue_id: string | null; prompt: string; kind: "project" | "repository" } | undefined;
+    return row ? { issueId: row.issue_id, prompt: row.prompt, kind: row.kind } : null;
+  }
+
+  savePendingRoute(
+    sessionId: string,
+    issueId: string | null,
+    prompt: string,
+    kind: "project" | "repository" = "project",
+  ): void {
+    this.db
+      .prepare(
+        "INSERT OR IGNORE INTO linear_pending_routes (session_id,issue_id,prompt,kind) VALUES (?,?,?,?)",
+      )
+      .run(sessionId, issueId, prompt, kind);
+  }
+
+  deletePendingRoute(sessionId: string): void {
+    this.db.prepare("DELETE FROM linear_pending_routes WHERE session_id=?").run(sessionId);
   }
 }

@@ -1,10 +1,15 @@
 import { spawn, type ChildProcess } from "node:child_process";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import express from "express";
 import type { HttpExtension } from "./server.js";
 
-type Provider = "codex" | "github";
-type LoginJob = { provider: Provider; state: "running" | "done" | "failed"; output: string };
+type LoginJob = {
+  provider: "codex";
+  state: "running" | "done" | "failed";
+  output: string;
+  deviceCode?: string;
+};
 
 function runStatus(bin: string, args: string[], env: NodeJS.ProcessEnv): Promise<string | null> {
   return new Promise((resolve) => {
@@ -27,54 +32,63 @@ const page = `<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Overlord setup</title>
 <style>
-body{font:16px system-ui,sans-serif;max-width:760px;margin:3rem auto;padding:0 1rem;line-height:1.5}
-input,button,select{font:inherit;padding:.55rem}input,select{width:min(100%,34rem);box-sizing:border-box}
-input[type=checkbox]{width:auto}label{display:block;margin:.6rem 0}
-section{border:1px solid #aaa;border-radius:8px;padding:1rem;margin:1rem 0}
-button{margin:.3rem .3rem .3rem 0;cursor:pointer}pre{white-space:pre-wrap;overflow-wrap:anywhere}
+body{font:16px system-ui,sans-serif;max-width:850px;margin:0 auto;padding:2rem 1rem 5rem;line-height:1.5;color:#17212b;background:#f7f9fb}
+header{margin-bottom:1.5rem}header p,.hint{color:#526274}
+nav{display:flex;flex-wrap:wrap;gap:.8rem;margin:1rem 0}nav a{color:#1557a0}
+section{background:white;border:1px solid #dce3ea;border-radius:12px;padding:1.4rem;margin:1rem 0;box-shadow:0 2px 8px #17212b0a}
+h2{margin:.1rem 0 .5rem;font-size:1.3rem}h3{margin:1.4rem 0 .5rem;font-size:1.05rem}
+input,button,select{font:inherit;padding:.6rem .7rem}input,select{width:min(100%,36rem);box-sizing:border-box;border:1px solid #aebbc8;border-radius:6px}
+input[type=checkbox]{width:auto}label{display:block;margin:.7rem 0}
+button{margin:.35rem .35rem .35rem 0;cursor:pointer;border:1px solid #aebbc8;border-radius:6px;background:white}
+button.primary{background:#1557a0;color:white;border-color:#1557a0}button:focus-visible,a:focus-visible{outline:3px solid #ffb11a;outline-offset:2px}
+.status{font-weight:600}.notice{background:#eef5ff;border:1px solid #b4d1f1;border-radius:8px;padding:1rem;margin-top:1rem}
+.code-row{display:flex;align-items:center;flex-wrap:wrap;gap:.8rem}.device-code{font:700 1.8rem ui-monospace,monospace;letter-spacing:.08em;background:white;padding:.4rem .8rem;border-radius:6px}
+pre{white-space:pre-wrap;overflow-wrap:anywhere}details{margin:1rem 0}details summary{cursor:pointer;font-weight:600}
+[hidden]{display:none!important}
 </style>
-<h1>Overlord setup</h1>
-<p>Inserisci token amministrativo Overlord. Resta solo in questa scheda.</p>
+<header><h1>Configura Overlord</h1><p>Completa accesso, Codex, GitHub, Linear e progetto. Dati restano nella directory Overlord.</p>
+<nav aria-label="Passi configurazione"><a href="#access">1 Accesso</a><a href="#codex-section">2 Codex</a><a href="#github-section">3 GitHub</a><a href="#linear-section">4 Linear</a><a href="#projects-section">5 Progetti</a><a href="/dashboard">Attività ↗</a></nav></header>
+<section id="access"><h2>1 · Accesso amministratore</h2><p class="hint">Inserisci token stampato all'avvio. Resta solo in questa scheda.</p>
 <input id="token" type="password" autocomplete="off" aria-label="Token amministrativo">
-<button id="connect">Connetti</button>
-<section><h2>Codex ChatGPT</h2><p id="codex">—</p><button id="login-codex">Connetti Codex</button><p><a id="codex-link" href="https://auth.openai.com/codex/device" target="_blank" rel="noopener noreferrer" hidden>Apri pagina Codex</a></p></section>
-<section>
-<h2>GitHub</h2><p id="github">—</p><p id="github-app">GitHub App: —</p>
-<button id="login-github">Connetti con gh CLI</button>
-<p><a id="github-link" href="https://github.com/login/device" target="_blank" rel="noopener noreferrer" hidden>Apri pagina GitHub</a></p>
-<h3>GitHub App</h3>
-<p>App globale per clone, push e PR. Manifest crea app privata con permessi <code>Contents</code> e <code>Pull requests</code>. Nessun webhook richiesto.</p>
+<button id="connect" class="primary">Carica stato</button><button id="cancel" hidden>Interrompi login</button><p id="output" role="status"></p></section>
+<section id="codex-section"><h2>2 · Codex ChatGPT</h2><p class="status" id="codex">—</p>
+<p class="hint">Usa abbonamento ChatGPT. Codice generato da Codex CLI compare qui.</p>
+<button id="login-codex" class="primary">Genera codice Codex</button>
+<div id="codex-login" class="notice" hidden><p>1. Copia codice. 2. Apri pagina Codex. 3. Inserisci codice e completa accesso.</p>
+<div id="codex-code-row" class="code-row" hidden><code id="codex-code" class="device-code"></code><button id="copy-codex">Copia codice</button></div>
+<p><a id="codex-link" href="https://auth.openai.com/codex/device" target="_blank" rel="noopener noreferrer">Apri pagina Codex ↗</a></p>
+<p id="codex-job-status" role="status">Generazione codice…</p><details id="codex-details"><summary>Output Codex CLI</summary><pre id="codex-output"></pre></details></div></section>
+<section id="github-section"><h2>3 · GitHub</h2><p class="status" id="github-app">GitHub App: —</p><p class="hint">GitHub App autorizza clone, push e PR sui repository installati.</p>
 <label>Nome app <input id="github-app-name" value="Overlord"></label>
 <label>Organizzazione GitHub (facoltativa) <input id="github-app-owner" placeholder="org"></label>
-<button id="create-github-app">Crea GitHub App</button>
-<p>Fallback: collega app esistente con App ID e chiave privata PEM.</p>
+<button id="create-github-app" class="primary">Crea GitHub App</button>
+<button id="install-github-app">Installa sui repository</button>
+<button id="check-github-app">Verifica accesso ai progetti Overlord</button>
+<p class="hint">Controllo verifica progetti registrati. Con GitHub App installata, <code>repo: owner/name</code> in issue Linear può importare automaticamente repository accessibile.</p>
+<p id="github-app-message" role="status"></p><pre id="github-app-projects"></pre>
+<details><summary>Collega app esistente con chiave PEM</summary>
 <form id="github-app-form">
 <label>App ID <input id="github-app-id" inputmode="numeric" required></label>
 <label>Chiave privata PEM <input id="github-app-key" type="file" accept=".pem" required></label>
 <button type="submit">Connetti GitHub App</button>
-</form>
-<button id="install-github-app">Installa app sui repository</button>
-<button id="check-github-app">Verifica accesso repository</button>
-<p id="github-app-message"></p>
-<pre id="github-app-projects"></pre>
+</form></details>
 </section>
-<section>
-<h2>Linear</h2><p id="linear">—</p>
-<p>1. Usa endpoint HTTPS pubblico raggiungibile da Linear. Manifest crea app Agent con callback e webhook corretti.</p>
+<section id="linear-section"><h2>4 · Linear</h2><p class="status" id="linear">—</p>
+<p class="hint">Serve URL HTTPS pubblico per callback e webhook. Crea app Agent, salva credenziali, poi connetti workspace.</p>
+<h3>4.1 · Crea app Agent</h3>
 <label>URL pubblico <input id="linear-public-url" type="url" placeholder="https://overlord.example.com"></label>
 <button id="create-linear-app">Crea app Linear</button>
-<p>2. Copia credenziali dalla pagina dell'app. Overlord le conserva nella directory dati globale.</p>
+<h3>4.2 · Salva credenziali app</h3>
 <form id="linear-config-form">
 <label>Client ID <input id="linear-client-id" required autocomplete="off"></label>
 <label>Client secret <input id="linear-client-secret" type="password" required autocomplete="off"></label>
 <label>Webhook signing secret <input id="linear-webhook-secret" type="password" required autocomplete="off"></label>
 <button type="submit">Salva app Linear</button>
 </form>
-<button id="login-linear">Connetti workspace Linear</button>
+<h3>4.3 · Autorizza workspace</h3><button id="login-linear" class="primary">Connetti workspace Linear</button>
 <p id="linear-message"></p><p><a id="linear-link" target="_blank" rel="noopener noreferrer" hidden>Apri autorizzazione Linear</a></p>
 </section>
-<section>
-<h2>Progetti</h2>
+<section id="projects-section"><h2>5 · Progetti</h2><p class="hint">Ogni progetto collega repository, recipe Dev Container e opzionale sorgente Linear.</p>
 <div id="projects">Connetti per caricare progetti.</div>
 <h3>Crea o modifica progetto</h3>
 <form id="project-form">
@@ -86,11 +100,11 @@ button{margin:.3rem .3rem .3rem 0;cursor:pointer}pre{white-space:pre-wrap;overfl
 <label><input id="publish-pr" type="checkbox" checked> Pubblica PR draft</label>
 <label>Sorgente Linear <select id="linear-kind"><option value="">Nessuna</option><option value="team">Team</option><option value="project">Progetto Linear</option></select></label>
 <label>Team o progetto Linear <select id="linear-target"></select></label>
+<p>Scrivi <code>repo: outbox-go</code> nella descrizione issue. Overlord cerca progetti registrati e repository installati sulla GitHub App; match univoco nuovo crea progetto con branch GitHub e recipe predefinita. Usa <code>repo: owner/name</code> se nome è ambiguo. Senza indicazione usa associazione progetto/team Linear o progetto unico.</p>
 <button type="submit">Salva progetto</button>
 </form>
 <p id="project-message"></p>
 </section>
-<section><h2>Login in corso</h2><pre id="output">—</pre><button id="cancel">Annulla</button></section>
 <script>
 const token = document.getElementById('token');
 token.value = sessionStorage.getItem('overlord-token') || '';
@@ -174,14 +188,25 @@ async function refresh() {
       linearConfigLoaded = true;
     }
     document.getElementById('codex').textContent = status.codex ? 'Connesso' : 'Da connettere';
-    document.getElementById('github').textContent = status.github ? 'Connesso' : 'Da connettere';
     document.getElementById('github-app').textContent = githubApp?.configured
       ? 'GitHub App connessa: ' + (githubApp.slug || githubApp.appId)
       : 'GitHub App: da connettere';
     document.getElementById('linear').textContent = linear
       ? linear.organizations.length ? 'Connesso: ' + linear.organizations.join(', ') : 'Da installare'
       : config.configured ? 'Da installare' : 'Configura app Agent';
-    output.textContent = job ? job.output + ' (' + job.state + ')' : 'Nessun login in corso';
+    document.getElementById('cancel').hidden = job?.state !== 'running';
+    if (job) {
+      const panel = document.getElementById(job.provider + '-login');
+      panel.hidden = false;
+      document.getElementById(job.provider + '-job-status').textContent =
+        job.state === 'running' ? 'In attesa completamento…' : job.state === 'done' ? 'Login completato' : 'Login non riuscito';
+      document.getElementById(job.provider + '-output').textContent = job.output;
+      if (job.provider === 'codex') {
+        document.getElementById('codex-code-row').hidden = !job.deviceCode || job.state === 'done';
+        document.getElementById('codex-code').textContent = job.deviceCode || '';
+        document.getElementById('codex-details').open = !job.deviceCode && job.state !== 'done';
+      }
+    }
     sessionStorage.setItem('overlord-token', token.value);
     await refreshProjects();
   } catch (error) { output.textContent = String(error); }
@@ -241,7 +266,7 @@ document.getElementById('check-github-app').onclick = async () => {
     const projects = await api('/github/app/projects');
     result.textContent = projects.length
       ? projects.map(project => project.id + ': ' + (project.installed ? 'accesso verificato' : project.error)).join('\\n')
-      : 'Nessun progetto registrato';
+      : 'Nessun progetto Overlord registrato. Crea progetto nel passo 5, poi verifica accesso qui.';
   } catch (error) { result.textContent = String(error); }
 };
 document.getElementById('create-linear-app').onclick = async () => {
@@ -300,21 +325,26 @@ document.getElementById('project-form').onsubmit = async event => {
     await refreshProjects();
   } catch (error) { message.textContent = String(error); }
 };
-for (const provider of ['codex', 'github']) {
-  document.getElementById('login-' + provider).onclick = async () => {
-    const link = document.getElementById(provider + '-link');
-    const popup = window.open(link.href, '_blank', 'noopener,noreferrer');
-    link.hidden = false;
+{
+  const provider = 'codex';
+  document.getElementById('login-codex').onclick = async () => {
     try {
       await api('/setup/login/' + provider, {method: 'POST'});
-      output.textContent = 'Completa autorizzazione nella nuova scheda. Codice di verifica in arrivo…';
+      document.getElementById(provider + '-login').hidden = false;
+      document.getElementById(provider + '-section').scrollIntoView({behavior: 'smooth'});
+      output.textContent = 'Attendi codice nella sezione Codex.';
       await refresh();
     } catch (error) {
-      popup?.close();
       output.textContent = String(error);
     }
   };
 }
+document.getElementById('copy-codex').onclick = async () => {
+  try {
+    await navigator.clipboard.writeText(document.getElementById('codex-code').textContent);
+    document.getElementById('codex-job-status').textContent = 'Codice copiato';
+  } catch (error) { document.getElementById('codex-job-status').textContent = 'Copia manualmente: ' + String(error); }
+};
 document.getElementById('login-linear').onclick = async () => {
   const popup = window.open('about:blank', '_blank');
   try {
@@ -338,33 +368,29 @@ if (token.value) void refresh();
 </script>
 </html>`;
 
-/** Local setup UI delegates credential flows to installed CLIs. */
+/** Local setup UI delegates Codex login to its CLI. */
 export function createSetupIntegration(dataDir: string): HttpExtension {
+  mkdirSync(join(dataDir, "codex-home"), { recursive: true, mode: 0o700 });
   const publicRouter = express.Router();
   const protectedRouter = express.Router();
   let job: LoginJob | null = null;
   let child: ChildProcess | null = null;
 
   const codexEnv = { ...process.env, CODEX_HOME: join(dataDir, "codex-home") };
-  const githubEnv = { ...process.env, GH_CONFIG_DIR: join(dataDir, "github") };
 
   publicRouter.get("/setup", (_request, response) => {
     response.type("html").send(page);
   });
 
   protectedRouter.get("/setup/status", async (_request, response) => {
-    const [codex, github] = await Promise.all([
-      runStatus("codex", ["login", "status"], codexEnv),
-      runStatus("gh", ["auth", "status"], githubEnv),
-    ]);
-    response.json({ codex: /Logged in using ChatGPT/i.test(codex ?? ""), github: github !== null });
+    const codex = await runStatus("codex", ["login", "status"], codexEnv);
+    response.json({ codex: /Logged in using ChatGPT/i.test(codex ?? "") });
   });
 
   protectedRouter.get("/setup/job", (_request, response) => response.json(job));
 
   protectedRouter.post("/setup/login/:provider", (request, response) => {
-    const provider = request.params.provider;
-    if (provider !== "codex" && provider !== "github") {
+    if (request.params.provider !== "codex") {
       response.status(404).json({ error: "Unknown provider" });
       return;
     }
@@ -373,17 +399,15 @@ export function createSetupIntegration(dataDir: string): HttpExtension {
       return;
     }
 
-    const bin = provider === "codex" ? "codex" : "gh";
-    const args =
-      provider === "codex"
-        ? ["login", "--device-auth"]
-        : ["auth", "login", "--hostname", "github.com", "--git-protocol", "https", "--web"];
-    const env = provider === "codex" ? codexEnv : githubEnv;
-    const current: LoginJob = { provider, state: "running", output: "Avvio login…" };
+    const current: LoginJob = { provider: "codex", state: "running", output: "Avvio login…" };
     job = current;
-    child = spawn(bin, args, { env, stdio: ["ignore", "pipe", "pipe"] });
+    child = spawn("codex", ["login", "--device-auth"], {
+      env: codexEnv,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
     const append = (chunk: Buffer) => {
       current.output = (current.output + String(chunk)).slice(-8000);
+      current.deviceCode = current.output.match(/\b[A-Z0-9]{4}-[A-Z0-9]{4}\b/i)?.[0];
     };
     child.stdout?.on("data", append);
     child.stderr?.on("data", append);
@@ -392,16 +416,12 @@ export function createSetupIntegration(dataDir: string): HttpExtension {
       current.state = "failed";
       child = null;
     });
-    child.on("close", async (code) => {
+    child.on("close", (code) => {
       if (current.state !== "running") return;
       child = null;
-      const helper =
-        code === 0 && provider === "github"
-          ? await runStatus("gh", ["auth", "setup-git"], githubEnv)
-          : "ok";
-      current.state = code === 0 && helper !== null ? "done" : "failed";
+      current.state = code === 0 ? "done" : "failed";
     });
-    response.status(202).json({ started: provider });
+    response.status(202).json({ started: "codex" });
   });
 
   protectedRouter.delete("/setup/job", (_request, response) => {

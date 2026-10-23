@@ -11,7 +11,7 @@ Moduli npm workspace: `packages/core` possiede task, run, store, recipe e interf
 - Node.js 22+, Docker, Git
 - Repository Git con `overlord.yaml` e `devcontainer.json`
 - Codex CLI installato **nel Dev Container** e sull'host; login ChatGPT condiviso nel data dir Overlord
-- Per PR GitHub: `gh` installato sull'host, Git con identità commit; autenticazione tramite GitHub App oppure `gh login`
+- Per PR GitHub: `gh` installato sull'host per verifica e nel Dev Container per pubblicazione; GitHub App configurata e installata sul repository
 - Per Linear: app OAuth Agent, webhook HTTPS pubblico e signing secret
 
 ## Avvio
@@ -24,15 +24,17 @@ npm run dev
 
 Aprire `http://127.0.0.1:3000/setup` per connettere Codex, GitHub e Linear, creare progetti e collegarli a team o progetti Linear. La pagina richiede token amministrativo per ogni azione e conserva token solo nella scheda corrente. [Guida auth](docs/auth-setup.md) descrive flussi ispirati a Cyrus e setup GitHub App.
 
-Per Linear, pagina genera manifest Agent con callback `/linear/callback` e webhook `/linear/webhook`. Serve URL HTTPS pubblico raggiungibile da Linear. Credenziali app si inseriscono nella pagina; adapter si attiva senza riavvio. Variabili `LINEAR_*` restano supportate per installazioni precedenti. OAuth usa `actor=app`, scope `read,write,app:assignable,app:mentionable`. URL installazione disponibile anche via API:
+Aprire `http://127.0.0.1:3000/dashboard` per seguire task, fasi di esecuzione ed eventi Codex. Inserire lo stesso token amministrativo; la pagina aggiorna lo stato ogni 3 secondi. Eventi restano in `state.db` anche dopo riavvio.
+
+Per Linear, pagina genera manifest Agent con callback `/linear/callback` e webhook `/linear/webhook`. Serve URL HTTPS pubblico raggiungibile da Linear. Credenziali app si inseriscono nella pagina; adapter si attiva senza riavvio. OAuth usa `actor=app`, scope `read,write,app:assignable,app:mentionable`. URL installazione disponibile anche via API:
 
 ```sh
 curl -i -H "Authorization: Bearer $OVERLORD_API_TOKEN" https://overlord.example.com/linear/install
 ```
 
-Aprire URL nell'header `Location` e completare installazione come admin Linear. In alternativa, per prova con installazione esistente: `LINEAR_ACCESS_TOKEN` nell'ambiente Overlord.
+Aprire URL nell'header `Location` e completare installazione come admin Linear.
 
-Registro progetti e mapping Linear persistono in `OVERLORD_DATA_DIR/state.db` (default `.overlord/state.db`). [projects.yaml](docs/examples/projects.yaml) e [linear.yaml](docs/examples/linear.yaml) restano import opzionale per installazioni precedenti: Overlord importa progetti solo se registro è vuoto e mapping Linear una volta. Dopo import, modificare dati da `/setup`; YAML non è sincronizzato. File per repository: [overlord.yaml](docs/examples/overlord.yaml), [specifica](docs/recipe-v1.md). Login Codex vive in `OVERLORD_DATA_DIR/codex-home`; GitHub App in `github-app.json` o `gh` in `OVERLORD_DATA_DIR/github`. Tutti i progetti riusano credenziali globali. `publishPullRequest: false` disabilita commit/push/PR automatici; `true` crea PR draft con titolo ricavato dal task.
+Registro progetti e mapping Linear persistono in `OVERLORD_DATA_DIR/state.db` (default `.overlord/state.db`) e si configurano da `/setup`. Credenziali Linear App vivono in `OVERLORD_DATA_DIR/linear-app.json`; token OAuth delle installazioni vivono nel database. Login Codex vive in `OVERLORD_DATA_DIR/codex-home`; GitHub App in `github-app.json`. Tutti i progetti riusano credenziali globali. Host clona repository; agente nel Dev Container usa token di installazione GitHub App per commit, push e PR. Host verifica PR e invia URL a Linear. File per repository: [overlord.yaml](docs/examples/overlord.yaml), [specifica](docs/recipe-v1.md). `publishPullRequest: false` disabilita istruzioni di pubblicazione; `true` chiede all'agente di creare o aggiornare PR draft.
 
 ## API core
 
@@ -48,9 +50,9 @@ Route core: `/health` è pubblica; altre richiedono `Authorization: Bearer <OVER
 | POST | `/tasks/:id/instructions` | `{"prompt":"...","idempotencyKey":"..."}` |
 | POST | `/tasks/:id/cancel` | Arresto |
 
-Con Linear attivo: `GET /linear/catalog` elenca team e progetti disponibili; `GET /linear/mappings`, `PUT /linear/mappings/:projectId` e `DELETE /linear/mappings/:projectId` gestiscono collegamenti. Ogni collegamento contiene `teamId` oppure `linearProjectId`. Progetto Linear specifico prevale su fallback team.
+Con Linear attivo: `GET /linear/catalog` elenca team e progetti disponibili; `GET /linear/mappings`, `PUT /linear/mappings/:projectId` e `DELETE /linear/mappings/:projectId` gestiscono collegamenti. Ogni collegamento contiene `teamId` oppure `linearProjectId`. Routing: scelta già salvata per issue → repository di PR GitHub collegata → `repo: outbox-go` nella descrizione o nel titolo → tag legacy `[repo=ID]` → label `repo:ID` → progetto Linear → team. Il resolver indipendente da Linear confronta indicazione `repo:` con progetti registrati e repository installati sulla GitHub App; accetta prefissi e piccoli refusi solo con risultato univoco. Match GitHub nuovo crea progetto con branch predefinito, recipe `overlord.yaml` e PR abilitate. Se repository resta incerto, agente chiede quale usare nel thread Linear e verifica risposta prima di creare task. Se manca solo scelta tra progetti Overlord già registrati, agente chiede progetto.
 
-Linear `created` crea Task; `prompted` aggiunge Run; segnale `stop` cancella. Webhook firmati entrano in inbox SQLite; eventi di stato escono tramite outbox persistente. Ingressi futuri possono chiamare stessa API/core.
+Linear `created` crea Task; `prompted` aggiunge Run; segnale `stop` cancella. PR GitHub collegate all'issue entrano nel prompt e hanno precedenza sul branch `overlord/<taskId>`: l'agente usa PR e branch esistenti, host verifica URL in sola lettura. Webhook firmati entrano in inbox SQLite; eventi di stato escono tramite outbox persistente. Ingressi futuri possono chiamare stessa API/core.
 
 ## Verifiche
 
@@ -63,17 +65,8 @@ npm run build
 RUN_DOCKER_INTEGRATION=1 npm test
 ```
 
-Test Docker usa Codex simulato nel container e non chiama OpenAI o Linear. Per il pilota `outbox-go`, avviare `.overlord/pilot/start.sh` e usare API core.
-
-Per configurare credenziali globali del pilota prima dell'avvio:
-
-```sh
-OVERLORD_DATA_DIR=.overlord/pilot/data npm run auth -- setup
-sh .overlord/pilot/start.sh
-```
-
-Per prova end-to-end con Linear e PR GitHub, seguire [pilota Linear](docs/linear-pilot.md).
+Test Docker usa Codex simulato nel container e non chiama OpenAI o Linear. Per prova end-to-end con Linear e PR GitHub, seguire [pilota Linear](docs/linear-pilot.md).
 
 ## Confine di fiducia
 
-Overlord valida `overlord.yaml`. `devcontainer.json` può definire mount e comandi Docker: registrare solo repository amministrati da persone fidate. Credenziale Codex è accessibile dentro container dei task; copia privata vive sotto `OVERLORD_DATA_DIR/codex-home`. Chiave GitHub App e configurazione `gh` restano sull'host; token App vengono passati solo a processi `git` e `gh` per repository autorizzati. Nessuna credenziale va salvata nel repository o nell'immagine.
+Overlord valida `overlord.yaml`; se manca o ha YAML/schema invalido, genera Dev Container predefinito nella directory del task e avvisa nel thread Linear. Se `devcontainer up` del progetto fallisce, avvia container di recupero senza lifecycle commands del progetto, comunica errore all'agente e gli chiede di correggere configurazione. Anche un container non registrato lasciato da setup fallito attiva recupero. Recipe invalida va corretta dall'agente prima di pubblicare PR. Prima esecuzione scarica immagine universale e installa Codex CLI. `devcontainer.json` può definire mount e comandi Docker: registrare solo repository amministrati da persone fidate. Credenziale Codex è accessibile dentro container dei task; copia privata vive sotto `OVERLORD_DATA_DIR/codex-home`. Chiave GitHub App resta sull'host; token temporaneo viene scritto in file privato nel container per `git` e `gh`. Nessuna credenziale va salvata nel repository o nell'immagine.

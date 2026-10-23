@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { LinearClient as SdkLinearClient } from "@linear/sdk";
+import { AgentActivitySignal, LinearClient as SdkLinearClient } from "@linear/sdk";
 
 export interface LinearAgentEvent {
   action: "created" | "prompted" | "stop";
@@ -40,7 +40,10 @@ export function parseAgentEvent(payload: unknown): LinearAgentEvent | null {
   const normalizedAction = action === "prompted" && activity.signal === "stop" ? "stop" : action;
   const result: LinearAgentEvent = { action: normalizedAction, sessionId };
   const issueId = string(issue.id) ?? string(session.issueId);
-  const prompt = action === "created" ? string(event.promptContext) : string(activity.body);
+  const prompt =
+    action === "created"
+      ? string(event.promptContext)
+      : (string(object(activity.content).body) ?? string(activity.body));
   const teamId = string(object(issue.team).id) ?? string(issue.teamId);
   const projectId = string(object(issue.project).id) ?? string(issue.projectId);
   const organizationId = string(event.organizationId) ?? string(object(event.organization).id);
@@ -66,7 +69,9 @@ export interface LinearIssue {
   description: string | null;
   url: string;
   team: { id: string };
-  project: { id: string } | null;
+  project: { id: string; name?: string } | null;
+  labels: string[];
+  linkedPullRequests: string[];
 }
 export interface LinearSession {
   id: string;
@@ -95,6 +100,33 @@ export class LinearClient {
     if (!result.success) throw new Error("Linear agentActivityCreate failed");
   }
 
+  async requestProjectSelection(sessionId: string, projectIds: string[]): Promise<void> {
+    const result = await this.sdk().createAgentActivity({
+      agentSessionId: sessionId,
+      content: { type: "elicitation", body: "Quale progetto Overlord deve gestire questo issue?" },
+      signal: AgentActivitySignal.Select,
+      signalMetadata: { options: projectIds.map((value) => ({ value })) },
+    });
+    if (!result.success) throw new Error("Linear agentActivityCreate failed");
+  }
+
+  async requestRepositorySelection(sessionId: string, repositories: string[]): Promise<void> {
+    const result = await this.sdk().createAgentActivity({
+      agentSessionId: sessionId,
+      content: {
+        type: "elicitation",
+        body: "Quale repository GitHub devo usare? Seleziona un repository oppure rispondi con repo: owner/name.",
+      },
+      ...(repositories.length > 0
+        ? {
+            signal: AgentActivitySignal.Select,
+            signalMetadata: { options: repositories.map((value) => ({ value })) },
+          }
+        : {}),
+    });
+    if (!result.success) throw new Error("Linear agentActivityCreate failed");
+  }
+
   async setExternalUrls(sessionId: string, urls: LinearExternalUrl[]): Promise<void> {
     const result = await this.sdk().updateAgentSession(sessionId, { addedExternalUrls: urls });
     if (!result.success) throw new Error("Linear agentSessionUpdate failed");
@@ -103,6 +135,9 @@ export class LinearClient {
   async getSession(sessionId: string): Promise<LinearSession> {
     const session = await this.sdk().agentSession(sessionId);
     const issue = await session.issue;
+    const labels = issue ? await issue.labels() : null;
+    const attachments = issue ? await issue.attachments({ first: 100 }) : null;
+    const project = issue?.projectId ? await issue.project : null;
     return {
       id: session.id,
       issue: issue
@@ -113,7 +148,20 @@ export class LinearClient {
             description: issue.description ?? null,
             url: issue.url,
             team: { id: issue.teamId ?? "" },
-            project: issue.projectId ? { id: issue.projectId } : null,
+            project: issue.projectId
+              ? { id: issue.projectId, ...(project?.name ? { name: project.name } : {}) }
+              : null,
+            labels: labels?.nodes.map((label) => label.name) ?? [],
+            linkedPullRequests:
+              attachments?.nodes
+                .filter(
+                  (attachment) =>
+                    attachment.sourceType === "github" &&
+                    /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/[1-9]\d*$/.test(
+                      attachment.url,
+                    ),
+                )
+                .map((attachment) => attachment.url) ?? [],
           }
         : null,
     };
@@ -139,7 +187,13 @@ export class LinearClient {
 
 export type LinearAgentClient = Pick<
   LinearClient,
-  "createActivity" | "setExternalUrls" | "getSession" | "getOrganizationId" | "getCatalog"
+  | "createActivity"
+  | "setExternalUrls"
+  | "getSession"
+  | "getOrganizationId"
+  | "getCatalog"
+  | "requestProjectSelection"
+  | "requestRepositorySelection"
 >;
 
 export interface LinearOAuthOptions {

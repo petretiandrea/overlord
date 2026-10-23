@@ -9,5 +9,6 @@ export interface AgentRunner {
     onEvent: (event: unknown) => void,
     signal: AbortSignal,
     threadId?: string,
+    startPrompt?: string,
   ): Promise<Pick<RunResult, "summary" | "threadId">>;
 }

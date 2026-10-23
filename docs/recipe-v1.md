@@ -4,6 +4,10 @@
 
 File `overlord.yaml` nella root del repository. Descrive ambiente di esecuzione di quel repository. Overlord lo legge dal clone iniziale, valida schema, poi conserva snapshot immutabile per il Task. Modifiche prodotte dall'agente non cambiano recipe dei follow-up.
 
+Se file configurato manca o ha YAML/schema invalido, Overlord usa recipe predefinita: Dev Container basato su `mcr.microsoft.com/devcontainers/universal:2`, Codex CLI installato durante creazione, nessun check, timeout 90 minuti e retention 48 ore. Config generata resta nella directory del task, fuori dal clone Git. Overlord invia avviso nel thread Linear e, per recipe invalida, chiede all'agente di correggerla. Prima della pubblicazione valida nuovamente la recipe; se resta invalida, run fallisce. Percorsi fuori repository e symlink che escono dal clone continuano a bloccare avvio.
+
+Se `devcontainer up` del progetto fallisce, Overlord sostituisce container fallito con quello di recupero. Quest'ultimo salta comandi lifecycle del progetto; Codex riceve errore di avvio e può correggere setup nel clone. Follow-up riusano container di recupero; nuovi task riprovano Dev Container del repository.
+
 La recipe resta indipendente da Linear. Mapping Linear → progetto, URL Git, credenziali ammesse e concorrenza massima vivono nella configurazione amministrativa di Overlord.
 
 ## Forma consigliata: Dev Container
@@ -23,7 +27,7 @@ limits:
   retainWorkspaceHours: 48
 ```
 
-`devcontainer.json` definisce immagine/Dockerfile/Compose, dipendenze, utente, mount e lifecycle commands. `overlord.yaml` definisce selezione dell'ambiente, agente, verifiche e limiti richiesti. Il progetto deve rendere `codex` disponibile nel container; preflight `codex --version` fallisce con errore chiaro se manca. Per esempio, installarlo nel Dockerfile o nei comandi di setup del Dev Container, con versione fissata.
+`devcontainer.json` definisce immagine/Dockerfile/Compose, dipendenze, utente, mount e lifecycle commands. `overlord.yaml` definisce selezione dell'ambiente, agente, verifiche e limiti richiesti. Il progetto deve rendere `codex` disponibile nel container; per PR serve anche `gh`. Per esempio, installarli nel Dockerfile o nei comandi di setup del Dev Container, con versioni fissate.
 
 ## Estensione proposta: immagine Docker pronta
 
@@ -57,16 +61,16 @@ Overlord monterebbe clone in `workdir` e avvierebbe container dall'immagine. Imm
 | `checks` | Comandi eseguiti dentro container dopo agente; stringhe interpretate da shell del container. |
 | `limits` | Timeout e retention richiesti; configurazione amministrativa può ridurli. |
 
-Niente token, password, ID Linear o repository remote nel file. Credenziali restano nel gestore segreti dell'host. Admin configura quali credenziali un progetto può ricevere.
+Niente token, password, ID Linear o repository remote nel file. Chiave GitHub App resta sull'host; token temporaneo del repository viene fornito al container per operazioni Git e PR. Admin configura quali credenziali un progetto può ricevere.
 
 ## Ciclo di avvio
 
 1. Overlord risolve Project registrato e clona repository al branch base.
 2. Legge `overlord.yaml` dal clone iniziale, valida schema e percorsi, salva snapshot.
 3. Crea clone e branch per Task. Avvia `devcontainer up --workspace-folder <clone> --config <config>`. Clone completo nel primo MVP: directory `.git` resta dentro workspace montato, senza mount Git condivisi fuori dal container.
-4. Esegue preflight nel container: `codex --version`, Git disponibile, workspace scrivibile.
-5. Esegue `codex exec --json --sandbox workspace-write <prompt>` nel container e conserva stream JSONL. Per follow-up usa session ID Codex persistito, se ripresa compatibile.
-6. Esegue `checks`, salva risultato, commit/PR secondo policy di Overlord, pubblica eventi agli adapter.
+4. Esegue preflight `codex --version` nel container; disponibilità di Git e `gh` resta requisito dell'immagine.
+5. Esegue `codex exec --json --sandbox danger-full-access <prompt>` nel container e conserva stream JSONL. Per follow-up usa session ID Codex persistito, se ripresa compatibile.
+6. Agente esegue commit, push e creazione/modifica PR nel container secondo policy del progetto. Overlord esegue `checks`, verifica PR in sola lettura e pubblica eventi agli adapter.
 7. Conserva container per follow-up fino a retention; poi elimina container e clone. Cancellation interrompe processo agente.
 
 Dev Container CLI documenta `up` e `exec`, ma elenca `stop` e `down` come non implementati: cleanup usa Docker con risorse etichettate da Overlord.

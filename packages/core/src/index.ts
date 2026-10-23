@@ -4,6 +4,7 @@ export * from "./coordinator.js";
 export * from "./environment.js";
 export * from "./process.js";
 export * from "./runner.js";
+export * from "./repository-resolver.js";
 export * from "./store.js";
 export * from "./types.js";
 export * from "./yaml.js";

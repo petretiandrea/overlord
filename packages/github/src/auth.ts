@@ -8,6 +8,12 @@ export interface GitHubAppSettings {
   privateKey: string;
 }
 
+export interface GitHubRepository {
+  fullName: string;
+  cloneUrl: string;
+  defaultBranch: string;
+}
+
 interface InstallationToken {
   token: string;
   expiresAt: number;
@@ -20,7 +26,7 @@ case "$1" in
 esac
 `;
 
-function repositoryName(repository: string): { owner: string; name: string } {
+export function repositoryName(repository: string): { owner: string; name: string } {
   const ssh = /^git@github\.com:([^/]+\/[^/]+)$/.exec(repository);
   const url = ssh ? new URL(`https://github.com/${ssh[1]}`) : new URL(repository);
   if (
@@ -57,6 +63,7 @@ export class GitHubAppAuth implements RepositoryCredentials {
   private settings: GitHubAppSettings | null = null;
   private slug: string | null = null;
   private readonly tokens = new Map<number, InstallationToken>();
+  private repositoryCache: { value: GitHubRepository[]; expiresAt: number } | null = null;
   private readonly settingsPath: string;
   private readonly askpassPath: string;
 
@@ -102,6 +109,7 @@ export class GitHubAppAuth implements RepositoryCredentials {
     this.settings = settings;
     this.slug = app.slug;
     this.tokens.clear();
+    this.repositoryCache = null;
     return app;
   }
 
@@ -131,8 +139,63 @@ export class GitHubAppAuth implements RepositoryCredentials {
     return `https://github.com/apps/${encodeURIComponent(this.slug)}/installations/new`;
   }
 
-  async environment(repository: string): Promise<NodeJS.ProcessEnv | undefined> {
-    if (!this.settings) return undefined;
+  async listRepositories(): Promise<GitHubRepository[]> {
+    if (!this.settings) return [];
+    if (this.repositoryCache && this.repositoryCache.expiresAt > Date.now())
+      return this.repositoryCache.value;
+    const found = new Map<string, GitHubRepository>();
+    for (let page = 1; ; page++) {
+      const installations = await this.api<{ id: number }[]>(
+        `/app/installations?per_page=100&page=${page}`,
+        this.settings,
+      );
+      for (const installation of installations) {
+        if (!Number.isSafeInteger(installation.id)) continue;
+        const token = await this.installationToken(installation.id, this.settings);
+        for (let repoPage = 1; ; repoPage++) {
+          const result = await this.api<{
+            repositories: {
+              full_name: string;
+              clone_url: string;
+              default_branch: string;
+              archived?: boolean;
+            }[];
+          }>(
+            `/installation/repositories?per_page=100&page=${repoPage}`,
+            this.settings,
+            "GET",
+            token,
+          );
+          for (const repo of result.repositories) {
+            try {
+              if (repo.archived) continue;
+              const { owner, name } = repositoryName(repo.clone_url);
+              if (
+                repo.full_name.toLowerCase() !== `${owner}/${name}`.toLowerCase() ||
+                !repo.default_branch
+              )
+                continue;
+              found.set(repo.full_name.toLowerCase(), {
+                fullName: repo.full_name,
+                cloneUrl: repo.clone_url,
+                defaultBranch: repo.default_branch,
+              });
+            } catch {
+              // Ignore malformed repository entries from API.
+            }
+          }
+          if (result.repositories.length < 100) break;
+        }
+      }
+      if (installations.length < 100) break;
+    }
+    const value = [...found.values()];
+    this.repositoryCache = { value, expiresAt: Date.now() + 60_000 };
+    return value;
+  }
+
+  async environment(repository: string): Promise<NodeJS.ProcessEnv> {
+    if (!this.settings) throw new Error("GitHub App not configured");
     const { owner, name } = repositoryName(repository);
     const installation = await this.api<{ id: number }>(
       `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/installation`,
@@ -150,11 +213,13 @@ export class GitHubAppAuth implements RepositoryCredentials {
     };
     const count = Number(env.GIT_CONFIG_COUNT ?? 0);
     if (!Number.isSafeInteger(count) || count < 0) throw new Error("Invalid GIT_CONFIG_COUNT");
-    env.GIT_CONFIG_COUNT = String(count + 2);
+    env.GIT_CONFIG_COUNT = String(count + 3);
     env[`GIT_CONFIG_KEY_${count}`] = "url.https://github.com/.insteadOf";
     env[`GIT_CONFIG_VALUE_${count}`] = "git@github.com:";
     env[`GIT_CONFIG_KEY_${count + 1}`] = "url.https://github.com/.insteadOf";
     env[`GIT_CONFIG_VALUE_${count + 1}`] = "ssh://git@github.com/";
+    env[`GIT_CONFIG_KEY_${count + 2}`] = "credential.helper";
+    env[`GIT_CONFIG_VALUE_${count + 2}`] = "";
     return env;
   }
 
@@ -186,11 +251,16 @@ export class GitHubAppAuth implements RepositoryCredentials {
     return result.token;
   }
 
-  private async api<T>(path: string, settings: GitHubAppSettings, method = "GET"): Promise<T> {
+  private async api<T>(
+    path: string,
+    settings: GitHubAppSettings,
+    method = "GET",
+    token?: string,
+  ): Promise<T> {
     const response = await this.request(`${this.apiBase}${path}`, {
       method,
       headers: {
-        authorization: `Bearer ${appJwt(settings)}`,
+        authorization: `Bearer ${token ?? appJwt(settings)}`,
         accept: "application/vnd.github+json",
         "x-github-api-version": "2022-11-28",
       },

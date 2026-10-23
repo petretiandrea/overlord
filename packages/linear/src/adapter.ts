@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { Coordinator, Store } from "@overlord/core";
+import { Coordinator, Store, type RepositoryResolver } from "@overlord/core";
 import {
   authorizationUrl,
   exchangeOAuthCode,
@@ -10,6 +10,7 @@ import {
 } from "./client.js";
 import type { LinearProjectMapping } from "./config.js";
 import { LinearStore } from "./store.js";
+import { routeIssue } from "./routing.js";
 
 export interface LinearConfig {
   accessToken?: string;
@@ -43,6 +44,7 @@ export class LinearAdapter {
     private readonly request: typeof fetch = fetch,
     private readonly makeClient: (token: string) => LinearAgentClient = (token) =>
       new LinearClient(token),
+    private readonly repositoryResolver?: RepositoryResolver,
   ) {
     this.unsubscribe = coordinator.onEvent(() => void this.deliverEvents());
     this.timer = setInterval(() => {
@@ -63,6 +65,7 @@ export class LinearAdapter {
       const boundOrganization = this.linearStore.getLinearOrganization(event.sessionId);
       if (!boundOrganization || boundOrganization === event.organizationId) {
         this.linearStore.stopLinearSession(event.sessionId);
+        this.linearStore.deletePendingRoute(event.sessionId);
         const task = this.store.getTaskBySource("linear", event.sessionId);
         if (task) this.coordinator.cancelTask(task.id);
       }
@@ -222,6 +225,7 @@ export class LinearAdapter {
       const task = this.store.getTaskBySource("linear", event.sessionId);
       if (event.action === "stop") {
         this.linearStore.stopLinearSession(event.sessionId);
+        this.linearStore.deletePendingRoute(event.sessionId);
         if (task) this.coordinator.cancelTask(task.id);
       }
 
@@ -239,42 +243,142 @@ export class LinearAdapter {
           const issue = session.issue;
           const teamId = event.teamId ?? issue?.team.id;
           const projectId = event.projectId ?? issue?.project?.id;
-
-          const exact = projectId
-            ? this.mappings.filter((mapping) => mapping.linearProjectId === projectId)
-            : [];
-          const mapped = exact.length
-            ? exact
-            : this.mappings.filter(
-                (mapping) => !mapping.linearProjectId && mapping.teamId === teamId,
+          const issueId = event.issueId ?? issue?.id;
+          const cached = issueId
+            ? this.linearStore.getIssueRoute(event.organizationId, issueId)
+            : null;
+          const cachedProject =
+            cached && this.coordinator.listProjects().some((project) => project.id === cached)
+              ? cached
+              : null;
+          const linkedRepositories = new Set(
+            (issue?.linkedPullRequests ?? []).map((url) =>
+              new URL(url).pathname.split("/").slice(1, 3).join("/"),
+            ),
+          );
+          const repositoryHint =
+            linkedRepositories.size === 1 ? `repo: ${[...linkedRepositories][0]}` : null;
+          const resolved = cachedProject
+            ? undefined
+            : await this.repositoryResolver?.resolve(
+                repositoryHint ?? [issue?.description, issue?.title].filter(Boolean).join("\n"),
               );
-          if (mapped.length !== 1) {
-            await client.createActivity(
-              event.sessionId,
-              "error",
-              "No Overlord project mapped to this Linear issue",
-            );
-            this.linearStore.markWebhookDone(item.deliveryId);
-            return;
+          const projects = this.coordinator.listProjects();
+          let selected = cachedProject
+            ? cachedProject
+            : resolved !== undefined
+              ? resolved
+              : routeIssue(issue, teamId, projectId, projects, this.mappings);
+          if (!selected && resolved === undefined && issue?.project?.name) {
+            selected =
+              (await this.repositoryResolver?.resolve(
+                `repo: ${issue.project.name.trim().replace(/\s+/g, "-")}`,
+              )) ?? null;
           }
 
           const prompt = [
             event.prompt,
             issue && `Issue ${issue.identifier}: ${issue.title}\n${issue.description ?? ""}`,
+            ...(issue?.linkedPullRequests ?? []).map((url) => `Linked PR: ${url}`),
           ]
             .filter(Boolean)
             .join("\n\n");
 
-          if (!this.linearStore.isLinearSessionStopped(event.sessionId))
+          if (!selected) {
+            if (
+              resolved === null ||
+              (issue?.project?.name &&
+                !this.mappings.some((mapping) => mapping.linearProjectId === projectId))
+            ) {
+              this.linearStore.savePendingRoute(
+                event.sessionId,
+                issueId ?? null,
+                prompt,
+                "repository",
+              );
+              await client.requestRepositorySelection(
+                event.sessionId,
+                (await this.repositoryResolver?.candidates()) ?? [],
+              );
+            } else if (projects.length === 0) {
+              this.linearStore.savePendingRoute(
+                event.sessionId,
+                issueId ?? null,
+                prompt,
+                "repository",
+              );
+              await client.requestRepositorySelection(
+                event.sessionId,
+                (await this.repositoryResolver?.candidates()) ?? [],
+              );
+            } else {
+              this.linearStore.savePendingRoute(event.sessionId, issueId ?? null, prompt);
+              await client.requestProjectSelection(
+                event.sessionId,
+                projects.map((project) => project.id),
+              );
+            }
+            this.linearStore.markWebhookDone(item.deliveryId);
+            return;
+          }
+
+          if (!this.linearStore.isLinearSessionStopped(event.sessionId)) {
             this.coordinator.submitTask(
-              mapped[0].projectId,
+              selected,
               prompt,
               "linear",
               event.sessionId,
               item.deliveryId,
             );
+            if (issueId) this.linearStore.saveIssueRoute(event.organizationId, issueId, selected);
+          }
         }
       } else {
+        const pending = this.linearStore.getPendingRoute(event.sessionId);
+        if (event.action === "prompted" && pending && !task) {
+          const projects = this.coordinator.listProjects();
+          const selected =
+            pending.kind === "repository"
+              ? await this.repositoryResolver?.resolve(
+                  `repo: ${event.prompt?.trim().replace(/^repo\s*:\s*/i, "") ?? ""}`,
+                )
+              : projects.find((project) => project.id === event.prompt?.trim())?.id;
+          if (!selected) {
+            if (pending.kind === "repository")
+              await client.requestRepositorySelection(
+                event.sessionId,
+                (await this.repositoryResolver?.candidates()) ?? [],
+              );
+            else
+              await client.requestProjectSelection(
+                event.sessionId,
+                projects.map((project) => project.id),
+              );
+          } else if (!this.linearStore.isLinearSessionStopped(event.sessionId)) {
+            this.coordinator.submitTask(
+              selected,
+              pending.prompt,
+              "linear",
+              event.sessionId,
+              item.deliveryId,
+            );
+            if (pending.issueId)
+              this.linearStore.saveIssueRoute(event.organizationId, pending.issueId, selected);
+            this.linearStore.deletePendingRoute(event.sessionId);
+            await client.createActivity(
+              event.sessionId,
+              "thought",
+              `Repository selected: ${selected}`,
+            );
+          }
+          this.linearStore.markWebhookDone(item.deliveryId);
+          return;
+        }
+        if (pending && task) {
+          this.linearStore.deletePendingRoute(event.sessionId);
+          this.linearStore.markWebhookDone(item.deliveryId);
+          return;
+        }
         if (!task && event.action !== "stop") {
           if (this.linearStore.isLinearSessionStopped(event.sessionId)) {
             this.linearStore.markWebhookDone(item.deliveryId);
@@ -285,8 +389,17 @@ export class LinearAdapter {
 
         if (event.action === "stop") {
           await client.createActivity(event.sessionId, "response", "Stopped");
-        } else if (task && event.prompt) {
-          this.coordinator.addInstruction(task.id, event.prompt, item.deliveryId);
+        } else if (
+          task &&
+          event.prompt &&
+          !this.linearStore.isLinearSessionStopped(event.sessionId)
+        ) {
+          const session = await client.getSession(event.sessionId);
+          const instruction = [
+            event.prompt,
+            ...(session.issue?.linkedPullRequests ?? []).map((url) => `Linked PR: ${url}`),
+          ].join("\n\n");
+          this.coordinator.addInstruction(task.id, instruction, item.deliveryId);
           await client.createActivity(event.sessionId, "thought", "Follow-up queued");
         }
       }

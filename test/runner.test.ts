@@ -52,6 +52,8 @@ test("prepares one isolated clone and reuses it", async () => {
     execFileSync("git", ["-C", workspace, "branch", "--show-current"], { encoding: "utf8" }).trim(),
     "overlord/task-1",
   );
+  execFileSync("git", ["-C", workspace, "checkout", "-b", "codex/linked-pr"]);
+  assert.equal(await runner.prepare("task-1", project), workspace);
 });
 
 test("runner executes through environment interface", async () => {
@@ -80,12 +82,16 @@ test("runner executes through environment interface", async () => {
     limits: { timeoutMinutes: 1, retainWorkspaceHours: 1 },
   };
 
+  const stages: string[] = [];
+
   const result = await runner.execute(
     join("unused", "task-1", "repo"),
     recipe,
     "Do work",
     () => {},
     new AbortController().signal,
+    undefined,
+    (stage) => stages.push(stage),
   );
 
   assert.equal(result.summary, "Done");
@@ -94,6 +100,14 @@ test("runner executes through environment interface", async () => {
     ["codex", "login", "status"],
     ["codex", "exec", "--json", "--sandbox", "danger-full-access", "Do work"],
     ["sh", "-lc", "npm test"],
+  ]);
+  assert.deepEqual(stages, [
+    "environment.start",
+    "environment.ready",
+    "agent.start",
+    "agent.ready",
+    "checks.start",
+    "checks.ready",
   ]);
 
   await assert.rejects(() => runner.dispose("unused"), /Workspace is outside work root/);
@@ -148,6 +162,7 @@ esac
       limits: { timeoutMinutes: 1, retainWorkspaceHours: 1 },
     };
     const events: unknown[] = [];
+    const stages: string[] = [];
     const runner = new WorkspaceRunner(
       join(root, "work"),
       new DevContainerEnvironment(join(root, "work")),
@@ -159,11 +174,25 @@ esac
       "Do work",
       (event) => events.push(event),
       new AbortController().signal,
+      undefined,
+      (stage) => stages.push(stage),
     );
     assert.equal(result.summary, "Done");
     assert.equal(result.threadId, "thread-1");
     assert.equal(result.checks[0]?.exitCode, 0);
     assert.equal(events.length, 2);
+    assert.deepEqual(stages, [
+      "environment.start",
+      "container.credentials",
+      "container.config.ready",
+      "container.up",
+      "container.ready",
+      "environment.ready",
+      "agent.start",
+      "agent.ready",
+      "checks.start",
+      "checks.ready",
+    ]);
     await assert.rejects(
       () =>
         runner.execute(
@@ -216,5 +245,168 @@ esac
     process.env.PATH = previousPath;
     if (previousDevcontainerBin === undefined) delete process.env.DEVCONTAINER_BIN;
     else process.env.DEVCONTAINER_BIN = previousDevcontainerBin;
+  }
+});
+
+test("Dev Container supplies repository App token to agent without command-line secret", async () => {
+  const root = await mkdtemp(join(tmpdir(), "overlord-container-app-"));
+  const bin = join(root, "bin");
+  const workspace = join(root, "work", "task-3", "repo");
+  await mkdir(bin);
+  await mkdir(join(workspace, ".devcontainer"), { recursive: true });
+  await writeFile(join(workspace, ".devcontainer", "devcontainer.json"), "{}");
+  execFileSync("git", ["init", workspace]);
+  execFileSync("git", [
+    "-C",
+    workspace,
+    "remote",
+    "add",
+    "origin",
+    "https://github.com/acme/repo.git",
+  ]);
+  const id = "b".repeat(64);
+  await writeFile(
+    join(bin, "devcontainer"),
+    `#!/bin/sh
+case "$1" in
+  up) echo '{"containerId":"${id}","remoteWorkspaceFolder":"/workspaces/repo"}' ;;
+  exec) case "$*" in *"id -u"*) echo 1000 ;; *) echo "$*" > '${join(root, "agent-args")}' ;; esac ;;
+esac
+`,
+    { mode: 0o755 },
+  );
+  await writeFile(
+    join(bin, "docker"),
+    `#!/bin/sh
+case "$1" in
+  exec) case "$*" in *overlord-github-token*) cat > '${join(root, "token-input")}' ;; *overlord-git-askpass*) cat > '${join(root, "askpass-input")}' ;; esac ;;
+esac
+`,
+    { mode: 0o755 },
+  );
+  const previousPath = process.env.PATH;
+  const previousBin = process.env.DEVCONTAINER_BIN;
+  process.env.PATH = `${bin}:${previousPath}`;
+  process.env.DEVCONTAINER_BIN = join(bin, "devcontainer");
+  try {
+    const environment = new DevContainerEnvironment(join(root, "work"), undefined, {
+      async environment(repository) {
+        assert.equal(repository, "https://github.com/acme/repo.git");
+        return { GH_TOKEN: "installation-token" };
+      },
+    });
+    const session = await environment.start(
+      workspace,
+      { type: "devcontainer", config: ".devcontainer/devcontainer.json" },
+      new AbortController().signal,
+    );
+    await session.run(["codex", "--version"]);
+    assert.equal(await readFile(join(root, "token-input"), "utf8"), "installation-token");
+    assert.match(await readFile(join(root, "askpass-input"), "utf8"), /x-access-token/);
+    const args = await readFile(join(root, "agent-args"), "utf8");
+    assert.match(args, /GH_TOKEN/);
+    assert.match(args, /git@github\.com:/);
+    assert.match(args, /ssh:\/\/git@github\.com\//);
+    assert.match(args, /GIT_ASKPASS/);
+    assert.doesNotMatch(args, /installation-token/);
+  } finally {
+    process.env.PATH = previousPath;
+    if (previousBin === undefined) delete process.env.DEVCONTAINER_BIN;
+    else process.env.DEVCONTAINER_BIN = previousBin;
+  }
+});
+
+test("failed project Dev Container starts recovery without project lifecycle hooks", async () => {
+  const root = await mkdtemp(join(tmpdir(), "overlord-container-recovery-"));
+  const bin = join(root, "bin");
+  const workspace = join(root, "work", "task-4", "repo");
+  await mkdir(bin);
+  await mkdir(join(workspace, ".devcontainer"), { recursive: true });
+  await writeFile(join(workspace, ".devcontainer", "devcontainer.json"), "{}");
+  const id = "c".repeat(64);
+  await writeFile(
+    join(bin, "devcontainer"),
+    `#!/bin/sh
+case "$1" in
+  up) case "$*" in
+    *"--config ${join(workspace, ".devcontainer", "devcontainer.json")}"*) echo 'postCreateCommand from devcontainer.json failed.' >&2; exit 1 ;;
+    *"--config ${join(root, "work", "task-4", "devcontainer.json")}"*) echo "$*" > '${join(root, "recovery-args")}'; echo '{"containerId":"${id}","remoteWorkspaceFolder":"/workspaces/repo"}' ;;
+  esac ;;
+  exec) echo recovered ;;
+esac
+`,
+    { mode: 0o755 },
+  );
+  const previousPath = process.env.PATH;
+  const previousBin = process.env.DEVCONTAINER_BIN;
+  process.env.PATH = `${bin}:${previousPath}`;
+  process.env.DEVCONTAINER_BIN = join(bin, "devcontainer");
+  try {
+    const stages: string[] = [];
+    const environment = new DevContainerEnvironment(join(root, "work"));
+    const session = await environment.start(
+      workspace,
+      { type: "devcontainer", config: ".devcontainer/devcontainer.json" },
+      new AbortController().signal,
+      (stage) => stages.push(stage),
+    );
+    assert.match(session.startupWarning ?? "", /postCreateCommand/);
+    assert.ok(stages.includes("container.fallback"));
+    assert.match(
+      await readFile(join(root, "recovery-args"), "utf8"),
+      /--remove-existing-container/,
+    );
+  } finally {
+    process.env.PATH = previousPath;
+    if (previousBin === undefined) delete process.env.DEVCONTAINER_BIN;
+    else process.env.DEVCONTAINER_BIN = previousBin;
+  }
+});
+
+test("untracked container from failed setup goes straight to recovery", async () => {
+  const root = await mkdtemp(join(tmpdir(), "overlord-container-orphan-"));
+  const bin = join(root, "bin");
+  const workspace = join(root, "work", "task-5", "repo");
+  await mkdir(bin);
+  await mkdir(join(workspace, ".devcontainer"), { recursive: true });
+  await writeFile(join(workspace, ".devcontainer", "devcontainer.json"), "{}");
+  const id = "d".repeat(64);
+  await writeFile(
+    join(bin, "docker"),
+    `#!/bin/sh
+case "$1" in
+  ps) echo ${id} ;;
+esac
+`,
+    { mode: 0o755 },
+  );
+  await writeFile(
+    join(bin, "devcontainer"),
+    `#!/bin/sh
+case "$1" in
+  up) case "$*" in
+    *"--config ${join(workspace, ".devcontainer", "devcontainer.json")}"*) echo 'custom up must not run' >&2; exit 9 ;;
+    *"--config ${join(root, "work", "task-5", "devcontainer.json")}"*) echo '{"containerId":"${id}","remoteWorkspaceFolder":"/workspaces/repo"}' ;;
+  esac ;;
+esac
+`,
+    { mode: 0o755 },
+  );
+  const previousPath = process.env.PATH;
+  const previousBin = process.env.DEVCONTAINER_BIN;
+  process.env.PATH = `${bin}:${previousPath}`;
+  process.env.DEVCONTAINER_BIN = join(bin, "devcontainer");
+  try {
+    const environment = new DevContainerEnvironment(join(root, "work"));
+    const session = await environment.start(
+      workspace,
+      { type: "devcontainer", config: ".devcontainer/devcontainer.json" },
+      new AbortController().signal,
+    );
+    assert.match(session.startupWarning ?? "", /untracked container/);
+  } finally {
+    process.env.PATH = previousPath;
+    if (previousBin === undefined) delete process.env.DEVCONTAINER_BIN;
+    else process.env.DEVCONTAINER_BIN = previousBin;
   }
 });

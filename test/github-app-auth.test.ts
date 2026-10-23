@@ -18,12 +18,25 @@ test("GitHub App uses repository installation token for git and gh", async () =>
     const path = new URL(String(url)).pathname;
     requests.push(path);
     const jwt = String(new Headers(init?.headers).get("authorization")).replace("Bearer ", "");
+    if (path === "/installation/repositories") {
+      assert.equal(jwt, "installation-token");
+      return Response.json({
+        repositories: [
+          {
+            full_name: "acme/project",
+            clone_url: "https://github.com/acme/project.git",
+            default_branch: "main",
+          },
+        ],
+      });
+    }
     const [header, payload, signature] = jwt.split(".");
     const verifier = createVerify("RSA-SHA256");
     verifier.update(`${header}.${payload}`);
     assert.equal(verifier.verify(publicKey, signature, "base64url"), true);
     if (path === "/app") return Response.json({ slug: "overlord-test" });
     if (path === "/repos/acme/project/installation") return Response.json({ id: 7 });
+    if (path === "/app/installations") return Response.json([{ id: 7 }]);
     if (path === "/app/installations/7/access_tokens")
       return Response.json({
         token: "installation-token",
@@ -34,7 +47,10 @@ test("GitHub App uses repository installation token for git and gh", async () =>
 
   try {
     const auth = new GitHubAppAuth(dir, request);
-    assert.equal(await auth.environment("https://github.com/acme/project.git"), undefined);
+    await assert.rejects(
+      () => auth.environment("https://github.com/acme/project.git"),
+      /GitHub App not configured/,
+    );
     assert.deepEqual(await auth.configure({ appId: "123", privateKey: pem }), {
       slug: "overlord-test",
     });
@@ -47,6 +63,8 @@ test("GitHub App uses repository installation token for git and gh", async () =>
     assert.equal(env?.GIT_TERMINAL_PROMPT, "0");
     const offset = Number(process.env.GIT_CONFIG_COUNT ?? 0);
     assert.equal(env?.[`GIT_CONFIG_VALUE_${offset}`], "git@github.com:");
+    assert.equal(env?.[`GIT_CONFIG_KEY_${offset + 2}`], "credential.helper");
+    assert.equal(env?.[`GIT_CONFIG_VALUE_${offset + 2}`], "");
     const rewritten = spawnSync(
       "git",
       ["ls-remote", "--get-url", "git@github.com:acme/project.git"],
@@ -60,6 +78,13 @@ test("GitHub App uses repository installation token for git and gh", async () =>
     assert.equal(statSync(join(dir, "github-app.json")).mode & 0o777, 0o600);
     assert.equal(statSync(join(dir, "github-askpass.sh")).mode & 0o777, 0o700);
     await auth.environment("https://github.com/acme/project.git");
+    assert.deepEqual(await auth.listRepositories(), [
+      {
+        fullName: "acme/project",
+        cloneUrl: "https://github.com/acme/project.git",
+        defaultBranch: "main",
+      },
+    ]);
     assert.equal(requests.filter((path) => path.endsWith("access_tokens")).length, 1);
     const restored = new GitHubAppAuth(dir, request);
     await restored.load();

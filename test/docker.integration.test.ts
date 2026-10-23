@@ -32,6 +32,8 @@ test(
         "#!/bin/sh",
         'if [ "$1" = "--version" ]; then echo fake-codex; exit 0; fi',
         'if [ "$1" = "login" ]; then test "$(cat "$CODEX_HOME/auth.json")" = test-login || exit 1; echo "Logged in using ChatGPT"; exit 0; fi',
+        'test "$GH_TOKEN" = test-github-token || exit 1',
+        'test -x "$GIT_ASKPASS" || exit 1',
         'echo \'{"type":"thread.started","thread_id":"fake-thread"}\'',
         'echo \'{"type":"item.completed","item":{"type":"agent_message","text":"done"}}\'',
         "touch result.txt",
@@ -70,6 +72,7 @@ test(
       new DevContainerEnvironment(
         join(root, "work"),
         new CodexChatGptCredentials(join(root, "data"), authFile),
+        { environment: async () => ({ GH_TOKEN: "test-github-token" }) },
       ),
       new CodexAgent(),
     );
@@ -107,6 +110,34 @@ test(
       assert.equal(followup.summary, "done");
     } finally {
       if (workspace) await runner.dispose(workspace);
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
+  "real failed postCreateCommand falls back to recovery container",
+  { skip: process.env.RUN_DOCKER_INTEGRATION !== "1" },
+  async () => {
+    const root = mkdtempSync(join(tmpdir(), "overlord-docker-recovery-"));
+    const workspace = join(root, "work", "task-1", "repo");
+    mkdirSync(join(workspace, ".devcontainer"), { recursive: true });
+    writeFileSync(
+      join(workspace, ".devcontainer", "devcontainer.json"),
+      JSON.stringify({ image: "node:24-bookworm-slim", postCreateCommand: "exit 17" }),
+    );
+    const environment = new DevContainerEnvironment(join(root, "work"));
+    try {
+      const session = await environment.start(
+        workspace,
+        { type: "devcontainer", config: ".devcontainer/devcontainer.json" },
+        AbortSignal.timeout(5 * 60_000),
+      );
+      assert.match(session.startupWarning ?? "", /postCreateCommand/);
+      assert.equal((await session.run(["codex", "--version"])).exitCode, 0);
+      assert.equal((await session.run(["gh", "--version"])).exitCode, 0);
+    } finally {
+      await environment.stop(workspace);
       rmSync(root, { recursive: true, force: true });
     }
   },

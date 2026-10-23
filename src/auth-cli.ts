@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { mkdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { CodexChatGptCredentials } from "@overlord/codex";
+import { GitHubAppAuth } from "@overlord/github";
 
 type CommandResult = { exitCode: number; output: string };
 
@@ -10,12 +11,11 @@ function command(
   args: string[],
   env: NodeJS.ProcessEnv,
   interactive = false,
-  input?: string,
 ): Promise<CommandResult> {
   return new Promise((resolveCommand, reject) => {
     const child = spawn(bin, args, {
       env,
-      stdio: interactive ? "inherit" : [input === undefined ? "ignore" : "pipe", "pipe", "pipe"],
+      stdio: interactive ? "inherit" : ["ignore", "pipe", "pipe"],
     });
     let output = "";
     if (!interactive) {
@@ -28,12 +28,7 @@ function command(
     }
     child.on("error", reject);
     child.on("close", (code) => resolveCommand({ exitCode: code ?? 1, output }));
-    if (input !== undefined) child.stdin?.end(input);
   });
-}
-
-function githubEnv(dataDir: string): NodeJS.ProcessEnv {
-  return { ...process.env, GH_CONFIG_DIR: join(dataDir, "github") };
 }
 
 export async function credentialStatus(
@@ -43,10 +38,11 @@ export async function credentialStatus(
     ...process.env,
     CODEX_HOME: join(dataDir, "codex-home"),
   });
-  const github = await command("gh", ["auth", "status"], githubEnv(dataDir));
+  const github = new GitHubAppAuth(dataDir);
+  await github.load();
   return {
     codex: codex.exitCode === 0 && /Logged in using ChatGPT/i.test(codex.output),
-    github: github.exitCode === 0,
+    github: github.status().configured,
   };
 }
 
@@ -73,33 +69,8 @@ export async function setupCredentials(dataDir: string): Promise<void> {
     }
   }
 
-  if (!status.github) {
-    const hostEnv = { ...process.env };
-    delete hostEnv.GH_CONFIG_DIR;
-    const host = await command("gh", ["auth", "status"], hostEnv);
-    if (host.exitCode === 0) {
-      const token = await command("gh", ["auth", "token"], hostEnv);
-      if (token.exitCode !== 0 || !token.output.trim())
-        throw new Error("GitHub token import failed");
-      const imported = await command(
-        "gh",
-        ["auth", "login", "--hostname", "github.com", "--with-token"],
-        githubEnv(dataDir),
-        false,
-        `${token.output.trim()}\n`,
-      );
-      if (imported.exitCode !== 0) throw new Error("GitHub token import failed");
-    } else {
-      const login = await command("gh", ["auth", "login"], githubEnv(dataDir), true);
-      if (login.exitCode !== 0) throw new Error("GitHub login failed");
-    }
-  }
-
-  const helper = await command("gh", ["auth", "setup-git"], githubEnv(dataDir));
-  if (helper.exitCode !== 0) throw new Error(`GitHub Git setup failed: ${helper.output.trim()}`);
-
   status = await credentialStatus(dataDir);
-  if (!status.codex || !status.github) throw new Error("Overlord credentials incomplete");
+  if (!status.codex) throw new Error("Codex ChatGPT login failed");
 }
 
 const action = process.argv[2];
@@ -110,5 +81,5 @@ else if (action !== "status") throw new Error("Usage: npm run auth -- setup|stat
 
 const status = await credentialStatus(dataDir);
 console.log(`Codex ChatGPT: ${status.codex ? "ready" : "missing"}`);
-console.log(`GitHub: ${status.github ? "ready" : "missing"}`);
+console.log(`GitHub App: ${status.github ? "ready" : "configure at /setup"}`);
 if (!status.codex || !status.github) process.exitCode = 1;

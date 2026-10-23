@@ -48,7 +48,7 @@ flowchart LR
 
 1. Adapter o utente invia task con Project esplicito. Core registra richiesta e restituisce `taskId` subito.
 2. Scheduler deduplica, applica concorrenza per Project e crea Run.
-3. Workspace manager prepara clone isolato e avvia ambiente Docker della recipe.
+3. Workspace manager prepara clone isolato e avvia ambiente Docker della recipe. Se setup fallisce, avvia container di recupero e passa errore all'agente per riparare configurazione del repository.
 4. Runner esegue agente e verifiche nel container; eventi e log persistono fuori dal container.
 5. Run termina con risultato, artefatti e URL opzionali, per esempio pull request. Adapter presenta risultato nel canale d'origine.
 6. Istruzione successiva crea nuovo Run sul Task; cancellazione ferma processo e blocca nuove modifiche.
@@ -64,19 +64,21 @@ Un Task ha al massimo un Run attivo. Dopo riavvio, Run interrotto diventa `faile
 - `AgentRunner`: `run(task, workspace, input, signal)` → eventi strutturati e risultato. Primo adapter: un CLI agente.
 - `TaskEventStream`: pubblica eventi stabili, indipendenti dal formato di Linear o altri trigger.
 
-Package npm workspace: `core` definisce interfacce e stato; `codex`, `devcontainer`, `github` e `linear` dipendono da `core`; app in `src/` compone package e HTTP. Core non importa adapter. Nuovo agente implementa `AgentRunner`; nuovo ambiente implementa `ExecutionEnvironment`; publisher GitHub soddisfa `PublishChanges`.
+Package npm workspace: `core` definisce interfacce e stato; `codex`, `devcontainer`, `github` e `linear` dipendono da `core`; app in `src/` compone package e HTTP. Core non importa adapter. Nuovo agente implementa `AgentRunner`; nuovo ambiente implementa `ExecutionEnvironment`. L'agente nel container gestisce commit, push e PR. L'adapter GitHub fornisce credenziali temporanee e verifica PR in sola lettura.
 
 Introdurre adapter multipli quando esistono implementazioni reali. Prima versione: un Git provider, un host Docker, un agente.
 
 ## Configurazione amministrativa
 
-Project e mapping Linear si registrano da `/setup` e persistono in SQLite. `projects.yaml` e `linear.yaml` servono solo come import iniziale per installazioni precedenti.
+Project e mapping Linear si registrano da `/setup` e persistono in SQLite.
 
 Recipe effettiva vive nel repo: [specifica v1](recipe-v1.md) ed [esempio YAML](examples/overlord.yaml). Mapping Linear punta da team o progetto Linear a ID Project Overlord. API HTTP accetta stesso `projectId`; entrambi invocano `submitTask`.
 
 ## Prima integrazione: Linear
 
-Adapter Linear gestisce OAuth, webhook, firma, retry e mapping `AgentSession ↔ taskId`. Traduce `created` in `submitTask`, `prompted` in `addInstruction`, `stop` in `cancelTask`. Traduce eventi core in attività e URL Linear.
+Adapter Linear gestisce OAuth, webhook, firma, retry e mapping `AgentSession ↔ taskId`. Passa testo issue al resolver repository indipendente da Linear, che interpreta `repo: ...` e confronta progetti registrati e catalogo GitHub App. Match GitHub nuovo crea Project persistente prima del task. Routing usa associazione persistita, indicazione `repo:`, tag legacy `[repo=ID]`, label `repo:ID`, mapping progetto/team, poi progetto unico senza mapping o scelta con `elicitation` e segnale `select`. La scelta resta nel database Linear, indicizzata da organizzazione e issue; selezione pendente resta indicizzata da sessione anche dopo restart. Traduce `created` in `submitTask`, `prompted` in scelta o `addInstruction`, `stop` in `cancelTask`. Traduce eventi core in attività e URL Linear.
+
+Adapter legge attachment GitHub PR dell'issue; include URL nel prompt iniziale e nei follow-up. Agente usa PR e branch collegati. Lookup GitHub verifica quel PR con token App, senza pubblicare; se issue non collega PR, cerca branch del Task.
 
 Vincoli specifici Linear restano nell'adapter: webhook HTTP 200 entro 5 secondi; per `created`, attività o URL entro 10 secondi. [Dettagli API](linear-agent-research.md).
 

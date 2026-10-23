@@ -1,4 +1,4 @@
-import { realpath } from "node:fs/promises";
+import { lstat, realpath } from "node:fs/promises";
 import { isAbsolute, relative, resolve } from "node:path";
 import { z } from "zod";
 import type { Project, Recipe } from "./types.js";
@@ -13,16 +13,8 @@ const relativePath = nonEmpty.refine(
   "must stay inside repository",
 );
 
-const projectSchema = z.strictObject({
-  id: nonEmpty.regex(/^[A-Za-z0-9][A-Za-z0-9_-]*$/, "contains invalid characters"),
-  git: z.strictObject({ repository: nonEmpty, baseBranch: nonEmpty }),
-  recipePath: relativePath,
-  maxConcurrentRuns: positiveInteger,
-  publishPullRequest: z.boolean().default(true),
-});
-
 const projectRecordSchema = z.strictObject({
-  id: projectSchema.shape.id,
+  id: nonEmpty.regex(/^[A-Za-z0-9][A-Za-z0-9_-]*$/, "contains invalid characters"),
   repository: nonEmpty,
   baseBranch: nonEmpty,
   recipePath: relativePath,
@@ -34,22 +26,15 @@ export function parseProject(value: unknown): Project {
   return projectRecordSchema.parse(value);
 }
 
-const projectsSchema = z.strictObject({
-  projects: z.array(projectSchema).superRefine((projects, context) => {
-    const ids = new Set<string>();
-
-    projects.forEach((project, index) => {
-      if (ids.has(project.id)) {
-        context.addIssue({
-          code: "custom",
-          path: [index, "id"],
-          message: `Duplicate project id: ${project.id}`,
-        });
-      }
-      ids.add(project.id);
-    });
-  }),
-});
+function defaultRecipe(): Recipe {
+  return {
+    version: 1,
+    environment: { type: "devcontainer-default", config: "default" },
+    agent: { type: "codex", executable: "codex" },
+    checks: [],
+    limits: { timeoutMinutes: 90, retainWorkspaceHours: 48 },
+  };
+}
 
 const recipeSchema = z.strictObject({
   version: z.literal(1),
@@ -79,27 +64,42 @@ async function repositoryFile(repoDir: string, path: string): Promise<string> {
   return file;
 }
 
-export async function loadProjects(path: string): Promise<Project[]> {
-  const { projects } = await readYaml(path, projectsSchema);
-
-  return projects.map((project) =>
-    parseProject({
-      id: project.id,
-      repository: project.git.repository,
-      baseBranch: project.git.baseBranch,
-      recipePath: project.recipePath,
-      maxConcurrentRuns: project.maxConcurrentRuns,
-      publishPullRequest: project.publishPullRequest,
-    }),
-  );
-}
-
-export async function loadRecipe(repoDir: string, project: Project): Promise<Recipe> {
+export async function resolveRecipe(
+  repoDir: string,
+  project: Project,
+  options: { allowInvalid?: boolean } = {},
+): Promise<{ recipe: Recipe; usedDefault: boolean; invalidReason?: string }> {
   const recipePath = relativePath.parse(project.recipePath);
+  try {
+    await lstat(resolve(repoDir, recipePath));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    return { recipe: defaultRecipe(), usedDefault: true };
+  }
+
   const recipeFile = await repositoryFile(repoDir, recipePath);
-  const recipe: Recipe = await readYaml(recipeFile, recipeSchema);
+  let recipe: Recipe;
+  try {
+    recipe = await readYaml(recipeFile, recipeSchema);
+  } catch (error) {
+    if (
+      !options.allowInvalid ||
+      !(error instanceof Error) ||
+      !/^Invalid (?:config|YAML) in /.test(error.message)
+    )
+      throw error;
+    return {
+      recipe: defaultRecipe(),
+      usedDefault: true,
+      invalidReason: error.message.replaceAll(recipeFile, recipePath),
+    };
+  }
 
   await repositoryFile(repoDir, recipe.environment.config);
 
-  return recipe;
+  return { recipe, usedDefault: false };
+}
+
+export async function loadRecipe(repoDir: string, project: Project): Promise<Recipe> {
+  return (await resolveRecipe(repoDir, project)).recipe;
 }

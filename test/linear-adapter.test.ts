@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import test from "node:test";
-import { Coordinator } from "@overlord/core";
+import { Coordinator, RepositoryResolver } from "@overlord/core";
 import { LinearAdapter } from "@overlord/linear";
 import { LinearStore } from "@overlord/linear";
 import { WorkspaceRunner } from "@overlord/core";
@@ -63,10 +63,13 @@ test("Linear follow-up waits for created session task", async () => {
             url: "https://example.com/issue",
             team: { id: "team-1" },
             project: { id: "linear-project" },
+            linkedPullRequests: ["https://github.com/acme/repo/pull/1012"],
           },
         };
       },
       async setExternalUrls() {},
+      async requestProjectSelection() {},
+      async requestRepositorySelection() {},
       async getOrganizationId() {
         return "org-1";
       },
@@ -111,7 +114,10 @@ test("Linear follow-up waits for created session task", async () => {
     assert.ok(task);
     assert.deepEqual(
       store.getRuns(task.id).map((run) => run.prompt),
-      ["Initial task\n\nIssue ISS-1: Fix\nDetails", "More detail"],
+      [
+        "Initial task\n\nIssue ISS-1: Fix\nDetails\n\nLinked PR: https://github.com/acme/repo/pull/1012",
+        "More detail\n\nLinked PR: https://github.com/acme/repo/pull/1012",
+      ],
     );
   } finally {
     releaseAcknowledgement();
@@ -130,6 +136,7 @@ test("Linear response omits container-only file links", async () => {
   linearStore.bindLinearSession("session-1", "org-1");
   const task = store.createTask("project", "Review", "linear", "session-1", "task-1");
   store.addEvent(task.id, null, "run.completed", "See [publisher](/workspaces/repo/pub.go:10)");
+  store.addEvent(task.id, null, "artifact.pr", "https://github.com/acme/repo/pull/1");
   const coordinator = new Coordinator(
     [],
     store,
@@ -142,6 +149,7 @@ test("Linear response omits container-only file links", async () => {
   );
   await coordinator.stop();
   const sent: string[] = [];
+  const urls: string[] = [];
   const adapter = new LinearAdapter(coordinator, store, linearStore, [], {}, undefined, () => ({
     async createActivity(_sessionId, _type, body) {
       sent.push(body);
@@ -149,15 +157,293 @@ test("Linear response omits container-only file links", async () => {
     async getSession() {
       throw new Error("unused");
     },
-    async setExternalUrls() {},
+    async setExternalUrls(_sessionId, links) {
+      urls.push(...links.map((link) => link.url));
+    },
+    async requestProjectSelection() {},
+    async requestRepositorySelection() {},
     async getOrganizationId() {
       return "org-1";
     },
   }));
 
   try {
-    for (let attempt = 0; attempt < 50 && sent.length === 0; attempt += 1) await delay(10);
+    for (let attempt = 0; attempt < 50 && (sent.length === 0 || urls.length === 0); attempt += 1)
+      await delay(10);
     assert.deepEqual(sent, ["See publisher"]);
+    assert.deepEqual(urls, ["https://github.com/acme/repo/pull/1"]);
+  } finally {
+    await adapter.close();
+    linearStore.close();
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("Linear asks for project, validates choice, and reuses issue route", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "overlord-linear-routing-"));
+  const store = new Store(join(dir, "state.db"));
+  const linearStore = new LinearStore(join(dir, "state.db"));
+  linearStore.saveCredential("org-1", "token", null, null);
+  const projects = ["alpha", "beta"].map((id) => ({
+    id,
+    repository: `https://example.com/${id}.git`,
+    baseBranch: "main",
+    recipePath: "overlord.yaml",
+    maxConcurrentRuns: 1,
+    publishPullRequest: false,
+  }));
+  const coordinator = new Coordinator(
+    projects,
+    store,
+    new WorkspaceRunner(
+      join(dir, "work"),
+      new DevContainerEnvironment(join(dir, "work")),
+      new CodexAgent(),
+    ),
+    async () => null,
+  );
+  await coordinator.stop();
+  const selections: string[][] = [];
+  const adapter = new LinearAdapter(coordinator, store, linearStore, [], {}, undefined, () => ({
+    async createActivity() {},
+    async requestProjectSelection(_sessionId, ids) {
+      selections.push(ids);
+    },
+    async requestRepositorySelection() {},
+    async getSession(sessionId) {
+      return {
+        id: sessionId,
+        issue: {
+          id: "issue-1",
+          identifier: "ISS-1",
+          title: "Fix",
+          description: "Details",
+          url: "https://example.com/issue",
+          team: { id: "team-1" },
+          project: null,
+          labels: [],
+        },
+      };
+    },
+    async setExternalUrls() {},
+    async getOrganizationId() {
+      return "org-1";
+    },
+  }));
+  const send = (id: string, sessionId: string, action: string, body?: string) => {
+    adapter.receiveWebhook(
+      id,
+      JSON.stringify({
+        type: "AgentSessionEvent",
+        action,
+        organizationId: "org-1",
+        agentSession: { id: sessionId },
+        promptContext: "Initial task",
+        agentActivity: body ? { content: { type: "prompt", body } } : undefined,
+      }),
+    );
+  };
+  const until = async (condition: () => boolean) => {
+    for (let attempt = 0; attempt < 100 && !condition(); attempt++) await delay(10);
+    assert.ok(condition());
+  };
+  try {
+    send("created-1", "session-1", "created");
+    await until(() => selections.length === 1);
+    assert.deepEqual(selections[0], ["alpha", "beta"]);
+    assert.equal(store.getTaskBySource("linear", "session-1"), null);
+    const reopenedPending = new LinearStore(join(dir, "state.db"));
+    assert.equal(
+      reopenedPending.getPendingRoute("session-1")?.prompt,
+      "Initial task\n\nIssue ISS-1: Fix\nDetails",
+    );
+    reopenedPending.close();
+
+    send("invalid", "session-1", "prompted", "unknown");
+    await until(() => selections.length === 2);
+    assert.equal(store.getTaskBySource("linear", "session-1"), null);
+
+    send("selected", "session-1", "prompted", "beta");
+    await until(() => Boolean(store.getTaskBySource("linear", "session-1")));
+    assert.equal(store.getTaskBySource("linear", "session-1")?.projectId, "beta");
+    assert.equal(linearStore.getIssueRoute("org-1", "issue-1"), "beta");
+    const reopenedRoute = new LinearStore(join(dir, "state.db"));
+    assert.equal(reopenedRoute.getIssueRoute("org-1", "issue-1"), "beta");
+    reopenedRoute.close();
+
+    send("created-2", "session-2", "created");
+    await until(() => Boolean(store.getTaskBySource("linear", "session-2")));
+    assert.equal(store.getTaskBySource("linear", "session-2")?.projectId, "beta");
+    assert.equal(selections.length, 2);
+  } finally {
+    await adapter.close();
+    linearStore.close();
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("Linear repo hint imports matching GitHub repository before creating task", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "overlord-linear-discovery-"));
+  const store = new Store(join(dir, "state.db"));
+  const linearStore = new LinearStore(join(dir, "state.db"));
+  linearStore.saveCredential("org-1", "token", null, null);
+  const coordinator = new Coordinator(
+    [],
+    store,
+    new WorkspaceRunner(
+      join(dir, "work"),
+      new DevContainerEnvironment(join(dir, "work")),
+      new CodexAgent(),
+    ),
+    async () => null,
+  );
+  await coordinator.stop();
+  const repositorySelections: string[][] = [];
+  const resolver = new RepositoryResolver(
+    {
+      listProjects: () => coordinator.listProjects(),
+      registerProject: (project) => {
+        store.saveProject(project);
+        coordinator.upsertProject(project);
+      },
+    },
+    {
+      async listRepositories() {
+        return [
+          {
+            fullName: "acme/new-repo",
+            cloneUrl: "https://github.com/acme/new-repo.git",
+            defaultBranch: "develop",
+          },
+          {
+            fullName: "acme/another-repo",
+            cloneUrl: "https://github.com/acme/another-repo.git",
+            defaultBranch: "main",
+          },
+        ];
+      },
+    },
+  );
+  const adapter = new LinearAdapter(
+    coordinator,
+    store,
+    linearStore,
+    [],
+    {},
+    undefined,
+    () => ({
+      async createActivity() {},
+      async getSession(sessionId) {
+        return {
+          id: sessionId,
+          issue: {
+            id:
+              sessionId === "session-1"
+                ? "issue-1"
+                : sessionId === "session-2"
+                  ? "issue-2"
+                  : "issue-3",
+            identifier: "ISS-1",
+            title: "Build feature",
+            description: "Build feature",
+            url: "https://example.com/issue",
+            team: { id: "team-1" },
+            project:
+              sessionId === "session-1"
+                ? null
+                : {
+                    id: "linear-project",
+                    name: sessionId === "session-2" ? "another-repo" : "unknown",
+                  },
+            labels: [],
+            linkedPullRequests:
+              sessionId === "session-1" ? ["https://github.com/acme/new-repo/pull/1012"] : [],
+          },
+        };
+      },
+      async setExternalUrls() {},
+      async requestProjectSelection() {
+        assert.fail("Repository should resolve without selection");
+      },
+      async requestRepositorySelection(_sessionId, repositories) {
+        repositorySelections.push(repositories);
+      },
+      async getOrganizationId() {
+        return "org-1";
+      },
+    }),
+    resolver,
+  );
+  try {
+    adapter.receiveWebhook(
+      "created-1",
+      JSON.stringify({
+        type: "AgentSessionEvent",
+        action: "created",
+        organizationId: "org-1",
+        agentSession: { id: "session-1" },
+        promptContext: "Build feature",
+      }),
+    );
+    for (let attempt = 0; attempt < 100 && !store.getTaskBySource("linear", "session-1"); attempt++)
+      await delay(10);
+    assert.equal(store.getTaskBySource("linear", "session-1")?.projectId, "acme-new-repo");
+    assert.equal(store.listProjects()[0]?.baseBranch, "develop");
+    assert.equal(linearStore.getIssueRoute("org-1", "issue-1"), "acme-new-repo");
+
+    adapter.receiveWebhook(
+      "created-2",
+      JSON.stringify({
+        type: "AgentSessionEvent",
+        action: "created",
+        organizationId: "org-1",
+        agentSession: { id: "session-2" },
+        promptContext: "Build feature",
+      }),
+    );
+    for (let attempt = 0; attempt < 100 && !store.getTaskBySource("linear", "session-2"); attempt++)
+      await delay(10);
+    assert.equal(store.getTaskBySource("linear", "session-2")?.projectId, "acme-another-repo");
+
+    adapter.receiveWebhook(
+      "created-3",
+      JSON.stringify({
+        type: "AgentSessionEvent",
+        action: "created",
+        organizationId: "org-1",
+        agentSession: { id: "session-3" },
+        promptContext: "Original request",
+      }),
+    );
+    for (let attempt = 0; attempt < 100 && repositorySelections.length < 1; attempt++)
+      await delay(10);
+    assert.deepEqual(repositorySelections[0], ["acme/another-repo", "acme/new-repo"]);
+    assert.equal(store.getTaskBySource("linear", "session-3"), null);
+    assert.equal(linearStore.getPendingRoute("session-3")?.kind, "repository");
+
+    const respond = (deliveryId: string, body: string) =>
+      adapter.receiveWebhook(
+        deliveryId,
+        JSON.stringify({
+          type: "AgentSessionEvent",
+          action: "prompted",
+          organizationId: "org-1",
+          agentSession: { id: "session-3" },
+          agentActivity: { content: { body } },
+        }),
+      );
+    respond("invalid-3", "other/missing");
+    for (let attempt = 0; attempt < 100 && repositorySelections.length < 2; attempt++)
+      await delay(10);
+    assert.equal(store.getTaskBySource("linear", "session-3"), null);
+    respond("selected-3", "repo: acme/new-repo");
+    for (let attempt = 0; attempt < 100 && !store.getTaskBySource("linear", "session-3"); attempt++)
+      await delay(10);
+    assert.equal(store.getTaskBySource("linear", "session-3")?.projectId, "acme-new-repo");
+    assert.equal(linearStore.getIssueRoute("org-1", "issue-3"), "acme-new-repo");
+    assert.match(store.getTaskBySource("linear", "session-3")?.prompt ?? "", /Original request/);
   } finally {
     await adapter.close();
     linearStore.close();

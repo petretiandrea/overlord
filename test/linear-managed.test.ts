@@ -42,8 +42,6 @@ test("Linear app config activates without restart and keeps secrets server-side"
     store,
     join(dir, "state.db"),
     dir,
-    [],
-    {},
   );
   const app = createOverlordServer(coordinator, store, { apiToken: "admin" }, [integration]);
 

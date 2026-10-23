@@ -1,19 +1,13 @@
 import { mkdir } from "node:fs/promises";
-import { existsSync } from "node:fs";
 import { resolve, join } from "node:path";
-import { loadProjects, Coordinator, WorkspaceRunner, Store } from "@overlord/core";
+import { Coordinator, RepositoryResolver, WorkspaceRunner, Store } from "@overlord/core";
 import { createOverlordServer } from "./server.js";
 import { DevContainerEnvironment } from "@overlord/devcontainer";
 import { CodexAgent, CodexChatGptCredentials } from "@overlord/codex";
-import {
-  createGitHubAuthIntegration,
-  createGitHubPublisher,
-  GitHubAppAuth,
-} from "@overlord/github";
-import { createManagedLinearIntegration, loadLinearMappings } from "@overlord/linear";
+import { createGitHubAuthIntegration, createGitHubPrLookup, GitHubAppAuth } from "@overlord/github";
+import { createManagedLinearIntegration } from "@overlord/linear";
 import { createSetupIntegration } from "./setup.js";
 
-const configPath = resolve(process.env.OVERLORD_CONFIG ?? "projects.yaml");
 const dataDir = resolve(process.env.OVERLORD_DATA_DIR ?? ".overlord");
 process.env.GH_CONFIG_DIR = join(dataDir, "github");
 
@@ -24,31 +18,35 @@ const githubAuth = new GitHubAppAuth(dataDir);
 await githubAuth.load();
 const databasePath = join(dataDir, "state.db");
 const store = new Store(databasePath);
-if (store.listProjects().length === 0 && process.env.OVERLORD_CONFIG && !existsSync(configPath))
-  throw new Error(`Project import file missing: ${configPath}`);
-if (store.listProjects().length === 0 && existsSync(configPath))
-  for (const project of await loadProjects(configPath)) store.saveProject(project);
 const projects = store.listProjects();
 const coordinator = new Coordinator(
   projects,
   store,
   new WorkspaceRunner(
     join(dataDir, "workspaces"),
-    new DevContainerEnvironment(join(dataDir, "workspaces"), codexCredentials),
+    new DevContainerEnvironment(join(dataDir, "workspaces"), codexCredentials, githubAuth),
     new CodexAgent(),
     githubAuth,
   ),
-  createGitHubPublisher(githubAuth),
+  createGitHubPrLookup(githubAuth),
 );
 
+const repositoryResolver = new RepositoryResolver(
+  {
+    listProjects: () => coordinator.listProjects(),
+    registerProject: (project) => {
+      store.saveProject(project);
+      coordinator.upsertProject(project);
+    },
+  },
+  githubAuth,
+);
 const linear = await createManagedLinearIntegration(
   coordinator,
   store,
   databasePath,
   dataDir,
-  existsSync(resolve(process.env.LINEAR_CONFIG ?? "linear.yaml"))
-    ? await loadLinearMappings(resolve(process.env.LINEAR_CONFIG ?? "linear.yaml"), projects)
-    : [],
+  repositoryResolver,
 );
 const extensions = [
   createSetupIntegration(dataDir),

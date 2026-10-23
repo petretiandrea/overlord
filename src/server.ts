@@ -2,6 +2,7 @@ import { createServer, type Server } from "node:http";
 import { timingSafeEqual } from "node:crypto";
 import express, { type ErrorRequestHandler, type Request, type Router } from "express";
 import { Coordinator, Store } from "@overlord/core";
+import { dashboardPage } from "./dashboard.js";
 
 export interface ServerConfig {
   apiToken: string;
@@ -49,6 +50,10 @@ export function createOverlordServer(
     response.json({ ok: true });
   });
 
+  app.get("/dashboard", (_request, response) => {
+    response.set("Cache-Control", "no-store").type("html").send(dashboardPage);
+  });
+
   for (const extension of extensions) if (extension.publicRouter) app.use(extension.publicRouter);
 
   app.use(express.json({ limit: "1mb" }));
@@ -85,6 +90,10 @@ export function createOverlordServer(
     );
 
     response.status(202).json(task);
+  });
+
+  app.get("/tasks", (_request, response) => {
+    response.json(store.listTasks());
   });
 
   app.get("/tasks/:id", (request, response) => {

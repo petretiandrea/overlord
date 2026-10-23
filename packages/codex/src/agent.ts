@@ -13,9 +13,10 @@ export class CodexAgent implements AgentRunner {
     onEvent: (event: unknown) => void,
     signal: AbortSignal,
     threadId?: string,
+    startPrompt?: string,
   ): Promise<CodexTurn> {
     if (agent.type !== "codex") throw new Error(`Unsupported agent: ${agent.type}`);
-    return runCodexTurn(session, agent.executable, prompt, onEvent, signal, threadId);
+    return runCodexTurn(session, agent.executable, prompt, onEvent, signal, threadId, startPrompt);
   }
 }
 
@@ -27,6 +28,7 @@ export async function runCodexTurn(
   onEvent: (event: unknown) => void,
   signal: AbortSignal,
   threadId?: string,
+  startPrompt = prompt,
 ): Promise<CodexTurn> {
   const preflight = await session.run([executable, "--version"], { signal });
   if (preflight.exitCode !== 0)
@@ -39,54 +41,74 @@ export async function runCodexTurn(
     );
   }
 
-  // Docker is the sandbox; nested Codex bubblewrap needs unavailable user namespaces.
-  const args = [executable, "exec", "--json", "--sandbox", "danger-full-access"];
-  if (threadId) args.push("resume", threadId);
-  args.push(prompt);
+  const execute = async (resumeId: string | undefined, text: string) => {
+    // Docker is the sandbox; nested Codex bubblewrap needs unavailable user namespaces.
+    const args = [executable, "exec", "--json", "--sandbox", "danger-full-access"];
+    if (resumeId) args.push("resume", resumeId);
+    args.push(text);
 
-  let summary = "";
-  let resumedThread = threadId;
-  let turnError: string | undefined;
-  const result = await session.run(args, {
-    signal,
-    onLine: (line) => {
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(line);
-      } catch {
-        return;
-      }
-      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return;
-      const event = parsed as Record<string, unknown>;
+    let summary = "";
+    let resumedThread = resumeId;
+    let startedThread = false;
+    let turnError: string | undefined;
+    const result = await session.run(args, {
+      signal,
+      onLine: (line) => {
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(line);
+        } catch {
+          return;
+        }
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return;
+        const event = parsed as Record<string, unknown>;
 
-      onEvent(event);
-      if (event.type === "thread.started" && typeof event.thread_id === "string")
-        resumedThread = event.thread_id;
-      if (event.type === "turn.failed") {
-        const error = event.error;
-        turnError =
-          error &&
-          typeof error === "object" &&
-          "message" in error &&
-          typeof error.message === "string"
-            ? error.message
-            : "Codex turn failed";
-      }
-      if (event.type === "turn.completed" && typeof event.summary === "string")
-        summary = event.summary;
-      if (
-        event.type === "item.completed" &&
-        typeof event.item === "object" &&
-        event.item !== null
-      ) {
-        const item = event.item as Record<string, unknown>;
-        if (item.type === "agent_message" && typeof item.text === "string") summary = item.text;
-      }
-    },
-  });
-  if (result.exitCode !== 0)
-    throw new Error(`Codex failed (${result.exitCode}): ${result.output.trim()}`);
-  if (turnError) throw new Error(turnError);
+        onEvent(event);
+        if (event.type === "thread.started" && typeof event.thread_id === "string") {
+          resumedThread = event.thread_id;
+          startedThread = true;
+        }
+        if (event.type === "turn.failed") {
+          const error = event.error;
+          turnError =
+            error &&
+            typeof error === "object" &&
+            "message" in error &&
+            typeof error.message === "string"
+              ? error.message
+              : "Codex turn failed";
+        }
+        if (event.type === "turn.completed" && typeof event.summary === "string")
+          summary = event.summary;
+        if (
+          event.type === "item.completed" &&
+          typeof event.item === "object" &&
+          event.item !== null
+        ) {
+          const item = event.item as Record<string, unknown>;
+          if (item.type === "agent_message" && typeof item.text === "string") summary = item.text;
+        }
+      },
+    });
+    return { result, summary, resumedThread, startedThread, turnError };
+  };
 
-  return { summary, threadId: resumedThread };
+  let turn = await execute(threadId, prompt);
+  const failure = `${turn.result.output}\n${turn.turnError ?? ""}`;
+  if (
+    threadId &&
+    !turn.startedThread &&
+    (turn.result.exitCode !== 0 || turn.turnError) &&
+    /(?:session|thread|conversation|rollout).{0,100}(?:not found|does not exist|expired|unavailable)|no (?:saved session|rollout) found/i.test(
+      failure,
+    )
+  ) {
+    onEvent({ type: "session.restarted", reason: "Saved Codex session unavailable" });
+    turn = await execute(undefined, startPrompt);
+  }
+  if (turn.result.exitCode !== 0)
+    throw new Error(`Codex failed (${turn.result.exitCode}): ${turn.result.output.trim()}`);
+  if (turn.turnError) throw new Error(turn.turnError);
+
+  return { summary: turn.summary, threadId: turn.resumedThread };
 }
