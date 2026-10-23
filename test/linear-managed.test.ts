@@ -22,21 +22,19 @@ test("Linear manifest points at Overlord callback and Agent webhook", () => {
 test("Linear app config activates without restart and keeps secrets server-side", async () => {
   const dir = mkdtempSync(join(tmpdir(), "overlord-linear-auth-"));
   const store = new Store(join(dir, "state.db"));
-  const coordinator = new Coordinator(
-    [],
-    store,
-    {
-      async prepare() {
-        throw new Error("Unexpected task");
-      },
-      async execute() {
-        throw new Error("Unexpected task");
-      },
-      async stopWorkspace() {},
-      async dispose() {},
+  const coordinator = new Coordinator([], store, {
+    async prepare() {
+      throw new Error("Unexpected task");
     },
-    async () => null,
-  );
+    async inspectWorkspace() {
+      return null;
+    },
+    async execute() {
+      throw new Error("Unexpected task");
+    },
+    async stopWorkspace() {},
+    async dispose() {},
+  });
   const integration = await createManagedLinearIntegration(
     coordinator,
     store,

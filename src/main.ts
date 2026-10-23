@@ -4,12 +4,11 @@ import { Coordinator, RepositoryResolver, WorkspaceRunner, Store } from "@overlo
 import { createOverlordServer } from "./server.js";
 import { DevContainerEnvironment } from "@overlord/devcontainer";
 import { CodexAgent, CodexChatGptCredentials } from "@overlord/codex";
-import { createGitHubAuthIntegration, createGitHubPrLookup, GitHubAppAuth } from "@overlord/github";
+import { createGitHubAuthIntegration, GitHubAppAuth } from "@overlord/github";
 import { createManagedLinearIntegration } from "@overlord/linear";
 import { createSetupIntegration } from "./setup.js";
 
 const dataDir = resolve(process.env.OVERLORD_DATA_DIR ?? ".overlord");
-process.env.GH_CONFIG_DIR = join(dataDir, "github");
 
 await mkdir(dataDir, { recursive: true, mode: 0o700 });
 
@@ -28,7 +27,6 @@ const coordinator = new Coordinator(
     new CodexAgent(),
     githubAuth,
   ),
-  createGitHubPrLookup(githubAuth),
 );
 
 const repositoryResolver = new RepositoryResolver(

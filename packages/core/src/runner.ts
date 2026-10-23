@@ -1,12 +1,13 @@
 import { mkdir, rm, stat } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import type { AgentRunner } from "./agent.js";
-import type { ExecutionEnvironment } from "./environment.js";
+import type { ExecutionEnvironment, RuntimeResource } from "./environment.js";
 import { checked } from "./process.js";
 import type { Project, Recipe, RunResult } from "./types.js";
 
 export interface TaskRunner {
   prepare(taskId: string, project: Project, signal?: AbortSignal): Promise<string>;
+  inspectWorkspace(workspace: string, signal?: AbortSignal): Promise<RuntimeResource | null>;
   execute(
     workspace: string,
     recipe: Recipe,
@@ -16,6 +17,7 @@ export interface TaskRunner {
     threadId?: string,
     onProgress?: (stage: string) => void,
     startPrompt?: string,
+    onRuntime?: (resource: RuntimeResource) => void,
   ): Promise<RunResult>;
   stopWorkspace(workspace: string): Promise<void>;
   dispose(workspace: string): Promise<void>;
@@ -23,6 +25,7 @@ export interface TaskRunner {
 
 export interface RepositoryCredentials {
   environment(repository: string): Promise<NodeJS.ProcessEnv | undefined>;
+  lease(repository: string): Promise<{ token: string; expiresAt: number }>;
 }
 
 export class WorkspaceRunner implements TaskRunner {
@@ -32,6 +35,11 @@ export class WorkspaceRunner implements TaskRunner {
     private readonly agent: AgentRunner,
     private readonly repositoryCredentials?: RepositoryCredentials,
   ) {}
+
+  async inspectWorkspace(workspace: string, signal?: AbortSignal): Promise<RuntimeResource | null> {
+    this.validateWorkspace(workspace);
+    return this.environment.inspect(workspace, signal);
+  }
 
   async prepare(taskId: string, project: Project, signal?: AbortSignal): Promise<string> {
     if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(taskId)) throw new Error("Invalid task ID");
@@ -88,6 +96,7 @@ export class WorkspaceRunner implements TaskRunner {
     threadId?: string,
     onProgress?: (stage: string) => void,
     startPrompt?: string,
+    onRuntime?: (resource: RuntimeResource) => void,
   ): Promise<RunResult> {
     this.validateWorkspace(workspace);
     const timeout = AbortSignal.timeout(recipe.limits.timeoutMinutes * 60_000);
@@ -99,37 +108,35 @@ export class WorkspaceRunner implements TaskRunner {
       combined,
       onProgress,
     );
-    onProgress?.("environment.ready");
-    if (session.startupWarning)
-      onEvent({ type: "environment.warning", message: session.startupWarning });
+    try {
+      onProgress?.("environment.ready");
+      onRuntime?.(session.resource);
+      onProgress?.("agent.start");
+      const agent = await this.agent.run(
+        session,
+        recipe.agent,
+        prompt,
+        onEvent,
+        combined,
+        threadId,
+        startPrompt,
+      );
+      onProgress?.("agent.ready");
 
-    const recoveryInstruction = session.startupWarning
-      ? `\n\nEnvironment recovery: ${session.startupWarning}\nInvestigate and repair the project's Dev Container configuration. This run uses a recovery container without the project's lifecycle commands.`
-      : "";
+      const checks: RunResult["checks"] = [];
+      if (recipe.checks.length) onProgress?.("checks.start");
+      for (const command of recipe.checks) {
+        const check = await session.run(["sh", "-lc", command], { signal: combined });
+        checks.push({ command, exitCode: check.exitCode, output: check.output });
+        if (check.exitCode !== 0)
+          throw new Error(`Check failed (${check.exitCode}): ${command}\n${check.output.trim()}`);
+      }
+      if (recipe.checks.length) onProgress?.("checks.ready");
 
-    onProgress?.("agent.start");
-    const agent = await this.agent.run(
-      session,
-      recipe.agent,
-      prompt + recoveryInstruction,
-      onEvent,
-      combined,
-      threadId,
-      startPrompt ? startPrompt + recoveryInstruction : undefined,
-    );
-    onProgress?.("agent.ready");
-
-    const checks: RunResult["checks"] = [];
-    if (recipe.checks.length) onProgress?.("checks.start");
-    for (const command of recipe.checks) {
-      const check = await session.run(["sh", "-lc", command], { signal: combined });
-      checks.push({ command, exitCode: check.exitCode, output: check.output });
-      if (check.exitCode !== 0)
-        throw new Error(`Check failed (${check.exitCode}): ${command}\n${check.output.trim()}`);
+      return { ...agent, checks };
+    } finally {
+      session.close?.();
     }
-    if (recipe.checks.length) onProgress?.("checks.ready");
-
-    return { ...agent, checks };
   }
 
   async stopWorkspace(workspace: string): Promise<void> {

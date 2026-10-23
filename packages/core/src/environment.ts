@@ -1,9 +1,15 @@
 import type { CommandOptions, CommandResult } from "./process.js";
 import type { Recipe } from "./types.js";
 
+export interface RuntimeResource {
+  provider: string;
+  id: string;
+}
+
 export interface EnvironmentSession {
-  startupWarning?: string;
+  resource: RuntimeResource;
   run(args: string[], options?: CommandOptions): Promise<CommandResult>;
+  close?(): void;
 }
 
 export interface ContainerCredentials {
@@ -11,6 +17,7 @@ export interface ContainerCredentials {
 }
 
 export interface ExecutionEnvironment {
+  inspect(workspace: string, signal?: AbortSignal): Promise<RuntimeResource | null>;
   start(
     workspace: string,
     config: Recipe["environment"],

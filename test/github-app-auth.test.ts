@@ -14,6 +14,7 @@ test("GitHub App uses repository installation token for git and gh", async () =>
   const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
   const pem = privateKey.export({ type: "pkcs8", format: "pem" }).toString();
   const requests: string[] = [];
+  const scopes: (string | undefined)[] = [];
   const request = (async (url: string | URL | Request, init?: RequestInit) => {
     const path = new URL(String(url)).pathname;
     requests.push(path);
@@ -37,11 +38,13 @@ test("GitHub App uses repository installation token for git and gh", async () =>
     if (path === "/app") return Response.json({ slug: "overlord-test" });
     if (path === "/repos/acme/project/installation") return Response.json({ id: 7 });
     if (path === "/app/installations") return Response.json([{ id: 7 }]);
-    if (path === "/app/installations/7/access_tokens")
+    if (path === "/app/installations/7/access_tokens") {
+      scopes.push(init?.body?.toString());
       return Response.json({
         token: "installation-token",
         expires_at: new Date(Date.now() + 3_600_000).toISOString(),
       });
+    }
     return Response.json({}, { status: 404 });
   }) as typeof fetch;
 
@@ -60,6 +63,7 @@ test("GitHub App uses repository installation token for git and gh", async () =>
     );
     const env = await auth.environment("git@github.com:acme/project.git");
     assert.equal(env?.GH_TOKEN, "installation-token");
+    assert.equal((await auth.lease("https://github.com/acme/project.git")).token, env?.GH_TOKEN);
     assert.equal(env?.GIT_TERMINAL_PROMPT, "0");
     const offset = Number(process.env.GIT_CONFIG_COUNT ?? 0);
     assert.equal(env?.[`GIT_CONFIG_VALUE_${offset}`], "git@github.com:");
@@ -85,7 +89,8 @@ test("GitHub App uses repository installation token for git and gh", async () =>
         defaultBranch: "main",
       },
     ]);
-    assert.equal(requests.filter((path) => path.endsWith("access_tokens")).length, 1);
+    assert.equal(requests.filter((path) => path.endsWith("access_tokens")).length, 2);
+    assert.deepEqual(scopes, ['{"repositories":["project"]}', undefined]);
     const restored = new GitHubAppAuth(dir, request);
     await restored.load();
     assert.equal(restored.status().configured, true);
@@ -105,21 +110,19 @@ test("GitHub manifest callback configures App without exposing PEM to browser", 
     return Response.json({}, { status: 404 });
   }) as typeof fetch;
   const store = new Store(join(dir, "state.db"));
-  const coordinator = new Coordinator(
-    [],
-    store,
-    {
-      async prepare() {
-        throw new Error("Unexpected task");
-      },
-      async execute() {
-        throw new Error("Unexpected task");
-      },
-      async stopWorkspace() {},
-      async dispose() {},
+  const coordinator = new Coordinator([], store, {
+    async prepare() {
+      throw new Error("Unexpected task");
     },
-    async () => null,
-  );
+    async inspectWorkspace() {
+      return null;
+    },
+    async execute() {
+      throw new Error("Unexpected task");
+    },
+    async stopWorkspace() {},
+    async dispose() {},
+  });
   const auth = new GitHubAppAuth(dir, request);
   const app = createOverlordServer(coordinator, store, { apiToken: "admin" }, [
     createGitHubAuthIntegration(auth),

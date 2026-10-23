@@ -33,7 +33,6 @@ test("setup UI protects login controls and starts Codex device flow", async () =
       new DevContainerEnvironment(join(dir, "work")),
       new CodexAgent(),
     ),
-    async () => null,
   );
   const app = createOverlordServer(coordinator, store, { apiToken: "admin" }, [
     createSetupIntegration(dir),

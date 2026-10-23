@@ -5,13 +5,15 @@ import { resolveRecipe } from "./config.js";
 import type { TaskRunner } from "./runner.js";
 import { Store, type Run, type TaskEvent } from "./store.js";
 
-export type FindPullRequest = (
-  workspace: string,
-  project: Project,
-  taskId: string,
-  prompt: string,
-  signal: AbortSignal,
-) => Promise<string | null>;
+function reportedPullRequest(summary: string): string | null {
+  const urls = new Set(
+    [...summary.matchAll(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/[1-9]\d*/g)].map(
+      (match) => match[0],
+    ),
+  );
+  if (urls.size > 1) throw new Error("Agent reported multiple pull request URLs");
+  return urls.values().next().value ?? null;
+}
 
 export class Coordinator {
   private readonly projects: Map<string, Project>;
@@ -22,6 +24,8 @@ export class Coordinator {
   private ticking = false;
   private stopping = false;
   private lastCleanup = 0;
+  private lastReconcile = 0;
+  private readonly stoppingRuntimes = new Set<string>();
   private readonly interrupted: Task[];
   private recovery: Promise<void> = Promise.resolve();
   private cleanupPromise: Promise<void> | null = null;
@@ -30,7 +34,6 @@ export class Coordinator {
     projects: Project[],
     readonly store: Store,
     private readonly runner: TaskRunner,
-    private readonly findPullRequest: FindPullRequest,
   ) {
     this.projects = new Map(projects.map((project) => [project.id, project]));
     this.interrupted = this.store.failInterruptedRuns();
@@ -43,11 +46,29 @@ export class Coordinator {
 
     this.recovery = Promise.all(
       this.interrupted.map(async (task) => {
-        if (task.workspace) await this.runner.stopWorkspace(task.workspace);
+        if (task.workspace) {
+          try {
+            await this.runner.stopWorkspace(task.workspace);
+            const runtime = this.store.getRuntime(task.id);
+            if (runtime) this.store.setRuntime(task.id, runtime.provider, "stopped");
+          } catch (error) {
+            const runtime = this.store.getRuntime(task.id);
+            if (runtime)
+              this.store.setRuntime(
+                task.id,
+                runtime.provider,
+                "cleanup_failed",
+                runtime.resourceId,
+                error instanceof Error ? error.message : String(error),
+              );
+            console.error("interrupted container cleanup failed", task.id, error);
+          }
+        }
       }),
-    )
-      .then(() => undefined)
-      .catch((error) => console.error("interrupted container cleanup failed", error));
+    ).then(async () => {
+      await this.reconcileRuntimes(false, new Set(this.interrupted.map((task) => task.id)));
+      this.lastReconcile = Date.now();
+    });
 
     void this.tick();
   }
@@ -97,8 +118,21 @@ export class Coordinator {
   }
 
   cancelTask(taskId: string): void {
+    const previous = this.store.getTask(taskId);
     this.store.cancelTask(taskId);
-    this.controllers.get(taskId)?.abort();
+    const controller = this.controllers.get(taskId);
+    controller?.abort();
+    if (
+      !controller &&
+      previous &&
+      !["completed", "failed", "cancelled"].includes(previous.status)
+    ) {
+      const stopping = this.stopCancelledRuntime(taskId);
+      this.active.add(stopping);
+      void stopping
+        .catch((error) => console.error("cancelled runtime stop error", taskId, error))
+        .finally(() => this.active.delete(stopping));
+    }
   }
 
   listProjects(): Project[] {
@@ -116,11 +150,16 @@ export class Coordinator {
 
     try {
       await this.recovery;
+      if (Date.now() - this.lastReconcile > 60_000) {
+        this.lastReconcile = Date.now();
+        await this.reconcileRuntimes(true);
+      }
       if (Date.now() - this.lastCleanup > 60_000) {
         this.lastCleanup = Date.now();
         this.cleanupPromise = this.cleanup().finally(() => {
           this.cleanupPromise = null;
         });
+        await this.cleanupPromise;
       }
 
       const limits = new Map(
@@ -148,6 +187,8 @@ export class Coordinator {
     const controller = new AbortController();
     this.controllers.set(task.id, controller);
     const progress = (stage: string) => {
+      if (stage === "environment.start")
+        this.store.setRuntime(task.id, this.store.getRecipe(task.id)!.environment.type, "starting");
       const saved = this.store.addEvent(task.id, runId, "run.progress", stage);
       this.events.emit("event", saved);
     };
@@ -191,13 +232,17 @@ export class Coordinator {
           ? task.prompt
           : `Original task:\n${task.prompt}\n\nCurrent instruction:\n${run.prompt}`;
       const publishingInstruction = project.publishPullRequest
-        ? `\n\nGitHub App credentials are available in this Dev Container for this repository. You own publication with git and gh. If task names a Linked PR, use that PR and its head branch (gh pr checkout); do not create another PR. Otherwise commit changes, push branch overlord/${task.id}, and create a draft PR. For PR title/body follow-ups, use gh pr edit. Never push ${project.baseBranch}. Use a concise title based on the issue. Include PR URL in your final response.`
+        ? `\n\nGitHub App credentials are available in this Dev Container for this repository. You own publication with git and gh. If task names a Linked PR, use that PR and its head branch (gh pr checkout); do not create another PR. Otherwise commit changes, push branch overlord/${task.id}, and create a draft PR. For PR title/body follow-ups, use gh pr edit. Never push ${project.baseBranch}. Use a concise title based on the issue. Verify the final PR with gh pr view and include its URL in your final response.`
         : "";
       const repairInstruction = invalidRecipe
         ? `\n\nRepair ${project.recipePath} before completing the task. Current error: ${invalidRecipe}\nOverlord recipe v1 format:\nversion: 1\nenvironment:\n  type: devcontainer\n  config: .devcontainer/devcontainer.json\nagent:\n  type: codex\n  executable: codex\nchecks: []\nlimits:\n  timeoutMinutes: 90\n  retainWorkspaceHours: 48\nUse a Dev Container config path that exists in this repository.`
         : "";
       const prompt =
         (task.threadId ? run.prompt : startPrompt) + repairInstruction + publishingInstruction;
+      if (["failed", "cleanup_failed"].includes(this.store.getRuntime(task.id)?.status ?? "")) {
+        await this.runner.stopWorkspace(workspace);
+        this.store.setRuntime(task.id, recipe.environment.type, "stopped");
+      }
       const result = await this.runner.execute(
         workspace,
         recipe,
@@ -232,6 +277,11 @@ export class Coordinator {
         task.threadId ?? undefined,
         progress,
         startPrompt + repairInstruction + publishingInstruction,
+        (resource) => {
+          this.store.setRuntime(task.id, resource.provider, "ready", resource.id);
+          const saved = this.store.addEvent(task.id, runId, "runtime.ready", resource.id);
+          this.events.emit("event", saved);
+        },
       );
 
       if (result.threadId) this.store.setThreadId(task.id, result.threadId);
@@ -242,18 +292,9 @@ export class Coordinator {
 
       if (controller.signal.aborted) throw new Error("Task cancelled");
       if (project.publishPullRequest) await resolveRecipe(workspace, project);
-      if (project.publishPullRequest) progress("pr.verify");
-      const prUrl = project.publishPullRequest
-        ? await this.findPullRequest(
-            workspace,
-            project,
-            task.id,
-            `${task.prompt}\n${run.prompt}`,
-            controller.signal,
-          )
-        : null;
+      const prUrl = project.publishPullRequest ? reportedPullRequest(summary) : null;
       if (project.publishPullRequest && !prUrl)
-        throw new Error("Agent did not publish a pull request for this task");
+        throw new Error("Agent did not report a pull request URL for this task");
       if (prUrl) {
         const saved = this.store.addEvent(task.id, runId, "artifact.pr", prUrl);
         this.events.emit("event", saved);
@@ -266,6 +307,13 @@ export class Coordinator {
       this.store.finishRun(runId, "completed", message, null);
       this.emitLatest(task.id);
     } catch (error) {
+      const runtime = this.store.getRuntime(task.id);
+      if (runtime?.status === "starting") {
+        const message = error instanceof Error ? error.message : String(error);
+        this.store.setRuntime(task.id, runtime.provider, "failed", null, message);
+        const saved = this.store.addEvent(task.id, runId, "runtime.failed", message);
+        this.events.emit("event", saved);
+      }
       const cancelled =
         controller.signal.aborted || this.store.getTask(task.id)?.status === "cancelled";
       this.store.finishRun(
@@ -274,6 +322,7 @@ export class Coordinator {
         null,
         error instanceof Error ? error.message : String(error),
       );
+      if (cancelled) await this.stopCancelledRuntime(task.id);
 
       this.emitLatest(task.id);
     } finally {
@@ -287,20 +336,125 @@ export class Coordinator {
     if (latest) this.events.emit("event", latest);
   }
 
+  private async stopCancelledRuntime(taskId: string): Promise<void> {
+    if (this.stoppingRuntimes.has(taskId)) return;
+    const task = this.store.getTask(taskId);
+    if (!task?.workspace || task.status !== "cancelled") return;
+    const runtime = this.store.getRuntime(taskId);
+    const provider = runtime?.provider ?? this.store.getRecipe(taskId)?.environment.type;
+    this.stoppingRuntimes.add(taskId);
+    try {
+      if (provider)
+        this.store.setRuntime(taskId, provider, "stop_requested", runtime?.resourceId ?? null);
+      try {
+        await this.runner.stopWorkspace(task.workspace);
+        if (provider) {
+          this.store.setRuntime(taskId, provider, "stopped");
+          const saved = this.store.addEvent(taskId, null, "runtime.stopped", "Task cancelled");
+          this.events.emit("event", saved);
+        }
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        if (provider) {
+          this.store.setRuntime(
+            taskId,
+            provider,
+            "unverified",
+            runtime?.resourceId ?? null,
+            message,
+          );
+          const saved = this.store.addEvent(taskId, null, "runtime.stop_failed", message);
+          this.events.emit("event", saved);
+        }
+        console.error("cancelled runtime stop failed", taskId, error);
+      }
+    } finally {
+      this.stoppingRuntimes.delete(taskId);
+    }
+  }
+
+  private async reconcileRuntimes(
+    terminalOnly: boolean,
+    skipped = new Set<string>(),
+  ): Promise<void> {
+    for (const { workspace, taskStatus, runtime } of this.store.runtimesToReconcile(terminalOnly)) {
+      if (skipped.has(runtime.taskId)) continue;
+      if (taskStatus === "cancelled") {
+        await this.stopCancelledRuntime(runtime.taskId);
+        continue;
+      }
+      if (runtime.status === "stopping" || runtime.status === "stop_requested") continue;
+      try {
+        const actual = await this.runner.inspectWorkspace(workspace, AbortSignal.timeout(10_000));
+        if (this.store.getTask(runtime.taskId)?.status === "cancelled") continue;
+        if (this.store.getRuntime(runtime.taskId)?.status !== runtime.status) continue;
+        if (actual) {
+          if (runtime.status !== "ready" || runtime.resourceId !== actual.id) {
+            this.store.setRuntime(runtime.taskId, actual.provider, "ready", actual.id);
+            const saved = this.store.addEvent(runtime.taskId, null, "runtime.ready", actual.id);
+            this.events.emit("event", saved);
+          }
+        } else {
+          this.store.setRuntime(runtime.taskId, runtime.provider, "stopped");
+          const saved = this.store.addEvent(
+            runtime.taskId,
+            null,
+            "runtime.stopped",
+            "Runtime unavailable during reconciliation",
+          );
+          this.events.emit("event", saved);
+        }
+      } catch (error) {
+        if (this.store.getTask(runtime.taskId)?.status === "cancelled") continue;
+        if (this.store.getRuntime(runtime.taskId)?.status !== runtime.status) continue;
+        const message = error instanceof Error ? error.message : String(error);
+        this.store.setRuntime(
+          runtime.taskId,
+          runtime.provider,
+          "unverified",
+          runtime.resourceId,
+          message,
+        );
+        const saved = this.store.addEvent(runtime.taskId, null, "runtime.unverified", message);
+        this.events.emit("event", saved);
+      }
+    }
+  }
+
   private async cleanup(): Promise<void> {
     for (const task of this.store.terminalTasksWithWorkspace()) {
+      if (this.stoppingRuntimes.has(task.id)) continue;
       const recipe = this.store.getRecipe(task.id);
+      const runtime = this.store.getRuntime(task.id);
       if (
         !recipe ||
         !task.workspace ||
-        Date.now() - Date.parse(task.updatedAt) < recipe.limits.retainWorkspaceHours * 3_600_000
+        (runtime?.status !== "stopping" &&
+          runtime?.status !== "cleanup_failed" &&
+          Date.now() - Date.parse(task.updatedAt) < recipe.limits.retainWorkspaceHours * 3_600_000)
       )
         continue;
-      if (!this.store.claimWorkspaceCleanup(task)) continue;
+      if (!this.store.claimWorkspaceCleanup(task, recipe.environment.type)) continue;
       try {
         await this.runner.dispose(task.workspace);
+        this.store.finishWorkspaceCleanup(task.id, task.workspace, recipe.environment.type);
+        const saved = this.store.addEvent(task.id, null, "runtime.stopped", "");
+        this.events.emit("event", saved);
       } catch (error) {
-        this.store.setWorkspace(task.id, task.workspace);
+        this.store.setRuntime(
+          task.id,
+          recipe.environment.type,
+          "cleanup_failed",
+          runtime?.resourceId ?? null,
+          error instanceof Error ? error.message : String(error),
+        );
+        const saved = this.store.addEvent(
+          task.id,
+          null,
+          "runtime.cleanup_failed",
+          error instanceof Error ? error.message : String(error),
+        );
+        this.events.emit("event", saved);
         console.error("workspace cleanup failed", task.id, error);
       }
     }

@@ -98,13 +98,17 @@ function eventLabel(event) {
   }
   return ({'task.queued':'Task accodato','run.queued':'Follow-up accodato','run.started':'Run avviata',
     'run.warning':'Avviso','run.completed':'Run completata','run.failed':'Run fallita',
-    'run.cancelled':'Run annullata','task.cancelled':'Task annullato','artifact.pr':'Pull request'})[event.type] || event.type;
+    'run.cancelled':'Run annullata','task.cancelled':'Task annullato','artifact.pr':'Pull request',
+    'runtime.ready':'Ambiente pronto','runtime.failed':'Ambiente fallito',
+    'runtime.stopped':'Ambiente fermato','runtime.unverified':'Ambiente non verificato',
+    'runtime.stop_failed':'Arresto ambiente fallito',
+    'runtime.cleanup_failed':'Pulizia ambiente fallita'})[event.type] || event.type;
 }
 function renderEvents(events) {
   eventsList.replaceChildren();
   for (const event of events.slice().reverse()) {
     const row = document.createElement('li');
-    if (event.type === 'run.failed') row.className = 'failed';
+    if (['run.failed', 'runtime.failed', 'runtime.unverified', 'runtime.stop_failed', 'runtime.cleanup_failed'].includes(event.type)) row.className = 'failed';
     if (event.type === 'run.progress') row.className = 'progress';
     const heading = document.createElement('strong');
     heading.textContent = eventLabel(event);

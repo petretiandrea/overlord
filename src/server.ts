@@ -103,7 +103,7 @@ export function createOverlordServer(
       return;
     }
 
-    response.json({ ...task, runs: store.getRuns(task.id) });
+    response.json({ ...task, runs: store.getRuns(task.id), runtime: store.getRuntime(task.id) });
   });
 
   app.get("/tasks/:id/events", (request, response) => {

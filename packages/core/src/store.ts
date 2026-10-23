@@ -23,6 +23,23 @@ export interface TaskEvent {
   createdAt: string;
 }
 
+export interface RuntimeRecord {
+  taskId: string;
+  provider: string;
+  resourceId: string | null;
+  status:
+    | "starting"
+    | "ready"
+    | "unverified"
+    | "failed"
+    | "stop_requested"
+    | "stopping"
+    | "stopped"
+    | "cleanup_failed";
+  error: string | null;
+  updatedAt: string;
+}
+
 export class Store {
   private db: Database.Database;
 
@@ -71,6 +88,14 @@ export class Store {
         created_at TEXT NOT NULL
       );
       CREATE INDEX IF NOT EXISTS events_task ON events(task_id, id);
+      CREATE TABLE IF NOT EXISTS runtimes (
+        task_id TEXT PRIMARY KEY REFERENCES tasks(id),
+        provider TEXT NOT NULL,
+        resource_id TEXT,
+        status TEXT NOT NULL,
+        error TEXT,
+        updated_at TEXT NOT NULL
+      );
     `);
   }
 
@@ -160,6 +185,8 @@ export class Store {
       const task = this.getTask(taskId);
       if (!task) throw new Error("Task not found");
       if (task.status === "cancelled") throw new Error("Task cancelled");
+      if (this.getRuntime(taskId)?.status === "stopping")
+        throw new Error("Workspace cleanup in progress; retry after cleanup");
 
       const existing = this.db
         .prepare("SELECT * FROM runs WHERE idempotency_key=?")
@@ -244,6 +271,63 @@ export class Store {
     return { id: Number(info.lastInsertRowid), taskId, runId, type, body, createdAt: now };
   }
 
+  getRuntime(taskId: string): RuntimeRecord | null {
+    const row = this.db.prepare("SELECT * FROM runtimes WHERE task_id=?").get(taskId) as
+      Record<string, unknown> | undefined;
+    return row
+      ? {
+          taskId: String(row.task_id),
+          provider: String(row.provider),
+          resourceId: row.resource_id as string | null,
+          status: row.status as RuntimeRecord["status"],
+          error: row.error as string | null,
+          updatedAt: String(row.updated_at),
+        }
+      : null;
+  }
+
+  runtimesToReconcile(terminalOnly = false): {
+    workspace: string;
+    taskStatus: TaskStatus;
+    runtime: RuntimeRecord;
+  }[] {
+    const rows = this.db
+      .prepare(
+        `SELECT t.workspace, t.status AS task_status, r.task_id
+         FROM runtimes r JOIN tasks t ON t.id=r.task_id
+         WHERE t.workspace IS NOT NULL
+           AND r.status IN ('ready','starting','unverified','stop_requested','stopping')
+           ${terminalOnly ? "AND t.status IN ('completed','failed','cancelled')" : ""}`,
+      )
+      .all() as { workspace: string; task_status: TaskStatus; task_id: string }[];
+    return rows.map((row) => ({
+      workspace: row.workspace,
+      taskStatus: row.task_status,
+      runtime: this.getRuntime(row.task_id)!,
+    }));
+  }
+
+  setRuntime(
+    taskId: string,
+    provider: string,
+    status: RuntimeRecord["status"],
+    resourceId: string | null = null,
+    error: string | null = null,
+  ): void {
+    this.db
+      .prepare(
+        `INSERT INTO runtimes (task_id,provider,resource_id,status,error,updated_at)
+         VALUES (?,?,?,?,?,?)
+         ON CONFLICT(task_id) DO UPDATE SET
+           provider=excluded.provider,
+           resource_id=excluded.resource_id,
+           status=excluded.status,
+           error=excluded.error,
+           updated_at=excluded.updated_at`,
+      )
+      .run(taskId, provider, resourceId, status, error, new Date().toISOString());
+  }
+
   claimRun(projectLimits: Map<string, number>): Run | null {
     return this.db.transaction(() => {
       const rows = this.db
@@ -309,13 +393,27 @@ export class Store {
     ).map(taskFromRow);
   }
 
-  claimWorkspaceCleanup(task: Task): boolean {
-    const info = this.db
-      .prepare(
-        "UPDATE tasks SET workspace=NULL,updated_at=? WHERE id=? AND workspace=? AND updated_at=? AND status IN ('completed','failed','cancelled')",
-      )
-      .run(new Date().toISOString(), task.id, task.workspace, task.updatedAt);
-    return info.changes === 1;
+  claimWorkspaceCleanup(task: Task, provider: string): boolean {
+    return this.db.transaction(() => {
+      const info = this.db
+        .prepare(
+          "UPDATE tasks SET updated_at=? WHERE id=? AND workspace=? AND updated_at=? AND status IN ('completed','failed','cancelled')",
+        )
+        .run(new Date().toISOString(), task.id, task.workspace, task.updatedAt);
+      if (info.changes !== 1) return false;
+      this.setRuntime(task.id, provider, "stopping", this.getRuntime(task.id)?.resourceId ?? null);
+      return true;
+    })();
+  }
+
+  finishWorkspaceCleanup(taskId: string, workspace: string, provider: string): void {
+    this.db.transaction(() => {
+      const info = this.db
+        .prepare("UPDATE tasks SET workspace=NULL,updated_at=? WHERE id=? AND workspace=?")
+        .run(new Date().toISOString(), taskId, workspace);
+      if (info.changes !== 1) throw new Error("Workspace changed during cleanup");
+      this.setRuntime(taskId, provider, "stopped");
+    })();
   }
 
   setThreadId(taskId: string, threadId: string): void {

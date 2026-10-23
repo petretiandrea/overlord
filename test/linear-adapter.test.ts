@@ -34,7 +34,6 @@ test("Linear follow-up waits for created session task", async () => {
       new DevContainerEnvironment(join(dir, "work")),
       new CodexAgent(),
     ),
-    async () => null,
   );
   await coordinator.stop();
   let releaseAcknowledgement: () => void = () => {};
@@ -145,7 +144,6 @@ test("Linear response omits container-only file links", async () => {
       new DevContainerEnvironment(join(dir, "work")),
       new CodexAgent(),
     ),
-    async () => null,
   );
   await coordinator.stop();
   const sent: string[] = [];
@@ -201,7 +199,6 @@ test("Linear asks for project, validates choice, and reuses issue route", async 
       new DevContainerEnvironment(join(dir, "work")),
       new CodexAgent(),
     ),
-    async () => null,
   );
   await coordinator.stop();
   const selections: string[][] = [];
@@ -297,7 +294,6 @@ test("Linear repo hint imports matching GitHub repository before creating task",
       new DevContainerEnvironment(join(dir, "work")),
       new CodexAgent(),
     ),
-    async () => null,
   );
   await coordinator.stop();
   const repositorySelections: string[][] = [];

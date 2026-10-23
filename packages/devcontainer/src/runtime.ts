@@ -1,4 +1,4 @@
-import { readFile, realpath, stat, writeFile } from "node:fs/promises";
+import { readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -13,14 +13,28 @@ import {
 
 const githubTokenPath = "/tmp/overlord-github-token";
 const githubAskpassPath = "/tmp/overlord-git-askpass";
+const githubBinDir = "/tmp/overlord-bin";
 const githubAskpass = `#!/bin/sh
 case "$1" in
   *Username*) printf '%s\\n' 'x-access-token' ;;
   *) cat ${githubTokenPath} ;;
 esac
 `;
+const githubGh = `#!/bin/sh
+set -e
+export GH_TOKEN="$(cat ${githubTokenPath})"
+IFS=:
+for directory in $PATH; do
+  if [ "$directory" != "${githubBinDir}" ] && [ -x "$directory/gh" ]; then
+    exec "$directory/gh" "$@"
+  fi
+done
+echo 'gh not found in Dev Container' >&2
+exit 127
+`;
 const githubEnvironment = `if [ -f ${githubTokenPath} ]; then
-  export GH_TOKEN="$(cat ${githubTokenPath})" GIT_ASKPASS=${githubAskpassPath} GIT_TERMINAL_PROMPT=0
+  unset GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN
+  export PATH=${githubBinDir}:$PATH GIT_ASKPASS=${githubAskpassPath} GIT_TERMINAL_PROMPT=0
   export GIT_CONFIG_COUNT=3
   export GIT_CONFIG_KEY_0=url.https://github.com/.insteadOf GIT_CONFIG_VALUE_0=git@github.com:
   export GIT_CONFIG_KEY_1=url.https://github.com/.insteadOf GIT_CONFIG_VALUE_1=ssh://git@github.com/
@@ -44,11 +58,25 @@ async function devcontainerBin(): Promise<string> {
 }
 
 export class DevContainerEnvironment implements ExecutionEnvironment {
+  private readonly activeRefresh = new Map<string, () => void>();
+
   constructor(
     private readonly workRoot: string,
     private readonly credentials?: ContainerCredentials,
     private readonly repositoryCredentials?: RepositoryCredentials,
   ) {}
+
+  async inspect(
+    workspace: string,
+    signal?: AbortSignal,
+  ): Promise<{ provider: string; id: string } | null> {
+    const containerId = await this.storedContainerId(workspace);
+    if (!containerId) return null;
+    const state = await this.containerState(containerId, this.taskId(workspace), signal);
+    return state === "running" && (await this.remoteWorkspaceFolder(workspace))
+      ? { provider: "devcontainer", id: containerId }
+      : null;
+  }
 
   async start(
     workspace: string,
@@ -59,6 +87,7 @@ export class DevContainerEnvironment implements ExecutionEnvironment {
     if (config.type !== "devcontainer" && config.type !== "devcontainer-default")
       throw new Error(`Unsupported environment: ${config.type}`);
 
+    this.activeRefresh.get(workspace)?.();
     const taskId = this.taskId(workspace);
     const isDefault = config.type === "devcontainer-default";
     const configPath = isDefault
@@ -71,13 +100,18 @@ export class DevContainerEnvironment implements ExecutionEnvironment {
       ? ["--remote-env", `${credential.env}=${credential.target}`]
       : [];
     let containerId = await this.storedContainerId(workspace);
-    let startupWarning: string | undefined;
 
     if (containerId) {
       onProgress?.("container.resume");
-      if ((await this.containerState(containerId, taskId)) !== "running")
-        throw new Error("Existing Dev Container is unavailable; workspace cannot resume");
-    } else {
+      if (
+        (await this.containerState(containerId, taskId, signal)) !== "running" ||
+        !(await this.remoteWorkspaceFolder(workspace))
+      ) {
+        await this.stop(workspace);
+        containerId = undefined;
+      }
+    }
+    if (!containerId) {
       if (isDefault) await this.writeDefaultConfig(configPath);
       const configReal = await realpath(configPath);
       onProgress?.("container.config.ready");
@@ -111,28 +145,8 @@ export class DevContainerEnvironment implements ExecutionEnvironment {
           : []),
         ...credentialArgs,
       ];
-      let started;
-      try {
-        if (orphan) throw new Error("Previous Dev Container setup left an untracked container");
-        started = await checked(bin, upArgs(configPath), { signal });
-      } catch (error) {
-        if (isDefault || signal.aborted) throw error;
-        const reason = error instanceof Error ? error.message : String(error);
-        const relevant = reason
-          .split("\n")
-          .filter((line) =>
-            /postCreateCommand|No such file|failed with exit code|Command failed/.test(line),
-          )
-          .slice(-4)
-          .join("\n");
-        startupWarning = `Project Dev Container failed. Recovery container active. ${relevant || reason.slice(-800)}`;
-        onProgress?.("container.fallback");
-        const recoveryConfig = join(dirname(workspace), "devcontainer.json");
-        await this.writeDefaultConfig(recoveryConfig);
-        started = await checked(bin, [...upArgs(recoveryConfig), "--remove-existing-container"], {
-          signal,
-        });
-      }
+      if (orphan) await this.stop(workspace);
+      const started = await checked(bin, upArgs(configPath), { signal });
       const startedInfo = JSON.parse(started.output.trim().split("\n").at(-1) ?? "{}") as {
         containerId?: string;
         remoteWorkspaceFolder?: string;
@@ -153,28 +167,40 @@ export class DevContainerEnvironment implements ExecutionEnvironment {
 
     onProgress?.("container.ready");
 
-    const remoteFolder = (
-      await readFile(join(dirname(workspace), "remote-workspace-folder"), "utf8")
-    ).trim();
-    if (!isAbsolute(remoteFolder)) throw new Error("Invalid remote workspace folder");
+    const remoteFolder = await this.remoteWorkspaceFolder(workspace);
+    if (!remoteFolder) throw new Error("Remote workspace folder missing after startup");
 
-    let githubToken: string | undefined;
+    const redactedTokens = new Set<string>();
+    let closeRefresh: (() => void) | undefined;
     if (this.repositoryCredentials) {
       const repository = (
         await checked("git", ["-C", workspace, "remote", "get-url", "origin"], { signal })
       ).output.trim();
-      const auth = await this.repositoryCredentials.environment(repository);
-      if (!auth?.GH_TOKEN) throw new Error("GitHub App installation token unavailable");
-      githubToken = auth.GH_TOKEN;
+      const lease = await this.repositoryCredentials.lease(repository);
+      if (!lease.token || lease.expiresAt <= Date.now())
+        throw new Error("GitHub App installation token unavailable");
       const user = (
         await checked(bin, ["exec", "--container-id", containerId, "id", "-u"], { signal })
       ).output.trim();
       if (!/^\d+$/.test(user)) throw new Error("Invalid Dev Container user ID");
-      await checked(
-        "docker",
-        ["exec", "-i", "-u", user, containerId, "sh", "-c", `umask 077; cat > ${githubTokenPath}`],
-        { signal, input: githubToken },
-      );
+      const writeToken = async (token: string) => {
+        await checked(
+          "docker",
+          [
+            "exec",
+            "-i",
+            "-u",
+            user,
+            containerId,
+            "sh",
+            "-c",
+            `umask 077; cat > ${githubTokenPath}.next && mv ${githubTokenPath}.next ${githubTokenPath}`,
+          ],
+          { input: token },
+        );
+        redactedTokens.add(token);
+      };
+      await writeToken(lease.token);
       await checked(
         "docker",
         [
@@ -189,13 +215,59 @@ export class DevContainerEnvironment implements ExecutionEnvironment {
         ],
         { signal, input: githubAskpass },
       );
+      await checked(
+        "docker",
+        [
+          "exec",
+          "-i",
+          "-u",
+          user,
+          containerId,
+          "sh",
+          "-c",
+          `umask 077; mkdir -p ${githubBinDir}; cat > ${githubBinDir}/gh; chmod 700 ${githubBinDir}/gh`,
+        ],
+        { signal, input: githubGh },
+      );
+
+      let closed = false;
+      let timer: NodeJS.Timeout | undefined;
+      const schedule = (delay: number) => {
+        if (closed || !Number.isFinite(delay)) return;
+        timer = setTimeout(() => void refresh(), Math.max(1_000, delay));
+        timer.unref();
+      };
+      const refresh = async () => {
+        try {
+          const next = await this.repositoryCredentials!.lease(repository);
+          if (closed) return;
+          if (!next.token || next.expiresAt <= Date.now())
+            throw new Error("GitHub App installation token expired");
+          if (!redactedTokens.has(next.token)) await writeToken(next.token);
+          schedule(next.expiresAt - Date.now() - 5 * 60_000);
+        } catch (error) {
+          if (closed) return;
+          console.error("GitHub App token refresh failed", taskId, error);
+          schedule(60_000);
+        }
+      };
+      closeRefresh = () => {
+        closed = true;
+        if (timer) clearTimeout(timer);
+        this.activeRefresh.delete(workspace);
+      };
+      this.activeRefresh.set(workspace, closeRefresh);
+      schedule(lease.expiresAt - Date.now() - 5 * 60_000);
     }
 
     return {
-      startupWarning,
+      resource: { provider: "devcontainer", id: containerId },
+      close: closeRefresh,
       run: (args, options = {}) => {
-        const redact = (value: string) =>
-          githubToken ? value.replaceAll(githubToken, "[REDACTED]") : value;
+        const redact = (value: string) => {
+          for (const token of redactedTokens) value = value.replaceAll(token, "[REDACTED]");
+          return value;
+        };
         return run(
           bin,
           [
@@ -224,7 +296,7 @@ export class DevContainerEnvironment implements ExecutionEnvironment {
     await writeFile(
       path,
       JSON.stringify({
-        name: "Overlord recovery",
+        name: "Overlord default",
         image: "mcr.microsoft.com/devcontainers/universal:2",
         postCreateCommand: "sudo npm install -g @openai/codex",
       }),
@@ -233,12 +305,22 @@ export class DevContainerEnvironment implements ExecutionEnvironment {
   }
 
   async stop(workspace: string): Promise<void> {
+    this.activeRefresh.get(workspace)?.();
     const taskId = this.taskId(workspace);
     const containerId = await this.storedContainerId(workspace);
-    if (!containerId) return;
-    if ((await this.containerState(containerId, taskId)) === "missing") return;
-
-    await checked("docker", ["rm", "-f", containerId]);
+    const labeled = (
+      await checked("docker", ["ps", "-aq", "--filter", `label=overlord.task=${taskId}`])
+    ).output
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean);
+    const ids = new Set([...(containerId ? [containerId] : []), ...labeled]);
+    for (const id of ids) {
+      if ((await this.containerState(id, taskId)) !== "missing")
+        await checked("docker", ["rm", "-f", id]);
+    }
+    await rm(join(dirname(workspace), "container-id"), { force: true });
+    await rm(join(dirname(workspace), "remote-workspace-folder"), { force: true });
   }
 
   private async storedContainerId(workspace: string): Promise<string | undefined> {
@@ -251,20 +333,35 @@ export class DevContainerEnvironment implements ExecutionEnvironment {
       throw error;
     }
 
-    if (!/^[a-f0-9]{12,64}$/.test(containerId)) throw new Error("Invalid stored container ID");
-    return containerId;
+    return /^[a-f0-9]{12,64}$/.test(containerId) ? containerId : undefined;
+  }
+
+  private async remoteWorkspaceFolder(workspace: string): Promise<string | null> {
+    let folder: string;
+    try {
+      folder = (await readFile(join(dirname(workspace), "remote-workspace-folder"), "utf8")).trim();
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+      throw error;
+    }
+    return isAbsolute(folder) ? folder : null;
   }
 
   private async containerState(
     containerId: string,
     taskId: string,
+    signal?: AbortSignal,
   ): Promise<"running" | "stopped" | "missing"> {
-    const result = await run("docker", [
-      "inspect",
-      "--format",
-      '{{index .Config.Labels "overlord.task"}}|{{.State.Running}}',
-      containerId,
-    ]);
+    const result = await run(
+      "docker",
+      [
+        "inspect",
+        "--format",
+        '{{index .Config.Labels "overlord.task"}}|{{.State.Running}}',
+        containerId,
+      ],
+      { signal },
+    );
 
     if (result.exitCode !== 0) {
       if (/No such (object|container)/i.test(result.output)) return "missing";

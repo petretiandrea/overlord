@@ -67,13 +67,16 @@ test("default recipe warning reaches Linear delivery queue", async () => {
     async prepare() {
       return workspace;
     },
+    async inspectWorkspace() {
+      return null;
+    },
     async execute() {
       return { summary: "done", checks: [] };
     },
     async stopWorkspace() {},
     async dispose() {},
   };
-  const coordinator = new Coordinator([project], store, runner, async () => null);
+  const coordinator = new Coordinator([project], store, runner);
   try {
     coordinator.start();
     const task = coordinator.submitTask("example", "Inspect", "linear", "session-1");
@@ -110,10 +113,12 @@ test("invalid repository recipe lets agent repair it before publishing", async (
   const store = new Store(database);
   const linearStore = new LinearStore(database);
   let prompt = "";
-  let published = false;
   const runner: TaskRunner = {
     async prepare() {
       return workspace;
+    },
+    async inspectWorkspace() {
+      return null;
     },
     async execute(_workspace, _recipe, text) {
       prompt = text;
@@ -121,15 +126,12 @@ test("invalid repository recipe lets agent repair it before publishing", async (
         join(workspace, "overlord.yaml"),
         "version: 1\nenvironment:\n  type: devcontainer\n  config: .devcontainer/devcontainer.json\nagent:\n  type: codex\nchecks: []\nlimits:\n  timeoutMinutes: 90\n  retainWorkspaceHours: 48\n",
       );
-      return { summary: "fixed", checks: [] };
+      return { summary: "fixed https://github.com/example/repo/pull/1", checks: [] };
     },
     async stopWorkspace() {},
     async dispose() {},
   };
-  const coordinator = new Coordinator([project], store, runner, async () => {
-    published = true;
-    return "https://github.com/example/repo/pull/1";
-  });
+  const coordinator = new Coordinator([project], store, runner);
   try {
     const task = coordinator.submitTask("example", "Fix recipe", "linear", "session-1");
     for (
@@ -139,7 +141,10 @@ test("invalid repository recipe lets agent repair it before publishing", async (
     )
       await new Promise((resolve) => setTimeout(resolve, 10));
     assert.equal(store.getTask(task.id)?.status, "completed");
-    assert.equal(published, true);
+    assert.equal(
+      store.getEvents(task.id).find((event) => event.type === "artifact.pr")?.body,
+      "https://github.com/example/repo/pull/1",
+    );
     assert.match(prompt, /environmentRecipes/);
     assert.match(prompt, /version: 1/);
     const warning = store.getEvents(task.id).find((event) => event.type === "run.warning");

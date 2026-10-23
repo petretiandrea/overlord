@@ -61,3 +61,26 @@ test("cancel does not overwrite completed task", () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("runtime identity and failure survive store restart", () => {
+  const dir = mkdtempSync(join(tmpdir(), "overlord-runtime-store-"));
+  const path = join(dir, "state.db");
+  const store = new Store(path);
+  const task = store.createTask("app", "work", "api", null, "runtime-key");
+  store.setRuntime(task.id, "devcontainer", "starting");
+  store.setRuntime(task.id, "devcontainer", "failed", null, "setup failed");
+  store.close();
+
+  const reopened = new Store(path);
+  try {
+    assert.equal(reopened.getRuntime(task.id)?.status, "failed");
+    assert.equal(reopened.getRuntime(task.id)?.error, "setup failed");
+    reopened.setRuntime(task.id, "devcontainer", "ready", "abc123");
+    assert.equal(reopened.getRuntime(task.id)?.resourceId, "abc123");
+    reopened.setRuntime(task.id, "devcontainer", "stopped");
+    assert.equal(reopened.getRuntime(task.id)?.resourceId, null);
+  } finally {
+    reopened.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

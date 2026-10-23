@@ -11,7 +11,7 @@ Moduli npm workspace: `packages/core` possiede task, run, store, recipe e interf
 - Node.js 22+, Docker, Git
 - Repository Git con `overlord.yaml` e `devcontainer.json`
 - Codex CLI installato **nel Dev Container** e sull'host; login ChatGPT condiviso nel data dir Overlord
-- Per PR GitHub: `gh` installato sull'host per verifica e nel Dev Container per pubblicazione; GitHub App configurata e installata sul repository
+- Per PR GitHub: `gh` nel Dev Container; GitHub App configurata e installata sul repository
 - Per Linear: app OAuth Agent, webhook HTTPS pubblico e signing secret
 
 ## Avvio
@@ -34,7 +34,7 @@ curl -i -H "Authorization: Bearer $OVERLORD_API_TOKEN" https://overlord.example.
 
 Aprire URL nell'header `Location` e completare installazione come admin Linear.
 
-Registro progetti e mapping Linear persistono in `OVERLORD_DATA_DIR/state.db` (default `.overlord/state.db`) e si configurano da `/setup`. Credenziali Linear App vivono in `OVERLORD_DATA_DIR/linear-app.json`; token OAuth delle installazioni vivono nel database. Login Codex vive in `OVERLORD_DATA_DIR/codex-home`; GitHub App in `github-app.json`. Tutti i progetti riusano credenziali globali. Host clona repository; agente nel Dev Container usa token di installazione GitHub App per commit, push e PR. Host verifica PR e invia URL a Linear. File per repository: [overlord.yaml](docs/examples/overlord.yaml), [specifica](docs/recipe-v1.md). `publishPullRequest: false` disabilita istruzioni di pubblicazione; `true` chiede all'agente di creare o aggiornare PR draft.
+Registro progetti e mapping Linear persistono in `OVERLORD_DATA_DIR/state.db` (default `.overlord/state.db`) e si configurano da `/setup`. Credenziali Linear App vivono in `OVERLORD_DATA_DIR/linear-app.json`; token OAuth delle installazioni vivono nel database. Login Codex vive in `OVERLORD_DATA_DIR/codex-home`; GitHub App in `github-app.json`. Tutti i progetti riusano credenziali globali. Host clona repository e fornisce credenziali GitHub App al Dev Container; agente esegue commit, push, verifica e PR. Overlord inoltra a Linear URL PR riportato dall'agente, senza interrogare GitHub. File per repository: [overlord.yaml](docs/examples/overlord.yaml), [specifica](docs/recipe-v1.md). `publishPullRequest: false` disabilita istruzioni di pubblicazione; `true` chiede all'agente di creare o aggiornare PR draft.
 
 ## API core
 
@@ -69,4 +69,4 @@ Test Docker usa Codex simulato nel container e non chiama OpenAI o Linear. Per p
 
 ## Confine di fiducia
 
-Overlord valida `overlord.yaml`; se manca o ha YAML/schema invalido, genera Dev Container predefinito nella directory del task e avvisa nel thread Linear. Se `devcontainer up` del progetto fallisce, avvia container di recupero senza lifecycle commands del progetto, comunica errore all'agente e gli chiede di correggere configurazione. Anche un container non registrato lasciato da setup fallito attiva recupero. Recipe invalida va corretta dall'agente prima di pubblicare PR. Prima esecuzione scarica immagine universale e installa Codex CLI. `devcontainer.json` può definire mount e comandi Docker: registrare solo repository amministrati da persone fidate. Credenziale Codex è accessibile dentro container dei task; copia privata vive sotto `OVERLORD_DATA_DIR/codex-home`. Chiave GitHub App resta sull'host; token temporaneo viene scritto in file privato nel container per `git` e `gh`. Nessuna credenziale va salvata nel repository o nell'immagine.
+Overlord valida `overlord.yaml`; se manca o ha YAML/schema invalido, genera Dev Container predefinito nella directory del task e avvisa nel thread Linear. Se `devcontainer up` fallisce, run e runtime risultano falliti con errore persistito; un follow-up ripulisce eventuale container incompleto e riprova la stessa recipe. Nessun ambiente alternativo viene avviato. Stato e identità runtime sono disponibili in `GET /tasks/:id`. Recipe invalida va corretta dall'agente prima di pubblicare PR. Prima esecuzione scarica immagine universale e installa Codex CLI. `devcontainer.json` può definire mount e comandi Docker: registrare solo repository amministrati da persone fidate. Credenziale Codex è accessibile dentro container dei task; copia privata vive sotto `OVERLORD_DATA_DIR/codex-home`. Chiave GitHub App resta sull'host; token limitato al repository viene rinnovato durante il run e scritto in file privato nel container. `git` e `gh` leggono il token corrente a ogni comando. Nessuna credenziale va salvata nel repository o nell'immagine.

@@ -5,6 +5,7 @@ import { runCodexTurn } from "@overlord/codex";
 
 test("Codex turn failure remains a failed run even when process exits zero", async () => {
   const session: EnvironmentSession = {
+    resource: { provider: "fake", id: "runtime-1" },
     run: async (args, options) => {
       if (args.includes("login")) return { exitCode: 0, output: "Logged in using ChatGPT" };
       if (args.includes("exec")) {
@@ -25,6 +26,7 @@ test("missing saved Codex session starts new turn with original task", async () 
   const calls: string[][] = [];
   const events: unknown[] = [];
   const session: EnvironmentSession = {
+    resource: { provider: "fake", id: "runtime-2" },
     run: async (args, options) => {
       calls.push(args);
       if (args.includes("login")) return { exitCode: 0, output: "Logged in using ChatGPT" };

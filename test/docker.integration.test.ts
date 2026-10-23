@@ -23,7 +23,8 @@ test(
       join(source, ".devcontainer", "devcontainer.json"),
       JSON.stringify({
         image: "node:24-bookworm-slim",
-        postCreateCommand: "install -m 755 .devcontainer/fake-codex /usr/local/bin/codex",
+        postCreateCommand:
+          "install -m 755 .devcontainer/fake-codex /usr/local/bin/codex && install -m 755 .devcontainer/fake-gh /usr/local/bin/gh",
       }),
     );
     writeFileSync(
@@ -32,13 +33,19 @@ test(
         "#!/bin/sh",
         'if [ "$1" = "--version" ]; then echo fake-codex; exit 0; fi',
         'if [ "$1" = "login" ]; then test "$(cat "$CODEX_HOME/auth.json")" = test-login || exit 1; echo "Logged in using ChatGPT"; exit 0; fi',
-        'test "$GH_TOKEN" = test-github-token || exit 1',
+        'test -z "${GH_TOKEN:-}" || exit 1',
         'test -x "$GIT_ASKPASS" || exit 1',
+        'test "$("$GIT_ASKPASS" Password)" = test-github-token || exit 1',
+        "gh auth status || exit 1",
         'echo \'{"type":"thread.started","thread_id":"fake-thread"}\'',
         'echo \'{"type":"item.completed","item":{"type":"agent_message","text":"done"}}\'',
         "touch result.txt",
         "printf '%s' \"${OPENAI_API_KEY:-}\" > auth.txt",
       ].join("\n"),
+    );
+    writeFileSync(
+      join(source, ".devcontainer", "fake-gh"),
+      '#!/bin/sh\ntest "$GH_TOKEN" = test-github-token\n',
     );
     execFileSync("git", ["init", "-b", "main", source]);
     execFileSync("git", ["-C", source, "add", "-A"]);
@@ -72,7 +79,10 @@ test(
       new DevContainerEnvironment(
         join(root, "work"),
         new CodexChatGptCredentials(join(root, "data"), authFile),
-        { environment: async () => ({ GH_TOKEN: "test-github-token" }) },
+        {
+          environment: async () => ({ GH_TOKEN: "test-github-token" }),
+          lease: async () => ({ token: "test-github-token", expiresAt: Infinity }),
+        },
       ),
       new CodexAgent(),
     );
@@ -116,7 +126,7 @@ test(
 );
 
 test(
-  "real failed postCreateCommand falls back to recovery container",
+  "real failed postCreateCommand fails without alternate container",
   { skip: process.env.RUN_DOCKER_INTEGRATION !== "1" },
   async () => {
     const root = mkdtempSync(join(tmpdir(), "overlord-docker-recovery-"));
@@ -128,14 +138,27 @@ test(
     );
     const environment = new DevContainerEnvironment(join(root, "work"));
     try {
-      const session = await environment.start(
+      await assert.rejects(
+        () =>
+          environment.start(
+            workspace,
+            { type: "devcontainer", config: ".devcontainer/devcontainer.json" },
+            AbortSignal.timeout(5 * 60_000),
+          ),
+        /postCreateCommand|exit 17/,
+      );
+      await environment.stop(workspace);
+      writeFileSync(
+        join(workspace, ".devcontainer", "devcontainer.json"),
+        JSON.stringify({ image: "node:24-bookworm-slim", postCreateCommand: "true" }),
+      );
+      const retried = await environment.start(
         workspace,
         { type: "devcontainer", config: ".devcontainer/devcontainer.json" },
         AbortSignal.timeout(5 * 60_000),
       );
-      assert.match(session.startupWarning ?? "", /postCreateCommand/);
-      assert.equal((await session.run(["codex", "--version"])).exitCode, 0);
-      assert.equal((await session.run(["gh", "--version"])).exitCode, 0);
+      assert.equal(retried.resource?.provider, "devcontainer");
+      assert.equal((await retried.run(["node", "--version"])).exitCode, 0);
     } finally {
       await environment.stop(workspace);
       rmSync(root, { recursive: true, force: true });

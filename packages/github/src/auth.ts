@@ -62,7 +62,8 @@ function appJwt(settings: GitHubAppSettings): string {
 export class GitHubAppAuth implements RepositoryCredentials {
   private settings: GitHubAppSettings | null = null;
   private slug: string | null = null;
-  private readonly tokens = new Map<number, InstallationToken>();
+  private readonly tokens = new Map<string, InstallationToken>();
+  private readonly installationIds = new Map<string, number>();
   private repositoryCache: { value: GitHubRepository[]; expiresAt: number } | null = null;
   private readonly settingsPath: string;
   private readonly askpassPath: string;
@@ -109,6 +110,7 @@ export class GitHubAppAuth implements RepositoryCredentials {
     this.settings = settings;
     this.slug = app.slug;
     this.tokens.clear();
+    this.installationIds.clear();
     this.repositoryCache = null;
     return app;
   }
@@ -151,7 +153,7 @@ export class GitHubAppAuth implements RepositoryCredentials {
       );
       for (const installation of installations) {
         if (!Number.isSafeInteger(installation.id)) continue;
-        const token = await this.installationToken(installation.id, this.settings);
+        const token = (await this.installationToken(installation.id, this.settings)).token;
         for (let repoPage = 1; ; repoPage++) {
           const result = await this.api<{
             repositories: {
@@ -195,14 +197,7 @@ export class GitHubAppAuth implements RepositoryCredentials {
   }
 
   async environment(repository: string): Promise<NodeJS.ProcessEnv> {
-    if (!this.settings) throw new Error("GitHub App not configured");
-    const { owner, name } = repositoryName(repository);
-    const installation = await this.api<{ id: number }>(
-      `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/installation`,
-      this.settings,
-    );
-    if (!Number.isSafeInteger(installation.id)) throw new Error("Invalid GitHub installation ID");
-    const token = await this.installationToken(installation.id, this.settings);
+    const { token } = await this.lease(repository);
     await mkdir(this.dataDir, { recursive: true, mode: 0o700 });
     await writeFile(this.askpassPath, askpass, { mode: 0o700 });
     const env: NodeJS.ProcessEnv = {
@@ -223,6 +218,23 @@ export class GitHubAppAuth implements RepositoryCredentials {
     return env;
   }
 
+  async lease(repository: string): Promise<InstallationToken> {
+    if (!this.settings) throw new Error("GitHub App not configured");
+    const { owner, name } = repositoryName(repository);
+    const key = `${owner.toLowerCase()}/${name.toLowerCase()}`;
+    let installationId = this.installationIds.get(key);
+    if (installationId === undefined) {
+      const installation = await this.api<{ id: number }>(
+        `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/installation`,
+        this.settings,
+      );
+      if (!Number.isSafeInteger(installation.id)) throw new Error("Invalid GitHub installation ID");
+      installationId = installation.id;
+      this.installationIds.set(key, installationId);
+    }
+    return this.installationToken(installationId, this.settings, name);
+  }
+
   private validate(settings: GitHubAppSettings): void {
     if (!settings || !/^[1-9]\d*$/.test(settings.appId)) throw new Error("Invalid GitHub App ID");
     if (typeof settings.privateKey !== "string") throw new Error("GitHub private key required");
@@ -236,19 +248,27 @@ export class GitHubAppAuth implements RepositoryCredentials {
     return app;
   }
 
-  private async installationToken(id: number, settings: GitHubAppSettings): Promise<string> {
-    const cached = this.tokens.get(id);
-    if (cached && cached.expiresAt > Date.now() + 5 * 60_000) return cached.token;
+  private async installationToken(
+    id: number,
+    settings: GitHubAppSettings,
+    repository?: string,
+  ): Promise<InstallationToken> {
+    const cacheKey = `${id}:${repository?.toLowerCase() ?? "*"}`;
+    const cached = this.tokens.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now() + 5 * 60_000) return cached;
     const result = await this.api<{ token: string; expires_at: string }>(
       `/app/installations/${id}/access_tokens`,
       settings,
       "POST",
+      undefined,
+      repository ? { repositories: [repository] } : undefined,
     );
     const expiresAt = Date.parse(result.expires_at);
     if (!result.token || !Number.isFinite(expiresAt) || expiresAt <= Date.now())
       throw new Error("Invalid GitHub installation token response");
-    this.tokens.set(id, { token: result.token, expiresAt });
-    return result.token;
+    const token = { token: result.token, expiresAt };
+    this.tokens.set(cacheKey, token);
+    return token;
   }
 
   private async api<T>(
@@ -256,6 +276,7 @@ export class GitHubAppAuth implements RepositoryCredentials {
     settings: GitHubAppSettings,
     method = "GET",
     token?: string,
+    body?: object,
   ): Promise<T> {
     const response = await this.request(`${this.apiBase}${path}`, {
       method,
@@ -263,7 +284,9 @@ export class GitHubAppAuth implements RepositoryCredentials {
         authorization: `Bearer ${token ?? appJwt(settings)}`,
         accept: "application/vnd.github+json",
         "x-github-api-version": "2022-11-28",
+        ...(body ? { "content-type": "application/json" } : {}),
       },
+      ...(body ? { body: JSON.stringify(body) } : {}),
       signal: AbortSignal.timeout(10_000),
     });
     if (!response.ok) throw new Error(`GitHub App API failed (${response.status}) at ${path}`);

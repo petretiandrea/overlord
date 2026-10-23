@@ -26,7 +26,6 @@ test("HTTP API requires token; Linear webhook checks raw signature and timestamp
       new DevContainerEnvironment(join(dir, "work")),
       new CodexAgent(),
     ),
-    async () => null,
   );
   const linear = createLinearIntegration(coordinator, store, databasePath, {
     webhookSecret: "hook-secret",
@@ -102,7 +101,6 @@ test("Linear stop cancels task before credential lookup and records early stop",
       new DevContainerEnvironment(join(dir, "work")),
       new CodexAgent(),
     ),
-    async () => null,
   );
   const linear = createLinearIntegration(coordinator, store, databasePath, {
     webhookSecret: "hook-secret",
@@ -169,7 +167,6 @@ test("core API starts without Linear configuration", async () => {
       new DevContainerEnvironment(join(dir, "work")),
       new CodexAgent(),
     ),
-    async () => null,
   );
   await coordinator.stop();
   const app = createOverlordServer(coordinator, store, { apiToken: "admin-secret" });
@@ -246,7 +243,6 @@ test("project registry and Linear bindings persist through HTTP updates", async 
       new DevContainerEnvironment(join(dir, "work")),
       new CodexAgent(),
     ),
-    async () => null,
   );
   await coordinator.stop();
   const linear = createLinearIntegration(coordinator, store, databasePath, {
