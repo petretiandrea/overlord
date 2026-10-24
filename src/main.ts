@@ -18,15 +18,15 @@ await githubAuth.load();
 const databasePath = join(dataDir, "state.db");
 const store = new Store(databasePath);
 const projects = store.listProjects();
+const environment = new DevContainerEnvironment(
+  join(dataDir, "workspaces"),
+  codexCredentials,
+  githubAuth,
+);
 const coordinator = new Coordinator(
   projects,
   store,
-  new WorkspaceRunner(
-    join(dataDir, "workspaces"),
-    new DevContainerEnvironment(join(dataDir, "workspaces"), codexCredentials, githubAuth),
-    new CodexAgent(),
-    githubAuth,
-  ),
+  new WorkspaceRunner(join(dataDir, "workspaces"), environment, new CodexAgent(), githubAuth),
 );
 
 const repositoryResolver = new RepositoryResolver(
@@ -46,6 +46,7 @@ const linear = await createManagedLinearIntegration(
   dataDir,
   repositoryResolver,
 );
+environment.setAgentTools(linear.agentTools);
 const extensions = [
   createSetupIntegration(dataDir),
   createGitHubAuthIntegration(githubAuth, () => coordinator.listProjects()),

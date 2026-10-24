@@ -104,6 +104,28 @@ test("SDK wrapper sends agent activities and appends external URLs", async () =>
       sent.push({ id, input });
       return { success: true };
     },
+    async createIssue(input: unknown) {
+      sent.push({ createIssue: input });
+      return {
+        success: true,
+        issue: Promise.resolve({
+          id: "issue-2",
+          identifier: "ISS-2",
+          url: "https://linear.app/ISS-2",
+        }),
+      };
+    },
+    async updateIssue(id: string, input: unknown) {
+      sent.push({ updateIssue: { id, input } });
+      return {
+        success: true,
+        issue: Promise.resolve({ id, identifier: "ISS-1", url: "https://linear.app/ISS-1" }),
+      };
+    },
+    async createComment(input: unknown) {
+      sent.push({ createComment: input });
+      return { success: true };
+    },
     async agentSession(id: string) {
       return {
         id,
@@ -130,6 +152,9 @@ test("SDK wrapper sends agent activities and appends external URLs", async () =>
           },
         }),
       };
+    },
+    async team(id: string) {
+      return { id, states: async () => ({ nodes: [{ id: "state-1", name: "In Progress" }] }) };
     },
     organization: Promise.resolve({ id: "org-1" }),
   } as unknown as SdkLinearClient;
@@ -159,6 +184,25 @@ test("SDK wrapper sends agent activities and appends external URLs", async () =>
     "https://github.com/acme/repo/pull/1012",
   ]);
   assert.equal(await client.getOrganizationId(), "org-1");
+  assert.deepEqual(await client.teamStatuses("team-1"), [{ id: "state-1", name: "In Progress" }]);
+  assert.equal(
+    (await client.createIssue("team-1", "Child", "Details", "issue-1")).identifier,
+    "ISS-2",
+  );
+  assert.equal((await client.updateIssue("issue-1", { title: "Renamed" })).identifier, "ISS-1");
+  await client.addIssueComment("issue-1", "Note");
+  assert.deepEqual(sent.slice(-3), [
+    {
+      createIssue: {
+        teamId: "team-1",
+        title: "Child",
+        description: "Details",
+        parentId: "issue-1",
+      },
+    },
+    { updateIssue: { id: "issue-1", input: { title: "Renamed" } } },
+    { createComment: { issueId: "issue-1", body: "Note" } },
+  ]);
 });
 
 test("OAuth helpers use app actor and form encoded token grants", async () => {

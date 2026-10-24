@@ -6,6 +6,7 @@ import { z } from "zod";
 import { Coordinator, Store, type RepositoryResolver } from "@overlord/core";
 import { createLinearIntegration, type LinearIntegrationConfig } from "./http.js";
 import { linearAppManifestUrl } from "./manifest.js";
+import { LinearAgentTools } from "./agent-tools.js";
 
 const settingsSchema = z.strictObject({
   publicUrl: z.url().refine((value) => new URL(value).protocol === "https:", "HTTPS required"),
@@ -38,6 +39,7 @@ export async function createManagedLinearIntegration(
   const settingsPath = join(dataDir, "linear-app.json");
   let settings: Settings | null = null;
   let active: Integration | null = null;
+  const agentTools = new LinearAgentTools(store, () => active?.adapter ?? null);
 
   try {
     settings = settingsSchema.parse(JSON.parse(await readFile(settingsPath, "utf8")));
@@ -126,6 +128,10 @@ export async function createManagedLinearIntegration(
   return {
     publicRouter,
     protectedRouter,
-    close: async () => active?.close(),
+    agentTools,
+    close: async () => {
+      await agentTools.close();
+      await active?.close();
+    },
   };
 }

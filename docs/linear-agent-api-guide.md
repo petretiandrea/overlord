@@ -17,6 +17,10 @@ Guida operativa per adapter Linear. Core Overlord rimane indipendente: riceve ri
 
 ## Ricezione webhook
 
+### Tool Linear per agente
+
+Nei run provenienti da Linear, Codex riceve MCP `overlord_linear`. Token temporaneo identifica sessione e viene revocato a fine run; token OAuth resta nell'adapter sull'host. Tool ammessi: `get_current_issue` (include stati del team), `create_issue` nel team corrente (opzionalmente sotto issue corrente), `update_current_issue` per titolo/descrizione/stato, `add_current_issue_comment`. Risposte ordinarie passano da `AgentActivity`.
+
 - Leggere **byte originali** del body; verificare HMAC-SHA256 in `Linear-Signature` con signing secret, confrontare in tempo costante, controllare timestamp entro circa 60 secondi. Header `Linear-Timestamp` e campo JSON `webhookTimestamp` sono documentati; usare un riferimento coerente. `Linear-Delivery` identifica consegna, quindi usarlo per deduplica persistente. Verificare `organizationId` e app/installazione prima di instradare. [Webhooks](https://linear.app/developers/webhooks), [SDK Webhooks](https://linear.app/developers/sdk-webhooks)
 - Persistire evento in inbox prima di rispondere `HTTP 200`, poi elaborarlo fuori dal request handler. Risposta entro **5 secondi**; Linear riprova consegne fallite fino a tre volte con backoff documentato. [Webhooks](https://linear.app/developers/webhooks), [Developing the Agent Interaction](https://linear.app/developers/agent-interaction)
 - Elaborare `AgentSessionEvent` per singola sessione in ordine. `created` → nuovo loop; usare `promptContext` (issue, commenti, guidance) oppure campi strutturati `agentSession.issue`, `comment`, `previousComments`, `guidance`. `prompted` → aggiungere `agentActivity.body` alla conversazione. Questi eventi arrivano solo all'agente destinatario. [Developing the Agent Interaction](https://linear.app/developers/agent-interaction)

@@ -56,6 +56,8 @@ Con Linear attivo: `GET /linear/catalog` elenca team e progetti disponibili; `GE
 
 Linear `created` crea Task e Workspace; `prompted` aggiunge Run allo stesso Workspace; segnale `stop` cancella. PR GitHub collegate all'issue entrano nel prompt e hanno precedenza sul branch iniziale `overlord/<taskId>`: l'agente usa PR e branch esistenti. Attività Linear mostrano checkout, provisioning Dev Container, verifiche, azioni Codex e cleanup; provisioning lungo invia aggiornamento ogni 30 secondi. Comandi Codex sono descritti per categoria senza pubblicare argomenti o output. Webhook firmati entrano in inbox SQLite; eventi di stato escono tramite outbox persistente. Ingressi futuri possono chiamare stessa API/core.
 
+Nei task Linear, Codex riceve MCP `overlord_linear`: legge issue corrente, crea issue nel team corrente (opzionalmente sottoissue), aggiorna titolo/descrizione/stato dell'issue corrente e aggiunge commenti espliciti. Token OAuth Linear resta sull'host; container riceve token temporaneo revocato a fine run. Bridge MCP usa `host.docker.internal` su Docker Desktop.
+
 ## Verifiche
 
 ```sh

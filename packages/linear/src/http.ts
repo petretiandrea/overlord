@@ -121,6 +121,7 @@ export function createLinearIntegration(
   return {
     publicRouter,
     protectedRouter,
+    adapter,
     close: async () => {
       await adapter.close();
       linearStore.close();

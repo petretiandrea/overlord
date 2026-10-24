@@ -61,3 +61,33 @@ test("missing saved Codex session starts new turn with original task", async () 
   assert.equal(calls.at(-1)?.at(-1), "Original task: Fix issue\n\nCurrent instruction: riprova");
   assert.ok(events.some((event) => (event as { type?: string }).type === "session.restarted"));
 });
+
+test("Codex receives task-scoped MCP configuration", async () => {
+  let execArgs: string[] = [];
+  const session: EnvironmentSession = {
+    resource: { provider: "fake", id: "runtime-3" },
+    mcpServers: [
+      {
+        name: "overlord_linear",
+        url: "http://host.docker.internal:1234/mcp",
+        bearerTokenEnvVar: "OVERLORD_LINEAR_TOOL_TOKEN",
+      },
+    ],
+    run: async (args) => {
+      if (args.includes("login")) return { exitCode: 0, output: "Logged in using ChatGPT" };
+      if (args.includes("exec")) execArgs = args;
+      return { exitCode: 0, output: "" };
+    },
+  };
+
+  await runCodexTurn(session, "codex", "Create follow-up", () => {}, new AbortController().signal);
+  assert.ok(
+    execArgs.includes('mcp_servers.overlord_linear.url="http://host.docker.internal:1234/mcp"'),
+  );
+  assert.ok(
+    execArgs.includes(
+      'mcp_servers.overlord_linear.bearer_token_env_var="OVERLORD_LINEAR_TOOL_TOKEN"',
+    ),
+  );
+  assert.match(execArgs.at(-1) ?? "", /Linear issue tools are available/);
+});

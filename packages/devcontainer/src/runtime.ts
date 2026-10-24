@@ -22,6 +22,17 @@ import {
 const githubTokenPath = "/tmp/overlord-github-token";
 const githubAskpassPath = "/tmp/overlord-git-askpass";
 const githubBinDir = "/tmp/overlord-bin";
+const linearTokenEnv = "OVERLORD_LINEAR_TOOL_TOKEN";
+
+export interface AgentToolLease {
+  url: string;
+  token: string;
+  close(): void;
+}
+
+export interface AgentToolProvider {
+  open(workspace: string): Promise<AgentToolLease | undefined>;
+}
 const githubAskpass = `#!/bin/sh
 case "$1" in
   *Username*) printf '%s\\n' 'x-access-token' ;;
@@ -67,12 +78,17 @@ async function devcontainerBin(): Promise<string> {
 
 export class DevContainerEnvironment implements ExecutionEnvironment {
   private readonly activeRefresh = new Map<string, () => void>();
+  private agentTools?: AgentToolProvider;
 
   constructor(
     private readonly workRoot: string,
     private readonly credentials?: ContainerCredentials,
     private readonly repositoryCredentials?: RepositoryCredentials,
   ) {}
+
+  setAgentTools(provider: AgentToolProvider): void {
+    this.agentTools = provider;
+  }
 
   async inspect(
     workspace: string,
@@ -216,6 +232,9 @@ export class DevContainerEnvironment implements ExecutionEnvironment {
     const remoteFolder = await this.remoteWorkspaceFolder(workspace);
     if (!remoteFolder) throw new Error("Remote workspace folder missing after startup");
 
+    const toolLease = await this.agentTools?.open(workspace);
+    const toolArgs = toolLease ? ["--remote-env", `${linearTokenEnv}=${toolLease.token}`] : [];
+
     const redactedTokens = new Set<string>();
     let closeRefresh: (() => void) | undefined;
     if (this.repositoryCredentials) {
@@ -308,7 +327,17 @@ export class DevContainerEnvironment implements ExecutionEnvironment {
 
     return {
       resource: { provider: "devcontainer", id: containerId },
-      close: closeRefresh,
+      ...(toolLease
+        ? {
+            mcpServers: [
+              { name: "overlord_linear", url: toolLease.url, bearerTokenEnvVar: linearTokenEnv },
+            ],
+          }
+        : {}),
+      close: () => {
+        closeRefresh?.();
+        toolLease?.close();
+      },
       run: (args, options = {}) => {
         const redact = (value: string) => {
           for (const token of redactedTokens) value = value.replaceAll(token, "[REDACTED]");
@@ -321,6 +350,7 @@ export class DevContainerEnvironment implements ExecutionEnvironment {
             "--container-id",
             containerId,
             ...credentialArgs,
+            ...toolArgs,
             "sh",
             "-c",
             `cd "$1" || exit 1; shift; ${githubEnvironment}; exec "$@"`,

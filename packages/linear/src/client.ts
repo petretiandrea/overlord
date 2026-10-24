@@ -167,6 +167,41 @@ export class LinearClient {
     };
   }
 
+  async createIssue(teamId: string, title: string, description: string, parentId?: string) {
+    const result = await this.sdk().createIssue({
+      teamId,
+      title,
+      description,
+      ...(parentId ? { parentId } : {}),
+    });
+    if (!result.success) throw new Error("Linear issueCreate failed");
+    const issue = await result.issue;
+    if (!issue) throw new Error("Linear issueCreate returned no issue");
+    return { id: issue.id, identifier: issue.identifier, url: issue.url };
+  }
+
+  async teamStatuses(teamId: string): Promise<{ id: string; name: string }[]> {
+    const team = await this.sdk().team(teamId);
+    const states = await team.states();
+    return states.nodes.map((state) => ({ id: state.id, name: state.name }));
+  }
+
+  async updateIssue(
+    id: string,
+    changes: { title?: string; description?: string; stateId?: string },
+  ) {
+    const result = await this.sdk().updateIssue(id, changes);
+    if (!result.success) throw new Error("Linear issueUpdate failed");
+    const issue = await result.issue;
+    if (!issue) throw new Error("Linear issueUpdate returned no issue");
+    return { id: issue.id, identifier: issue.identifier, url: issue.url };
+  }
+
+  async addIssueComment(issueId: string, body: string): Promise<void> {
+    const result = await this.sdk().createComment({ issueId, body });
+    if (!result.success) throw new Error("Linear commentCreate failed");
+  }
+
   async getOrganizationId(): Promise<string> {
     const organization = await this.sdk().organization;
     if (!organization?.id) throw new Error("Linear organization missing");

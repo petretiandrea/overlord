@@ -44,8 +44,19 @@ export async function runCodexTurn(
   const execute = async (resumeId: string | undefined, text: string) => {
     // Docker is the sandbox; nested Codex bubblewrap needs unavailable user namespaces.
     const args = [executable, "exec", "--json", "--sandbox", "danger-full-access"];
+    for (const server of session.mcpServers ?? []) {
+      args.push("--config", `mcp_servers.${server.name}.url=${JSON.stringify(server.url)}`);
+      args.push(
+        "--config",
+        `mcp_servers.${server.name}.bearer_token_env_var=${JSON.stringify(server.bearerTokenEnvVar)}`,
+      );
+    }
     if (resumeId) args.push("resume", resumeId);
-    args.push(text);
+    args.push(
+      session.mcpServers?.some((server) => server.name === "overlord_linear")
+        ? `Linear issue tools are available through the overlord_linear MCP server. Use them when asked to read or create issues, update the current issue, or add an explicit comment.\n\n${text}`
+        : text,
+    );
 
     let summary = "";
     let resumedThread = resumeId;

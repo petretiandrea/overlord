@@ -146,7 +146,18 @@ export class LinearAdapter {
     while (this.delivering) await new Promise((resolve) => setTimeout(resolve, 25));
   }
 
+  async agentToolClient(sessionId: string): Promise<LinearClient> {
+    const organizationId = this.linearStore.getLinearOrganization(sessionId);
+    if (!organizationId || this.linearStore.isLinearSessionStopped(sessionId))
+      throw new Error("Linear agent session unavailable");
+    return new LinearClient(await this.accessToken(organizationId));
+  }
+
   private async client(organizationId?: string): Promise<LinearAgentClient> {
+    return this.makeClient(await this.accessToken(organizationId));
+  }
+
+  private async accessToken(organizationId?: string): Promise<string> {
     const credential = organizationId ? this.linearStore.getCredential(organizationId) : null;
     if (!credential) {
       if (!this.config.accessToken) throw new Error("Linear installation token missing");
@@ -161,7 +172,7 @@ export class LinearAdapter {
           throw new Error("Linear installation belongs to another organization");
       }
 
-      return client;
+      return this.config.accessToken;
     }
 
     if (credential.expiresAt && credential.expiresAt < Date.now() + 60_000) {
@@ -182,10 +193,10 @@ export class LinearAdapter {
         Date.now() + refreshed.expires_in * 1000,
       );
 
-      return this.makeClient(refreshed.access_token);
+      return refreshed.access_token;
     }
 
-    return this.makeClient(credential.accessToken);
+    return credential.accessToken;
   }
 
   private enqueueWebhook(item: Webhook): void {

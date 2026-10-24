@@ -9,6 +9,7 @@ export interface RuntimeResource {
 export interface EnvironmentSession {
   resource: RuntimeResource;
   run(args: string[], options?: CommandOptions): Promise<CommandResult>;
+  mcpServers?: { name: string; url: string; bearerTokenEnvVar: string }[];
   close?(): void;
 }
 
