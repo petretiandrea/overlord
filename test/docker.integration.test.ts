@@ -24,7 +24,7 @@ test(
       JSON.stringify({
         image: "node:24-bookworm-slim",
         postCreateCommand:
-          "install -m 755 .devcontainer/fake-codex /usr/local/bin/codex && install -m 755 .devcontainer/fake-gh /usr/local/bin/gh",
+          "apt-get update -qq && apt-get install -y -qq git >/dev/null && install -m 755 .devcontainer/fake-codex /usr/local/bin/codex && install -m 755 .devcontainer/fake-gh /usr/local/bin/gh",
       }),
     );
     writeFileSync(
@@ -36,6 +36,8 @@ test(
         'test -z "${GH_TOKEN:-}" || exit 1',
         'test -x "$GIT_ASKPASS" || exit 1',
         'test "$("$GIT_ASKPASS" Password)" = test-github-token || exit 1',
+        'test "$(git rev-parse --is-inside-work-tree)" = true || exit 1',
+        'test "$(git branch --show-current)" = overlord/task-1 || exit 1',
         "gh auth status || exit 1",
         'echo \'{"type":"thread.started","thread_id":"fake-thread"}\'',
         'echo \'{"type":"item.completed","item":{"type":"agent_message","text":"done"}}\'',

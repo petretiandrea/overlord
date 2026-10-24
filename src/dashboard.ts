@@ -135,12 +135,15 @@ async function refresh() {
     renderTasks(tasks);
     const task = tasks.find(item => item.id === selected);
     if (task) {
+      const detail = await api('/tasks/' + encodeURIComponent(task.id));
       if (eventTaskId !== task.id) { eventTaskId = task.id; currentEvents = []; eventsList.replaceChildren(); }
       const after = currentEvents.at(-1)?.id || 0;
       const newEvents = await api('/tasks/' + encodeURIComponent(task.id) + '/events?after=' + after);
       currentEvents.push(...newEvents);
       document.getElementById('title').textContent = task.projectId + ' · ' + task.status;
-      document.getElementById('meta').textContent = task.sourceType + ' · ' + task.id + ' · aggiornato ' + date(task.updatedAt);
+      document.getElementById('meta').textContent = task.sourceType + ' · ' + task.id +
+        ' · workspace ' + detail.workspaceDetails.status + ' (' + task.workspaceId + ')' +
+        ' · aggiornato ' + date(task.updatedAt);
       document.getElementById('prompt').textContent = task.prompt;
       const progress = currentEvents.filter(event => event.type === 'run.progress').at(-1);
       document.getElementById('stage').textContent = task.status === 'running'

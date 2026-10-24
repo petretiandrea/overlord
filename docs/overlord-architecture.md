@@ -14,7 +14,7 @@ Linear è integrazione principale nella prima versione. Nessun modello o modulo 
 | Recipe | `overlord.yaml` del repository: ambiente Docker, agente, verifiche e limiti richiesti. Snapshot per Task. |
 | Task | Richiesta persistente per un Project; testo, contesto e istruzioni successive. |
 | Run | Un'esecuzione del Task; stato, log, eventi, risultato, errori. |
-| Workspace | Clone/branch e container dedicati al Task; recuperabili per follow-up. |
+| Workspace | Worktree, branch e runtime dedicati al Task; recuperabili per follow-up. |
 
 Il [contratto `overlord.yaml`](recipe-v1.md) seleziona ambiente e agente. `devcontainer.json` nel repository definisce strumenti e dipendenze. Configurazione amministrativa seleziona repository, concorrenza, segreti ammessi e pubblicazione PR.
 
@@ -48,18 +48,18 @@ flowchart LR
 
 1. Adapter o utente invia task con Project esplicito. Core registra richiesta e restituisce `taskId` subito.
 2. Scheduler deduplica, applica concorrenza per Project e crea Run.
-3. Workspace manager prepara clone isolato e avvia ambiente Docker della recipe. Se setup fallisce, registra errore e stato runtime; un follow-up ripulisce risorse incomplete prima del nuovo tentativo.
+3. Workspace manager prepara worktree Git isolato e avvia ambiente Docker della recipe. Se setup fallisce, registra errore e stato runtime; un follow-up ripulisce risorse incomplete prima del nuovo tentativo.
 4. Runner esegue agente e verifiche nel container; eventi e log persistono fuori dal container.
 5. Run termina con risultato, artefatti e URL opzionali, per esempio pull request. Adapter presenta risultato nel canale d'origine.
 6. Istruzione successiva crea nuovo Run sul Task; cancellazione ferma processo e blocca nuove modifiche.
 
-Un Task ha al massimo un Run attivo. Dopo riavvio, Run interrotto diventa `failed` e container viene fermato. Overlord verifica runtime conservati all'avvio e ogni minuto: container assente o fermo diventa `stopped`; Docker non raggiungibile diventa `unverified`. Follow-up riavvia container assente o fermo dalla recipe salvata. Cancellazione ferma subito container; se Docker non risponde, Overlord riprova ogni minuto. Clone resta fino a scadenza retention.
+Un Task ha al massimo un Run attivo. Workspace ha identità persistente distinta dal Task, ref iniziale, branch iniziale, path e stato. Ogni follow-up riusa stesso Workspace. Dopo riavvio, Run interrotto diventa `failed` e container viene fermato. Overlord verifica runtime conservati all'avvio e ogni minuto: container assente o fermo diventa `stopped`; Docker non raggiungibile diventa `unverified`. Follow-up riavvia container assente o fermo dalla recipe salvata. Cancellazione ferma subito container; se Docker non risponde, Overlord riprova ogni minuto. Worktree resta fino a scadenza retention; cleanup conserva branch Git per revisione.
 
 ## Moduli e seam
 
 - `ProjectCatalog`: carica Project e Recipe, valida policy e risolve configurazione immutabile per ogni Run.
 - `RunCoordinator`: stato persistente, coda, deduplica, retry, timeout e cancellazione.
-- `WorkspaceManager`: `prepare(task, recipe)`, `execute(workspace, command)`, `dispose(workspace)`; nasconde clone e container.
+- `WorkspaceManager`: `prepare(workspace, project)`, `execute(workspace, command)`, `dispose(workspace)`; nasconde repository condiviso, worktree e container.
 - `ExecutionEnvironment`: interfaccia di avvio, esecuzione comandi e arresto. Package `packages/devcontainer/` implementa Dev Container CLI, ripresa e cleanup Docker; `src/main.ts` lo collega al runner.
 - `AgentRunner`: `run(task, workspace, input, signal)` → eventi strutturati e risultato. Primo adapter: un CLI agente.
 - `TaskEventStream`: pubblica eventi stabili, indipendenti dal formato di Linear o altri trigger.
@@ -88,13 +88,13 @@ Vincoli specifici Linear restano nell'adapter: webhook HTTP 200 entro 5 secondi;
 - Workspace isolato per Task. Agente e test girano nel container. `devcontainer.json` di repository registrato è configurazione attendibile e va revisionata da admin.
 - Eventi, run e log persistono fuori dal container. Idempotency key impedisce run duplicati.
 - Follow-up riusa container esistente. Se avvio precedente è fallito, ripulisce container incompleto e riprova recipe salvata; container registrato ma mancante produce errore esplicito.
-- Retention elimina container e clone dopo periodo definito. Risultati e PR restano revisionabili.
+- Retention elimina container e worktree dopo periodo definito. Branch Git, risultati e PR restano revisionabili.
 
 ## MVP consigliato
 
 1. Core con Project, Recipe, Task, Run, stato persistente e comandi `submit/addInstruction/cancel/get`.
 2. Adapter Linear come primo ingresso: delega issue, follow-up, stop e pubblicazione attività. Un'organizzazione Linear, un progetto, un repository.
-3. Clone per Task; `devcontainer up` e `devcontainer exec` tramite [Dev Container CLI](https://github.com/devcontainers/cli). Codex CLI nel container, un host Docker. Cleanup tramite Docker: CLI indica `stop`/`down` come non implementati.
+3. Worktree per Workspace da repository Git condiviso; `devcontainer up` e `devcontainer exec` tramite [Dev Container CLI](https://github.com/devcontainers/cli). Codex CLI nel container, un host Docker. Cleanup tramite Docker: CLI indica `stop`/`down` come non implementati.
 4. Eventi strutturati, timeout, cancellazione, recupero dopo crash, branch e PR.
 5. API HTTP come secondo ingresso per verificare riuso del core; poi altri canali e più progetti.
 

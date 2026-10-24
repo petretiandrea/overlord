@@ -99,7 +99,14 @@ export class Coordinator {
     if (!this.projects.has(projectId)) throw new Error(`Unknown project: ${projectId}`);
     if (!prompt.trim()) throw new Error("Prompt required");
 
-    const task = this.store.createTask(projectId, prompt, sourceType, sourceId, idempotencyKey);
+    const task = this.store.createTask(
+      projectId,
+      prompt,
+      sourceType,
+      sourceId,
+      idempotencyKey,
+      this.projects.get(projectId)!.baseBranch,
+    );
     void this.tick();
 
     return task;
@@ -195,10 +202,13 @@ export class Coordinator {
 
     try {
       progress("repository.prepare");
+      const plannedWorkspace = this.store.getWorkspace(task.workspaceId)!;
+      const startRef = plannedWorkspace.startRef ?? project.baseBranch;
       const workspace = await this.runner.prepare(
-        task.id,
-        project,
+        plannedWorkspace.id,
+        { ...project, baseBranch: startRef },
         AbortSignal.any([controller.signal, AbortSignal.timeout(5 * 60_000)]),
+        plannedWorkspace.initialBranch,
       );
       this.store.setWorkspace(task.id, workspace);
       progress("repository.ready");
@@ -232,7 +242,7 @@ export class Coordinator {
           ? task.prompt
           : `Original task:\n${task.prompt}\n\nCurrent instruction:\n${run.prompt}`;
       const publishingInstruction = project.publishPullRequest
-        ? `\n\nGitHub App credentials are available in this Dev Container for this repository. You own publication with git and gh. If task names a Linked PR, use that PR and its head branch (gh pr checkout); do not create another PR. Otherwise commit changes, push branch overlord/${task.id}, and create a draft PR. For PR title/body follow-ups, use gh pr edit. Never push ${project.baseBranch}. Use a concise title based on the issue. Verify the final PR with gh pr view and include its URL in your final response.`
+        ? `\n\nGitHub App credentials are available in this Dev Container for this repository. You own publication with git and gh. If task names a Linked PR, use that PR and its head branch (gh pr checkout); do not create another PR. Otherwise commit changes, push branch ${plannedWorkspace.initialBranch}, and create a draft PR. For PR title/body follow-ups, use gh pr edit. Never push ${startRef}. Use a concise title based on the issue. Verify the final PR with gh pr view and include its URL in your final response.`
         : "";
       const repairInstruction = invalidRecipe
         ? `\n\nRepair ${project.recipePath} before completing the task. Current error: ${invalidRecipe}\nOverlord recipe v1 format:\nversion: 1\nenvironment:\n  type: devcontainer\n  config: .devcontainer/devcontainer.json\nagent:\n  type: codex\n  executable: codex\nchecks: []\nlimits:\n  timeoutMinutes: 90\n  retainWorkspaceHours: 48\nUse a Dev Container config path that exists in this repository.`
@@ -426,18 +436,20 @@ export class Coordinator {
       if (this.stoppingRuntimes.has(task.id)) continue;
       const recipe = this.store.getRecipe(task.id);
       const runtime = this.store.getRuntime(task.id);
+      const workspace = this.store.getWorkspace(task.workspaceId);
       if (
         !recipe ||
-        !task.workspace ||
+        !workspace?.path ||
         (runtime?.status !== "stopping" &&
           runtime?.status !== "cleanup_failed" &&
-          Date.now() - Date.parse(task.updatedAt) < recipe.limits.retainWorkspaceHours * 3_600_000)
+          Date.now() - Date.parse(workspace.updatedAt) <
+            recipe.limits.retainWorkspaceHours * 3_600_000)
       )
         continue;
       if (!this.store.claimWorkspaceCleanup(task, recipe.environment.type)) continue;
       try {
-        await this.runner.dispose(task.workspace);
-        this.store.finishWorkspaceCleanup(task.id, task.workspace, recipe.environment.type);
+        await this.runner.dispose(workspace.path);
+        this.store.finishWorkspaceCleanup(task.id, workspace.path, recipe.environment.type);
         const saved = this.store.addEvent(task.id, null, "runtime.stopped", "");
         this.events.emit("event", saved);
       } catch (error) {

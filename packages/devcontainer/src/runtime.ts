@@ -1,5 +1,13 @@
 import { readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
-import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
+import {
+  basename,
+  dirname,
+  isAbsolute,
+  join,
+  relative,
+  resolve,
+  sep as pathSeparator,
+} from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   checked,
@@ -94,6 +102,27 @@ export class DevContainerEnvironment implements ExecutionEnvironment {
       ? join(dirname(workspace), "devcontainer.json")
       : resolve(workspace, config.config);
     const bin = await devcontainerBin();
+    const worktreeGit = join(workspace, ".git");
+    let gitCommonDir: string | null = null;
+    try {
+      if ((await stat(worktreeGit)).isFile()) {
+        gitCommonDir = (
+          await checked(
+            "git",
+            ["-C", workspace, "rev-parse", "--path-format=absolute", "--git-common-dir"],
+            { signal },
+          )
+        ).output.trim();
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+    if (gitCommonDir) {
+      const cacheRoot = await realpath(join(this.workRoot, ".repositories"));
+      const cachePath = relative(cacheRoot, await realpath(gitCommonDir));
+      if (!cachePath || cachePath === ".." || cachePath.startsWith(`..${pathSeparator}`))
+        throw new Error("Worktree Git directory escapes repository cache");
+    }
     onProgress?.("container.credentials");
     const credential = await this.credentials?.prepare();
     const credentialArgs = credential
@@ -142,6 +171,9 @@ export class DevContainerEnvironment implements ExecutionEnvironment {
         `overlord.task=${taskId}`,
         ...(credential
           ? ["--mount", `type=bind,source=${credential.source},target=${credential.target}`]
+          : []),
+        ...(gitCommonDir
+          ? ["--mount", `type=bind,source=${gitCommonDir},target=${gitCommonDir}`]
           : []),
         ...credentialArgs,
       ];

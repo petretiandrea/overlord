@@ -196,14 +196,27 @@ test("core API starts without Linear configuration", async () => {
     });
 
     assert.equal(submitted.status, 202);
-    const task = (await submitted.json()) as { id: string };
+    const task = (await submitted.json()) as { id: string; workspaceId: string };
     assert.deepEqual(
       ((await (await fetch(`${base}/tasks`, { headers })).json()) as { id: string }[]).map(
         (item) => item.id,
       ),
       [task.id],
     );
-    assert.equal((await fetch(`${base}/tasks/${task.id}`, { headers })).status, 200);
+    const detail = await fetch(`${base}/tasks/${task.id}`, { headers });
+    assert.equal(detail.status, 200);
+    assert.equal(
+      ((await detail.json()) as { workspaceDetails: { id: string } }).workspaceDetails.id,
+      task.workspaceId,
+    );
+    const workspaces = (await (await fetch(`${base}/workspaces`, { headers })).json()) as {
+      id: string;
+    }[];
+    assert.deepEqual(
+      workspaces.map((workspace) => workspace.id),
+      [task.workspaceId],
+    );
+    assert.equal((await fetch(`${base}/workspaces/${task.workspaceId}`, { headers })).status, 200);
     assert.equal(
       (
         await fetch(`${base}/tasks/${task.id}/instructions`, {

@@ -79,6 +79,20 @@ export function createOverlordServer(
     response.status(201).json(project);
   });
 
+  app.get("/workspaces", (_request, response) => {
+    response.json(store.listWorkspaces());
+  });
+
+  app.get("/workspaces/:id", (request, response) => {
+    const workspace = store.getWorkspace(String(request.params.id));
+    if (!workspace) {
+      response.status(404).json({ error: "Workspace not found" });
+      return;
+    }
+    const task = store.getTaskForWorkspace(workspace.id);
+    response.json({ workspace, task, runtime: task ? store.getRuntime(task.id) : null });
+  });
+
   app.post("/tasks", (request, response) => {
     const body = jsonObject(request.body);
     const task = coordinator.submitTask(
@@ -103,7 +117,12 @@ export function createOverlordServer(
       return;
     }
 
-    response.json({ ...task, runs: store.getRuns(task.id), runtime: store.getRuntime(task.id) });
+    response.json({
+      ...task,
+      runs: store.getRuns(task.id),
+      workspaceDetails: store.getWorkspace(task.workspaceId),
+      runtime: store.getRuntime(task.id),
+    });
   });
 
   app.get("/tasks/:id/events", (request, response) => {

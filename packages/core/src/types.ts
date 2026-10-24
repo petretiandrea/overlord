@@ -23,9 +23,21 @@ export interface RunResult {
 
 export type TaskStatus = "queued" | "running" | "completed" | "failed" | "cancelled";
 
+export interface Workspace {
+  id: string;
+  projectId: string;
+  path: string | null;
+  startRef: string | null;
+  initialBranch: string;
+  status: "planned" | "ready" | "cleaning" | "archived";
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface Task {
   id: string;
   projectId: string;
+  workspaceId: string;
   prompt: string;
   status: TaskStatus;
   sourceType: string;

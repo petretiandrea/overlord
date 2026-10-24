@@ -1,12 +1,18 @@
 import { mkdir, rm, stat } from "node:fs/promises";
+import { createHash } from "node:crypto";
 import { basename, dirname, join, resolve } from "node:path";
 import type { AgentRunner } from "./agent.js";
 import type { ExecutionEnvironment, RuntimeResource } from "./environment.js";
-import { checked } from "./process.js";
+import { checked, run } from "./process.js";
 import type { Project, Recipe, RunResult } from "./types.js";
 
 export interface TaskRunner {
-  prepare(taskId: string, project: Project, signal?: AbortSignal): Promise<string>;
+  prepare(
+    workspaceId: string,
+    project: Project,
+    signal?: AbortSignal,
+    branch?: string,
+  ): Promise<string>;
   inspectWorkspace(workspace: string, signal?: AbortSignal): Promise<RuntimeResource | null>;
   execute(
     workspace: string,
@@ -29,6 +35,8 @@ export interface RepositoryCredentials {
 }
 
 export class WorkspaceRunner implements TaskRunner {
+  private readonly repositoryLocks = new Map<string, Promise<void>>();
+
   constructor(
     private readonly workRoot: string,
     private readonly environment: ExecutionEnvironment,
@@ -41,12 +49,17 @@ export class WorkspaceRunner implements TaskRunner {
     return this.environment.inspect(workspace, signal);
   }
 
-  async prepare(taskId: string, project: Project, signal?: AbortSignal): Promise<string> {
-    if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(taskId)) throw new Error("Invalid task ID");
+  async prepare(
+    workspaceId: string,
+    project: Project,
+    signal?: AbortSignal,
+    branch = `overlord/${workspaceId}`,
+  ): Promise<string> {
+    if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(workspaceId))
+      throw new Error("Invalid workspace ID");
     signal?.throwIfAborted();
 
-    const workspace = join(resolve(this.workRoot), taskId, "repo");
-    const branch = `overlord/${taskId}`;
+    const workspace = join(resolve(this.workRoot), workspaceId, "repo");
 
     try {
       await stat(join(workspace, ".git"));
@@ -70,21 +83,92 @@ export class WorkspaceRunner implements TaskRunner {
     }
 
     await mkdir(dirname(workspace), { recursive: true });
+    const repository = join(
+      resolve(this.workRoot),
+      ".repositories",
+      `${createHash("sha256").update(project.repository).digest("hex")}.git`,
+    );
     try {
-      const authEnv = await this.repositoryCredentials?.environment(project.repository);
-      await checked(
-        "git",
-        ["clone", "--branch", project.baseBranch, "--", project.repository, workspace],
-        { signal, env: authEnv },
-      );
-      await checked("git", ["-C", workspace, "checkout", "-b", branch], { signal });
+      await this.withRepositoryLock(repository, async () => {
+        signal?.throwIfAborted();
+        const authEnv = await this.repositoryCredentials?.environment(project.repository);
+        try {
+          await stat(repository);
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+          await mkdir(dirname(repository), { recursive: true });
+          try {
+            await checked("git", ["clone", "--bare", "--", project.repository, repository], {
+              signal,
+              env: authEnv,
+            });
+          } catch (cloneError) {
+            await rm(repository, { recursive: true, force: true });
+            throw cloneError;
+          }
+        }
+        await checked(
+          "git",
+          [
+            "--git-dir",
+            repository,
+            "fetch",
+            "origin",
+            `+refs/heads/${project.baseBranch}:refs/remotes/origin/${project.baseBranch}`,
+          ],
+          { signal, env: authEnv },
+        );
+        const existing = await run(
+          "git",
+          ["--git-dir", repository, "show-ref", "--verify", "--quiet", `refs/heads/${branch}`],
+          { signal },
+        );
+        if (existing.exitCode !== 0 && existing.exitCode !== 1)
+          throw new Error(`Cannot inspect branch ${branch}: ${existing.output.trim()}`);
+        await checked(
+          "git",
+          existing.exitCode === 0
+            ? ["--git-dir", repository, "worktree", "add", workspace, branch]
+            : [
+                "--git-dir",
+                repository,
+                "worktree",
+                "add",
+                "-b",
+                branch,
+                workspace,
+                `refs/remotes/origin/${project.baseBranch}`,
+              ],
+          { signal },
+        );
+      });
       signal?.throwIfAborted();
     } catch (error) {
+      await run("git", ["--git-dir", repository, "worktree", "remove", "--force", workspace]).catch(
+        () => {},
+      );
       await rm(dirname(workspace), { recursive: true, force: true });
       throw error;
     }
 
     return workspace;
+  }
+
+  private async withRepositoryLock<T>(repository: string, action: () => Promise<T>): Promise<T> {
+    const previous = this.repositoryLocks.get(repository) ?? Promise.resolve();
+    let release!: () => void;
+    const lock = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const current = previous.then(() => lock);
+    this.repositoryLocks.set(repository, current);
+    await previous;
+    try {
+      return await action();
+    } finally {
+      release();
+      if (this.repositoryLocks.get(repository) === current) this.repositoryLocks.delete(repository);
+    }
   }
 
   async execute(
@@ -147,6 +231,14 @@ export class WorkspaceRunner implements TaskRunner {
   async dispose(workspace: string): Promise<void> {
     this.validateWorkspace(workspace);
     await this.environment.stop(workspace);
+    const gitFile = join(workspace, ".git");
+    try {
+      if ((await stat(gitFile)).isFile()) {
+        await checked("git", ["-C", workspace, "worktree", "remove", "--force", workspace]);
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
     await rm(dirname(workspace), { recursive: true, force: true });
   }
 

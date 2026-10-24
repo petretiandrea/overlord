@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import Database from "better-sqlite3";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -81,6 +82,85 @@ test("runtime identity and failure survive store restart", () => {
     assert.equal(reopened.getRuntime(task.id)?.resourceId, null);
   } finally {
     reopened.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("workspace owns checkout and runtime across task runs", () => {
+  const dir = mkdtempSync(join(tmpdir(), "overlord-workspace-store-"));
+  const store = new Store(join(dir, "state.db"));
+  try {
+    const task = store.createTask("app", "work", "api", null, "workspace-key", "main");
+    assert.notEqual(task.workspaceId, task.id);
+    assert.deepEqual(store.getWorkspace(task.workspaceId), {
+      id: task.workspaceId,
+      projectId: "app",
+      path: null,
+      startRef: "main",
+      initialBranch: `overlord/${task.id}`,
+      status: "planned",
+      createdAt: task.createdAt,
+      updatedAt: task.createdAt,
+    });
+    const path = join(dir, "repo");
+    store.setWorkspace(task.id, path);
+    store.setRuntime(task.id, "devcontainer", "ready", "container-1");
+    assert.equal(store.getTask(task.id)?.workspace, path);
+    assert.equal(store.getRuntime(task.id)?.workspaceId, task.workspaceId);
+    const run = store.claimRun(new Map([["app", 1]]));
+    assert.ok(run);
+    store.finishRun(run.id, "completed", "done", null);
+    assert.equal(store.claimWorkspaceCleanup(store.getTask(task.id)!, "devcontainer"), true);
+    assert.equal(store.getWorkspace(task.workspaceId)?.status, "cleaning");
+    store.finishWorkspaceCleanup(task.id, path, "devcontainer");
+    assert.equal(store.getWorkspace(task.workspaceId)?.status, "archived");
+    assert.equal(store.getTask(task.id)?.workspace, null);
+  } finally {
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("legacy task paths and runtimes migrate into workspaces", () => {
+  const dir = mkdtempSync(join(tmpdir(), "overlord-workspace-migration-"));
+  const path = join(dir, "state.db");
+  const legacy = new Database(path);
+  const now = new Date().toISOString();
+  legacy.exec(`
+    CREATE TABLE tasks (
+      id TEXT PRIMARY KEY, project_id TEXT NOT NULL, prompt TEXT NOT NULL,
+      status TEXT NOT NULL, source_type TEXT NOT NULL, source_id TEXT,
+      workspace TEXT, recipe_snapshot TEXT, thread_id TEXT, result TEXT,
+      error TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+      UNIQUE(source_type, source_id)
+    );
+    CREATE TABLE runtimes (
+      task_id TEXT PRIMARY KEY, provider TEXT NOT NULL, resource_id TEXT,
+      status TEXT NOT NULL, error TEXT, updated_at TEXT NOT NULL
+    );
+  `);
+  legacy
+    .prepare(
+      `INSERT INTO tasks (id,project_id,prompt,status,source_type,workspace,created_at,updated_at)
+       VALUES (?,?,?,?,?,?,?,?)`,
+    )
+    .run("legacy-task", "app", "work", "failed", "api", join(dir, "repo"), now, now);
+  legacy
+    .prepare("INSERT INTO runtimes VALUES (?,?,?,?,?,?)")
+    .run("legacy-task", "devcontainer", "container-1", "ready", null, now);
+  legacy.close();
+
+  const store = new Store(path);
+  try {
+    const task = store.getTask("legacy-task");
+    assert.ok(task);
+    assert.equal(task.workspaceId, "legacy-task");
+    assert.equal(task.workspace, join(dir, "repo"));
+    assert.equal(store.getWorkspace(task.workspaceId)?.status, "ready");
+    assert.equal(store.getRuntime(task.id)?.workspaceId, task.workspaceId);
+    assert.equal(store.getRuntime(task.id)?.resourceId, "container-1");
+  } finally {
+    store.close();
     rmSync(dir, { recursive: true, force: true });
   }
 });

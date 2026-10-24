@@ -34,7 +34,7 @@ curl -i -H "Authorization: Bearer $OVERLORD_API_TOKEN" https://overlord.example.
 
 Aprire URL nell'header `Location` e completare installazione come admin Linear.
 
-Registro progetti e mapping Linear persistono in `OVERLORD_DATA_DIR/state.db` (default `.overlord/state.db`) e si configurano da `/setup`. Credenziali Linear App vivono in `OVERLORD_DATA_DIR/linear-app.json`; token OAuth delle installazioni vivono nel database. Login Codex vive in `OVERLORD_DATA_DIR/codex-home`; GitHub App in `github-app.json`. Tutti i progetti riusano credenziali globali. Host clona repository e fornisce credenziali GitHub App al Dev Container; agente esegue commit, push, verifica e PR. Overlord inoltra a Linear URL PR riportato dall'agente, senza interrogare GitHub. File per repository: [overlord.yaml](docs/examples/overlord.yaml), [specifica](docs/recipe-v1.md). `publishPullRequest: false` disabilita istruzioni di pubblicazione; `true` chiede all'agente di creare o aggiornare PR draft.
+Registro progetti e mapping Linear persistono in `OVERLORD_DATA_DIR/state.db` (default `.overlord/state.db`) e si configurano da `/setup`. Credenziali Linear App vivono in `OVERLORD_DATA_DIR/linear-app.json`; token OAuth delle installazioni vivono nel database. Login Codex vive in `OVERLORD_DATA_DIR/codex-home`; GitHub App in `github-app.json`. Tutti i progetti riusano credenziali globali. Host mantiene repository Git condiviso e crea un worktree per Workspace; Dev Container monta anche directory Git condivisa per consentire `git` all'agente. Host fornisce credenziali GitHub App al Dev Container. Agente esegue commit, push, verifica e PR. Overlord inoltra a Linear URL PR riportato dall'agente, senza interrogare GitHub. File per repository: [overlord.yaml](docs/examples/overlord.yaml), [specifica](docs/recipe-v1.md). `publishPullRequest: false` disabilita istruzioni di pubblicazione; `true` chiede all'agente di creare o aggiornare PR draft.
 
 ## API core
 
@@ -44,15 +44,17 @@ Route core: `/health` è pubblica; altre richiedono `Authorization: Bearer <OVER
 | --- | --- | --- |
 | GET | `/projects` | Elenco progetti registrati |
 | POST | `/projects` | Crea o aggiorna progetto |
+| GET | `/workspaces` | Elenco Workspace e stato checkout |
+| GET | `/workspaces/:id` | Workspace, Task e runtime associati |
 | POST | `/tasks` | `{"projectId":"backend","prompt":"...","idempotencyKey":"..."}` |
-| GET | `/tasks/:id` | Stato e run |
+| GET | `/tasks/:id` | Stato, run, Workspace e runtime |
 | GET | `/tasks/:id/events?after=0` | Eventi persistenti |
 | POST | `/tasks/:id/instructions` | `{"prompt":"...","idempotencyKey":"..."}` |
 | POST | `/tasks/:id/cancel` | Arresto |
 
 Con Linear attivo: `GET /linear/catalog` elenca team e progetti disponibili; `GET /linear/mappings`, `PUT /linear/mappings/:projectId` e `DELETE /linear/mappings/:projectId` gestiscono collegamenti. Ogni collegamento contiene `teamId` oppure `linearProjectId`. Routing: scelta già salvata per issue → repository di PR GitHub collegata → `repo: outbox-go` nella descrizione o nel titolo → tag legacy `[repo=ID]` → label `repo:ID` → progetto Linear → team. Il resolver indipendente da Linear confronta indicazione `repo:` con progetti registrati e repository installati sulla GitHub App; accetta prefissi e piccoli refusi solo con risultato univoco. Match GitHub nuovo crea progetto con branch predefinito, recipe `overlord.yaml` e PR abilitate. Se repository resta incerto, agente chiede quale usare nel thread Linear e verifica risposta prima di creare task. Se manca solo scelta tra progetti Overlord già registrati, agente chiede progetto.
 
-Linear `created` crea Task; `prompted` aggiunge Run; segnale `stop` cancella. PR GitHub collegate all'issue entrano nel prompt e hanno precedenza sul branch `overlord/<taskId>`: l'agente usa PR e branch esistenti, host verifica URL in sola lettura. Webhook firmati entrano in inbox SQLite; eventi di stato escono tramite outbox persistente. Ingressi futuri possono chiamare stessa API/core.
+Linear `created` crea Task e Workspace; `prompted` aggiunge Run allo stesso Workspace; segnale `stop` cancella. PR GitHub collegate all'issue entrano nel prompt e hanno precedenza sul branch iniziale `overlord/<taskId>`: l'agente usa PR e branch esistenti. Webhook firmati entrano in inbox SQLite; eventi di stato escono tramite outbox persistente. Ingressi futuri possono chiamare stessa API/core.
 
 ## Verifiche
 
