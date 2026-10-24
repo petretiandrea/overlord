@@ -191,7 +191,7 @@ test("invalid recipe created by agent blocks publishing and fails run", async ()
   }
 });
 
-test("agent reports PR URL without host GitHub lookup", async () => {
+test("Linear-only task completes without PR while reported PRs become artifacts", async () => {
   const root = mkdtempSync(join(tmpdir(), "overlord-agent-pr-"));
   const workspace = join(root, "repo");
   mkdirSync(join(workspace, ".devcontainer"), { recursive: true });
@@ -210,7 +210,7 @@ test("agent reports PR URL without host GitHub lookup", async () => {
     publishPullRequest: true,
   };
   let prompt = "";
-  let summary = "done";
+  let summary = "Updated Linear issue";
   const runner = {
     prepare: async () => workspace,
     inspectWorkspace: async () => null,
@@ -223,11 +223,16 @@ test("agent reports PR URL without host GitHub lookup", async () => {
   } satisfies TaskRunner;
   const coordinator = new Coordinator([project], store, runner);
   try {
-    const task = coordinator.submitTask("sample", "Change PR title");
-    for (let attempt = 0; attempt < 100 && store.getTask(task.id)?.status !== "failed"; attempt++)
-      await new Promise((resolve) => setTimeout(resolve, 20));
+    const task = coordinator.submitTask(
+      "sample",
+      "Write a note on the Linear issue",
+      "linear",
+      "session-1",
+    );
+    await completed(store, task.id);
     assert.match(prompt, /For PR title\/body follow-ups, use gh pr edit/);
-    assert.match(store.getTask(task.id)?.error ?? "", /did not report a pull request URL/);
+    assert.match(prompt, /Requests that only update Linear do not need a PR/);
+    assert.equal(store.getTask(task.id)?.error, null);
     summary = "Updated title: https://github.com/example/repo/pull/1";
     coordinator.addInstruction(task.id, "Retry");
     await completed(store, task.id);
@@ -237,9 +242,8 @@ test("agent reports PR URL without host GitHub lookup", async () => {
     );
     summary = "https://github.com/example/repo/pull/1 https://github.com/example/repo/pull/2";
     coordinator.addInstruction(task.id, "Check another PR");
-    for (let attempt = 0; attempt < 100 && store.getTask(task.id)?.status !== "failed"; attempt++)
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    assert.match(store.getTask(task.id)?.error ?? "", /multiple pull request URLs/);
+    await completed(store, task.id);
+    assert.equal(store.getTask(task.id)?.error, null);
   } finally {
     await coordinator.stop();
     store.close();

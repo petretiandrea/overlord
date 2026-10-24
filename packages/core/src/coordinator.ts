@@ -11,8 +11,7 @@ function reportedPullRequest(summary: string): string | null {
       (match) => match[0],
     ),
   );
-  if (urls.size > 1) throw new Error("Agent reported multiple pull request URLs");
-  return urls.values().next().value ?? null;
+  return urls.size === 1 ? (urls.values().next().value ?? null) : null;
 }
 
 export class Coordinator {
@@ -243,7 +242,7 @@ export class Coordinator {
           ? task.prompt
           : `Original task:\n${task.prompt}\n\nCurrent instruction:\n${run.prompt}`;
       const publishingInstruction = project.publishPullRequest
-        ? `\n\nGitHub App credentials are available in this Dev Container for this repository. You own publication with git and gh. If task names a Linked PR, use that PR and its head branch (gh pr checkout); do not create another PR. Otherwise commit changes, push branch ${plannedWorkspace.initialBranch}, and create a draft PR. For PR title/body follow-ups, use gh pr edit. Never push ${startRef}. Use a concise title based on the issue. Verify the final PR with gh pr view and include its URL in your final response.`
+        ? `\n\nGitHub App credentials are available in this Dev Container for this repository. You own publication with git and gh. If task names a Linked PR, use that PR and its head branch (gh pr checkout); do not create another PR. If task requests publication or you change repository files, commit changes, push branch ${plannedWorkspace.initialBranch}, and create a draft PR. Requests that only update Linear do not need a PR. For PR title/body follow-ups, use gh pr edit. Never push ${startRef}. Use a concise title based on the issue. Verify any created or edited PR with gh pr view and include its URL in your final response.`
         : "";
       const repairInstruction = invalidRecipe
         ? `\n\nRepair ${project.recipePath} before completing the task. Current error: ${invalidRecipe}\nOverlord recipe v1 format:\nversion: 1\nenvironment:\n  type: devcontainer\n  config: .devcontainer/devcontainer.json\nagent:\n  type: codex\n  executable: codex\nchecks: []\nlimits:\n  timeoutMinutes: 90\n  retainWorkspaceHours: 48\nUse a Dev Container config path that exists in this repository.`
@@ -304,8 +303,6 @@ export class Coordinator {
       if (controller.signal.aborted) throw new Error("Task cancelled");
       if (project.publishPullRequest) await resolveRecipe(workspace, project);
       const prUrl = project.publishPullRequest ? reportedPullRequest(summary) : null;
-      if (project.publishPullRequest && !prUrl)
-        throw new Error("Agent did not report a pull request URL for this task");
       if (prUrl) {
         const saved = this.store.addEvent(task.id, runId, "artifact.pr", prUrl);
         this.events.emit("event", saved);
