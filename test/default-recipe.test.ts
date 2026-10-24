@@ -36,9 +36,19 @@ test("missing recipe uses generated Dev Container outside repository", async () 
 
     const generated = JSON.parse(
       await readFile(join(root, "work", "task-1", "devcontainer.json"), "utf8"),
-    ) as { image: string; postCreateCommand: string };
-    assert.equal(generated.image, "mcr.microsoft.com/devcontainers/universal:2");
-    assert.match(generated.postCreateCommand, /@openai\/codex/);
+    ) as { build: { dockerfile: string; context: string } };
+    assert.deepEqual(generated.build, { dockerfile: "Dockerfile", context: "." });
+    const dockerfile = await readFile(join(root, "work", "task-1", "Dockerfile"), "utf8");
+    assert.equal(
+      dockerfile,
+      await readFile(
+        new URL("../packages/devcontainer/default/Dockerfile", import.meta.url),
+        "utf8",
+      ),
+    );
+    assert.match(dockerfile, /^FROM node:24-bookworm-slim/m);
+    assert.match(dockerfile, /apt-get install.*git.*gh/);
+    assert.match(dockerfile, /npm install -g @openai\/codex/);
     await assert.rejects(readFile(join(workspace, "overlord.yaml"), "utf8"), /ENOENT/);
   } finally {
     if (previousBin === undefined) delete process.env.DEVCONTAINER_BIN;

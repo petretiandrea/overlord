@@ -4,7 +4,7 @@
 
 File `overlord.yaml` nella root del repository. Descrive ambiente di esecuzione di quel repository. Overlord lo legge dal clone iniziale, valida schema, poi conserva snapshot immutabile per il Task. Modifiche prodotte dall'agente non cambiano recipe dei follow-up.
 
-Se file configurato manca o ha YAML/schema invalido, Overlord usa recipe predefinita: Dev Container basato su `mcr.microsoft.com/devcontainers/universal:2`, Codex CLI installato durante creazione, nessun check, timeout 90 minuti e retention 48 ore. Config generata resta nella directory del task, fuori dal clone Git. Overlord invia avviso nel thread Linear e, per recipe invalida, chiede all'agente di correggerla. Prima della pubblicazione valida nuovamente la recipe; se resta invalida, run fallisce. Percorsi fuori repository e symlink che escono dal clone continuano a bloccare avvio.
+Se file configurato manca o ha YAML/schema invalido, Overlord usa recipe predefinita: Dev Container basato su `node:24-bookworm-slim`, con Git, GitHub CLI e Codex CLI installati nell'immagine Docker. Layer Docker riutilizzabili evitano installazione per ogni workspace. Nessun check, timeout 90 minuti e retention 48 ore. Config generata resta nella directory del task, fuori dal clone Git. Overlord invia avviso nel thread Linear; recipe invalida non blocca run. Percorsi fuori repository e symlink che escono dal clone continuano a bloccare avvio.
 
 Se `devcontainer up` del progetto fallisce, Overlord registra errore di run e runtime. Follow-up ripuliscono eventuale container incompleto e riprovano stessa recipe. Nessun ambiente alternativo viene avviato; agente non esegue check o pubblicazione dopo errore di setup.
 

@@ -372,11 +372,15 @@ export class DevContainerEnvironment implements ExecutionEnvironment {
 
   private async writeDefaultConfig(path: string): Promise<void> {
     await writeFile(
+      join(dirname(path), "Dockerfile"),
+      await readFile(new URL("../default/Dockerfile", import.meta.url)),
+      { mode: 0o600 },
+    );
+    await writeFile(
       path,
       JSON.stringify({
         name: "Overlord default",
-        image: "mcr.microsoft.com/devcontainers/universal:2",
-        postCreateCommand: "sudo npm install -g @openai/codex",
+        build: { dockerfile: "Dockerfile", context: "." },
       }),
       { mode: 0o600 },
     );
