@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { test } from "node:test";
 import type { LinearClient as SdkLinearClient } from "@linear/sdk";
+import { activityForEvent } from "../packages/linear/src/activity.js";
 import {
   LinearClient,
   authorizationUrl,
@@ -10,6 +11,20 @@ import {
   refreshOAuthToken,
   verifyWebhook,
 } from "@overlord/linear";
+
+test("workspace cleanup keeps terminal Linear session status", () => {
+  const event = {
+    id: 1,
+    taskId: "task-1",
+    runId: null,
+    type: "workspace.archived",
+    body: "",
+    createdAt: new Date().toISOString(),
+  };
+  assert.equal(activityForEvent(event, "completed")?.type, "response");
+  assert.equal(activityForEvent(event, "failed")?.type, "error");
+  assert.equal(activityForEvent(event, "running")?.type, "thought");
+});
 
 test("webhook signature uses exact bytes and rejects malformed signatures", () => {
   const raw = Buffer.from('{"text":"café"}');
@@ -120,14 +135,19 @@ test("SDK wrapper sends agent activities and appends external URLs", async () =>
   } as unknown as SdkLinearClient;
   const client = new LinearClient("token", sdk);
   await client.createActivity("s1", "response", "Done");
+  await client.createActivity("s1", "action", "Codex esegue verifiche");
   await client.setExternalUrls("s1", [{ label: "PR", url: "https://github.com/x/y/pull/1" }]);
   await client.requestProjectSelection("s1", ["alpha", "beta"]);
   assert.deepEqual(sent[0], { agentSessionId: "s1", content: { type: "response", body: "Done" } });
   assert.deepEqual(sent[1], {
+    agentSessionId: "s1",
+    content: { type: "action", action: "Codex", parameter: "Codex esegue verifiche" },
+  });
+  assert.deepEqual(sent[2], {
     id: "s1",
     input: { addedExternalUrls: [{ label: "PR", url: "https://github.com/x/y/pull/1" }] },
   });
-  assert.deepEqual(sent[2], {
+  assert.deepEqual(sent[3], {
     agentSessionId: "s1",
     content: { type: "elicitation", body: "Quale progetto Overlord deve gestire questo issue?" },
     signal: "select",

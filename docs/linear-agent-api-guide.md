@@ -35,6 +35,8 @@ Guida operativa per adapter Linear. Core Overlord rimane indipendente: riceve ri
 
 `agentActivityCreate` accetta `agentSessionId` e `content` con tipo `thought`, `action`, `elicitation`, `response` o `error`; `prompt` è scritto da utente, mai dall'agente. `body` supporta Markdown. `thought`/`action` possono essere `ephemeral`. [Developing the Agent Interaction](https://linear.app/developers/agent-interaction)
 
+Overlord invia attività persistenti per preparazione worktree, provisioning Dev Container, avvio Codex, verifiche e cleanup. Durante `devcontainer up` lungo invia aggiornamento ogni 30 secondi. Eventi Codex diventano azioni sintetiche: modifiche file, test, commit, push e PR. Comandi, output, token e path host non vengono copiati nell'activity; azioni generiche sono limitate a una ogni 15 secondi. Dopo cleanup di task concluso, ultima activity mantiene tipo `response` o `error` coerente con risultato, evitando sessione Linear apparentemente attiva.
+
 Ricostruire cronologia da `agentSession.activities`, non dai commenti modificabili: activities sono snapshot dell'input originale. Conservare anche ID/ordine locale per idempotenza del task. [Interaction Best Practices](https://linear.app/developers/agent-best-practices)
 
 Quando delega umana avvia implementazione e issue non è già `started`, `completed` o `canceled`, Linear raccomanda spostamento al primo workflow state `started` per posizione. Se agente implementa senza `Issue.delegate`, impostare se stesso come delegate; per delega da automazione mantenere triage e lasciare assegnazione a umano. Queste sono raccomandazioni di prodotto, da applicare solo con policy progetto esplicita. [Interaction Best Practices](https://linear.app/developers/agent-best-practices)

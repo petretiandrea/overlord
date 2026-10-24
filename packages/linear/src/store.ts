@@ -178,7 +178,12 @@ export class LinearStore {
       JOIN tasks t ON t.id=e.task_id
       LEFT JOIN linear_deliveries d ON d.event_id=e.id
       WHERE t.source_type='linear'
-        AND e.type IN ('run.started','run.warning','run.completed','run.failed','artifact.pr')
+        AND e.type IN (
+          'run.started','run.progress','run.warning','run.completed','run.failed','agent.event',
+          'workspace.cleaning','workspace.archived','runtime.ready','runtime.failed',
+          'runtime.stopped','runtime.unverified','runtime.stop_failed','runtime.cleanup_failed',
+          'artifact.pr'
+        )
         AND (d.status IS NULL OR (d.status='pending' AND d.next_attempt_at<=?))
       ORDER BY e.id LIMIT 20
     `,

@@ -11,6 +11,7 @@ import {
 import type { LinearProjectMapping } from "./config.js";
 import { LinearStore } from "./store.js";
 import { routeIssue } from "./routing.js";
+import { activityForEvent } from "./activity.js";
 
 export interface LinearConfig {
   accessToken?: string;
@@ -30,6 +31,7 @@ export class LinearAdapter {
   private readonly processing = new Set<string>();
   private readonly activeWebhooks = new Set<Promise<void>>();
   private readonly sessionTails = new Map<string, Promise<void>>();
+  private readonly lastGenericActionAt = new Map<string, number>();
   private staticOrganizationId: Promise<string> | undefined;
   private delivering = false;
   private timer: NodeJS.Timeout | undefined;
@@ -417,7 +419,26 @@ export class LinearAdapter {
     try {
       for (const event of this.linearStore.pendingLinearEvents()) {
         const task = this.store.getTask(event.taskId);
-        if (!task?.sourceId || (task.status === "cancelled" && event.type !== "artifact.pr")) {
+        const afterStop = [
+          "workspace.cleaning",
+          "workspace.archived",
+          "runtime.stopped",
+          "runtime.stop_failed",
+          "runtime.cleanup_failed",
+        ].includes(event.type);
+        if (!task?.sourceId || (task.status === "cancelled" && !afterStop)) {
+          this.linearStore.markLinearDelivered(event.id);
+          continue;
+        }
+        const activity = activityForEvent(event, task.status);
+        if (event.type !== "artifact.pr" && !activity) {
+          this.linearStore.markLinearDelivered(event.id);
+          continue;
+        }
+        if (
+          activity?.throttle &&
+          Date.now() - (this.lastGenericActionAt.get(task.id) ?? 0) < 15_000
+        ) {
           this.linearStore.markLinearDelivered(event.id);
           continue;
         }
@@ -426,7 +447,7 @@ export class LinearAdapter {
           const client = await this.client(
             this.linearStore.getLinearOrganization(task.sourceId) ?? undefined,
           );
-          if (this.store.getTask(task.id)?.status === "cancelled" && event.type !== "artifact.pr") {
+          if (this.store.getTask(task.id)?.status === "cancelled" && !afterStop) {
             this.linearStore.markLinearDelivered(event.id);
             continue;
           }
@@ -435,20 +456,10 @@ export class LinearAdapter {
             await client.setExternalUrls(task.sourceId, [
               { label: "Pull request", url: event.body },
             ]);
-          else {
-            const type =
-              event.type === "run.failed"
-                ? "error"
-                : event.type === "run.completed"
-                  ? "response"
-                  : "thought";
-            const body =
-              event.type === "run.started"
-                ? "Running Codex in Dev Container"
-                : event.body || event.type;
-
-            const activityBody = body.replace(/\[([^\]]+)\]\(\/workspaces\/[^)]+\)/g, "$1");
-            await client.createActivity(task.sourceId, type, activityBody);
+          else if (activity) {
+            const body = activity.body.replace(/\[([^\]]+)\]\(\/workspaces\/[^)]+\)/g, "$1");
+            await client.createActivity(task.sourceId, activity.type, body);
+            if (activity.throttle) this.lastGenericActionAt.set(task.id, Date.now());
           }
 
           this.linearStore.markLinearDelivered(event.id);

@@ -47,14 +47,22 @@ test("prepares isolated worktrees and reuses each workspace", async () => {
   const cancelled = new AbortController();
   cancelled.abort();
   await assert.rejects(() => runner.prepare("cancelled", project, cancelled.signal));
+  const stages: string[] = [];
   const [workspace, second] = await Promise.all([
-    runner.prepare("task-1", project),
-    runner.prepare("task-2", project),
+    runner.prepare("task-1", project, undefined, undefined, (stage) => stages.push(stage)),
+    runner.prepare("task-2", project, undefined, undefined, (stage) => stages.push(stage)),
   ]);
+  assert.equal(stages.filter((stage) => stage === "repository.clone").length, 1);
+  assert.equal(stages.filter((stage) => stage === "repository.fetch").length, 2);
+  assert.equal(stages.filter((stage) => stage === "workspace.create").length, 2);
   assert.equal((await stat(join(workspace, ".git"))).isFile(), true);
   assert.equal((await stat(join(second, ".git"))).isFile(), true);
   await writeFile(join(workspace, "untracked"), "preserved");
-  assert.equal(await runner.prepare("task-1", project), workspace);
+  assert.equal(
+    await runner.prepare("task-1", project, undefined, undefined, (stage) => stages.push(stage)),
+    workspace,
+  );
+  assert.equal(stages.at(-1), "workspace.reuse");
   assert.equal(await readFile(join(workspace, "untracked"), "utf8"), "preserved");
   await assert.rejects(() => stat(join(second, "untracked")), { code: "ENOENT" });
   assert.equal(

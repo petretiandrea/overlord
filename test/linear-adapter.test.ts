@@ -178,6 +178,86 @@ test("Linear response omits container-only file links", async () => {
   }
 });
 
+test("Linear receives workspace lifecycle and concise Codex actions", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "overlord-linear-progress-"));
+  const database = join(dir, "state.db");
+  const store = new Store(database);
+  const linearStore = new LinearStore(database);
+  linearStore.saveCredential("org-1", "token", null, null);
+  linearStore.bindLinearSession("session-1", "org-1");
+  const task = store.createTask("project", "Review", "linear", "session-1", "task-1");
+  const events = [
+    ["run.started", ""],
+    ["run.progress", "repository.clone"],
+    ["run.progress", "container.provisioning:60"],
+    [
+      "agent.event",
+      JSON.stringify({
+        type: "item.started",
+        item: { type: "command_execution", command: "GH_TOKEN=secret git push origin branch" },
+      }),
+    ],
+    [
+      "agent.event",
+      JSON.stringify({
+        type: "item.completed",
+        item: { type: "file_change", changes: [{ path: "a" }, { path: "b" }] },
+      }),
+    ],
+    ["workspace.cleaning", "private/path"],
+    ["workspace.archived", ""],
+    ["runtime.stopped", ""],
+  ] as const;
+  for (const [type, body] of events) store.addEvent(task.id, null, type, body);
+  const coordinator = new Coordinator(
+    [],
+    store,
+    new WorkspaceRunner(
+      join(dir, "work"),
+      new DevContainerEnvironment(join(dir, "work")),
+      new CodexAgent(),
+    ),
+  );
+  await coordinator.stop();
+  const sent: { type: string; body: string }[] = [];
+  const adapter = new LinearAdapter(coordinator, store, linearStore, [], {}, undefined, () => ({
+    async createActivity(_sessionId, type, body) {
+      sent.push({ type, body });
+    },
+    async getSession() {
+      throw new Error("unused");
+    },
+    async setExternalUrls() {},
+    async requestProjectSelection() {},
+    async requestRepositorySelection() {},
+    async getOrganizationId() {
+      return "org-1";
+    },
+  }));
+
+  try {
+    for (let attempt = 0; attempt < 100 && sent.length < events.length; attempt++) await delay(10);
+    assert.deepEqual(sent, [
+      { type: "thought", body: "Task avviato" },
+      { type: "thought", body: "Clonazione repository Git condiviso" },
+      { type: "thought", body: "Dev Container in preparazione da 60s" },
+      { type: "action", body: "Codex pubblica branch" },
+      { type: "action", body: "Codex modifica 2 file" },
+      { type: "thought", body: "Arresto container e rimozione worktree" },
+      { type: "thought", body: "Workspace archiviato; branch conservato" },
+      { type: "thought", body: "Dev Container fermato" },
+    ]);
+    assert.equal(linearStore.pendingLinearEvents().length, 0);
+    assert.equal(JSON.stringify(sent).includes("secret"), false);
+    assert.equal(JSON.stringify(sent).includes("private/path"), false);
+  } finally {
+    await adapter.close();
+    linearStore.close();
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("Linear asks for project, validates choice, and reuses issue route", async () => {
   const dir = mkdtempSync(join(tmpdir(), "overlord-linear-routing-"));
   const store = new Store(join(dir, "state.db"));

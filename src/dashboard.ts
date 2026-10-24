@@ -35,6 +35,10 @@ const tasksList = document.getElementById('tasks');
 const eventsList = document.getElementById('events');
 const stages = {
   'repository.prepare': 'Preparazione repository',
+  'repository.clone': 'Clonazione repository Git condiviso',
+  'repository.fetch': 'Aggiornamento ref Git',
+  'workspace.create': 'Creazione worktree',
+  'workspace.reuse': 'Riuso worktree',
   'repository.ready': 'Repository pronto',
   'recipe.ready': 'Recipe caricata',
   'environment.start': 'Avvio Dev Container',
@@ -89,7 +93,10 @@ function renderTasks(tasks) {
   }
 }
 function eventLabel(event) {
-  if (event.type === 'run.progress') return stages[event.body] || event.body;
+  if (event.type === 'run.progress') {
+    if (event.body.startsWith('container.provisioning:')) return 'Dev Container in preparazione da ' + event.body.split(':')[1] + 's';
+    return stages[event.body] || event.body;
+  }
   if (event.type === 'agent.event') {
     try {
       const data = JSON.parse(event.body);
@@ -102,7 +109,9 @@ function eventLabel(event) {
     'runtime.ready':'Ambiente pronto','runtime.failed':'Ambiente fallito',
     'runtime.stopped':'Ambiente fermato','runtime.unverified':'Ambiente non verificato',
     'runtime.stop_failed':'Arresto ambiente fallito',
-    'runtime.cleanup_failed':'Pulizia ambiente fallita'})[event.type] || event.type;
+    'runtime.cleanup_failed':'Pulizia ambiente fallita',
+    'workspace.cleaning':'Rimozione worktree e container',
+    'workspace.archived':'Workspace archiviato'})[event.type] || event.type;
 }
 function renderEvents(events) {
   eventsList.replaceChildren();

@@ -95,7 +95,7 @@ export class LinearClient {
   async createActivity(sessionId: string, type: LinearActivityType, body: string): Promise<void> {
     const result = await this.sdk().createAgentActivity({
       agentSessionId: sessionId,
-      content: { type, body },
+      content: type === "action" ? { type, action: "Codex", parameter: body } : { type, body },
     });
     if (!result.success) throw new Error("Linear agentActivityCreate failed");
   }

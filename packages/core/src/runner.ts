@@ -12,6 +12,7 @@ export interface TaskRunner {
     project: Project,
     signal?: AbortSignal,
     branch?: string,
+    onProgress?: (stage: string) => void,
   ): Promise<string>;
   inspectWorkspace(workspace: string, signal?: AbortSignal): Promise<RuntimeResource | null>;
   execute(
@@ -54,6 +55,7 @@ export class WorkspaceRunner implements TaskRunner {
     project: Project,
     signal?: AbortSignal,
     branch = `overlord/${workspaceId}`,
+    onProgress?: (stage: string) => void,
   ): Promise<string> {
     if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(workspaceId))
       throw new Error("Invalid workspace ID");
@@ -63,6 +65,7 @@ export class WorkspaceRunner implements TaskRunner {
 
     try {
       await stat(join(workspace, ".git"));
+      onProgress?.("workspace.reuse");
       const remote = (
         await checked("git", ["-C", workspace, "remote", "get-url", "origin"], { signal })
       ).output.trim();
@@ -97,6 +100,7 @@ export class WorkspaceRunner implements TaskRunner {
         } catch (error) {
           if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
           await mkdir(dirname(repository), { recursive: true });
+          onProgress?.("repository.clone");
           try {
             await checked("git", ["clone", "--bare", "--", project.repository, repository], {
               signal,
@@ -107,6 +111,7 @@ export class WorkspaceRunner implements TaskRunner {
             throw cloneError;
           }
         }
+        onProgress?.("repository.fetch");
         await checked(
           "git",
           [
@@ -125,6 +130,7 @@ export class WorkspaceRunner implements TaskRunner {
         );
         if (existing.exitCode !== 0 && existing.exitCode !== 1)
           throw new Error(`Cannot inspect branch ${branch}: ${existing.output.trim()}`);
+        onProgress?.("workspace.create");
         await checked(
           "git",
           existing.exitCode === 0

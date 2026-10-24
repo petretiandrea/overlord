@@ -178,7 +178,21 @@ export class DevContainerEnvironment implements ExecutionEnvironment {
         ...credentialArgs,
       ];
       if (orphan) await this.stop(workspace);
-      const started = await checked(bin, upArgs(configPath), { signal });
+      const startedAt = Date.now();
+      const heartbeat = setInterval(() => {
+        try {
+          onProgress?.(`container.provisioning:${Math.floor((Date.now() - startedAt) / 1000)}`);
+        } catch (error) {
+          console.error("Container provisioning progress failed", error);
+        }
+      }, 30_000);
+      heartbeat.unref();
+      let started: Awaited<ReturnType<typeof checked>>;
+      try {
+        started = await checked(bin, upArgs(configPath), { signal });
+      } finally {
+        clearInterval(heartbeat);
+      }
       const startedInfo = JSON.parse(started.output.trim().split("\n").at(-1) ?? "{}") as {
         containerId?: string;
         remoteWorkspaceFolder?: string;

@@ -209,6 +209,7 @@ export class Coordinator {
         { ...project, baseBranch: startRef },
         AbortSignal.any([controller.signal, AbortSignal.timeout(5 * 60_000)]),
         plannedWorkspace.initialBranch,
+        progress,
       );
       this.store.setWorkspace(task.id, workspace);
       progress("repository.ready");
@@ -448,10 +449,14 @@ export class Coordinator {
         continue;
       if (!this.store.claimWorkspaceCleanup(task, recipe.environment.type)) continue;
       try {
+        const cleaning = this.store.addEvent(task.id, null, "workspace.cleaning", workspace.path);
+        this.events.emit("event", cleaning);
         await this.runner.dispose(workspace.path);
         this.store.finishWorkspaceCleanup(task.id, workspace.path, recipe.environment.type);
         const saved = this.store.addEvent(task.id, null, "runtime.stopped", "");
         this.events.emit("event", saved);
+        const archived = this.store.addEvent(task.id, null, "workspace.archived", "");
+        this.events.emit("event", archived);
       } catch (error) {
         this.store.setRuntime(
           task.id,
