@@ -9,7 +9,6 @@ const projects: Project[] = ["alpha", "beta"].map((id) => ({
   baseBranch: "main",
   recipePath: "overlord.yaml",
   maxConcurrentRuns: 1,
-  publishPullRequest: false,
 }));
 const issue: LinearIssue = {
   id: "issue-1",

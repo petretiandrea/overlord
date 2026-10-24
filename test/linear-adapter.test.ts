@@ -25,7 +25,6 @@ test("Linear follow-up waits for created session task", async () => {
         baseBranch: "main",
         recipePath: "overlord.yaml",
         maxConcurrentRuns: 1,
-        publishPullRequest: false,
       },
     ],
     store,
@@ -269,7 +268,6 @@ test("Linear asks for project, validates choice, and reuses issue route", async 
     baseBranch: "main",
     recipePath: "overlord.yaml",
     maxConcurrentRuns: 1,
-    publishPullRequest: false,
   }));
   const coordinator = new Coordinator(
     projects,

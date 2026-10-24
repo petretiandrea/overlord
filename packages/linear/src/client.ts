@@ -92,6 +92,10 @@ export class LinearClient {
     );
   }
 
+  async graphql(query: string, variables: Record<string, unknown> = {}): Promise<unknown> {
+    return this.sdk().client.request(query, variables);
+  }
+
   async createActivity(sessionId: string, type: LinearActivityType, body: string): Promise<void> {
     const result = await this.sdk().createAgentActivity({
       agentSessionId: sessionId,

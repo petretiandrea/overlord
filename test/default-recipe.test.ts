@@ -16,7 +16,6 @@ test("missing recipe uses generated Dev Container outside repository", async () 
     baseBranch: "main",
     recipePath: "overlord.yaml",
     maxConcurrentRuns: 1,
-    publishPullRequest: false,
   };
   const previousBin = process.env.DEVCONTAINER_BIN;
   try {
@@ -57,7 +56,6 @@ test("default recipe warning reaches Linear delivery queue", async () => {
     baseBranch: "main",
     recipePath: "overlord.yaml",
     maxConcurrentRuns: 1,
-    publishPullRequest: false,
   };
   await mkdir(workspace);
   const database = join(root, "state.db");
@@ -95,7 +93,7 @@ test("default recipe warning reaches Linear delivery queue", async () => {
   }
 });
 
-test("invalid repository recipe lets agent repair it before publishing", async () => {
+test("invalid repository recipe warns agent without changing task", async () => {
   const root = await mkdtemp(join(tmpdir(), "overlord-repair-"));
   const workspace = join(root, "repo");
   await mkdir(join(workspace, ".devcontainer"), { recursive: true });
@@ -107,7 +105,6 @@ test("invalid repository recipe lets agent repair it before publishing", async (
     baseBranch: "main",
     recipePath: "overlord.yaml",
     maxConcurrentRuns: 1,
-    publishPullRequest: true,
   };
   const database = join(root, "state.db");
   const store = new Store(database);
@@ -145,8 +142,7 @@ test("invalid repository recipe lets agent repair it before publishing", async (
       store.getEvents(task.id).find((event) => event.type === "artifact.pr")?.body,
       "https://github.com/example/repo/pull/1",
     );
-    assert.match(prompt, /environmentRecipes/);
-    assert.match(prompt, /version: 1/);
+    assert.equal(prompt, "Fix recipe");
     const warning = store.getEvents(task.id).find((event) => event.type === "run.warning");
     assert.match(warning?.body ?? "", /non valido/);
     assert.ok(linearStore.pendingLinearEvents().some((event) => event.id === warning?.id));

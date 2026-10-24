@@ -19,10 +19,14 @@ const projectRecordSchema = z.strictObject({
   baseBranch: nonEmpty,
   recipePath: relativePath,
   maxConcurrentRuns: positiveInteger,
-  publishPullRequest: z.boolean(),
 });
 
 export function parseProject(value: unknown): Project {
+  if (value && typeof value === "object" && "publishPullRequest" in value) {
+    const project = { ...value };
+    delete project.publishPullRequest;
+    return projectRecordSchema.parse(project);
+  }
   return projectRecordSchema.parse(value);
 }
 

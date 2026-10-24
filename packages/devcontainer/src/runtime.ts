@@ -242,13 +242,31 @@ export class DevContainerEnvironment implements ExecutionEnvironment {
         await checked("git", ["-C", workspace, "remote", "get-url", "origin"], { signal })
       ).output.trim();
       const lease = await this.repositoryCredentials.lease(repository);
-      if (!lease.token || lease.expiresAt <= Date.now())
+      if (lease && (!lease.token || lease.expiresAt <= Date.now()))
         throw new Error("GitHub App installation token unavailable");
-      const user = (
-        await checked(bin, ["exec", "--container-id", containerId, "id", "-u"], { signal })
-      ).output.trim();
-      if (!/^\d+$/.test(user)) throw new Error("Invalid Dev Container user ID");
-      const writeToken = async (token: string) => {
+      if (lease) {
+        const user = (
+          await checked(bin, ["exec", "--container-id", containerId, "id", "-u"], { signal })
+        ).output.trim();
+        if (!/^\d+$/.test(user)) throw new Error("Invalid Dev Container user ID");
+        const writeToken = async (token: string) => {
+          await checked(
+            "docker",
+            [
+              "exec",
+              "-i",
+              "-u",
+              user,
+              containerId,
+              "sh",
+              "-c",
+              `umask 077; cat > ${githubTokenPath}.next && mv ${githubTokenPath}.next ${githubTokenPath}`,
+            ],
+            { input: token },
+          );
+          redactedTokens.add(token);
+        };
+        await writeToken(lease.token);
         await checked(
           "docker",
           [
@@ -259,70 +277,54 @@ export class DevContainerEnvironment implements ExecutionEnvironment {
             containerId,
             "sh",
             "-c",
-            `umask 077; cat > ${githubTokenPath}.next && mv ${githubTokenPath}.next ${githubTokenPath}`,
+            `umask 077; cat > ${githubAskpassPath}; chmod 700 ${githubAskpassPath}`,
           ],
-          { input: token },
+          { signal, input: githubAskpass },
         );
-        redactedTokens.add(token);
-      };
-      await writeToken(lease.token);
-      await checked(
-        "docker",
-        [
-          "exec",
-          "-i",
-          "-u",
-          user,
-          containerId,
-          "sh",
-          "-c",
-          `umask 077; cat > ${githubAskpassPath}; chmod 700 ${githubAskpassPath}`,
-        ],
-        { signal, input: githubAskpass },
-      );
-      await checked(
-        "docker",
-        [
-          "exec",
-          "-i",
-          "-u",
-          user,
-          containerId,
-          "sh",
-          "-c",
-          `umask 077; mkdir -p ${githubBinDir}; cat > ${githubBinDir}/gh; chmod 700 ${githubBinDir}/gh`,
-        ],
-        { signal, input: githubGh },
-      );
+        await checked(
+          "docker",
+          [
+            "exec",
+            "-i",
+            "-u",
+            user,
+            containerId,
+            "sh",
+            "-c",
+            `umask 077; mkdir -p ${githubBinDir}; cat > ${githubBinDir}/gh; chmod 700 ${githubBinDir}/gh`,
+          ],
+          { signal, input: githubGh },
+        );
 
-      let closed = false;
-      let timer: NodeJS.Timeout | undefined;
-      const schedule = (delay: number) => {
-        if (closed || !Number.isFinite(delay)) return;
-        timer = setTimeout(() => void refresh(), Math.max(1_000, delay));
-        timer.unref();
-      };
-      const refresh = async () => {
-        try {
-          const next = await this.repositoryCredentials!.lease(repository);
-          if (closed) return;
-          if (!next.token || next.expiresAt <= Date.now())
-            throw new Error("GitHub App installation token expired");
-          if (!redactedTokens.has(next.token)) await writeToken(next.token);
-          schedule(next.expiresAt - Date.now() - 5 * 60_000);
-        } catch (error) {
-          if (closed) return;
-          console.error("GitHub App token refresh failed", taskId, error);
-          schedule(60_000);
-        }
-      };
-      closeRefresh = () => {
-        closed = true;
-        if (timer) clearTimeout(timer);
-        this.activeRefresh.delete(workspace);
-      };
-      this.activeRefresh.set(workspace, closeRefresh);
-      schedule(lease.expiresAt - Date.now() - 5 * 60_000);
+        let closed = false;
+        let timer: NodeJS.Timeout | undefined;
+        const schedule = (delay: number) => {
+          if (closed || !Number.isFinite(delay)) return;
+          timer = setTimeout(() => void refresh(), Math.max(1_000, delay));
+          timer.unref();
+        };
+        const refresh = async () => {
+          try {
+            const next = await this.repositoryCredentials!.lease(repository);
+            if (closed) return;
+            if (!next?.token || next.expiresAt <= Date.now())
+              throw new Error("GitHub App installation token expired");
+            if (!redactedTokens.has(next.token)) await writeToken(next.token);
+            schedule(next.expiresAt - Date.now() - 5 * 60_000);
+          } catch (error) {
+            if (closed) return;
+            console.error("GitHub App token refresh failed", taskId, error);
+            schedule(60_000);
+          }
+        };
+        closeRefresh = () => {
+          closed = true;
+          if (timer) clearTimeout(timer);
+          this.activeRefresh.delete(workspace);
+        };
+        this.activeRefresh.set(workspace, closeRefresh);
+        schedule(lease.expiresAt - Date.now() - 5 * 60_000);
+      }
     }
 
     return {

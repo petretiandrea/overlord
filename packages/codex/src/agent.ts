@@ -54,7 +54,7 @@ export async function runCodexTurn(
     if (resumeId) args.push("resume", resumeId);
     args.push(
       session.mcpServers?.some((server) => server.name === "overlord_linear")
-        ? `Linear issue tools are available through the overlord_linear MCP server. Use them when asked to read or create issues, update the current issue, or add an explicit comment.\n\n${text}`
+        ? `Linear tools are available through the overlord_linear MCP server, including GraphQL for actions beyond the current issue. Use them when the task involves Linear.\n\n${text}`
         : text,
     );
 

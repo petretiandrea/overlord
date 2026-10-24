@@ -43,7 +43,6 @@ test("core runs follow-up with original recipe snapshot, without Linear", async 
     baseBranch: "main",
     recipePath: "overlord.yaml",
     maxConcurrentRuns: 1,
-    publishPullRequest: false,
   };
   const seen: Recipe[] = [];
   const prompts: string[] = [];
@@ -111,7 +110,6 @@ test("retry includes original task when first run failed before Codex session", 
     baseBranch: "main",
     recipePath: "overlord.yaml",
     maxConcurrentRuns: 1,
-    publishPullRequest: false,
   };
   const task = store.createTask(project.id, "Fix issue", "linear", "session-1", "initial");
   const limits = new Map([[project.id, 1]]);
@@ -154,7 +152,7 @@ test("retry includes original task when first run failed before Codex session", 
   }
 });
 
-test("invalid recipe created by agent blocks publishing and fails run", async () => {
+test("invalid recipe created by agent does not fail unrelated run", async () => {
   const root = mkdtempSync(join(tmpdir(), "overlord-recipe-publish-"));
   const workspace = join(root, "repo");
   mkdirSync(workspace);
@@ -165,7 +163,6 @@ test("invalid recipe created by agent blocks publishing and fails run", async ()
     baseBranch: "main",
     recipePath: "overlord.yaml",
     maxConcurrentRuns: 1,
-    publishPullRequest: true,
   };
   const runner = {
     prepare: async () => workspace,
@@ -180,10 +177,13 @@ test("invalid recipe created by agent blocks publishing and fails run", async ()
   const coordinator = new Coordinator([project], store, runner);
   try {
     const task = coordinator.submitTask("sample", "Create recipe");
-    for (let attempt = 0; attempt < 100 && store.getTask(task.id)?.status !== "failed"; attempt++)
+    for (
+      let attempt = 0;
+      attempt < 100 && store.getTask(task.id)?.status !== "completed";
+      attempt++
+    )
       await new Promise((resolve) => setTimeout(resolve, 20));
-    assert.equal(store.getTask(task.id)?.status, "failed");
-    assert.match(store.getTask(task.id)?.error ?? "", /environmentRecipes/);
+    assert.equal(store.getTask(task.id)?.status, "completed");
   } finally {
     await coordinator.stop();
     store.close();
@@ -207,7 +207,6 @@ test("Linear-only task completes without PR while reported PRs become artifacts"
     baseBranch: "main",
     recipePath: "overlord.yaml",
     maxConcurrentRuns: 1,
-    publishPullRequest: true,
   };
   let prompt = "";
   let summary = "Updated Linear issue";
@@ -230,8 +229,7 @@ test("Linear-only task completes without PR while reported PRs become artifacts"
       "session-1",
     );
     await completed(store, task.id);
-    assert.match(prompt, /For PR title\/body follow-ups, use gh pr edit/);
-    assert.match(prompt, /Requests that only update Linear do not need a PR/);
+    assert.equal(prompt, "Write a note on the Linear issue");
     assert.equal(store.getTask(task.id)?.error, null);
     summary = "Updated title: https://github.com/example/repo/pull/1";
     coordinator.addInstruction(task.id, "Retry");
@@ -267,7 +265,6 @@ test("failed runtime is recorded and cleaned before retry", async () => {
     baseBranch: "main",
     recipePath: "overlord.yaml",
     maxConcurrentRuns: 1,
-    publishPullRequest: false,
   };
   let starts = 0;
   let stops = 0;
@@ -489,7 +486,6 @@ test("cancellation stops runtime, retains clone, and retries failed stop", async
     baseBranch: "main",
     recipePath: "overlord.yaml",
     maxConcurrentRuns: 1,
-    publishPullRequest: false,
   };
   let stops = 0;
   let disposals = 0;

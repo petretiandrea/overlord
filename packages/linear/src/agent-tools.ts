@@ -136,6 +136,19 @@ export class LinearAgentTools {
       },
     );
     mcp.registerTool(
+      "linear_graphql",
+      {
+        description:
+          "Run a Linear GraphQL query or mutation using the connected installation. Use this for Linear actions beyond the current issue or team.",
+        inputSchema: {
+          query: z.string().trim().min(1).max(20_000),
+          variables: z.record(z.string(), z.unknown()).optional(),
+        },
+      },
+      async ({ query, variables }) =>
+        output(await (await client()).graphql(query, variables ?? {})),
+    );
+    mcp.registerTool(
       "create_issue",
       {
         description:

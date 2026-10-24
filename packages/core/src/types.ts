@@ -4,7 +4,6 @@ export interface Project {
   baseBranch: string;
   recipePath: string;
   maxConcurrentRuns: number;
-  publishPullRequest: boolean;
 }
 
 export interface Recipe {

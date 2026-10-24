@@ -97,7 +97,6 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere}details{margin:1rem 0}details su
 <label>Branch base <input id="base-branch" required value="main"></label>
 <label>Recipe nel repository <input id="recipe-path" required value="overlord.yaml"></label>
 <label>Run simultanei <input id="concurrency" type="number" min="1" required value="1"></label>
-<label><input id="publish-pr" type="checkbox" checked> Pubblica PR draft</label>
 <label>Sorgente Linear <select id="linear-kind"><option value="">Nessuna</option><option value="team">Team</option><option value="project">Progetto Linear</option></select></label>
 <label>Team o progetto Linear <select id="linear-target"></select></label>
 <p>Scrivi <code>repo: outbox-go</code> nella descrizione issue. Overlord cerca progetti registrati e repository installati sulla GitHub App; match univoco nuovo crea progetto con branch GitHub e recipe predefinita. Usa <code>repo: owner/name</code> se nome è ambiguo. Senza indicazione usa associazione progetto/team Linear o progetto unico.</p>
@@ -153,7 +152,6 @@ function renderProjects(projects, mappings) {
       document.getElementById('base-branch').value = project.baseBranch;
       document.getElementById('recipe-path').value = project.recipePath;
       document.getElementById('concurrency').value = String(project.maxConcurrentRuns);
-      document.getElementById('publish-pr').checked = project.publishPullRequest;
       document.getElementById('linear-kind').value = mapping?.teamId ? 'team' : mapping?.linearProjectId ? 'project' : '';
       fillTargets(mapping?.teamId || mapping?.linearProjectId || '');
     };
@@ -313,8 +311,7 @@ document.getElementById('project-form').onsubmit = async event => {
       id, repository: document.getElementById('repository').value.trim(),
       baseBranch: document.getElementById('base-branch').value.trim(),
       recipePath: document.getElementById('recipe-path').value.trim(),
-      maxConcurrentRuns: Number(document.getElementById('concurrency').value),
-      publishPullRequest: document.getElementById('publish-pr').checked
+      maxConcurrentRuns: Number(document.getElementById('concurrency').value)
     })});
     if (kind) await api('/linear/mappings/' + encodeURIComponent(id), {
       method: 'PUT', headers: {'Content-Type': 'application/json'},

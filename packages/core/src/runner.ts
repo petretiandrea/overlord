@@ -32,7 +32,7 @@ export interface TaskRunner {
 
 export interface RepositoryCredentials {
   environment(repository: string): Promise<NodeJS.ProcessEnv | undefined>;
-  lease(repository: string): Promise<{ token: string; expiresAt: number }>;
+  lease(repository: string): Promise<{ token: string; expiresAt: number } | null>;
 }
 
 export class WorkspaceRunner implements TaskRunner {

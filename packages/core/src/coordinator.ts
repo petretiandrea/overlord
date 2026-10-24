@@ -214,11 +214,9 @@ export class Coordinator {
       progress("repository.ready");
 
       let recipe = this.store.getRecipe(task.id);
-      let invalidRecipe: string | undefined;
       if (!recipe || recipe.environment.type === "devcontainer-default") {
         const firstRecipe = !recipe;
         const resolved = await resolveRecipe(workspace, project, { allowInvalid: true });
-        invalidRecipe = resolved.invalidReason;
         if (!recipe) {
           recipe = resolved.recipe;
           this.store.setRecipe(task.id, recipe);
@@ -229,7 +227,7 @@ export class Coordinator {
             runId,
             "run.warning",
             resolved.invalidReason
-              ? `${project.recipePath} non valido: ${resolved.invalidReason}. Uso Dev Container predefinito per consentire correzione; pubblicazione richiede recipe valida.`
+              ? `${project.recipePath} non valido: ${resolved.invalidReason}. Uso Dev Container predefinito; correggi la recipe per usare l'ambiente richiesto.`
               : `${project.recipePath} assente nel repository. Uso Dev Container e Codex predefiniti; aggiungi recipe al repository per personalizzare ambiente e verifiche.`,
           );
           this.events.emit("event", warning);
@@ -241,14 +239,7 @@ export class Coordinator {
         run.prompt === task.prompt
           ? task.prompt
           : `Original task:\n${task.prompt}\n\nCurrent instruction:\n${run.prompt}`;
-      const publishingInstruction = project.publishPullRequest
-        ? `\n\nGitHub App credentials are available in this Dev Container for this repository. You own publication with git and gh. If task names a Linked PR, use that PR and its head branch (gh pr checkout); do not create another PR. If task requests publication or you change repository files, commit changes, push branch ${plannedWorkspace.initialBranch}, and create a draft PR. Requests that only update Linear do not need a PR. For PR title/body follow-ups, use gh pr edit. Never push ${startRef}. Use a concise title based on the issue. Verify any created or edited PR with gh pr view and include its URL in your final response.`
-        : "";
-      const repairInstruction = invalidRecipe
-        ? `\n\nRepair ${project.recipePath} before completing the task. Current error: ${invalidRecipe}\nOverlord recipe v1 format:\nversion: 1\nenvironment:\n  type: devcontainer\n  config: .devcontainer/devcontainer.json\nagent:\n  type: codex\n  executable: codex\nchecks: []\nlimits:\n  timeoutMinutes: 90\n  retainWorkspaceHours: 48\nUse a Dev Container config path that exists in this repository.`
-        : "";
-      const prompt =
-        (task.threadId ? run.prompt : startPrompt) + repairInstruction + publishingInstruction;
+      const prompt = task.threadId ? run.prompt : startPrompt;
       if (["failed", "cleanup_failed"].includes(this.store.getRuntime(task.id)?.status ?? "")) {
         await this.runner.stopWorkspace(workspace);
         this.store.setRuntime(task.id, recipe.environment.type, "stopped");
@@ -286,7 +277,7 @@ export class Coordinator {
         controller.signal,
         task.threadId ?? undefined,
         progress,
-        startPrompt + repairInstruction + publishingInstruction,
+        startPrompt,
         (resource) => {
           this.store.setRuntime(task.id, resource.provider, "ready", resource.id);
           const saved = this.store.addEvent(task.id, runId, "runtime.ready", resource.id);
@@ -301,8 +292,7 @@ export class Coordinator {
         .join("\n");
 
       if (controller.signal.aborted) throw new Error("Task cancelled");
-      if (project.publishPullRequest) await resolveRecipe(workspace, project);
-      const prUrl = project.publishPullRequest ? reportedPullRequest(summary) : null;
+      const prUrl = reportedPullRequest(summary);
       if (prUrl) {
         const saved = this.store.addEvent(task.id, runId, "artifact.pr", prUrl);
         this.events.emit("event", saved);

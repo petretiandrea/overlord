@@ -4,7 +4,7 @@ import type { Store } from "@overlord/core";
 import type { LinearAdapter } from "../packages/linear/src/adapter.js";
 import { LinearAgentTools } from "../packages/linear/src/agent-tools.js";
 
-test("Linear MCP tools use host credentials and stay bound to current issue", async () => {
+test("Linear MCP tools use host credentials and allow installation-scoped GraphQL", async () => {
   const calls: unknown[] = [];
   const client = {
     async getSession(sessionId: string) {
@@ -25,6 +25,10 @@ test("Linear MCP tools use host credentials and stay bound to current issue", as
     },
     async addIssueComment(...args: unknown[]) {
       calls.push(["comment", ...args]);
+    },
+    async graphql(...args: unknown[]) {
+      calls.push(["graphql", ...args]);
+      return { issues: { nodes: [] } };
     },
   };
   const adapter = { agentToolClient: async () => client } as unknown as LinearAdapter;
@@ -64,7 +68,13 @@ test("Linear MCP tools use host credentials and stay bound to current issue", as
     const listed = await (await request("tools/list", {})).json();
     assert.deepEqual(
       listed.result.tools.map((tool: { name: string }) => tool.name),
-      ["get_current_issue", "create_issue", "update_current_issue", "add_current_issue_comment"],
+      [
+        "get_current_issue",
+        "linear_graphql",
+        "create_issue",
+        "update_current_issue",
+        "add_current_issue_comment",
+      ],
     );
     const current = await (
       await request("tools/call", { name: "get_current_issue", arguments: {} })
@@ -91,11 +101,19 @@ test("Linear MCP tools use host credentials and stay bound to current issue", as
       name: "add_current_issue_comment",
       arguments: { body: "Note" },
     });
+    const graphql = await (
+      await request("tools/call", {
+        name: "linear_graphql",
+        arguments: { query: "query { issues { nodes { id } } }" },
+      })
+    ).json();
+    assert.deepEqual(JSON.parse(graphql.result.content[0].text), { issues: { nodes: [] } });
     assert.deepEqual(calls, [
       ["create", "team-1", "Follow-up", "Details", undefined],
       ["create", "team-1", "Child", "Details", "issue-1"],
       ["update", "issue-1", { title: "New title", description: undefined, stateId: "state-1" }],
       ["comment", "issue-1", "Note"],
+      ["graphql", "query { issues { nodes { id } } }", {}],
     ]);
 
     lease.close();

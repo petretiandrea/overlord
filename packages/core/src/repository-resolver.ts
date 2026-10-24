@@ -147,7 +147,6 @@ export class RepositoryResolver {
       baseBranch: discovered.defaultBranch,
       recipePath: "overlord.yaml",
       maxConcurrentRuns: 1,
-      publishPullRequest: true,
     };
     this.registry.registerProject(project);
     return project.id;

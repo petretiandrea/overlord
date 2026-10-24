@@ -196,8 +196,10 @@ export class GitHubAppAuth implements RepositoryCredentials {
     return value;
   }
 
-  async environment(repository: string): Promise<NodeJS.ProcessEnv> {
-    const { token } = await this.lease(repository);
+  async environment(repository: string): Promise<NodeJS.ProcessEnv | undefined> {
+    const lease = await this.lease(repository);
+    if (!lease) return;
+    const { token } = lease;
     await mkdir(this.dataDir, { recursive: true, mode: 0o700 });
     await writeFile(this.askpassPath, askpass, { mode: 0o700 });
     const env: NodeJS.ProcessEnv = {
@@ -218,16 +220,27 @@ export class GitHubAppAuth implements RepositoryCredentials {
     return env;
   }
 
-  async lease(repository: string): Promise<InstallationToken> {
-    if (!this.settings) throw new Error("GitHub App not configured");
-    const { owner, name } = repositoryName(repository);
+  async lease(repository: string): Promise<InstallationToken | null> {
+    if (!this.settings) return null;
+    let owner: string;
+    let name: string;
+    try {
+      ({ owner, name } = repositoryName(repository));
+    } catch {
+      return null;
+    }
     const key = `${owner.toLowerCase()}/${name.toLowerCase()}`;
     let installationId = this.installationIds.get(key);
     if (installationId === undefined) {
-      const installation = await this.api<{ id: number }>(
-        `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/installation`,
-        this.settings,
-      );
+      const path = `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/installation`;
+      let installation: { id: number };
+      try {
+        installation = await this.api<{ id: number }>(path, this.settings);
+      } catch (error) {
+        if (error instanceof Error && error.message === `GitHub App API failed (404) at ${path}`)
+          return null;
+        throw error;
+      }
       if (!Number.isSafeInteger(installation.id)) throw new Error("Invalid GitHub installation ID");
       installationId = installation.id;
       this.installationIds.set(key, installationId);

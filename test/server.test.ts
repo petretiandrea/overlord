@@ -158,7 +158,6 @@ test("core API starts without Linear configuration", async () => {
         baseBranch: "main",
         recipePath: "overlord.yaml",
         maxConcurrentRuns: 1,
-        publishPullRequest: false,
       },
     ],
     store,
@@ -275,7 +274,6 @@ test("project registry and Linear bindings persist through HTTP updates", async 
       baseBranch: "main",
       recipePath: "overlord.yaml",
       maxConcurrentRuns: 1,
-      publishPullRequest: false,
     };
 
     assert.equal(

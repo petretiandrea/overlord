@@ -21,7 +21,6 @@ before(async () => {
     baseBranch: "main",
     recipePath: "overlord.yaml",
     maxConcurrentRuns: 2,
-    publishPullRequest: true,
   };
 });
 
@@ -44,10 +43,9 @@ limits:
 
 test("validates projects and Linear mappings from setup", () => {
   assert.deepEqual(parseProject(project), project);
-  assert.equal(parseProject({ ...project, publishPullRequest: false }).publishPullRequest, false);
+  assert.deepEqual(parseProject({ ...project, publishPullRequest: false }), project);
   assert.throws(() => parseProject({ ...project, id: "../escape" }), /invalid characters/);
   assert.throws(() => parseProject({ ...project, token: "secret" }), /token/);
-  assert.throws(() => parseProject({ ...project, publishPullRequest: "no" }), /boolean/);
   assert.deepEqual(parseLinearMapping({ projectId: "backend", teamId: "team-1" }), {
     projectId: "backend",
     teamId: "team-1",

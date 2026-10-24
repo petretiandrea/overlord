@@ -8,7 +8,6 @@ const projects: Project[] = ["outbox-go", "outbox-web"].map((id) => ({
   baseBranch: "main",
   recipePath: "overlord.yaml",
   maxConcurrentRuns: 1,
-  publishPullRequest: false,
 }));
 
 test("repository hint resolves id, path, URL and a unique typo", () => {
@@ -62,7 +61,6 @@ test("GitHub exact match beats registered fuzzy match and creates project", asyn
     baseBranch: "develop",
     recipePath: "overlord.yaml",
     maxConcurrentRuns: 1,
-    publishPullRequest: true,
   });
   assert.equal(await resolver.resolve("No repository hint"), undefined);
 });

@@ -89,5 +89,5 @@ test("Codex receives task-scoped MCP configuration", async () => {
       'mcp_servers.overlord_linear.bearer_token_env_var="OVERLORD_LINEAR_TOOL_TOKEN"',
     ),
   );
-  assert.match(execArgs.at(-1) ?? "", /Linear issue tools are available/);
+  assert.match(execArgs.at(-1) ?? "", /Linear tools are available/);
 });
