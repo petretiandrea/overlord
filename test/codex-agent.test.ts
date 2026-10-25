@@ -91,3 +91,30 @@ test("Codex receives task-scoped MCP configuration", async () => {
   );
   assert.match(execArgs.at(-1) ?? "", /Linear tools are available/);
 });
+
+test("Codex receives selected model and effort", async () => {
+  let execArgs: string[] = [];
+  const session: EnvironmentSession = {
+    resource: { provider: "fake", id: "runtime-4" },
+    run: async (args) => {
+      if (args.includes("login")) return { exitCode: 0, output: "Logged in using ChatGPT" };
+      if (args.includes("exec")) execArgs = args;
+      return { exitCode: 0, output: "" };
+    },
+  };
+
+  await runCodexTurn(
+    session,
+    "codex",
+    "Work",
+    () => {},
+    new AbortController().signal,
+    undefined,
+    "Work",
+    "gpt-6.1-sol",
+    "high",
+  );
+  assert.ok(execArgs.includes("--model"));
+  assert.ok(execArgs.includes("gpt-6.1-sol"));
+  assert.ok(execArgs.includes('model_reasoning_effort="high"'));
+});

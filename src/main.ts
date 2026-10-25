@@ -3,7 +3,7 @@ import { resolve, join } from "node:path";
 import { Coordinator, RepositoryResolver, WorkspaceRunner, Store } from "@overlord/core";
 import { createOverlordServer } from "./server.js";
 import { DevContainerEnvironment } from "@overlord/devcontainer";
-import { CodexAgent, CodexChatGptCredentials } from "@overlord/codex";
+import { CodexAgent, CodexChatGptCredentials, listCodexModels } from "@overlord/codex";
 import { createGitHubAuthIntegration, GitHubAppAuth } from "@overlord/github";
 import { createManagedLinearIntegration } from "@overlord/linear";
 import { createSetupIntegration } from "./setup.js";
@@ -45,6 +45,7 @@ const linear = await createManagedLinearIntegration(
   databasePath,
   dataDir,
   repositoryResolver,
+  () => listCodexModels(join(dataDir, "codex-home")),
 );
 environment.setAgentTools(linear.agentTools);
 const extensions = [

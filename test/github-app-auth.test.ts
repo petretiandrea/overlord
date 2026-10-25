@@ -31,6 +31,10 @@ test("GitHub App uses repository installation token for git and gh", async () =>
         ],
       });
     }
+    if (path === "/users/overlord-test%5Bbot%5D") {
+      assert.equal(jwt, "installation-token");
+      return Response.json({ id: 12345, login: "overlord-test[bot]", type: "Bot" });
+    }
     const [header, payload, signature] = jwt.split(".");
     const verifier = createVerify("RSA-SHA256");
     verifier.update(`${header}.${payload}`);
@@ -61,6 +65,10 @@ test("GitHub App uses repository installation token for git and gh", async () =>
     const env = await auth.environment("git@github.com:acme/project.git");
     assert.equal(env?.GH_TOKEN, "installation-token");
     assert.equal((await auth.lease("https://github.com/acme/project.git"))?.token, env?.GH_TOKEN);
+    assert.deepEqual((await auth.lease("https://github.com/acme/project.git"))?.gitIdentity, {
+      name: "overlord-test[bot]",
+      email: "12345+overlord-test[bot]@users.noreply.github.com",
+    });
     assert.equal(await auth.environment("https://github.com/acme/public.git"), undefined);
     assert.equal(await auth.environment("https://example.com/acme/project.git"), undefined);
     assert.equal(env?.GIT_TERMINAL_PROMPT, "0");

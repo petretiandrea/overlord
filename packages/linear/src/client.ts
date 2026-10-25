@@ -96,6 +96,53 @@ export class LinearClient {
     return this.sdk().client.request(query, variables);
   }
 
+  async syncAgentLabels(models: string[]): Promise<number> {
+    const existing = new Set<string>();
+    let after: string | undefined;
+    let hasNextPage: boolean;
+    do {
+      const data = (await this.graphql(
+        `query OverlordModelLabels($after: String) {
+          issueLabels(first: 250, after: $after) {
+            nodes { name }
+            pageInfo { hasNextPage endCursor }
+          }
+        }`,
+        { after },
+      )) as {
+        issueLabels: {
+          nodes: { name: string }[];
+          pageInfo: { hasNextPage: boolean; endCursor: string | null };
+        };
+      };
+      for (const label of data.issueLabels.nodes) existing.add(label.name);
+      hasNextPage = data.issueLabels.pageInfo.hasNextPage;
+      if (!hasNextPage) break;
+      after = data.issueLabels.pageInfo.endCursor ?? undefined;
+      if (!after) throw new Error("Linear label pagination missing cursor");
+    } while (hasNextPage);
+
+    let created = 0;
+    const names = [
+      "overlord:provider/codex",
+      ...models.map((model) => `overlord:model/${model}`),
+      ...["low", "medium", "high", "xhigh"].map((effort) => `overlord:effort/${effort}`),
+    ];
+    for (const name of names) {
+      if (existing.has(name)) continue;
+      const data = (await this.graphql(
+        `mutation OverlordCreateModelLabel($name: String!) {
+          issueLabelCreate(input: { name: $name, color: "#5E6AD2" }) { success }
+        }`,
+        { name },
+      )) as { issueLabelCreate: { success: boolean } };
+      if (!data.issueLabelCreate.success) throw new Error(`Linear label creation failed: ${name}`);
+      existing.add(name);
+      created += 1;
+    }
+    return created;
+  }
+
   async createActivity(sessionId: string, type: LinearActivityType, body: string): Promise<void> {
     const result = await this.sdk().createAgentActivity({
       agentSessionId: sessionId,
@@ -233,7 +280,7 @@ export type LinearAgentClient = Pick<
   | "getCatalog"
   | "requestProjectSelection"
   | "requestRepositorySelection"
->;
+> & { syncAgentLabels?: LinearClient["syncAgentLabels"] };
 
 export interface LinearOAuthOptions {
   clientId: string;

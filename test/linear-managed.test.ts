@@ -40,6 +40,8 @@ test("Linear app config activates without restart and keeps secrets server-side"
     store,
     join(dir, "state.db"),
     dir,
+    undefined,
+    async () => ["gpt-6.1-sol"],
   );
   const app = createOverlordServer(coordinator, store, { apiToken: "admin" }, [integration]);
 
@@ -71,11 +73,25 @@ test("Linear app config activates without restart and keeps secrets server-side"
       clientId: "client",
       hasClientSecret: true,
       hasWebhookSecret: true,
+      models: ["gpt-6.1-sol"],
+      automaticModels: true,
     });
     const install = await (await fetch(`${base}/linear/install-url`, { headers })).json();
     assert.equal(new URL(install.url).searchParams.get("actor"), "app");
     assert.equal(statSync(join(dir, "linear-app.json")).mode & 0o777, 0o600);
     assert.equal(JSON.parse(readFileSync(join(dir, "linear-app.json"), "utf8")).clientId, "client");
+    assert.deepEqual(JSON.parse(readFileSync(join(dir, "linear-app.json"), "utf8")).models, []);
+    const models = await fetch(`${base}/linear/models`, {
+      method: "PUT",
+      headers: { ...headers, "content-type": "application/json" },
+      body: JSON.stringify({ models: ["gpt-6.1-sol"] }),
+    });
+    assert.equal(models.status, 200);
+    assert.deepEqual(await models.json(), { models: ["gpt-6.1-sol"], created: 0 });
+    assert.equal(
+      JSON.parse(readFileSync(join(dir, "linear-app.json"), "utf8")).clientSecret,
+      "secret",
+    );
   } finally {
     await app.close();
     store.close();

@@ -16,7 +16,17 @@ export class CodexAgent implements AgentRunner {
     startPrompt?: string,
   ): Promise<CodexTurn> {
     if (agent.type !== "codex") throw new Error(`Unsupported agent: ${agent.type}`);
-    return runCodexTurn(session, agent.executable, prompt, onEvent, signal, threadId, startPrompt);
+    return runCodexTurn(
+      session,
+      agent.executable,
+      prompt,
+      onEvent,
+      signal,
+      threadId,
+      startPrompt,
+      agent.model,
+      agent.effort,
+    );
   }
 }
 
@@ -29,6 +39,8 @@ export async function runCodexTurn(
   signal: AbortSignal,
   threadId?: string,
   startPrompt = prompt,
+  model?: string,
+  effort?: string,
 ): Promise<CodexTurn> {
   const preflight = await session.run([executable, "--version"], { signal });
   if (preflight.exitCode !== 0)
@@ -44,6 +56,8 @@ export async function runCodexTurn(
   const execute = async (resumeId: string | undefined, text: string) => {
     // Docker is the sandbox; nested Codex bubblewrap needs unavailable user namespaces.
     const args = [executable, "exec", "--json", "--sandbox", "danger-full-access"];
+    if (model) args.push("--model", model);
+    if (effort) args.push("--config", `model_reasoning_effort=${JSON.stringify(effort)}`);
     for (const server of session.mcpServers ?? []) {
       args.push("--config", `mcp_servers.${server.name}.url=${JSON.stringify(server.url)}`);
       args.push(

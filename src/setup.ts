@@ -37,7 +37,7 @@ header{margin-bottom:1.5rem}header p,.hint{color:#526274}
 nav{display:flex;flex-wrap:wrap;gap:.8rem;margin:1rem 0}nav a{color:#1557a0}
 section{background:white;border:1px solid #dce3ea;border-radius:12px;padding:1.4rem;margin:1rem 0;box-shadow:0 2px 8px #17212b0a}
 h2{margin:.1rem 0 .5rem;font-size:1.3rem}h3{margin:1.4rem 0 .5rem;font-size:1.05rem}
-input,button,select{font:inherit;padding:.6rem .7rem}input,select{width:min(100%,36rem);box-sizing:border-box;border:1px solid #aebbc8;border-radius:6px}
+input,button,select,textarea{font:inherit;padding:.6rem .7rem}input,select,textarea{width:min(100%,36rem);box-sizing:border-box;border:1px solid #aebbc8;border-radius:6px}
 input[type=checkbox]{width:auto}label{display:block;margin:.7rem 0}
 button{margin:.35rem .35rem .35rem 0;cursor:pointer;border:1px solid #aebbc8;border-radius:6px;background:white}
 button.primary{background:#1557a0;color:white;border-color:#1557a0}button:focus-visible,a:focus-visible{outline:3px solid #ffb11a;outline-offset:2px}
@@ -86,6 +86,11 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere}details{margin:1rem 0}details su
 <button type="submit">Salva app Linear</button>
 </form>
 <h3>4.3 · Autorizza workspace</h3><button id="login-linear" class="primary">Connetti workspace Linear</button>
+<h3>4.4 · Selezione agente</h3><p class="hint">Catalogo Codex caricato automaticamente. Puoi scegliere modelli manualmente, uno per riga. Overlord crea label Linear per provider, model ed effort.</p>
+<textarea id="linear-models" rows="4" placeholder="gpt-6.1-sol" aria-label="Modelli Codex"></textarea>
+<button id="save-linear-models">Salva modelli e sincronizza label</button>
+<button id="discover-linear-models">Usa catalogo Codex e sincronizza</button>
+<p id="linear-model-mode" class="hint"></p>
 <p id="linear-message"></p><p><a id="linear-link" target="_blank" rel="noopener noreferrer" hidden>Apri autorizzazione Linear</a></p>
 </section>
 <section id="projects-section"><h2>5 · Progetti</h2><p class="hint">Ogni progetto collega repository, recipe Dev Container e opzionale sorgente Linear.</p>
@@ -183,6 +188,11 @@ async function refresh() {
     if (!linearConfigLoaded) {
       document.getElementById('linear-public-url').value = config.publicUrl;
       document.getElementById('linear-client-id').value = config.clientId;
+      document.getElementById('linear-models').value = (config.models || []).join('\\n');
+      document.getElementById('linear-model-mode').textContent = config.automaticModels
+        ? 'Catalogo Codex automatico' : 'Catalogo modelli manuale';
+      if (config.configured && !config.models?.length)
+        document.getElementById('linear-message').textContent = 'Nessun modello Codex trovato. Verifica login Codex oppure inserisci modelli manualmente.';
       linearConfigLoaded = true;
     }
     document.getElementById('codex').textContent = status.codex ? 'Connesso' : 'Da connettere';
@@ -290,13 +300,31 @@ document.getElementById('linear-config-form').onsubmit = async event => {
       publicUrl: document.getElementById('linear-public-url').value.trim(),
       clientId: document.getElementById('linear-client-id').value.trim(),
       clientSecret: document.getElementById('linear-client-secret').value,
-      webhookSecret: document.getElementById('linear-webhook-secret').value
+      webhookSecret: document.getElementById('linear-webhook-secret').value,
+      models: document.getElementById('linear-models').value.split(/\\r?\\n/).map(value => value.trim()).filter(Boolean)
     })});
     document.getElementById('linear-client-secret').value = '';
     document.getElementById('linear-webhook-secret').value = '';
     message.textContent = 'App salvata. Connetti workspace Linear.';
     catalogAttempted = false;
     await refresh();
+  } catch (error) { message.textContent = String(error); }
+};
+document.getElementById('save-linear-models').onclick = async () => {
+  const message = document.getElementById('linear-message');
+  try {
+    const models = document.getElementById('linear-models').value.split(/\\r?\\n/).map(value => value.trim()).filter(Boolean);
+    const result = await api('/linear/models', {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({models})});
+    message.textContent = 'Modelli salvati. Label create: ' + result.created;
+  } catch (error) { message.textContent = String(error); }
+};
+document.getElementById('discover-linear-models').onclick = async () => {
+  const message = document.getElementById('linear-message');
+  try {
+    const result = await api('/linear/models', {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({models: []})});
+    document.getElementById('linear-models').value = result.models.join('\\n');
+    document.getElementById('linear-model-mode').textContent = 'Catalogo Codex automatico';
+    message.textContent = 'Modelli Codex trovati: ' + result.models.length + '. Label create: ' + result.created;
   } catch (error) { message.textContent = String(error); }
 };
 document.getElementById('project-form').onsubmit = async event => {

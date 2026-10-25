@@ -43,7 +43,12 @@ function defaultRecipe(): Recipe {
 const recipeSchema = z.strictObject({
   version: z.literal(1),
   environment: z.strictObject({ type: nonEmpty, config: relativePath }),
-  agent: z.strictObject({ type: z.literal("codex"), executable: nonEmpty.default("codex") }),
+  agent: z.strictObject({
+    type: z.literal("codex"),
+    executable: nonEmpty.default("codex"),
+    model: nonEmpty.optional(),
+    effort: nonEmpty.optional(),
+  }),
   checks: z.array(nonEmpty),
   limits: z.strictObject({
     timeoutMinutes: positiveInteger,

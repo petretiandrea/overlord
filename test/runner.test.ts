@@ -90,21 +90,25 @@ test("prepares isolated worktrees and reuses each workspace", async () => {
 
 test("runner executes through environment interface", async () => {
   const calls: string[][] = [];
+  let environmentTaskId: string | undefined;
   const environment: ExecutionEnvironment = {
     inspect: async () => null,
-    start: async () => ({
-      resource: { provider: "fake", id: "runtime-1" },
-      run: async (args, options) => {
-        calls.push(args);
-        if (args[1] === "login") return { exitCode: 0, output: "Logged in using ChatGPT" };
-        if (args.includes("exec")) {
-          options?.onLine?.(
-            '{"type":"item.completed","item":{"type":"agent_message","text":"Done"}}',
-          );
-        }
-        return { exitCode: 0, output: "" };
-      },
-    }),
+    start: async (_workspace, _config, _signal, _onProgress, taskId) => {
+      environmentTaskId = taskId;
+      return {
+        resource: { provider: "fake", id: "runtime-1" },
+        run: async (args, options) => {
+          calls.push(args);
+          if (args[1] === "login") return { exitCode: 0, output: "Logged in using ChatGPT" };
+          if (args.includes("exec")) {
+            options?.onLine?.(
+              '{"type":"item.completed","item":{"type":"agent_message","text":"Done"}}',
+            );
+          }
+          return { exitCode: 0, output: "" };
+        },
+      };
+    },
     stop: async () => {},
   };
   const runner = new WorkspaceRunner("unused", environment, new CodexAgent());
@@ -126,9 +130,13 @@ test("runner executes through environment interface", async () => {
     new AbortController().signal,
     undefined,
     (stage) => stages.push(stage),
+    undefined,
+    undefined,
+    "task-1",
   );
 
   assert.equal(result.summary, "Done");
+  assert.equal(environmentTaskId, "task-1");
   assert.deepEqual(calls, [
     ["codex", "--version"],
     ["codex", "login", "status"],
@@ -179,6 +187,8 @@ esac
 case "$1" in
   ps) if [ -f '${join(root, "orphan-ready")}' ]; then echo '${orphanId}'; fi ;;
   inspect) if [ "$4" = '${orphanId}' ]; then echo 'task-2|true'; else state=$(cat '${join(root, "container-state")}'); case "$state" in missing) echo 'No such object' >&2; exit 1 ;; stopped) echo 'task-2|false' ;; *) echo 'task-2|true' ;; esac; fi ;;
+  start) echo running > '${join(root, "container-state")}'; echo start >> '${join(root, "start-count")}' ;;
+  stop) echo stopped > '${join(root, "container-state")}'; echo stop >> '${join(root, "stop-count")}' ;;
   rm) echo "$3" >> '${join(root, "removed-containers")}'; if [ "$3" = '${orphanId}' ]; then rm '${join(root, "orphan-ready")}'; else echo missing > '${join(root, "container-state")}' ; fi ;;
 esac
 `,
@@ -266,22 +276,24 @@ esac
         ),
       /Check failed \(7\): exit 7/,
     );
-    await writeFile(join(root, "container-state"), "stopped");
+    await runner.suspendWorkspace(workspace);
+    assert.equal((await readFile(join(root, "stop-count"), "utf8")).trim(), "stop");
     await runner.execute(workspace, recipe, "Follow up", () => {}, new AbortController().signal);
-    assert.equal((await readFile(join(root, "up-count"), "utf8")).trim().split("\n").length, 2);
+    assert.equal((await readFile(join(root, "up-count"), "utf8")).trim().split("\n").length, 1);
+    assert.equal((await readFile(join(root, "start-count"), "utf8")).trim(), "start");
     await writeFile(join(root, "container-state"), "missing");
     await runner.execute(workspace, recipe, "Follow up", () => {}, new AbortController().signal);
-    assert.equal((await readFile(join(root, "up-count"), "utf8")).trim().split("\n").length, 3);
+    assert.equal((await readFile(join(root, "up-count"), "utf8")).trim().split("\n").length, 2);
     await writeFile(join(root, "container-state"), "running");
     await rm(join(root, "work", "task-2", "remote-workspace-folder"));
     await runner.execute(workspace, recipe, "Follow up", () => {}, new AbortController().signal);
-    assert.equal((await readFile(join(root, "up-count"), "utf8")).trim().split("\n").length, 4);
+    assert.equal((await readFile(join(root, "up-count"), "utf8")).trim().split("\n").length, 3);
     await writeFile(join(root, "container-state"), "running");
     await writeFile(join(root, "orphan-ready"), "");
     await runner.stopWorkspace(workspace);
     assert.deepEqual(
       (await readFile(join(root, "removed-containers"), "utf8")).trim().split("\n"),
-      [id, id, id, orphanId],
+      [id, id, orphanId],
     );
     await readFile(join(workspace, ".devcontainer", "devcontainer.json"));
     await runner.dispose(workspace);
@@ -344,8 +356,22 @@ esac
         assert.equal(repository, "https://github.com/acme/repo.git");
         leases++;
         return leases === 1
-          ? { token: "installation-token", expiresAt: Date.now() + 5 * 60_000 + 100 }
-          : { token: "renewed-token", expiresAt: Infinity };
+          ? {
+              token: "installation-token",
+              expiresAt: Date.now() + 5 * 60_000 + 100,
+              gitIdentity: {
+                name: "overlord-test[bot]",
+                email: "12345+overlord-test[bot]@users.noreply.github.com",
+              },
+            }
+          : {
+              token: "renewed-token",
+              expiresAt: Infinity,
+              gitIdentity: {
+                name: "overlord-test[bot]",
+                email: "12345+overlord-test[bot]@users.noreply.github.com",
+              },
+            };
       },
     });
     const session = await environment.start(
@@ -365,6 +391,8 @@ esac
     assert.match(args, /git@github\.com:/);
     assert.match(args, /ssh:\/\/git@github\.com\//);
     assert.match(args, /GIT_ASKPASS/);
+    assert.match(args, /12345\+overlord-test\[bot\]@users\.noreply\.github\.com/);
+    assert.doesNotMatch(args, /overlord@users\.noreply\.github\.com/);
     assert.doesNotMatch(args, /installation-token/);
     await new Promise((resolve) => setTimeout(resolve, 1_150));
     assert.equal(await readFile(join(root, "token-input"), "utf8"), "renewed-token");

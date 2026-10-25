@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import Database from "better-sqlite3";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -68,7 +69,11 @@ test("core runs follow-up with original recipe snapshot, without Linear", async 
   const store = new Store(join(root, "state.db"));
   const coordinator = new Coordinator([project], store, fakeRunner);
   try {
-    const task = coordinator.submitTask("sample", "first");
+    const task = coordinator.submitTask("sample", "first", "api", null, "model-test", {
+      provider: "codex",
+      model: "gpt-6.1-sol",
+      effort: "high",
+    });
     await completed(store, task.id);
     writeFileSync(recipePath, "version: 999\n");
     coordinator.addInstruction(task.id, "second");
@@ -76,6 +81,13 @@ test("core runs follow-up with original recipe snapshot, without Linear", async 
     assert.equal(store.getRuns(task.id).length, 2);
     assert.equal(seen.length, 2);
     assert.deepEqual(seen[1], seen[0]);
+    assert.equal(seen[0]?.agent.model, "gpt-6.1-sol");
+    assert.equal(seen[0]?.agent.effort, "high");
+    assert.deepEqual(store.getTask(task.id)?.agentSelection, {
+      provider: "codex",
+      model: "gpt-6.1-sol",
+      effort: "high",
+    });
     assert.deepEqual(prompts, ["first", "second"]);
     assert.equal(store.getTask(task.id)?.threadId, "thread-1");
     assert.deepEqual(
@@ -145,6 +157,88 @@ test("retry includes original task when first run failed before Codex session", 
       "Original task:\nFix issue\n\nCurrent instruction:\nriprova",
       "aggiungi test",
     ]);
+  } finally {
+    await coordinator.stop();
+    store.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("idle runtime suspends while shared worktree remains available", async () => {
+  const root = mkdtempSync(join(tmpdir(), "overlord-idle-runtime-"));
+  const path = join(root, "state.db");
+  const workspace = join(root, "repo");
+  mkdirSync(workspace);
+  const store = new Store(path);
+  const project: Project = {
+    id: "app",
+    repository: "unused",
+    baseBranch: "main",
+    recipePath: "overlord.yaml",
+    maxConcurrentRuns: 2,
+  };
+  let suspends = 0;
+  const runner = {
+    prepare: async () => workspace,
+    inspectWorkspace: async () => ({ provider: "devcontainer", id: "container-1" }),
+    execute: async (
+      _workspace: string,
+      _recipe: Recipe,
+      _prompt: string,
+      _onEvent: (event: unknown) => void,
+      _signal: AbortSignal,
+      _threadId?: string,
+      onProgress?: (stage: string) => void,
+      _startPrompt?: string,
+      onRuntime?: (resource: { provider: string; id: string }) => void,
+    ): Promise<RunResult> => {
+      onProgress?.("environment.start");
+      onRuntime?.({ provider: "devcontainer", id: "container-1" });
+      return { summary: "done", checks: [] };
+    },
+    suspendWorkspace: async () => {
+      suspends++;
+    },
+    stopWorkspace: async () => {},
+    dispose: async () => {},
+  } satisfies TaskRunner;
+  let coordinator = new Coordinator([project], store, runner);
+  try {
+    const task = coordinator.submitTask(
+      "app",
+      "work",
+      "linear",
+      "session-1",
+      "delivery-1",
+      null,
+      "linear:org:issue",
+    );
+    await completed(store, task.id);
+    const db = new Database(path);
+    db.prepare("UPDATE workspaces SET updated_at=? WHERE id=?").run(
+      new Date(Date.now() - 16 * 60_000).toISOString(),
+      task.workspaceId,
+    );
+    db.close();
+    await coordinator.stop();
+    coordinator = new Coordinator([project], store, runner);
+    coordinator.start();
+    for (let i = 0; i < 100 && store.getRuntime(task.id)?.status !== "suspended"; i++)
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(store.getRuntime(task.id)?.status, "suspended");
+    assert.equal(suspends, 1);
+    const next = coordinator.submitTask(
+      "app",
+      "next",
+      "linear",
+      "session-2",
+      "delivery-2",
+      null,
+      "linear:org:issue",
+    );
+    await completed(store, next.id);
+    assert.equal(next.workspaceId, task.workspaceId);
+    assert.equal(store.getRuntime(next.id)?.status, "ready");
   } finally {
     await coordinator.stop();
     store.close();
@@ -298,8 +392,11 @@ test("failed runtime is recorded and cleaned before retry", async () => {
     const task = coordinator.submitTask("sample", "Fix environment");
     for (let attempt = 0; attempt < 100 && store.getTask(task.id)?.status !== "failed"; attempt++)
       await new Promise((resolve) => setTimeout(resolve, 20));
-    assert.equal(store.getRuntime(task.id)?.status, "failed");
-    assert.match(store.getRuntime(task.id)?.error ?? "", /postCreateCommand/);
+    assert.equal(store.getRuntime(task.id)?.status, "stopped");
+    assert.match(
+      store.getEvents(task.id).find((event) => event.type === "runtime.failed")?.body ?? "",
+      /postCreateCommand/,
+    );
     coordinator.addInstruction(task.id, "retry");
     await completed(store, task.id);
     assert.equal(stops, 1);

@@ -13,6 +13,7 @@ const settingsSchema = z.strictObject({
   clientId: z.string().trim().min(1),
   clientSecret: z.string().min(1),
   webhookSecret: z.string().min(1),
+  models: z.array(z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._/-]*$/)).default([]),
 });
 
 type Settings = z.infer<typeof settingsSchema>;
@@ -25,6 +26,7 @@ function integrationConfig(settings: Settings): LinearIntegrationConfig {
     clientSecret: settings.clientSecret,
     webhookSecret: settings.webhookSecret,
     redirectUri: `${publicUrl}/linear/callback`,
+    models: settings.models,
   };
 }
 
@@ -35,11 +37,22 @@ export async function createManagedLinearIntegration(
   databasePath: string,
   dataDir: string,
   repositoryResolver?: RepositoryResolver,
+  discoverModels: () => Promise<string[]> = async () => [],
 ) {
   const settingsPath = join(dataDir, "linear-app.json");
   let settings: Settings | null = null;
   let active: Integration | null = null;
+  let activeModels: string[] = [];
   const agentTools = new LinearAgentTools(store, () => active?.adapter ?? null);
+  const modelsFor = async (settings: Settings): Promise<string[]> => {
+    if (settings.models.length) return settings.models;
+    try {
+      return await discoverModels();
+    } catch (error) {
+      console.error("Codex model discovery failed", error);
+      return [];
+    }
+  };
 
   try {
     settings = settingsSchema.parse(JSON.parse(await readFile(settingsPath, "utf8")));
@@ -47,14 +60,20 @@ export async function createManagedLinearIntegration(
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
   }
 
-  if (settings)
+  if (settings) {
+    activeModels = await modelsFor(settings);
     active = createLinearIntegration(
       coordinator,
       store,
       databasePath,
-      integrationConfig(settings),
+      integrationConfig({ ...settings, models: activeModels }),
       repositoryResolver,
     );
+    if (active.adapter.installedOrganizations().length > 0)
+      void active.adapter
+        .syncAgentLabels()
+        .catch((error) => console.error("Linear label sync failed at startup", error));
+  }
 
   const publicRouter = express.Router();
   const protectedRouter = express.Router();
@@ -77,6 +96,8 @@ export async function createManagedLinearIntegration(
       clientId: settings?.clientId ?? "",
       hasClientSecret: Boolean(settings?.clientSecret),
       hasWebhookSecret: Boolean(settings?.webhookSecret),
+      models: activeModels,
+      automaticModels: settings?.models.length === 0,
     });
   });
 
@@ -87,11 +108,12 @@ export async function createManagedLinearIntegration(
   protectedRouter.post("/linear/config", async (request, response) => {
     const nextSettings = settingsSchema.parse(request.body);
     linearAppManifestUrl(nextSettings.publicUrl);
+    const nextModels = await modelsFor(nextSettings);
     const next = createLinearIntegration(
       coordinator,
       store,
       databasePath,
-      integrationConfig(nextSettings),
+      integrationConfig({ ...nextSettings, models: nextModels }),
       repositoryResolver,
     );
     const temporary = `${settingsPath}.${randomUUID()}.tmp`;
@@ -106,9 +128,45 @@ export async function createManagedLinearIntegration(
     }
     const previous = active;
     settings = nextSettings;
+    activeModels = nextModels;
     active = next;
     await previous?.close();
     response.json({ configured: true });
+  });
+
+  protectedRouter.put("/linear/models", async (request, response) => {
+    if (!settings || !active) {
+      response.status(503).json({ error: "Linear not configured" });
+      return;
+    }
+    const models = z
+      .array(z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._/-]*$/))
+      .parse(request.body.models);
+    if (new Set(models).size !== models.length) throw new Error("Duplicate models");
+    const nextSettings = { ...settings, models };
+    const nextModels = await modelsFor(nextSettings);
+    const next = createLinearIntegration(
+      coordinator,
+      store,
+      databasePath,
+      integrationConfig({ ...nextSettings, models: nextModels }),
+      repositoryResolver,
+    );
+    const temporary = `${settingsPath}.${randomUUID()}.tmp`;
+    try {
+      await writeFile(temporary, `${JSON.stringify(nextSettings)}\n`, { mode: 0o600 });
+      await rename(temporary, settingsPath);
+    } catch (error) {
+      await rm(temporary, { force: true });
+      await next.close();
+      throw error;
+    }
+    const previous = active;
+    settings = nextSettings;
+    activeModels = nextModels;
+    active = next;
+    await previous.close();
+    response.json({ models: nextModels, created: await active.adapter.syncAgentLabels() });
   });
 
   publicRouter.post("/linear/webhook", delegate("publicRouter"));
@@ -124,6 +182,7 @@ export async function createManagedLinearIntegration(
     protectedRouter.get(path, delegate("protectedRouter"));
   protectedRouter.put("/linear/mappings/:projectId", delegate("protectedRouter"));
   protectedRouter.delete("/linear/mappings/:projectId", delegate("protectedRouter"));
+  protectedRouter.post("/linear/labels/sync", delegate("protectedRouter"));
 
   return {
     publicRouter,

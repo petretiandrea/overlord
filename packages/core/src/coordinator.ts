@@ -1,6 +1,6 @@
 import { EventEmitter } from "node:events";
 import { randomUUID } from "node:crypto";
-import type { Project, Task } from "./types.js";
+import type { AgentSelection, Project, Task } from "./types.js";
 import { resolveRecipe } from "./config.js";
 import type { TaskRunner } from "./runner.js";
 import { Store, type Run, type TaskEvent } from "./store.js";
@@ -94,6 +94,8 @@ export class Coordinator {
     sourceType = "api",
     sourceId: string | null = null,
     idempotencyKey: string = randomUUID(),
+    agentSelection: AgentSelection | null = null,
+    workspaceKey: string | null = null,
   ): Task {
     if (!this.projects.has(projectId)) throw new Error(`Unknown project: ${projectId}`);
     if (!prompt.trim()) throw new Error("Prompt required");
@@ -105,6 +107,8 @@ export class Coordinator {
       sourceId,
       idempotencyKey,
       this.projects.get(projectId)!.baseBranch,
+      agentSelection,
+      workspaceKey,
     );
     void this.tick();
 
@@ -220,6 +224,11 @@ export class Coordinator {
         if (!recipe) {
           recipe = resolved.recipe;
           this.store.setRecipe(task.id, recipe);
+        } else if (!resolved.usedDefault) {
+          await this.runner.stopWorkspace(workspace);
+          this.store.setRuntime(task.id, recipe.environment.type, "stopped");
+          recipe = resolved.recipe;
+          this.store.replaceDefaultRecipe(task.id, recipe);
         }
         if (resolved.invalidReason || (resolved.usedDefault && firstRecipe)) {
           const warning = this.store.addEvent(
@@ -246,7 +255,16 @@ export class Coordinator {
       }
       const result = await this.runner.execute(
         workspace,
-        recipe,
+        task.agentSelection
+          ? {
+              ...recipe,
+              agent: {
+                ...recipe.agent,
+                ...task.agentSelection,
+                type: task.agentSelection.provider,
+              },
+            }
+          : recipe,
         prompt,
         (event) => {
           if (
@@ -283,6 +301,7 @@ export class Coordinator {
           const saved = this.store.addEvent(task.id, runId, "runtime.ready", resource.id);
           this.events.emit("event", saved);
         },
+        task.id,
       );
 
       if (result.threadId) this.store.setThreadId(task.id, result.threadId);
@@ -311,6 +330,21 @@ export class Coordinator {
         this.store.setRuntime(task.id, runtime.provider, "failed", null, message);
         const saved = this.store.addEvent(task.id, runId, "runtime.failed", message);
         this.events.emit("event", saved);
+        const failedWorkspace = this.store.getTask(task.id)?.workspace;
+        if (failedWorkspace) {
+          try {
+            await this.runner.stopWorkspace(failedWorkspace);
+            this.store.setRuntime(task.id, runtime.provider, "stopped");
+          } catch (cleanupError) {
+            this.store.setRuntime(
+              task.id,
+              runtime.provider,
+              "cleanup_failed",
+              null,
+              cleanupError instanceof Error ? cleanupError.message : String(cleanupError),
+            );
+          }
+        }
       }
       const cancelled =
         controller.signal.aborted || this.store.getTask(task.id)?.status === "cancelled";
@@ -338,6 +372,12 @@ export class Coordinator {
     if (this.stoppingRuntimes.has(taskId)) return;
     const task = this.store.getTask(taskId);
     if (!task?.workspace || task.status !== "cancelled") return;
+    if (
+      this.store
+        .getTasksForWorkspace(task.workspaceId)
+        .some((other) => other.id !== taskId && other.status !== "cancelled")
+    )
+      return;
     const runtime = this.store.getRuntime(taskId);
     const provider = runtime?.provider ?? this.store.getRecipe(taskId)?.environment.type;
     this.stoppingRuntimes.add(taskId);
@@ -420,26 +460,56 @@ export class Coordinator {
   }
 
   private async cleanup(): Promise<void> {
+    const idleMs = 15 * 60_000;
     for (const task of this.store.terminalTasksWithWorkspace()) {
       if (this.stoppingRuntimes.has(task.id)) continue;
       const recipe = this.store.getRecipe(task.id);
       const runtime = this.store.getRuntime(task.id);
       const workspace = this.store.getWorkspace(task.workspaceId);
+      const ageMs = workspace ? Date.now() - Date.parse(workspace.updatedAt) : 0;
+      const retainMs = (recipe?.limits.retainWorkspaceHours ?? 48) * 3_600_000;
+      const provider = runtime?.provider ?? recipe?.environment.type ?? "devcontainer";
       if (
-        !recipe ||
+        workspace?.path &&
+        runtime &&
+        ageMs >= idleMs &&
+        ageMs < retainMs &&
+        ["ready", "failed", "unverified"].includes(runtime.status)
+      ) {
+        try {
+          if (runtime.status === "ready" && this.runner.suspendWorkspace) {
+            await this.runner.suspendWorkspace(workspace.path);
+            this.store.setRuntime(task.id, runtime.provider, "suspended", runtime.resourceId);
+            const saved = this.store.addEvent(task.id, null, "runtime.suspended", "Idle workspace");
+            this.events.emit("event", saved);
+          } else {
+            await this.runner.stopWorkspace(workspace.path);
+            this.store.setRuntime(task.id, runtime.provider, "stopped");
+            const saved = this.store.addEvent(task.id, null, "runtime.stopped", "Idle workspace");
+            this.events.emit("event", saved);
+          }
+        } catch (error) {
+          this.store.setRuntime(
+            task.id,
+            runtime.provider,
+            "unverified",
+            runtime.resourceId,
+            error instanceof Error ? error.message : String(error),
+          );
+          console.error("idle runtime stop failed", task.id, error);
+        }
+      }
+      if (
         !workspace?.path ||
-        (runtime?.status !== "stopping" &&
-          runtime?.status !== "cleanup_failed" &&
-          Date.now() - Date.parse(workspace.updatedAt) <
-            recipe.limits.retainWorkspaceHours * 3_600_000)
+        (runtime?.status !== "stopping" && runtime?.status !== "cleanup_failed" && ageMs < retainMs)
       )
         continue;
-      if (!this.store.claimWorkspaceCleanup(task, recipe.environment.type)) continue;
+      if (!this.store.claimWorkspaceCleanup(task, provider)) continue;
       try {
         const cleaning = this.store.addEvent(task.id, null, "workspace.cleaning", workspace.path);
         this.events.emit("event", cleaning);
         await this.runner.dispose(workspace.path);
-        this.store.finishWorkspaceCleanup(task.id, workspace.path, recipe.environment.type);
+        this.store.finishWorkspaceCleanup(task.id, workspace.path, provider);
         const saved = this.store.addEvent(task.id, null, "runtime.stopped", "");
         this.events.emit("event", saved);
         const archived = this.store.addEvent(task.id, null, "workspace.archived", "");
@@ -447,7 +517,7 @@ export class Coordinator {
       } catch (error) {
         this.store.setRuntime(
           task.id,
-          recipe.environment.type,
+          provider,
           "cleanup_failed",
           runtime?.resourceId ?? null,
           error instanceof Error ? error.message : String(error),

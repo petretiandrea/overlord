@@ -25,14 +25,20 @@ export interface TaskRunner {
     onProgress?: (stage: string) => void,
     startPrompt?: string,
     onRuntime?: (resource: RuntimeResource) => void,
+    taskId?: string,
   ): Promise<RunResult>;
+  suspendWorkspace?(workspace: string): Promise<void>;
   stopWorkspace(workspace: string): Promise<void>;
   dispose(workspace: string): Promise<void>;
 }
 
 export interface RepositoryCredentials {
   environment(repository: string): Promise<NodeJS.ProcessEnv | undefined>;
-  lease(repository: string): Promise<{ token: string; expiresAt: number } | null>;
+  lease(repository: string): Promise<{
+    token: string;
+    expiresAt: number;
+    gitIdentity: { name: string; email: string };
+  } | null>;
 }
 
 export class WorkspaceRunner implements TaskRunner {
@@ -187,6 +193,7 @@ export class WorkspaceRunner implements TaskRunner {
     onProgress?: (stage: string) => void,
     startPrompt?: string,
     onRuntime?: (resource: RuntimeResource) => void,
+    taskId?: string,
   ): Promise<RunResult> {
     this.validateWorkspace(workspace);
     const timeout = AbortSignal.timeout(recipe.limits.timeoutMinutes * 60_000);
@@ -197,6 +204,7 @@ export class WorkspaceRunner implements TaskRunner {
       recipe.environment,
       combined,
       onProgress,
+      taskId,
     );
     try {
       onProgress?.("environment.ready");
@@ -232,6 +240,12 @@ export class WorkspaceRunner implements TaskRunner {
   async stopWorkspace(workspace: string): Promise<void> {
     this.validateWorkspace(workspace);
     await this.environment.stop(workspace);
+  }
+
+  async suspendWorkspace(workspace: string): Promise<void> {
+    this.validateWorkspace(workspace);
+    if (this.environment.suspend) await this.environment.suspend(workspace);
+    else await this.environment.stop(workspace);
   }
 
   async dispose(workspace: string): Promise<void> {

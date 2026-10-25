@@ -89,6 +89,8 @@ export function activityForEvent(event: TaskEvent, taskStatus: TaskStatus): Line
   if (event.type === "workspace.archived")
     return { type: lifecycleType(taskStatus), body: "Workspace archiviato; branch conservato" };
   if (event.type === "runtime.ready") return { type: "thought", body: "Dev Container pronto" };
+  if (event.type === "runtime.suspended")
+    return { type: "thought", body: "Dev Container sospeso per inattività" };
   if (event.type === "runtime.stopped")
     return { type: lifecycleType(taskStatus), body: "Dev Container fermato" };
   if (event.type === "run.warning") return { type: "thought", body: event.body };

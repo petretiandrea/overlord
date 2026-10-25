@@ -28,8 +28,13 @@ export class LinearAgentTools {
 
   async open(
     workspace: string,
+    taskId?: string,
   ): Promise<{ url: string; token: string; close(): void } | undefined> {
-    const task = this.store.getTaskForWorkspace(basename(dirname(workspace)));
+    const task = taskId
+      ? this.store.getTask(taskId)
+      : this.store.getTaskForWorkspace(basename(dirname(workspace)));
+    if (taskId && task && task.workspaceId !== basename(dirname(workspace)))
+      throw new Error("Agent task does not belong to workspace");
     if (task?.sourceType !== "linear" || !task.sourceId) return;
     const adapter = this.adapter();
     if (!adapter) throw new Error("Linear integration unavailable for agent tools");

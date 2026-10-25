@@ -24,6 +24,8 @@ export interface ExecutionEnvironment {
     config: Recipe["environment"],
     signal: AbortSignal,
     onProgress?: (stage: string) => void,
+    taskId?: string,
   ): Promise<EnvironmentSession>;
+  suspend?(workspace: string): Promise<void>;
   stop(workspace: string): Promise<void>;
 }

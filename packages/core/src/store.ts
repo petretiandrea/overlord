@@ -1,6 +1,6 @@
 import Database from "better-sqlite3";
 import { randomUUID } from "node:crypto";
-import type { Project, Recipe, Task, TaskStatus, Workspace } from "./types.js";
+import type { AgentSelection, Project, Recipe, Task, TaskStatus, Workspace } from "./types.js";
 import { parseProject } from "./config.js";
 
 export interface Run {
@@ -31,6 +31,7 @@ export interface RuntimeRecord {
   status:
     | "starting"
     | "ready"
+    | "suspended"
     | "unverified"
     | "failed"
     | "stop_requested"
@@ -55,8 +56,9 @@ export class Store {
       CREATE TABLE IF NOT EXISTS tasks (
         id TEXT PRIMARY KEY,
         project_id TEXT NOT NULL,
-        workspace_id TEXT UNIQUE,
+        workspace_id TEXT,
         prompt TEXT NOT NULL,
+        agent_selection TEXT,
         status TEXT NOT NULL,
         source_type TEXT NOT NULL,
         source_id TEXT,
@@ -92,6 +94,7 @@ export class Store {
       CREATE TABLE IF NOT EXISTS workspaces (
         id TEXT PRIMARY KEY,
         project_id TEXT NOT NULL,
+        affinity_key TEXT,
         path TEXT,
         start_ref TEXT,
         initial_branch TEXT NOT NULL,
@@ -105,7 +108,12 @@ export class Store {
 
   private migrateWorkspaces(): void {
     this.db.transaction(() => {
+      const workspaceColumns = this.db.pragma("table_info(workspaces)") as { name: string }[];
+      if (!workspaceColumns.some((column) => column.name === "affinity_key"))
+        this.db.exec("ALTER TABLE workspaces ADD COLUMN affinity_key TEXT");
       const taskColumns = this.db.pragma("table_info(tasks)") as { name: string }[];
+      if (!taskColumns.some((column) => column.name === "agent_selection"))
+        this.db.exec("ALTER TABLE tasks ADD COLUMN agent_selection TEXT");
       if (!taskColumns.some((column) => column.name === "workspace_id"))
         this.db.exec("ALTER TABLE tasks ADD COLUMN workspace_id TEXT");
       const hasLegacyPath = taskColumns.some((column) => column.name === "workspace");
@@ -153,7 +161,40 @@ export class Store {
         this.db.prepare("UPDATE tasks SET workspace_id=? WHERE id=?").run(row.id, row.id);
       }
       if (hasLegacyPath) this.db.exec("ALTER TABLE tasks DROP COLUMN workspace");
-      this.db.exec("CREATE UNIQUE INDEX IF NOT EXISTS tasks_workspace ON tasks(workspace_id)");
+      const taskSchema = this.db
+        .prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='tasks'")
+        .get() as { sql: string };
+      this.db.exec("DROP INDEX IF EXISTS tasks_workspace");
+      if (/workspace_id\s+TEXT\s+UNIQUE/i.test(taskSchema.sql)) {
+        this.db.exec(`
+          CREATE TABLE tasks_new (
+            id TEXT PRIMARY KEY,
+            project_id TEXT NOT NULL,
+            workspace_id TEXT,
+            prompt TEXT NOT NULL,
+            agent_selection TEXT,
+            status TEXT NOT NULL,
+            source_type TEXT NOT NULL,
+            source_id TEXT,
+            recipe_snapshot TEXT,
+            thread_id TEXT,
+            result TEXT,
+            error TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            UNIQUE(source_type, source_id)
+          );
+          INSERT INTO tasks_new
+          SELECT id,project_id,workspace_id,prompt,agent_selection,status,source_type,source_id,
+                 recipe_snapshot,thread_id,result,error,created_at,updated_at FROM tasks;
+          DROP TABLE tasks;
+          ALTER TABLE tasks_new RENAME TO tasks;
+        `);
+      }
+      this.db.exec("CREATE INDEX IF NOT EXISTS tasks_workspace ON tasks(workspace_id)");
+      this.db.exec(
+        "CREATE UNIQUE INDEX IF NOT EXISTS workspaces_affinity ON workspaces(project_id,affinity_key) WHERE affinity_key IS NOT NULL",
+      );
 
       const runtimeTable = this.db
         .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='runtimes'")
@@ -234,6 +275,8 @@ export class Store {
     sourceId: string | null,
     idempotencyKey: string,
     startRef: string | null = null,
+    agentSelection: AgentSelection | null = null,
+    affinityKey: string | null = null,
   ): Task {
     return this.db.transaction(() => {
       const prior = this.db
@@ -245,7 +288,8 @@ export class Store {
           existing.projectId !== projectId ||
           existing.prompt !== prompt ||
           existing.sourceType !== sourceType ||
-          existing.sourceId !== sourceId
+          existing.sourceId !== sourceId ||
+          JSON.stringify(existing.agentSelection) !== JSON.stringify(agentSelection)
         ) {
           throw new Error("Idempotency key belongs to another task");
         }
@@ -261,20 +305,50 @@ export class Store {
       }
 
       const id = randomUUID();
-      const workspaceId = randomUUID();
+      if (affinityKey !== null && !affinityKey.trim())
+        throw new Error("Invalid workspace affinity key");
+      let workspaceId = affinityKey
+        ? (
+            this.db
+              .prepare(
+                "SELECT id FROM workspaces WHERE project_id=? AND affinity_key=? AND status IN ('planned','ready')",
+              )
+              .get(projectId, affinityKey) as { id: string } | undefined
+          )?.id
+        : undefined;
       const now = new Date().toISOString();
+      if (!workspaceId) {
+        if (affinityKey)
+          this.db
+            .prepare(
+              "UPDATE workspaces SET affinity_key=NULL WHERE project_id=? AND affinity_key=?",
+            )
+            .run(projectId, affinityKey);
+        workspaceId = randomUUID();
+        this.db
+          .prepare(
+            `INSERT INTO workspaces
+             (id,project_id,affinity_key,path,start_ref,initial_branch,status,created_at,updated_at)
+             VALUES (?,?,?,NULL,?,?,'planned',?,?)`,
+          )
+          .run(workspaceId, projectId, affinityKey, startRef, `overlord/${id}`, now, now);
+      }
       this.db
         .prepare(
-          `INSERT INTO workspaces
-           (id,project_id,path,start_ref,initial_branch,status,created_at,updated_at)
-           VALUES (?,?,NULL,?,?,'planned',?,?)`,
+          "INSERT INTO tasks (id,project_id,workspace_id,prompt,agent_selection,status,source_type,source_id,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
         )
-        .run(workspaceId, projectId, startRef, `overlord/${id}`, now, now);
-      this.db
-        .prepare(
-          "INSERT INTO tasks (id,project_id,workspace_id,prompt,status,source_type,source_id,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?)",
-        )
-        .run(id, projectId, workspaceId, prompt, "queued", sourceType, sourceId, now, now);
+        .run(
+          id,
+          projectId,
+          workspaceId,
+          prompt,
+          agentSelection && JSON.stringify(agentSelection),
+          "queued",
+          sourceType,
+          sourceId,
+          now,
+          now,
+        );
       this.insertRun(id, prompt, idempotencyKey, now);
       this.addEvent(id, null, "task.queued", "");
 
@@ -361,9 +435,17 @@ export class Store {
   }
 
   getTaskForWorkspace(workspaceId: string): Task | null {
-    const row = this.db.prepare("SELECT id FROM tasks WHERE workspace_id=?").get(workspaceId) as
-      { id: string } | undefined;
+    const row = this.db
+      .prepare("SELECT id FROM tasks WHERE workspace_id=? ORDER BY created_at DESC LIMIT 1")
+      .get(workspaceId) as { id: string } | undefined;
     return row ? this.getTask(row.id) : null;
+  }
+
+  getTasksForWorkspace(workspaceId: string): Task[] {
+    const rows = this.db
+      .prepare("SELECT id FROM tasks WHERE workspace_id=? ORDER BY created_at")
+      .all(workspaceId) as { id: string }[];
+    return rows.map((row) => this.getTask(row.id)!);
   }
 
   listWorkspaces(limit = 100): Workspace[] {
@@ -431,13 +513,17 @@ export class Store {
   }[] {
     const rows = this.db
       .prepare(
-        `SELECT w.path AS workspace, t.status AS task_status, t.id AS task_id
+        `SELECT w.path AS workspace,
+                CASE WHEN EXISTS (SELECT 1 FROM tasks live WHERE live.workspace_id=w.id AND live.status!='cancelled')
+                     THEN 'completed' ELSE 'cancelled' END AS task_status,
+                MIN(t.id) AS task_id
          FROM runtimes r
          JOIN workspaces w ON w.id=r.workspace_id
          JOIN tasks t ON t.workspace_id=w.id
          WHERE w.path IS NOT NULL
            AND r.status IN ('ready','starting','unverified','stop_requested','stopping')
-           ${terminalOnly ? "AND t.status IN ('completed','failed','cancelled')" : ""}`,
+           ${terminalOnly ? "AND NOT EXISTS (SELECT 1 FROM tasks active WHERE active.workspace_id=w.id AND active.status IN ('queued','running'))" : ""}
+         GROUP BY w.id`,
       )
       .all() as { workspace: string; task_status: TaskStatus; task_id: string }[];
     return rows.map((row) => ({
@@ -486,10 +572,12 @@ export class Store {
           )
           .get(row.project_id) as { count: number };
         if (active.count >= (projectLimits.get(String(row.project_id)) ?? 0)) continue;
-        const taskActive = this.db
-          .prepare("SELECT count(*) AS count FROM runs WHERE task_id=? AND status='running'")
-          .get(row.task_id) as { count: number };
-        if (taskActive.count) continue;
+        const workspaceActive = this.db
+          .prepare(
+            "SELECT 1 FROM runs r JOIN tasks t ON t.id=r.task_id WHERE t.workspace_id=(SELECT workspace_id FROM tasks WHERE id=?) AND r.status='running' LIMIT 1",
+          )
+          .get(row.task_id);
+        if (workspaceActive) continue;
 
         const now = new Date().toISOString();
         this.db
@@ -527,13 +615,22 @@ export class Store {
       .run(JSON.stringify(recipe), taskId);
   }
 
+  replaceDefaultRecipe(taskId: string, recipe: Recipe): void {
+    this.db
+      .prepare(
+        "UPDATE tasks SET recipe_snapshot=? WHERE id=? AND json_extract(recipe_snapshot, '$.environment.type')='devcontainer-default'",
+      )
+      .run(JSON.stringify(recipe), taskId);
+  }
+
   terminalTasksWithWorkspace(): Task[] {
     return (
       this.db
         .prepare(
           `SELECT t.*,w.path AS workspace_path FROM tasks t
            JOIN workspaces w ON w.id=t.workspace_id
-           WHERE w.path IS NOT NULL AND t.status IN ('completed','failed','cancelled')`,
+           WHERE w.path IS NOT NULL AND t.id=(SELECT id FROM tasks WHERE workspace_id=w.id ORDER BY recipe_snapshot IS NULL, created_at DESC LIMIT 1)
+             AND NOT EXISTS (SELECT 1 FROM tasks active WHERE active.workspace_id=w.id AND active.status IN ('queued','running'))`,
         )
         .all() as Record<string, unknown>[]
     ).map(taskFromRow);
@@ -546,8 +643,8 @@ export class Store {
       const info = this.db
         .prepare(
           `UPDATE workspaces SET status='cleaning',updated_at=? WHERE id=? AND path=? AND updated_at=?
-           AND status IN ('ready','cleaning') AND EXISTS (
-             SELECT 1 FROM tasks WHERE workspace_id=? AND status IN ('completed','failed','cancelled')
+           AND status IN ('ready','cleaning') AND NOT EXISTS (
+             SELECT 1 FROM tasks WHERE workspace_id=? AND status IN ('queued','running')
            )`,
         )
         .run(
@@ -569,7 +666,7 @@ export class Store {
       if (!current) throw new Error("Workspace not found");
       const info = this.db
         .prepare(
-          "UPDATE workspaces SET path=NULL,status='archived',updated_at=? WHERE id=? AND path=? AND status='cleaning'",
+          "UPDATE workspaces SET path=NULL,affinity_key=NULL,status='archived',updated_at=? WHERE id=? AND path=? AND status='cleaning'",
         )
         .run(new Date().toISOString(), current.id, workspace);
       if (info.changes !== 1) throw new Error("Workspace changed during cleanup");
@@ -655,6 +752,9 @@ function taskFromRow(row: Record<string, unknown>): Task {
     projectId: String(row.project_id),
     workspaceId: String(row.workspace_id),
     prompt: String(row.prompt),
+    agentSelection: row.agent_selection
+      ? (JSON.parse(String(row.agent_selection)) as AgentSelection)
+      : null,
     status: row.status as TaskStatus,
     sourceType: String(row.source_type),
     sourceId: row.source_id as string | null,
@@ -671,6 +771,7 @@ function workspaceFromRow(row: Record<string, unknown>): Workspace {
   return {
     id: String(row.id),
     projectId: String(row.project_id),
+    affinityKey: row.affinity_key as string | null,
     path: row.path as string | null,
     startRef: row.start_ref as string | null,
     initialBranch: String(row.initial_branch),

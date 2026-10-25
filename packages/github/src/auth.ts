@@ -19,6 +19,10 @@ interface InstallationToken {
   expiresAt: number;
 }
 
+interface RepositoryLease extends InstallationToken {
+  gitIdentity: { name: string; email: string };
+}
+
 const askpass = `#!/bin/sh
 case "$1" in
   *Username*) printf '%s\\n' 'x-access-token' ;;
@@ -62,6 +66,7 @@ function appJwt(settings: GitHubAppSettings): string {
 export class GitHubAppAuth implements RepositoryCredentials {
   private settings: GitHubAppSettings | null = null;
   private slug: string | null = null;
+  private botIdentity: RepositoryLease["gitIdentity"] | null = null;
   private readonly tokens = new Map<string, InstallationToken>();
   private readonly installationIds = new Map<string, number>();
   private repositoryCache: { value: GitHubRepository[]; expiresAt: number } | null = null;
@@ -109,6 +114,7 @@ export class GitHubAppAuth implements RepositoryCredentials {
     }
     this.settings = settings;
     this.slug = app.slug;
+    this.botIdentity = null;
     this.tokens.clear();
     this.installationIds.clear();
     this.repositoryCache = null;
@@ -220,7 +226,7 @@ export class GitHubAppAuth implements RepositoryCredentials {
     return env;
   }
 
-  async lease(repository: string): Promise<InstallationToken | null> {
+  async lease(repository: string): Promise<RepositoryLease | null> {
     if (!this.settings) return null;
     let owner: string;
     let name: string;
@@ -245,7 +251,24 @@ export class GitHubAppAuth implements RepositoryCredentials {
       installationId = installation.id;
       this.installationIds.set(key, installationId);
     }
-    return this.installationToken(installationId, this.settings, name);
+    const token = await this.installationToken(installationId, this.settings, name);
+    this.slug ??= (await this.getApp(this.settings)).slug;
+    if (!this.botIdentity) {
+      const login = `${this.slug}[bot]`;
+      const bot = await this.api<{ id: number; login: string; type: string }>(
+        `/users/${encodeURIComponent(login)}`,
+        this.settings,
+        "GET",
+        token.token,
+      );
+      if (!Number.isSafeInteger(bot.id) || bot.id <= 0 || bot.login !== login || bot.type !== "Bot")
+        throw new Error("Invalid GitHub App bot identity");
+      this.botIdentity = {
+        name: login,
+        email: `${bot.id}+${login}@users.noreply.github.com`,
+      };
+    }
+    return { ...token, gitIdentity: this.botIdentity };
   }
 
   private validate(settings: GitHubAppSettings): void {

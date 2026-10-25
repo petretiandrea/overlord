@@ -163,3 +163,62 @@ test("invalid repository recipe warns agent without changing task", async () => 
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("a repaired recipe replaces the fallback container in the same workspace", async () => {
+  const root = await mkdtemp(join(tmpdir(), "overlord-fallback-reuse-"));
+  const workspace = join(root, "repo");
+  await mkdir(join(workspace, ".devcontainer"), { recursive: true });
+  await writeFile(join(workspace, ".devcontainer", "devcontainer.json"), "{}");
+  const project: Project = {
+    id: "example",
+    repository: "https://example.com/repo.git",
+    baseBranch: "main",
+    recipePath: "overlord.yaml",
+    maxConcurrentRuns: 1,
+  };
+  const store = new Store(join(root, "state.db"));
+  const seen: { workspace: string; environment: string }[] = [];
+  const stopped: string[] = [];
+  const runner: TaskRunner = {
+    async prepare() {
+      return workspace;
+    },
+    async inspectWorkspace() {
+      return null;
+    },
+    async execute(path, recipe) {
+      seen.push({ workspace: path, environment: recipe.environment.type });
+      return { summary: "done", checks: [] };
+    },
+    async stopWorkspace(path) {
+      stopped.push(path);
+    },
+    async dispose() {},
+  };
+  const coordinator = new Coordinator([project], store, runner);
+  try {
+    const task = coordinator.submitTask("example", "Inspect");
+    for (let attempt = 0; attempt < 100 && seen.length < 1; attempt++)
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(seen[0]?.environment, "devcontainer-default");
+
+    await writeFile(
+      join(workspace, "overlord.yaml"),
+      "version: 1\nenvironment:\n  type: devcontainer\n  config: .devcontainer/devcontainer.json\nagent:\n  type: codex\nchecks: []\nlimits:\n  timeoutMinutes: 90\n  retainWorkspaceHours: 48\n",
+    );
+    coordinator.addInstruction(task.id, "Use the project recipe");
+    for (let attempt = 0; attempt < 100 && seen.length < 2; attempt++)
+      await new Promise((resolve) => setTimeout(resolve, 10));
+
+    assert.deepEqual(seen, [
+      { workspace, environment: "devcontainer-default" },
+      { workspace, environment: "devcontainer" },
+    ]);
+    assert.deepEqual(stopped, [workspace]);
+    assert.equal(store.getRecipe(task.id)?.environment.type, "devcontainer");
+  } finally {
+    await coordinator.stop();
+    store.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});

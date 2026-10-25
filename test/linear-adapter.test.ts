@@ -44,7 +44,7 @@ test("Linear follow-up waits for created session task", async () => {
     store,
     linearStore,
     [{ projectId: "project", linearProjectId: "linear-project" }],
-    {},
+    { models: ["gpt-6.1-sol"] },
     undefined,
     () => ({
       async createActivity(_sessionId, _type, body) {
@@ -61,6 +61,11 @@ test("Linear follow-up waits for created session task", async () => {
             url: "https://example.com/issue",
             team: { id: "team-1" },
             project: { id: "linear-project" },
+            labels: [
+              "overlord:provider/codex",
+              "overlord:model/gpt-6.1-sol",
+              "overlord:effort/high",
+            ],
             linkedPullRequests: ["https://github.com/acme/repo/pull/1012"],
           },
         };
@@ -110,6 +115,11 @@ test("Linear follow-up waits for created session task", async () => {
       await delay(10);
     const task = store.getTaskBySource("linear", "session-1");
     assert.ok(task);
+    assert.deepEqual(task.agentSelection, {
+      provider: "codex",
+      model: "gpt-6.1-sol",
+      effort: "high",
+    });
     assert.deepEqual(
       store.getRuns(task.id).map((run) => run.prompt),
       [
@@ -117,6 +127,21 @@ test("Linear follow-up waits for created session task", async () => {
         "More detail\n\nLinked PR: https://github.com/acme/repo/pull/1012",
       ],
     );
+    adapter.receiveWebhook(
+      "created-second",
+      JSON.stringify({
+        type: "AgentSessionEvent",
+        action: "created",
+        organizationId: "org-1",
+        agentSession: { id: "session-2" },
+        promptContext: "Second delegation",
+      }),
+    );
+    for (let i = 0; i < 50 && !store.getTaskBySource("linear", "session-2"); i++) await delay(10);
+    const second = store.getTaskBySource("linear", "session-2");
+    assert.ok(second);
+    assert.notEqual(second.id, task.id);
+    assert.equal(second.workspaceId, task.workspaceId);
   } finally {
     releaseAcknowledgement();
     await adapter.close();

@@ -39,6 +39,7 @@ test(
         'test "$(git rev-parse --is-inside-work-tree)" = true || exit 1',
         'test "$(git branch --show-current)" = overlord/task-1 || exit 1',
         "gh auth status || exit 1",
+        "git var GIT_AUTHOR_IDENT | grep -F '12345+overlord-test[bot]@users.noreply.github.com' || exit 1",
         'echo \'{"type":"thread.started","thread_id":"fake-thread"}\'',
         'echo \'{"type":"item.completed","item":{"type":"agent_message","text":"done"}}\'',
         "touch result.txt",
@@ -83,7 +84,14 @@ test(
         new CodexChatGptCredentials(join(root, "data"), authFile),
         {
           environment: async () => ({ GH_TOKEN: "test-github-token" }),
-          lease: async () => ({ token: "test-github-token", expiresAt: Infinity }),
+          lease: async () => ({
+            token: "test-github-token",
+            expiresAt: Infinity,
+            gitIdentity: {
+              name: "overlord-test[bot]",
+              email: "12345+overlord-test[bot]@users.noreply.github.com",
+            },
+          }),
         },
       ),
       new CodexAgent(),
@@ -120,6 +128,16 @@ test(
         result.threadId,
       );
       assert.equal(followup.summary, "done");
+      await runner.suspendWorkspace(workspace);
+      const resumed = await runner.execute(
+        workspace,
+        recipe,
+        "resumed",
+        () => {},
+        new AbortController().signal,
+        result.threadId,
+      );
+      assert.equal(resumed.summary, "done");
     } finally {
       if (workspace) await runner.dispose(workspace);
       rmSync(root, { recursive: true, force: true });

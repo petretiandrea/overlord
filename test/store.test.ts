@@ -95,6 +95,7 @@ test("workspace owns checkout and runtime across task runs", () => {
     assert.deepEqual(store.getWorkspace(task.workspaceId), {
       id: task.workspaceId,
       projectId: "app",
+      affinityKey: null,
       path: null,
       startRef: "main",
       initialBranch: `overlord/${task.id}`,
@@ -115,6 +116,151 @@ test("workspace owns checkout and runtime across task runs", () => {
     store.finishWorkspaceCleanup(task.id, path, "devcontainer");
     assert.equal(store.getWorkspace(task.workspaceId)?.status, "archived");
     assert.equal(store.getTask(task.id)?.workspace, null);
+  } finally {
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("issue affinity shares one workspace while sessions and runs stay separate", () => {
+  const dir = mkdtempSync(join(tmpdir(), "overlord-issue-workspace-"));
+  const path = join(dir, "state.db");
+  const store = new Store(path);
+  try {
+    const first = store.createTask(
+      "app",
+      "first",
+      "linear",
+      "session-1",
+      "delivery-1",
+      "main",
+      null,
+      "linear:org:issue-1",
+    );
+    const limits = new Map([
+      ["app", 2],
+      ["other", 0],
+    ]);
+    const active = store.claimRun(limits);
+    assert.equal(active?.taskId, first.id);
+    const second = store.createTask(
+      "app",
+      "second",
+      "linear",
+      "session-2",
+      "delivery-2",
+      "main",
+      null,
+      "linear:org:issue-1",
+    );
+    const otherIssue = store.createTask(
+      "app",
+      "other",
+      "linear",
+      "session-3",
+      "delivery-3",
+      "main",
+      null,
+      "linear:org:issue-2",
+    );
+    const otherProject = store.createTask(
+      "other",
+      "other",
+      "linear",
+      "session-4",
+      "delivery-4",
+      "main",
+      null,
+      "linear:org:issue-1",
+    );
+    assert.equal(first.workspaceId, second.workspaceId);
+    assert.notEqual(first.id, second.id);
+    assert.notEqual(first.workspaceId, otherIssue.workspaceId);
+    assert.notEqual(first.workspaceId, otherProject.workspaceId);
+    assert.equal(store.getTasksForWorkspace(first.workspaceId).length, 2);
+    store.setWorkspace(first.id, join(dir, "shared-repo"));
+    assert.equal(
+      store.terminalTasksWithWorkspace().some((task) => task.workspaceId === first.workspaceId),
+      false,
+    );
+    assert.equal(store.claimWorkspaceCleanup(store.getTask(first.id)!, "devcontainer"), false);
+
+    assert.equal(store.claimRun(limits)?.taskId, otherIssue.id);
+    assert.equal(store.claimRun(limits), null);
+    store.finishRun(active!.id, "completed", "done", null);
+    assert.equal(store.claimRun(limits)?.taskId, second.id);
+  } finally {
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("existing task workspace uniqueness migrates without losing tasks", () => {
+  const dir = mkdtempSync(join(tmpdir(), "overlord-workspace-unique-"));
+  const path = join(dir, "state.db");
+  const old = new Database(path);
+  old.exec(`
+    CREATE TABLE tasks (
+      id TEXT PRIMARY KEY, project_id TEXT NOT NULL, workspace_id TEXT UNIQUE,
+      prompt TEXT NOT NULL, agent_selection TEXT, status TEXT NOT NULL,
+      source_type TEXT NOT NULL, source_id TEXT, recipe_snapshot TEXT, thread_id TEXT,
+      result TEXT, error TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+      UNIQUE(source_type, source_id)
+    );
+    CREATE TABLE workspaces (
+      id TEXT PRIMARY KEY, project_id TEXT NOT NULL, path TEXT, start_ref TEXT,
+      initial_branch TEXT NOT NULL, status TEXT NOT NULL, created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+  `);
+  const now = new Date().toISOString();
+  old
+    .prepare("INSERT INTO workspaces VALUES (?,?,?,?,?,?,?,?)")
+    .run("existing-workspace", "app", null, "main", "overlord/existing", "planned", now, now);
+  old
+    .prepare("INSERT INTO tasks VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+    .run(
+      "existing",
+      "app",
+      "existing-workspace",
+      "work",
+      null,
+      "completed",
+      "linear",
+      "session-old",
+      null,
+      null,
+      null,
+      null,
+      now,
+      now,
+    );
+  old.close();
+
+  const store = new Store(path);
+  try {
+    assert.equal(store.getTask("existing")?.workspaceId, "existing-workspace");
+    const first = store.createTask(
+      "app",
+      "first",
+      "linear",
+      "session-1",
+      "delivery-1",
+      "main",
+      null,
+      "linear:org:issue",
+    );
+    const second = store.createTask(
+      "app",
+      "second",
+      "linear",
+      "session-2",
+      "delivery-2",
+      "main",
+      null,
+      "linear:org:issue",
+    );
+    assert.equal(first.workspaceId, second.workspaceId);
   } finally {
     store.close();
     rmSync(dir, { recursive: true, force: true });

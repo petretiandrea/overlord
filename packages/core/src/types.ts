@@ -9,7 +9,7 @@ export interface Project {
 export interface Recipe {
   version: 1;
   environment: { type: string; config: string };
-  agent: { type: "codex"; executable: string };
+  agent: { type: "codex"; executable: string; model?: string; effort?: string };
   checks: string[];
   limits: { timeoutMinutes: number; retainWorkspaceHours: number };
 }
@@ -25,6 +25,7 @@ export type TaskStatus = "queued" | "running" | "completed" | "failed" | "cancel
 export interface Workspace {
   id: string;
   projectId: string;
+  affinityKey: string | null;
   path: string | null;
   startRef: string | null;
   initialBranch: string;
@@ -38,6 +39,7 @@ export interface Task {
   projectId: string;
   workspaceId: string;
   prompt: string;
+  agentSelection: AgentSelection | null;
   status: TaskStatus;
   sourceType: string;
   sourceId: string | null;
@@ -47,4 +49,10 @@ export interface Task {
   error: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface AgentSelection {
+  provider: "codex";
+  model?: string;
+  effort?: string;
 }

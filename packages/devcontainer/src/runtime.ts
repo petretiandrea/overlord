@@ -31,7 +31,7 @@ export interface AgentToolLease {
 }
 
 export interface AgentToolProvider {
-  open(workspace: string): Promise<AgentToolLease | undefined>;
+  open(workspace: string, taskId?: string): Promise<AgentToolLease | undefined>;
 }
 const githubAskpass = `#!/bin/sh
 case "$1" in
@@ -51,16 +51,27 @@ done
 echo 'gh not found in Dev Container' >&2
 exit 127
 `;
-const githubEnvironment = `if [ -f ${githubTokenPath} ]; then
+function githubEnvironment(identity?: { name: string; email: string }): string {
+  const email = identity?.email.match(
+    /^(\d+)\+([A-Za-z0-9_.-]+\[bot\])@users\.noreply\.github\.com$/,
+  );
+  if (identity && (!email || email[2] !== identity.name))
+    throw new Error("Invalid GitHub App bot identity");
+  return `if [ -f ${githubTokenPath} ]; then
   unset GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN
   export PATH=${githubBinDir}:$PATH GIT_ASKPASS=${githubAskpassPath} GIT_TERMINAL_PROMPT=0
   export GIT_CONFIG_COUNT=3
   export GIT_CONFIG_KEY_0=url.https://github.com/.insteadOf GIT_CONFIG_VALUE_0=git@github.com:
   export GIT_CONFIG_KEY_1=url.https://github.com/.insteadOf GIT_CONFIG_VALUE_1=ssh://git@github.com/
   export GIT_CONFIG_KEY_2=credential.helper GIT_CONFIG_VALUE_2=
-  export GIT_AUTHOR_NAME='Overlord Agent' GIT_AUTHOR_EMAIL='overlord@users.noreply.github.com'
-  export GIT_COMMITTER_NAME='Overlord Agent' GIT_COMMITTER_EMAIL='overlord@users.noreply.github.com'
+  ${
+    identity
+      ? `export GIT_AUTHOR_NAME='${identity.name}' GIT_AUTHOR_EMAIL='${identity.email}'
+  export GIT_COMMITTER_NAME='${identity.name}' GIT_COMMITTER_EMAIL='${identity.email}'`
+      : ""
+  }
 fi`;
+}
 
 async function devcontainerBin(): Promise<string> {
   if (process.env.DEVCONTAINER_BIN) return process.env.DEVCONTAINER_BIN;
@@ -107,6 +118,7 @@ export class DevContainerEnvironment implements ExecutionEnvironment {
     config: Recipe["environment"],
     signal: AbortSignal,
     onProgress?: (stage: string) => void,
+    runTaskId?: string,
   ): Promise<EnvironmentSession> {
     if (config.type !== "devcontainer" && config.type !== "devcontainer-default")
       throw new Error(`Unsupported environment: ${config.type}`);
@@ -148,10 +160,9 @@ export class DevContainerEnvironment implements ExecutionEnvironment {
 
     if (containerId) {
       onProgress?.("container.resume");
-      if (
-        (await this.containerState(containerId, taskId, signal)) !== "running" ||
-        !(await this.remoteWorkspaceFolder(workspace))
-      ) {
+      const state = await this.containerState(containerId, taskId, signal);
+      if (state === "stopped") await checked("docker", ["start", containerId], { signal });
+      if (state === "missing" || !(await this.remoteWorkspaceFolder(workspace))) {
         await this.stop(workspace);
         containerId = undefined;
       }
@@ -232,10 +243,11 @@ export class DevContainerEnvironment implements ExecutionEnvironment {
     const remoteFolder = await this.remoteWorkspaceFolder(workspace);
     if (!remoteFolder) throw new Error("Remote workspace folder missing after startup");
 
-    const toolLease = await this.agentTools?.open(workspace);
+    const toolLease = await this.agentTools?.open(workspace, runTaskId);
     const toolArgs = toolLease ? ["--remote-env", `${linearTokenEnv}=${toolLease.token}`] : [];
 
     const redactedTokens = new Set<string>();
+    let gitIdentity: { name: string; email: string } | undefined;
     let closeRefresh: (() => void) | undefined;
     if (this.repositoryCredentials) {
       const repository = (
@@ -245,6 +257,9 @@ export class DevContainerEnvironment implements ExecutionEnvironment {
       if (lease && (!lease.token || lease.expiresAt <= Date.now()))
         throw new Error("GitHub App installation token unavailable");
       if (lease) {
+        gitIdentity = lease.gitIdentity;
+        if (!gitIdentity) throw new Error("GitHub App bot identity unavailable");
+        githubEnvironment(gitIdentity);
         const user = (
           await checked(bin, ["exec", "--container-id", containerId, "id", "-u"], { signal })
         ).output.trim();
@@ -355,7 +370,7 @@ export class DevContainerEnvironment implements ExecutionEnvironment {
             ...toolArgs,
             "sh",
             "-c",
-            `cd "$1" || exit 1; shift; ${githubEnvironment}; exec "$@"`,
+            `cd "$1" || exit 1; shift; ${githubEnvironment(gitIdentity)}; exec "$@"`,
             "sh",
             remoteFolder,
             ...args,
@@ -403,6 +418,14 @@ export class DevContainerEnvironment implements ExecutionEnvironment {
     }
     await rm(join(dirname(workspace), "container-id"), { force: true });
     await rm(join(dirname(workspace), "remote-workspace-folder"), { force: true });
+  }
+
+  async suspend(workspace: string): Promise<void> {
+    this.activeRefresh.get(workspace)?.();
+    const taskId = this.taskId(workspace);
+    const containerId = await this.storedContainerId(workspace);
+    if (containerId && (await this.containerState(containerId, taskId)) === "running")
+      await checked("docker", ["stop", containerId]);
   }
 
   private async storedContainerId(workspace: string): Promise<string | undefined> {

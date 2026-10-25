@@ -97,6 +97,10 @@ export function createLinearIntegration(
     response.json(await adapter.catalog());
   });
 
+  protectedRouter.post("/linear/labels/sync", async (_request, response) => {
+    response.json({ created: await adapter.syncAgentLabels() });
+  });
+
   protectedRouter.get("/linear/mappings", (_request, response) => {
     response.json(linearStore.listMappings());
   });

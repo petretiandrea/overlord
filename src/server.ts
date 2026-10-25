@@ -89,8 +89,13 @@ export function createOverlordServer(
       response.status(404).json({ error: "Workspace not found" });
       return;
     }
-    const task = store.getTaskForWorkspace(workspace.id);
-    response.json({ workspace, task, runtime: task ? store.getRuntime(task.id) : null });
+    const tasks = store.getTasksForWorkspace(workspace.id);
+    response.json({
+      workspace,
+      task: tasks.at(-1) ?? null,
+      tasks,
+      runtime: tasks.length ? store.getRuntime(tasks[0].id) : null,
+    });
   });
 
   app.post("/tasks", (request, response) => {

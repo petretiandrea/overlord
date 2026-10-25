@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { Coordinator, Store, type RepositoryResolver } from "@overlord/core";
+import { Coordinator, Store, type AgentSelection, type RepositoryResolver } from "@overlord/core";
 import {
   authorizationUrl,
   exchangeOAuthCode,
@@ -18,6 +18,7 @@ export interface LinearConfig {
   clientId?: string;
   clientSecret?: string;
   redirectUri?: string;
+  models?: string[];
 }
 
 interface Webhook {
@@ -109,6 +110,48 @@ export class LinearAdapter {
     return (await this.client(organizations[0])).getCatalog();
   }
 
+  async syncAgentLabels(organizationId?: string): Promise<number> {
+    const organizations = organizationId
+      ? [organizationId]
+      : this.linearStore.installedOrganizations();
+    if (organizations.length === 0 && this.config.accessToken) {
+      const client = await this.client();
+      if (!client.syncAgentLabels) throw new Error("Linear client cannot sync agent labels");
+      return client.syncAgentLabels(this.config.models ?? []);
+    }
+    let created = 0;
+    for (const organizationId of organizations) {
+      const client = await this.client(organizationId);
+      if (!client.syncAgentLabels) throw new Error("Linear client cannot sync agent labels");
+      created += await client.syncAgentLabels(this.config.models ?? []);
+    }
+    return created;
+  }
+
+  private selectionForLabels(labels: string[] = []): AgentSelection | null {
+    const values = (kind: string) =>
+      labels
+        .filter((label) => label.startsWith(`overlord:${kind}/`))
+        .map((label) => label.slice(`overlord:${kind}/`.length));
+    const providers = values("provider");
+    const models = values("model");
+    const efforts = values("effort");
+    if (providers.length > 1 || models.length > 1 || efforts.length > 1)
+      throw new Error("Seleziona una sola label per provider, model ed effort.");
+    if (providers[0] && providers[0] !== "codex")
+      throw new Error(`Provider non supportato: ${providers[0]}`);
+    if (models[0] && !this.config.models?.includes(models[0]))
+      throw new Error(`Modello non configurato: ${models[0]}`);
+    if (efforts[0] && !["low", "medium", "high", "xhigh"].includes(efforts[0]))
+      throw new Error(`Effort non supportato: ${efforts[0]}`);
+    if (!providers.length && !models.length && !efforts.length) return null;
+    return {
+      provider: "codex",
+      ...(models[0] ? { model: models[0] } : {}),
+      ...(efforts[0] ? { effort: efforts[0] } : {}),
+    };
+  }
+
   async completeInstallation(state: string, code: string): Promise<string> {
     const created = this.oauthStates.get(state);
     this.oauthStates.delete(state);
@@ -133,6 +176,8 @@ export class LinearAdapter {
       tokens.refresh_token,
       Date.now() + tokens.expires_in * 1000,
     );
+
+    await this.syncAgentLabels(organizationId);
 
     return organizationId;
   }
@@ -254,6 +299,14 @@ export class LinearAdapter {
         if (!task && !this.linearStore.isLinearSessionStopped(event.sessionId)) {
           const session = await client.getSession(event.sessionId);
           const issue = session.issue;
+          let selection: AgentSelection | null;
+          try {
+            selection = this.selectionForLabels(issue?.labels);
+          } catch (error) {
+            await client.createActivity(event.sessionId, "error", String(error));
+            this.linearStore.markWebhookDone(item.deliveryId);
+            return;
+          }
           const teamId = event.teamId ?? issue?.team.id;
           const projectId = event.projectId ?? issue?.project?.id;
           const issueId = event.issueId ?? issue?.id;
@@ -342,6 +395,8 @@ export class LinearAdapter {
               "linear",
               event.sessionId,
               item.deliveryId,
+              selection,
+              issueId ? `linear:${event.organizationId}:${issueId}` : null,
             );
             if (issueId) this.linearStore.saveIssueRoute(event.organizationId, issueId, selected);
           }
@@ -349,6 +404,16 @@ export class LinearAdapter {
       } else {
         const pending = this.linearStore.getPendingRoute(event.sessionId);
         if (event.action === "prompted" && pending && !task) {
+          let selection: AgentSelection | null;
+          try {
+            selection = this.selectionForLabels(
+              (await client.getSession(event.sessionId)).issue?.labels,
+            );
+          } catch (error) {
+            await client.createActivity(event.sessionId, "error", String(error));
+            this.linearStore.markWebhookDone(item.deliveryId);
+            return;
+          }
           const projects = this.coordinator.listProjects();
           const selected =
             pending.kind === "repository"
@@ -374,6 +439,8 @@ export class LinearAdapter {
               "linear",
               event.sessionId,
               item.deliveryId,
+              selection,
+              pending.issueId ? `linear:${event.organizationId}:${pending.issueId}` : null,
             );
             if (pending.issueId)
               this.linearStore.saveIssueRoute(event.organizationId, pending.issueId, selected);

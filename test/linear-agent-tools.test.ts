@@ -33,6 +33,10 @@ test("Linear MCP tools use host credentials and allow installation-scoped GraphQ
   };
   const adapter = { agentToolClient: async () => client } as unknown as LinearAdapter;
   const store = {
+    getTask: (id: string) => {
+      assert.equal(id, "task-1");
+      return { workspaceId: "workspace-1", sourceType: "linear", sourceId: "session-1" };
+    },
     getTaskForWorkspace: (id: string) => {
       assert.equal(id, "workspace-1");
       return { sourceType: "linear", sourceId: "session-1" };
@@ -40,7 +44,7 @@ test("Linear MCP tools use host credentials and allow installation-scoped GraphQ
   } as unknown as Store;
   const tools = new LinearAgentTools(store, () => adapter);
   try {
-    const lease = await tools.open("/tmp/workspace-1/repo");
+    const lease = await tools.open("/tmp/workspace-1/repo", "task-1");
     assert.ok(lease);
     const url = lease.url.replace("host.docker.internal", "127.0.0.1");
     const request = (method: string, params?: object, token = lease.token) =>
