@@ -3,7 +3,6 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { Script } from "node:vm";
 import { Coordinator } from "@overlord/core";
 import { WorkspaceRunner } from "@overlord/core";
 import { createOverlordServer } from "../src/server.js";
@@ -46,13 +45,10 @@ test("setup UI protects login controls and starts Codex device flow", async () =
     const page = await fetch(`${base}/setup`);
     assert.equal(page.status, 200);
     const html = await page.text();
-    assert.match(html, /id="codex-code"/);
-    assert.match(html, /id="codex-login"/);
-    assert.match(html, /può importare automaticamente repository accessibile/);
-    assert.match(html, /Verifica accesso ai progetti Overlord/);
-    const script = html.match(/<script>([\s\S]*?)<\/script>/)?.[1];
+    assert.match(html, /<div id="root"><\/div>/);
+    const script = html.match(/src="([^"]+\.js)"/)?.[1];
     assert.ok(script);
-    assert.doesNotThrow(() => new Script(script));
+    assert.equal((await fetch(`${base}${script}`)).status, 200);
     assert.equal((await fetch(`${base}/setup/status`)).status, 401);
     assert.equal((await fetch(`${base}/setup/login/codex`, { method: "POST" })).status, 401);
 

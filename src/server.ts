@@ -1,8 +1,8 @@
 import { createServer, type Server } from "node:http";
 import { timingSafeEqual } from "node:crypto";
+import { join } from "node:path";
 import express, { type ErrorRequestHandler, type Request, type Router } from "express";
 import { Coordinator, Store } from "@overlord/core";
-import { dashboardPage } from "./dashboard.js";
 
 export interface ServerConfig {
   apiToken: string;
@@ -45,13 +45,16 @@ export function createOverlordServer(
 ): { server: Server; close: () => Promise<void> } {
   if (!config.apiToken) throw new Error("OVERLORD_API_TOKEN required");
   const app = express();
+  const uiRoot = join(import.meta.dirname, "..", "dist", "ui");
+
+  app.use("/assets", express.static(join(uiRoot, "assets"), { immutable: true, maxAge: "1y" }));
+  for (const route of ["/", "/dashboard", "/setup", "/app/:page"])
+    app.get(route, (_request, response) =>
+      response.set("Cache-Control", "no-store").sendFile(join(uiRoot, "index.html")),
+    );
 
   app.get("/health", (_request, response) => {
     response.json({ ok: true });
-  });
-
-  app.get("/dashboard", (_request, response) => {
-    response.set("Cache-Control", "no-store").type("html").send(dashboardPage);
   });
 
   for (const extension of extensions) if (extension.publicRouter) app.use(extension.publicRouter);

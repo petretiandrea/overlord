@@ -397,6 +397,7 @@ export class LinearAdapter {
               item.deliveryId,
               selection,
               issueId ? `linear:${event.organizationId}:${issueId}` : null,
+              issue ? issue.branchName || issue.identifier.toLowerCase() : null,
             );
             if (issueId) this.linearStore.saveIssueRoute(event.organizationId, issueId, selected);
           }
@@ -405,10 +406,10 @@ export class LinearAdapter {
         const pending = this.linearStore.getPendingRoute(event.sessionId);
         if (event.action === "prompted" && pending && !task) {
           let selection: AgentSelection | null;
+          let issue: Awaited<ReturnType<LinearClient["getSession"]>>["issue"];
           try {
-            selection = this.selectionForLabels(
-              (await client.getSession(event.sessionId)).issue?.labels,
-            );
+            issue = (await client.getSession(event.sessionId)).issue;
+            selection = this.selectionForLabels(issue?.labels);
           } catch (error) {
             await client.createActivity(event.sessionId, "error", String(error));
             this.linearStore.markWebhookDone(item.deliveryId);
@@ -441,6 +442,7 @@ export class LinearAdapter {
               item.deliveryId,
               selection,
               pending.issueId ? `linear:${event.organizationId}:${pending.issueId}` : null,
+              issue ? issue.branchName || issue.identifier.toLowerCase() : null,
             );
             if (pending.issueId)
               this.linearStore.saveIssueRoute(event.organizationId, pending.issueId, selected);

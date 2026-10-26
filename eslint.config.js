@@ -2,7 +2,13 @@ import eslint from "@eslint/js";
 import tseslint from "typescript-eslint";
 
 export default tseslint.config({
-  files: ["src/**/*.ts", "packages/*/src/**/*.ts", "test/**/*.ts"],
+  files: [
+    "src/**/*.ts",
+    "packages/*/src/**/*.ts",
+    "test/**/*.ts",
+    "ui/src/**/*.ts",
+    "ui/src/**/*.tsx",
+  ],
   extends: [eslint.configs.recommended, ...tseslint.configs.recommended],
   rules: { "@typescript-eslint/no-unused-vars": ["error", { argsIgnorePattern: "^_" }] },
 });

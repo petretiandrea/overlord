@@ -18,6 +18,12 @@ test(
     const source = join(root, "source");
     const authFile = join(root, "auth.json");
     writeFileSync(authFile, "test-login", { mode: 0o600 });
+    const skillDir = join(root, "data", "codex-home", "skills", "test-skill");
+    mkdirSync(skillDir, { recursive: true });
+    writeFileSync(
+      join(skillDir, "SKILL.md"),
+      "---\nname: test-skill\ndescription: Test\n---\nUse this skill.\n",
+    );
     mkdirSync(join(source, ".devcontainer"), { recursive: true });
     writeFileSync(
       join(source, ".devcontainer", "devcontainer.json"),
@@ -38,6 +44,7 @@ test(
         'test "$("$GIT_ASKPASS" Password)" = test-github-token || exit 1',
         'test "$(git rev-parse --is-inside-work-tree)" = true || exit 1',
         'test "$(git branch --show-current)" = overlord/task-1 || exit 1',
+        'test -f "$HOME/.agents/skills/test-skill/SKILL.md" || exit 1',
         "gh auth status || exit 1",
         "git var GIT_AUTHOR_IDENT | grep -F '12345+overlord-test[bot]@users.noreply.github.com' || exit 1",
         'echo \'{"type":"thread.started","thread_id":"fake-thread"}\'',

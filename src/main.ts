@@ -7,6 +7,7 @@ import { CodexAgent, CodexChatGptCredentials, listCodexModels } from "@overlord/
 import { createGitHubAuthIntegration, GitHubAppAuth } from "@overlord/github";
 import { createManagedLinearIntegration } from "@overlord/linear";
 import { createSetupIntegration } from "./setup.js";
+import { createAgentSettingsIntegration } from "./agent-settings.js";
 
 const dataDir = resolve(process.env.OVERLORD_DATA_DIR ?? ".overlord");
 
@@ -50,6 +51,7 @@ const linear = await createManagedLinearIntegration(
 environment.setAgentTools(linear.agentTools);
 const extensions = [
   createSetupIntegration(dataDir),
+  createAgentSettingsIntegration(dataDir),
   createGitHubAuthIntegration(githubAuth, () => coordinator.listProjects()),
   linear,
 ];

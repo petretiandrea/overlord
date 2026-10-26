@@ -26,6 +26,41 @@ test("workspace cleanup keeps terminal Linear session status", () => {
   assert.equal(activityForEvent(event, "running")?.type, "thought");
 });
 
+test("recoverable Codex command failures do not mark the Linear session as errored", () => {
+  for (const exitCode of [1, 127]) {
+    const event = {
+      id: exitCode,
+      taskId: "task-1",
+      runId: "run-1",
+      type: "agent.event",
+      body: JSON.stringify({
+        type: "item.completed",
+        item: { type: "command_execution", exit_code: exitCode },
+      }),
+      createdAt: new Date().toISOString(),
+    };
+    assert.deepEqual(activityForEvent(event, "running"), {
+      type: "thought",
+      body: `Codex esamina un comando non riuscito (exit ${exitCode})`,
+      throttle: true,
+    });
+  }
+  assert.equal(
+    activityForEvent(
+      {
+        id: 2,
+        taskId: "task-1",
+        runId: "run-1",
+        type: "run.failed",
+        body: "Codex failed",
+        createdAt: new Date().toISOString(),
+      },
+      "failed",
+    )?.type,
+    "error",
+  );
+});
+
 test("webhook signature uses exact bytes and rejects malformed signatures", () => {
   const raw = Buffer.from('{"text":"café"}');
   const signature = createHmac("sha256", "secret").update(raw).digest("hex");

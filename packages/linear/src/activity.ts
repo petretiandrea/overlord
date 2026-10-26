@@ -17,6 +17,7 @@ const stages: Record<string, string> = {
   "recipe.ready": "Configurazione ambiente verificata",
   "environment.start": "Avvio Dev Container",
   "container.credentials": "Preparazione credenziali container",
+  "container.skills": "Skill Codex disponibili nel container",
   "container.resume": "Ripresa container esistente",
   "container.config.ready": "Configurazione Dev Container pronta",
   "container.up": "Creazione container e installazione dipendenze",
@@ -49,7 +50,11 @@ function agentActivity(body: string): LinearActivity | null {
   if (detail.type !== "command_execution") return null;
   if (data.type === "item.completed") {
     if (typeof detail.exit_code === "number" && detail.exit_code !== 0)
-      return { type: "error", body: `Comando Codex fallito (exit ${detail.exit_code})` };
+      return {
+        type: "thought",
+        body: `Codex esamina un comando non riuscito (exit ${detail.exit_code})`,
+        throttle: true,
+      };
     return null;
   }
   const command = typeof detail.command === "string" ? detail.command : "";

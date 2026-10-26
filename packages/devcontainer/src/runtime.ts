@@ -243,6 +243,31 @@ export class DevContainerEnvironment implements ExecutionEnvironment {
     const remoteFolder = await this.remoteWorkspaceFolder(workspace);
     if (!remoteFolder) throw new Error("Remote workspace folder missing after startup");
 
+    if (credential) {
+      onProgress?.("container.skills");
+      await checked(
+        bin,
+        [
+          "exec",
+          "--container-id",
+          containerId,
+          ...credentialArgs,
+          "sh",
+          "-c",
+          `source_dir="$CODEX_HOME/skills"; target_dir="$HOME/.agents/skills";
+           if [ -d "$source_dir" ]; then
+             mkdir -p "$target_dir";
+             for source in "$source_dir"/*; do
+               [ -d "$source" ] || continue;
+               target="$target_dir/\${source##*/}";
+               if [ ! -e "$target" ] && [ ! -L "$target" ]; then ln -s "$source" "$target"; fi;
+             done;
+           fi`,
+        ],
+        { signal },
+      );
+    }
+
     const toolLease = await this.agentTools?.open(workspace, runTaskId);
     const toolArgs = toolLease ? ["--remote-env", `${linearTokenEnv}=${toolLease.token}`] : [];
 

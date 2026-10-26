@@ -65,6 +65,7 @@ export interface LinearExternalUrl {
 export interface LinearIssue {
   id: string;
   identifier: string;
+  branchName?: string;
   title: string;
   description: string | null;
   url: string;
@@ -195,6 +196,7 @@ export class LinearClient {
         ? {
             id: issue.id,
             identifier: issue.identifier,
+            branchName: issue.branchName,
             title: issue.title,
             description: issue.description ?? null,
             url: issue.url,
@@ -280,7 +282,9 @@ export type LinearAgentClient = Pick<
   | "getCatalog"
   | "requestProjectSelection"
   | "requestRepositorySelection"
-> & { syncAgentLabels?: LinearClient["syncAgentLabels"] };
+> & {
+  syncAgentLabels?: LinearClient["syncAgentLabels"];
+};
 
 export interface LinearOAuthOptions {
   clientId: string;

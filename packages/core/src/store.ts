@@ -277,6 +277,7 @@ export class Store {
     startRef: string | null = null,
     agentSelection: AgentSelection | null = null,
     affinityKey: string | null = null,
+    branchName: string | null = null,
   ): Task {
     return this.db.transaction(() => {
       const prior = this.db
@@ -331,7 +332,15 @@ export class Store {
              (id,project_id,affinity_key,path,start_ref,initial_branch,status,created_at,updated_at)
              VALUES (?,?,?,NULL,?,?,'planned',?,?)`,
           )
-          .run(workspaceId, projectId, affinityKey, startRef, `overlord/${id}`, now, now);
+          .run(
+            workspaceId,
+            projectId,
+            affinityKey,
+            startRef,
+            branchName ?? `overlord/${id}`,
+            now,
+            now,
+          );
       }
       this.db
         .prepare(

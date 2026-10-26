@@ -3,7 +3,6 @@ import { createHmac } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Script } from "node:vm";
 import test from "node:test";
 import { Coordinator } from "@overlord/core";
 import { WorkspaceRunner } from "@overlord/core";
@@ -42,8 +41,8 @@ test("HTTP API requires token; Linear webhook checks raw signature and timestamp
     const dashboard = await fetch(`${base}/dashboard`);
     assert.equal(dashboard.status, 200);
     const dashboardHtml = await dashboard.text();
-    assert.match(dashboardHtml, /Attività Overlord/);
-    new Script(dashboardHtml.match(/<script>([\s\S]*?)<\/script>/)?.[1] ?? "");
+    assert.match(dashboardHtml, /<div id="root"><\/div>/);
+    assert.equal((await fetch(`${base}/app/projects`)).status, 200);
     assert.equal((await fetch(`${base}/tasks`)).status, 401);
     assert.equal((await fetch(`${base}/tasks/00000000-0000-0000-0000-000000000000`)).status, 401);
 

@@ -22,9 +22,9 @@ export OVERLORD_API_TOKEN='<token-amministratore>'
 npm run dev
 ```
 
-Aprire `http://127.0.0.1:3000/setup` per connettere Codex, GitHub e Linear, creare progetti e collegarli a team o progetti Linear. La pagina richiede token amministrativo per ogni azione e conserva token solo nella scheda corrente. [Guida auth](docs/auth-setup.md) descrive flussi ispirati a Cyrus e setup GitHub App.
+Aprire `http://127.0.0.1:3000/` per usare la console React: Attività, Workspace, Progetti, Integrazioni e Agente. `/setup` e `/dashboard` restano ingressi compatibili. La console richiede token amministrativo per le API e lo conserva solo nella scheda corrente. [Guida auth](docs/auth-setup.md) descrive flussi ispirati a Cyrus e setup GitHub App. Eventi e runtime sono aggiornati automaticamente e restano in `state.db` dopo il riavvio.
 
-Aprire `http://127.0.0.1:3000/dashboard` per seguire task, fasi di esecuzione ed eventi Codex. Inserire lo stesso token amministrativo; la pagina aggiorna lo stato ogni 3 secondi. Eventi restano in `state.db` anche dopo riavvio.
+Nella sezione **Agente** si possono creare skill globali e registrare server MCP HTTP o stdio per Codex. Le skill specifiche del progetto vanno nel repository sotto `.agents/skills/<nome>/SKILL.md`. [Guida UI e configurazione agente](docs/ui-and-agent-settings.md).
 
 Per Linear, pagina genera manifest Agent con callback `/linear/callback` e webhook `/linear/webhook`. Serve URL HTTPS pubblico raggiungibile da Linear. Credenziali app si inseriscono nella pagina; adapter si attiva senza riavvio. OAuth usa `actor=app`, scope `read,write,app:assignable,app:mentionable`. URL installazione disponibile anche via API:
 

@@ -96,6 +96,7 @@ export class Coordinator {
     idempotencyKey: string = randomUUID(),
     agentSelection: AgentSelection | null = null,
     workspaceKey: string | null = null,
+    branchName: string | null = null,
   ): Task {
     if (!this.projects.has(projectId)) throw new Error(`Unknown project: ${projectId}`);
     if (!prompt.trim()) throw new Error("Prompt required");
@@ -109,6 +110,7 @@ export class Coordinator {
       this.projects.get(projectId)!.baseBranch,
       agentSelection,
       workspaceKey,
+      branchName,
     );
     void this.tick();
 

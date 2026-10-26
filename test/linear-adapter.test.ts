@@ -317,6 +317,7 @@ test("Linear asks for project, validates choice, and reuses issue route", async 
         issue: {
           id: "issue-1",
           identifier: "ISS-1",
+          branchName: "dev/iss-1-fix",
           title: "Fix",
           description: "Details",
           url: "https://example.com/issue",
@@ -367,6 +368,10 @@ test("Linear asks for project, validates choice, and reuses issue route", async 
     send("selected", "session-1", "prompted", "beta");
     await until(() => Boolean(store.getTaskBySource("linear", "session-1")));
     assert.equal(store.getTaskBySource("linear", "session-1")?.projectId, "beta");
+    assert.equal(
+      store.getWorkspace(store.getTaskBySource("linear", "session-1")!.workspaceId)?.initialBranch,
+      "dev/iss-1-fix",
+    );
     assert.equal(linearStore.getIssueRoute("org-1", "issue-1"), "beta");
     const reopenedRoute = new LinearStore(join(dir, "state.db"));
     assert.equal(reopenedRoute.getIssueRoute("org-1", "issue-1"), "beta");
@@ -375,6 +380,10 @@ test("Linear asks for project, validates choice, and reuses issue route", async 
     send("created-2", "session-2", "created");
     await until(() => Boolean(store.getTaskBySource("linear", "session-2")));
     assert.equal(store.getTaskBySource("linear", "session-2")?.projectId, "beta");
+    assert.equal(
+      store.getTaskBySource("linear", "session-2")?.workspaceId,
+      store.getTaskBySource("linear", "session-1")?.workspaceId,
+    );
     assert.equal(selections.length, 2);
   } finally {
     await adapter.close();
@@ -445,6 +454,7 @@ test("Linear repo hint imports matching GitHub repository before creating task",
                   ? "issue-2"
                   : "issue-3",
             identifier: "ISS-1",
+            branchName: "dev/iss-1-build-feature",
             title: "Build feature",
             description: "Build feature",
             url: "https://example.com/issue",
@@ -489,6 +499,10 @@ test("Linear repo hint imports matching GitHub repository before creating task",
     for (let attempt = 0; attempt < 100 && !store.getTaskBySource("linear", "session-1"); attempt++)
       await delay(10);
     assert.equal(store.getTaskBySource("linear", "session-1")?.projectId, "acme-new-repo");
+    assert.equal(
+      store.getWorkspace(store.getTaskBySource("linear", "session-1")!.workspaceId)?.initialBranch,
+      "dev/iss-1-build-feature",
+    );
     assert.equal(store.listProjects()[0]?.baseBranch, "develop");
     assert.equal(linearStore.getIssueRoute("org-1", "issue-1"), "acme-new-repo");
 
