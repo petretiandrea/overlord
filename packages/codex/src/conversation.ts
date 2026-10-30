@@ -10,17 +10,21 @@ import type {
 const outputSchema = {
   type: "object",
   additionalProperties: false,
-  required: ["reply", "workspaceRequest"],
+  required: ["reply", "environmentRequest"],
   properties: {
     reply: { type: "string" },
-    workspaceRequest: {
+    environmentRequest: {
       anyOf: [
         { type: "null" },
         {
           type: "object",
           additionalProperties: false,
-          required: ["title", "description"],
-          properties: { title: { type: "string" }, description: { type: "string" } },
+          required: ["kind", "title", "description"],
+          properties: {
+            kind: { type: "string", enum: ["project-execution"] },
+            title: { type: "string" },
+            description: { type: "string" },
+          },
         },
       ],
     },
@@ -35,6 +39,32 @@ export class CodexConversationAgent implements ConversationAgent {
   ) {}
 
   async runTurn(request: ConversationTurnRequest): Promise<ConversationTurnResult> {
+    const codexHome = (await this.credentials.prepare()).source;
+    const skillDirectory = join(codexHome, "skills", "overlord-runtime-request");
+    const skillContent = await readFile(
+      new URL("../skills/overlord-runtime-request/SKILL.md", import.meta.url),
+      "utf8",
+    );
+    await mkdir(skillDirectory, { recursive: true, mode: 0o700 });
+    const skillFile = join(skillDirectory, "SKILL.md");
+    const marker = join(skillDirectory, ".overlord-managed");
+    const installedSkill = await readFile(skillFile, "utf8").catch(
+      (error: NodeJS.ErrnoException) => {
+        if (error.code !== "ENOENT") throw error;
+        return null;
+      },
+    );
+    if (installedSkill !== null && installedSkill !== skillContent) {
+      const managed = await readFile(marker, "utf8").then(
+        () => true,
+        () => false,
+      );
+      if (!managed) throw new Error("Reserved Overlord runtime request skill already exists");
+    }
+    if (installedSkill !== skillContent) {
+      await writeFile(skillFile, skillContent, { mode: 0o600 });
+      await writeFile(marker, "", { mode: 0o600 });
+    }
     const directory = await mkdtemp(join(this.dataDir, "conversation-"));
     try {
       const checkout = join(directory, "workspace");
@@ -61,11 +91,10 @@ export class CodexConversationAgent implements ConversationAgent {
       } else {
         await mkdir(checkout);
       }
-      const { source: codexHome } = await this.credentials.prepare();
       const schemaPath = join(directory, "schema.json");
       const answerPath = join(directory, "answer.json");
       await writeFile(schemaPath, JSON.stringify(outputSchema));
-      const prompt = `You are Overlord's conversational agent. ${request.repository ? "Inspect the available repository when useful." : "No repository is associated with this conversation; state when repository access is needed."} Use available skills when relevant. Do not edit files, execute project code or tests, or publish changes. If the request needs project execution or code changes, set workspaceRequest with a concise title and description for the provisioned workspace; otherwise set it to null. Answer in the user's language.\n\nUser request:\n${request.prompt}`;
+      const prompt = `You are Overlord's conversational agent. Use $overlord-runtime-request. ${request.repository ? "Inspect the available repository when useful." : "No repository is associated with this conversation; state when repository access is needed."} Do not edit files, execute project code or tests, or publish changes. Return environmentRequest only when project execution is needed; otherwise set it to null. Answer in the user's language.\n\nUser request:\n${request.prompt}`;
       const baseArgs = [
         "exec",
         "--json",
@@ -99,7 +128,7 @@ export class CodexConversationAgent implements ConversationAgent {
       const command = process.platform === "win32" ? "powershell.exe" : codex;
       const execute = async (resumeId?: string) => {
         await rm(answerPath, { force: true });
-        const args = [...baseArgs, ...(resumeId ? ["resume", resumeId] : []), "-"];
+        const args = [...baseArgs, ...(resumeId ? ["resume", resumeId] : [])];
         const commandArgs =
           process.platform === "win32" ? ["-NoProfile", "-File", codex, ...args] : args;
         let threadId = resumeId;
@@ -142,27 +171,33 @@ export class CodexConversationAgent implements ConversationAgent {
       if (turn.turnError) throw new Error(turn.turnError);
       const answer = JSON.parse(await readFile(answerPath, "utf8")) as {
         reply?: unknown;
-        workspaceRequest?: { title?: unknown; description?: unknown } | null;
+        environmentRequest?: {
+          kind?: unknown;
+          title?: unknown;
+          description?: unknown;
+        } | null;
       };
       if (typeof answer.reply !== "string" || !answer.reply.trim())
         throw new Error("Codex conversation returned no reply");
-      const workspaceRequest = answer.workspaceRequest;
+      const environmentRequest = answer.environmentRequest;
       if (
-        workspaceRequest &&
-        (typeof workspaceRequest.title !== "string" ||
-          typeof workspaceRequest.description !== "string" ||
-          !workspaceRequest.title.trim() ||
-          !workspaceRequest.description.trim())
+        environmentRequest &&
+        (environmentRequest.kind !== "project-execution" ||
+          typeof environmentRequest.title !== "string" ||
+          typeof environmentRequest.description !== "string" ||
+          !environmentRequest.title.trim() ||
+          !environmentRequest.description.trim())
       )
-        throw new Error("Codex conversation returned invalid workspace request");
+        throw new Error("Codex conversation returned invalid environment request");
       return {
         reply: answer.reply.trim(),
         ...(turn.threadId ? { threadId: turn.threadId } : {}),
-        ...(workspaceRequest
+        ...(environmentRequest
           ? {
-              workspaceRequest: {
-                title: workspaceRequest.title as string,
-                description: workspaceRequest.description as string,
+              environmentRequest: {
+                kind: "project-execution" as const,
+                title: environmentRequest.title as string,
+                description: environmentRequest.description as string,
               },
             }
           : {}),

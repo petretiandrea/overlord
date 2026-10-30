@@ -100,7 +100,7 @@ test("project mentions reuse conversation context and reply in comment thread", 
   }
 });
 
-test("workspace request creates issue and native agent session", async () => {
+test("approved environment request creates issue and native agent session", async () => {
   const directory = mkdtempSync(join(tmpdir(), "overlord-comment-escalate-"));
   const store = new Store(join(directory, "state.db"));
   const linearStore = new LinearStore(join(directory, "state.db"));
@@ -133,6 +133,23 @@ test("workspace request creates issue and native agent session", async () => {
   await coordinator.stop();
   const calls: string[] = [];
   const client = {
+    async createActivity() {},
+    async getSession() {
+      return {
+        id: "session-1",
+        issue: {
+          id: linearStore.getCommentMention("comment-1")?.issueId,
+          identifier: "ISS-1",
+          title: "Investigate",
+          description: "Run checks",
+          url: "https://linear.app/acme/issue/ABC-1",
+          team: { id: "team-1" },
+          project: { id: "linear-project" },
+          labels: [],
+          linkedPullRequests: [],
+        },
+      };
+    },
     async getProjectTeamIds() {
       return ["team-1"];
     },
@@ -166,7 +183,98 @@ test("workspace request creates issue and native agent session", async () => {
       async runTurn() {
         return {
           reply: "Need tests",
-          workspaceRequest: { title: "Investigate", description: "Run checks" },
+          environmentRequest: {
+            kind: "project-execution",
+            title: "Investigate",
+            description: "Run checks",
+          },
+        };
+      },
+    }),
+  );
+  try {
+    adapter.receiveWebhook("delivery-1", mention("comment-1"));
+    for (let attempt = 0; attempt < 50 && !calls.includes("reply"); attempt++)
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    const issueId = linearStore.getCommentMention("comment-1")?.issueId;
+    assert.ok(issueId);
+    adapter.receiveWebhook(
+      "delivery-2",
+      JSON.stringify({
+        type: "AgentSessionEvent",
+        action: "created",
+        organizationId: "org-1",
+        agentSession: {
+          id: "session-1",
+          issue: { id: issueId, team: { id: "team-1" }, project: { id: "linear-project" } },
+        },
+        promptContext: "Run checks",
+      }),
+    );
+    await adapter.close();
+    assert.deepEqual(calls, ["issue", "session", "reply"]);
+    assert.equal(linearStore.getCommentMention("comment-1")?.sessionStarted, true);
+    assert.equal(
+      store.getTaskBySource("linear", "session-1")?.requiredEnvironment,
+      "project-execution",
+    );
+  } finally {
+    await adapter.close();
+    linearStore.close();
+    store.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("environment request without repository mapping replies without handoff", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "overlord-comment-denied-"));
+  const store = new Store(join(directory, "state.db"));
+  const linearStore = new LinearStore(join(directory, "state.db"));
+  linearStore.saveCredential("org-1", "token", null, null);
+  const coordinator = new Coordinator([], store, {
+    async prepare() {
+      throw new Error("Unexpected workspace");
+    },
+    async inspectWorkspace() {
+      return null;
+    },
+    async execute() {
+      throw new Error("Unexpected execution");
+    },
+    async stopWorkspace() {},
+    async dispose() {},
+  });
+  await coordinator.stop();
+  const replies: string[] = [];
+  const client = {
+    async getProjectTeamIds() {
+      throw new Error("Team lookup should not run without repository mapping");
+    },
+    async createProjectIssue() {
+      throw new Error("Issue should not be created");
+    },
+    async createProjectComment(_projectId: string, _parentId: string, body: string) {
+      replies.push(body);
+    },
+  } as unknown as LinearAgentClient;
+  const adapter = new LinearAdapter(
+    coordinator,
+    store,
+    linearStore,
+    [],
+    {},
+    undefined,
+    () => client,
+    undefined,
+    new ConversationCoordinator(store, {
+      async runTurn() {
+        return {
+          reply: "Richiedo ambiente",
+          environmentRequest: {
+            kind: "project-execution",
+            title: "Run tests",
+            description: "Run project tests",
+          },
         };
       },
     }),
@@ -174,8 +282,8 @@ test("workspace request creates issue and native agent session", async () => {
   try {
     adapter.receiveWebhook("delivery-1", mention("comment-1"));
     await adapter.close();
-    assert.deepEqual(calls, ["issue", "session", "reply"]);
-    assert.equal(linearStore.getCommentMention("comment-1")?.sessionStarted, true);
+    assert.equal(replies.length, 1);
+    assert.match(replies[0], /serve un repository associato/);
   } finally {
     await adapter.close();
     linearStore.close();

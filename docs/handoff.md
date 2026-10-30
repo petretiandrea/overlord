@@ -1,5 +1,9 @@
 # Overlord handoff
 
+## Update 2026-10-30: reusable environment request
+
+Conversational Codex now installs built-in `overlord-runtime-request` skill in its dedicated `CODEX_HOME`. Structured output uses `environmentRequest: { kind: "project-execution", title, description }`; cached `workspaceRequest` turns remain readable. Core `decideEnvironmentRequest` checks repository and handoff availability. Linear adapter supplies exact project mapping and single-team handoff, then creates issue plus native Agent Session only after approval. Subsequent `AgentSessionEvent/created` persists `required_environment=project-execution` on Task; Coordinator rejects `host-readonly` recipe for such requests and otherwise uses project recipe to start Dev Container. Skill cannot choose runtime or start Docker. Real Codex conversation smoke test passed on Windows after removing explicit `-` stdin argument from PowerShell shim invocation. Conversation still runs on host with Codex read-only sandbox; isolated lightweight worker remains open work. Live Linear end-to-end mention flow remains unverified.
+
 ## Update 2026-10-30: host read-only project gate
 
 Host read-only task Runs now require both `OVERLORD_ALLOW_HOST_READONLY=1` and project ID in comma-separated `OVERLORD_HOST_READONLY_PROJECTS`. Coordinator rejects other projects before environment start; recipe alone cannot activate host execution. This is an operator gate for trusted projects, not a filesystem isolation boundary. Codex still runs as host user and can read files allowed to that user. A restricted worker or OS sandbox remains required before admitting untrusted repositories.

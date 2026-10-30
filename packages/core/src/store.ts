@@ -73,6 +73,7 @@ export class Store {
         workspace_id TEXT,
         prompt TEXT NOT NULL,
         agent_selection TEXT,
+        required_environment TEXT,
         status TEXT NOT NULL,
         source_type TEXT NOT NULL,
         source_id TEXT,
@@ -151,6 +152,8 @@ export class Store {
       const taskColumns = this.db.pragma("table_info(tasks)") as { name: string }[];
       if (!taskColumns.some((column) => column.name === "agent_selection"))
         this.db.exec("ALTER TABLE tasks ADD COLUMN agent_selection TEXT");
+      if (!taskColumns.some((column) => column.name === "required_environment"))
+        this.db.exec("ALTER TABLE tasks ADD COLUMN required_environment TEXT");
       if (!taskColumns.some((column) => column.name === "workspace_id"))
         this.db.exec("ALTER TABLE tasks ADD COLUMN workspace_id TEXT");
       const hasLegacyPath = taskColumns.some((column) => column.name === "workspace");
@@ -210,6 +213,7 @@ export class Store {
             workspace_id TEXT,
             prompt TEXT NOT NULL,
             agent_selection TEXT,
+            required_environment TEXT,
             status TEXT NOT NULL,
             source_type TEXT NOT NULL,
             source_id TEXT,
@@ -222,7 +226,7 @@ export class Store {
             UNIQUE(source_type, source_id)
           );
           INSERT INTO tasks_new
-          SELECT id,project_id,workspace_id,prompt,agent_selection,status,source_type,source_id,
+          SELECT id,project_id,workspace_id,prompt,agent_selection,required_environment,status,source_type,source_id,
                  recipe_snapshot,thread_id,result,error,created_at,updated_at FROM tasks;
           DROP TABLE tasks;
           ALTER TABLE tasks_new RENAME TO tasks;
@@ -475,6 +479,7 @@ export class Store {
     agentSelection: AgentSelection | null = null,
     affinityKey: string | null = null,
     branchName: string | null = null,
+    requiredEnvironment: "project-execution" | null = null,
   ): Task {
     return this.db.transaction(() => {
       const prior = this.db
@@ -487,7 +492,8 @@ export class Store {
           existing.prompt !== prompt ||
           existing.sourceType !== sourceType ||
           existing.sourceId !== sourceId ||
-          JSON.stringify(existing.agentSelection) !== JSON.stringify(agentSelection)
+          JSON.stringify(existing.agentSelection) !== JSON.stringify(agentSelection) ||
+          (existing.requiredEnvironment ?? null) !== requiredEnvironment
         ) {
           throw new Error("Idempotency key belongs to another task");
         }
@@ -541,7 +547,7 @@ export class Store {
       }
       this.db
         .prepare(
-          "INSERT INTO tasks (id,project_id,workspace_id,prompt,agent_selection,status,source_type,source_id,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+          "INSERT INTO tasks (id,project_id,workspace_id,prompt,agent_selection,required_environment,status,source_type,source_id,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
         )
         .run(
           id,
@@ -549,6 +555,7 @@ export class Store {
           workspaceId,
           prompt,
           agentSelection && JSON.stringify(agentSelection),
+          requiredEnvironment,
           "queued",
           sourceType,
           sourceId,
@@ -991,6 +998,9 @@ function taskFromRow(row: Record<string, unknown>): Task {
     agentSelection: row.agent_selection
       ? (JSON.parse(String(row.agent_selection)) as AgentSelection)
       : null,
+    ...(row.required_environment
+      ? { requiredEnvironment: row.required_environment as "project-execution" }
+      : {}),
     status: row.status as TaskStatus,
     sourceType: String(row.source_type),
     sourceId: row.source_id as string | null,

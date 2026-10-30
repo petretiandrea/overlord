@@ -51,6 +51,7 @@ export interface Task {
   workspaceId: string;
   prompt: string;
   agentSelection: AgentSelection | null;
+  requiredEnvironment?: "project-execution";
   status: TaskStatus;
   sourceType: string;
   sourceId: string | null;

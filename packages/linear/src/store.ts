@@ -320,6 +320,14 @@ export class LinearStore {
       : null;
   }
 
+  hasEnvironmentRequestIssue(issueId: string): boolean {
+    return Boolean(
+      this.db
+        .prepare("SELECT 1 FROM linear_comment_mentions WHERE issue_id=? LIMIT 1")
+        .get(issueId),
+    );
+  }
+
   saveCommentMention(
     commentId: string,
     reply: string,

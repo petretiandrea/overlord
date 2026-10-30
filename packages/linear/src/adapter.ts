@@ -2,6 +2,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import {
   Coordinator,
   Store,
+  decideEnvironmentRequest,
   type AgentSelection,
   type ConversationPlatform,
   type ConversationTurnResult,
@@ -418,6 +419,9 @@ export class LinearAdapter {
               selection,
               issueId ? `linear:${event.organizationId}:${issueId}` : null,
               issue ? issue.branchName || issue.identifier.toLowerCase() : null,
+              issueId && this.linearStore.hasEnvironmentRequestIssue(issueId)
+                ? "project-execution"
+                : null,
             );
             if (issueId) this.linearStore.saveIssueRoute(event.organizationId, issueId, selected);
           }
@@ -463,6 +467,9 @@ export class LinearAdapter {
               selection,
               pending.issueId ? `linear:${event.organizationId}:${pending.issueId}` : null,
               issue ? issue.branchName || issue.identifier.toLowerCase() : null,
+              pending.issueId && this.linearStore.hasEnvironmentRequestIssue(pending.issueId)
+                ? "project-execution"
+                : null,
             );
             if (pending.issueId)
               this.linearStore.saveIssueRoute(event.organizationId, pending.issueId, selected);
@@ -535,21 +542,31 @@ export class LinearAdapter {
             `linear:${mention.organizationId}:${mention.commentId}`,
           )
         : { reply: "Agente conversazionale non configurato." };
-      const teams = result.workspaceRequest
-        ? await client.getProjectTeamIds(mention.projectId)
-        : [];
-      const canEscalate = result.workspaceRequest && project && teams.length === 1;
+      const environmentRequest =
+        result.environmentRequest ??
+        (result.workspaceRequest
+          ? { kind: "project-execution" as const, ...result.workspaceRequest }
+          : undefined);
+      const teams =
+        environmentRequest && project ? await client.getProjectTeamIds(mention.projectId) : [];
+      const decision = environmentRequest
+        ? decideEnvironmentRequest(environmentRequest, {
+            repositoryAvailable: Boolean(project),
+            handoffAvailable: teams.length === 1,
+          })
+        : null;
+      const canEscalate = decision?.approved === true;
       const reply =
-        result.workspaceRequest && !canEscalate
-          ? `${result.reply}\n\nNon posso avviare un Dev Container: serve un repository associato e un solo team nel progetto Linear.`
+        environmentRequest && !canEscalate
+          ? `${result.reply}\n\nNon posso avviare l'ambiente di progetto: serve un repository associato e un solo team nel progetto Linear.`
           : result.reply;
       this.linearStore.saveCommentMention(
         mention.commentId,
         reply,
         randomUUID(),
         canEscalate ? randomUUID() : null,
-        canEscalate ? result.workspaceRequest!.title : null,
-        canEscalate ? result.workspaceRequest!.description : null,
+        canEscalate ? environmentRequest!.title : null,
+        canEscalate ? environmentRequest!.description : null,
       );
       saved = this.linearStore.getCommentMention(mention.commentId)!;
     }
@@ -568,7 +585,7 @@ export class LinearAdapter {
         await client.createAgentSessionOnIssue(issue.id);
         this.linearStore.markCommentSessionStarted(mention.commentId);
       }
-      reply = `${reply}\n\nHo aperto ${issue.url} e richiesto il lavoro nel Dev Container.`;
+      reply = `${reply}\n\nHo aperto ${issue.url} e richiesto il lavoro nell'ambiente configurato dal progetto.`;
     }
     await client.createProjectComment(mention.projectId, mention.commentId, reply, saved.replyId);
   }

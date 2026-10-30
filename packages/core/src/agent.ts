@@ -23,6 +23,12 @@ export interface ConversationTurnRequest {
 export interface ConversationTurnResult {
   reply: string;
   threadId?: string;
+  environmentRequest?: {
+    kind: "project-execution";
+    title: string;
+    description: string;
+  };
+  /** Persisted turns from earlier versions may still use this field. */
   workspaceRequest?: { title: string; description: string };
 }
 

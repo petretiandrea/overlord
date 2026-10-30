@@ -105,6 +105,7 @@ export class Coordinator {
     agentSelection: AgentSelection | null = null,
     workspaceKey: string | null = null,
     branchName: string | null = null,
+    requiredEnvironment: "project-execution" | null = null,
   ): Task {
     if (!this.projects.has(projectId)) throw new Error(`Unknown project: ${projectId}`);
     if (!prompt.trim()) throw new Error("Prompt required");
@@ -119,6 +120,7 @@ export class Coordinator {
       agentSelection,
       workspaceKey,
       branchName,
+      requiredEnvironment,
     );
     void this.tick();
 
@@ -253,6 +255,11 @@ export class Coordinator {
         }
       }
       progress("recipe.ready");
+      if (
+        task.requiredEnvironment === "project-execution" &&
+        recipe.environment.type === "host-readonly"
+      )
+        throw new Error("Project execution request requires a Dev Container runtime");
       if (
         recipe.environment.type === "host-readonly" &&
         !process.env.OVERLORD_HOST_READONLY_PROJECTS?.split(",")

@@ -217,6 +217,25 @@ test("host read-only rollout requires project allowlist before execution", async
     coordinator.addInstruction(task.id, "retry");
     await completed(store, task.id);
     assert.equal(executions, 1);
+    const executionRequest = coordinator.submitTask(
+      "trusted",
+      "Run project tests",
+      "api",
+      null,
+      "project-execution-request",
+      null,
+      null,
+      null,
+      "project-execution",
+    );
+    for (let i = 0; i < 100 && store.getTask(executionRequest.id)?.status !== "failed"; i++)
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(store.getTask(executionRequest.id)?.requiredEnvironment, "project-execution");
+    assert.match(
+      store.getTask(executionRequest.id)?.error ?? "",
+      /Project execution request requires a Dev Container runtime/,
+    );
+    assert.equal(executions, 1);
   } finally {
     await coordinator.stop();
     store.close();

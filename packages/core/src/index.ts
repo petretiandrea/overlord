@@ -3,6 +3,7 @@ export * from "./config.js";
 export * from "./conversation.js";
 export * from "./coordinator.js";
 export * from "./environment.js";
+export * from "./environment-request.js";
 export * from "./host-readonly.js";
 export * from "./process.js";
 export * from "./runner.js";
