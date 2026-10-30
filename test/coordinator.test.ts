@@ -153,6 +153,18 @@ test("ACP rollout requires project opt-in and allows retry after activation", as
     coordinator.addInstruction(task.id, "retry");
     await completed(store, task.id);
     assert.equal(executions, 1);
+    writeFileSync(
+      join(workspace, "overlord.yaml"),
+      "version: 2\nenvironment:\n  type: devcontainer\n  config: .devcontainer/devcontainer.json\nagent:\n  type: acp\n  command: opencode\n  args: [acp]\nchecks: []\nlimits:\n  timeoutMinutes: 1\n  retainWorkspaceHours: 1\n",
+    );
+    const unpinned = coordinator.submitTask("pilot", "unpinned");
+    for (let i = 0; i < 100 && store.getTask(unpinned.id)?.status !== "failed"; i++)
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.match(
+      store.getTask(unpinned.id)?.error ?? "",
+      /ACP rollout requires agent.version and agent.model pins/,
+    );
+    assert.equal(executions, 1);
   } finally {
     await coordinator.stop();
     store.close();

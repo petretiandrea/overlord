@@ -244,6 +244,18 @@ export class AcpAgent implements AgentRunner {
       if (initialized.protocolVersion !== 1) throw new Error("Unsupported ACP protocol version");
       const capability = object(initialized.agentCapabilities ?? {});
       const mcpCapability = object(capability.mcpCapabilities ?? {});
+      const authMethods = Array.isArray(initialized.authMethods)
+        ? initialized.authMethods
+            .filter((value: unknown) => value && typeof value === "object" && "id" in value)
+            .map((value: { id: unknown }) => value.id)
+            .filter((id: unknown): id is string => typeof id === "string")
+        : [];
+      onEvent({
+        type: "acp.capabilities",
+        authMethods,
+        mcpHttp: mcpCapability.http === true,
+        loadSession: capability.loadSession === true,
+      });
       if (session.mcpServers?.length && mcpCapability.http !== true)
         throw new Error("ACP provider does not support HTTP MCP servers");
       const mcpServers = (session.mcpServers ?? []).map((server) => {
@@ -255,8 +267,11 @@ export class AcpAgent implements AgentRunner {
           headers: [{ name: "Authorization", value: `Bearer ${server.bearerToken}` }],
         };
       });
-      if (agent.authMethod)
+      if (agent.authMethod) {
+        if (!authMethods.includes(agent.authMethod))
+          throw new Error(`ACP provider does not advertise auth method ${agent.authMethod}`);
         await connection.request("authenticate", { methodId: agent.authMethod }, 30_000);
+      }
       const options = { cwd: session.cwd, mcpServers };
       let resumed = false;
       let sessionConfigOptions: unknown;

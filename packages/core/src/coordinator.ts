@@ -260,6 +260,8 @@ export class Coordinator {
           .includes(project.id)
       )
         throw new Error(`ACP disabled for project ${project.id}; add it to OVERLORD_ACP_PROJECTS`);
+      if (recipe.agent.type === "acp" && (!recipe.agent.version || !recipe.agent.model))
+        throw new Error("ACP rollout requires agent.version and agent.model pins");
       this.store.setAgentSessionProvider(task.id, recipe.agent.type);
       this.store.setAgentSessionStatus(task.id, "running");
       const placement = this.store.addEvent(

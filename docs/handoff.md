@@ -1,8 +1,12 @@
 # Overlord handoff
 
+## Update 2026-10-30: ACP authentication and MCP provider checks
+
+OpenCode 1.19.5 real-provider test now asserts advertised `opencode-login` and HTTP MCP capabilities. It starts an authenticated temporary MCP HTTP server, calls `pilot_marker` through the ACP provider, checks the Bearer header and verifies lease revocation after the run. OpenCode login itself is interactive and was not tested headlessly. Separate `test/acp-auth-real.integration.test.ts` confirms `codex-acp` 0.16.0 advertises `chatgpt`, accepts `authenticate` with the existing Codex ChatGPT login and creates a native session. Prompt success is not required by that auth test; current ChatGPT account rejects tested models. Both live tests require `RUN_REAL_ACP_INTEGRATION=1`. ACP now rejects recipe auth methods absent from provider advertisement. Coordinator rejects ACP Runs lacking `agent.version` or `agent.model` pins after project rollout opt-in. Remaining work includes persistent-process recovery, host isolation, Windows worktree migration, policy consolidation and Codex app-server.
+
 ## Update 2026-10-30: ACP pilot policy and lifecycle
 
-OpenCode 1.19.5 pilot test now covers prompt, follow-up across ACP processes, stop during streamed output, denied file-read permission, transport crash after native session creation, and `session/load` recovery. Recipe pins `agent.version` and `agent.model`; runtime checks provider version. `OVERLORD_ACP_PROJECTS` gates new ACP Runs by project ID; remove ID for rollback. Test command: `RUN_REAL_ACP_INTEGRATION=1 node --import tsx --test test/acp-real.integration.test.ts` (PowerShell: set `$env:RUN_REAL_ACP_INTEGRATION='1'`). Auth and MCP with real provider remain untested.
+OpenCode 1.19.5 pilot test covers prompt, follow-up across ACP processes, stop during streamed output, denied file-read permission, transport crash after native session creation, and `session/load` recovery. Recipe pins `agent.version` and `agent.model`; runtime checks provider version. `OVERLORD_ACP_PROJECTS` gates new ACP Runs by project ID; remove ID for rollback. Test command: `RUN_REAL_ACP_INTEGRATION=1 node --import tsx --test test/acp-real.integration.test.ts` (PowerShell: set `$env:RUN_REAL_ACP_INTEGRATION='1'`). Auth and MCP results are recorded above.
 
 ## Update 2026-10-30: real ACP provider pilot
 

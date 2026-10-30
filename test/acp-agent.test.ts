@@ -126,6 +126,39 @@ test("ACP rejects mismatched provider version before starting process", async ()
   assert.equal(result.summary, "Done");
 });
 
+test("ACP authenticates only with advertised method", async () => {
+  const authServer = server
+    .replace(
+      "agentCapabilities:{loadSession:true}",
+      "agentCapabilities:{loadSession:true},authMethods:[{id:'test-auth',name:'Test'}]",
+    )
+    .replace(
+      "    if (frame.method === 'session/new')",
+      "    if (frame.method === 'authenticate') { if (frame.params.methodId !== 'test-auth') process.exit(7); send({id:frame.id,result:{}}); }\n    if (frame.method === 'session/new')",
+    );
+  const events: unknown[] = [];
+  const result = await new AcpAgent().run(
+    session(authServer),
+    { type: "acp", command: "fake-acp", args: [], authMethod: "test-auth" },
+    "work",
+    (event) => events.push(event),
+    new AbortController().signal,
+  );
+  assert.equal(result.summary, "Done");
+  assert.ok(events.some((event) => (event as { type?: string }).type === "acp.capabilities"));
+  await assert.rejects(
+    () =>
+      new AcpAgent().run(
+        session(authServer),
+        { type: "acp", command: "fake-acp", args: [], authMethod: "unknown" },
+        "work",
+        () => {},
+        new AbortController().signal,
+      ),
+    /ACP provider does not advertise auth method unknown/,
+  );
+});
+
 test("ACP allows one tool call only with explicit recipe permission", async () => {
   const allowServer = server
     .replace("options:[]", "options:[{optionId:'once',kind:'allow_once'}]")
