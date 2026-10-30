@@ -1,5 +1,9 @@
 # Overlord handoff
 
+## Update 2026-10-30: real ACP provider pilot
+
+Opt-in integration test `RUN_REAL_ACP_INTEGRATION=1 node --import tsx --test test/acp-real.integration.test.ts` passes against OpenCode 1.19.5 in a Dev Container with free `opencode/beam-free`: first prompt and follow-up across separate ACP processes. Recipe v2 now supports optional `agent.model` using advertised `session/set_config_option`. `codex-acp` 0.16.0 completed initialize/new but ChatGPT account rejected its default `gpt-5.5` and explicit `gpt-6.1-sol`, `gpt-6-sol`, `gpt-5.3-codex` at prompt. Real-provider cancellation, permissions, crash and MCP remain unverified.
+
 ## Update 2026-10-30: Windows verification and consolidation
 
 Full Windows suite: 84 pass, 0 fail, 8 skip. Five skipped cases use POSIX executable mocks; live Docker integration covers ACP plus Codex Dev Container lifecycle, follow-up and failed provisioning (3 pass). `npm run build` and `npm run lint` pass on Windows. GitHub App auth now supports Git 2.28 with `GIT_CONFIG_PARAMETERS` fallback; `GIT_CONFIG_COUNT` remains for newer Git. POSIX mode assertions run only on POSIX: Windows `stat.mode` does not verify private ACLs. Windows ACL hardening remains separate work. Local `.cyrus-research/` and `.overload/` are ignored.

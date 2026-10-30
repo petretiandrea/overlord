@@ -16,6 +16,7 @@ export interface Recipe {
         type: "acp";
         command: string;
         args: string[];
+        model?: string;
         authMethod?: string;
         permissions?: "deny" | "allow-once";
       };

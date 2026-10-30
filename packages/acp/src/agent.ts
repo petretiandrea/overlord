@@ -2,7 +2,12 @@ import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import type { AgentRunner, EnvironmentSession, Recipe } from "@overlord/core";
 
 type Reply = { result?: unknown; error?: { code?: number; message?: string } };
-type Pending = { resolve(value: unknown): void; reject(error: Error): void; timer: NodeJS.Timeout };
+type Pending = {
+  method: string;
+  resolve(value: unknown): void;
+  reject(error: Error): void;
+  timer: NodeJS.Timeout;
+};
 
 class AcpConnection {
   private readonly pending = new Map<number, Pending>();
@@ -70,11 +75,13 @@ class AcpConnection {
       this.pending.delete(frame.id);
       clearTimeout(pending.timer);
       const reply = frame as Reply;
-      if (reply.error)
-        pending.reject(
-          new Error(`ACP ${reply.error.code ?? "error"}: ${reply.error.message ?? "unknown"}`),
-        );
-      else pending.resolve(reply.result);
+      if (reply.error) {
+        const error = new Error(
+          `ACP ${pending.method} ${reply.error.code ?? "error"}: ${reply.error.message ?? "unknown"}`,
+        ) as Error & { providerData?: unknown };
+        error.providerData = (reply.error as { data?: unknown }).data;
+        pending.reject(error);
+      } else pending.resolve(reply.result);
       return;
     }
     if (typeof frame.method !== "string") return;
@@ -123,7 +130,7 @@ class AcpConnection {
         this.pending.delete(id);
         reject(new Error(`ACP request timed out: ${method}`));
       }, timeoutMs);
-      this.pending.set(id, { resolve, reject, timer });
+      this.pending.set(id, { method, resolve, reject, timer });
       try {
         this.send({ jsonrpc: "2.0", id, method, params });
       } catch (error) {
@@ -244,16 +251,24 @@ export class AcpAgent implements AgentRunner {
         await connection.request("authenticate", { methodId: agent.authMethod }, 30_000);
       const options = { cwd: session.cwd, mcpServers };
       let resumed = false;
+      let sessionConfigOptions: unknown;
       if (threadId) {
         const capabilities = initialized.agentCapabilities as Record<string, unknown> | undefined;
         if (capabilities?.loadSession !== true)
           throw new Error("ACP provider cannot load saved session");
         try {
-          await connection.request("session/load", { ...options, sessionId: threadId }, 30_000);
+          const loaded = object(
+            await connection.request("session/load", { ...options, sessionId: threadId }, 30_000),
+          );
+          sessionConfigOptions = loaded.configOptions;
           sessionId = threadId;
           resumed = true;
         } catch (error) {
-          if (!/ACP -32002:|session.{0,80}(?:not found|does not exist)/i.test(String(error)))
+          if (
+            !/ACP session\/load -32002:|session.{0,80}(?:not found|does not exist)/i.test(
+              String(error),
+            )
+          )
             throw error;
           onEvent({ type: "session.restarted", reason: "Saved ACP session unavailable" });
         }
@@ -263,7 +278,27 @@ export class AcpAgent implements AgentRunner {
         if (typeof created.sessionId !== "string" || !created.sessionId)
           throw new Error("ACP server returned no session ID");
         sessionId = created.sessionId;
+        sessionConfigOptions = created.configOptions;
         onEvent({ type: "thread.started", thread_id: sessionId });
+      }
+      if (agent.model) {
+        const modelOption = Array.isArray(sessionConfigOptions)
+          ? sessionConfigOptions.find(
+              (value: unknown) =>
+                value &&
+                typeof value === "object" &&
+                "id" in value &&
+                value.id === "model" &&
+                "type" in value &&
+                value.type === "select",
+            )
+          : undefined;
+        if (!modelOption) throw new Error("ACP provider does not advertise model selection");
+        await connection.request(
+          "session/set_config_option",
+          { sessionId, configId: "model", value: agent.model },
+          30_000,
+        );
       }
       collecting = true;
       const answer = object(

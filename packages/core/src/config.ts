@@ -57,6 +57,7 @@ const acpAgentSchema = z.strictObject({
   type: z.literal("acp"),
   command: nonEmpty,
   args: z.array(nonEmpty).default([]),
+  model: nonEmpty.optional(),
   authMethod: nonEmpty.optional(),
   permissions: z.enum(["deny", "allow-once"]).optional(),
 });

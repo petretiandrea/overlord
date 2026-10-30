@@ -84,10 +84,18 @@ test("loads ACP recipe in Dev Container and rejects ACP on host", async () => {
   const path = join(repo, "overlord.yaml");
   const acp = validRecipe
     .replace("version: 1", "version: 2")
-    .replace("  type: codex", "  type: acp\n  command: opencode\n  args: [acp]");
+    .replace(
+      "  type: codex",
+      "  type: acp\n  command: opencode\n  args: [acp]\n  model: gpt-6.1-sol",
+    );
   await writeFile(path, acp);
   const recipe = await loadRecipe(repo, project);
-  assert.deepEqual(recipe.agent, { type: "acp", command: "opencode", args: ["acp"] });
+  assert.deepEqual(recipe.agent, {
+    type: "acp",
+    command: "opencode",
+    args: ["acp"],
+    model: "gpt-6.1-sol",
+  });
   await writeFile(
     path,
     acp.replace(

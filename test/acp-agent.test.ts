@@ -67,6 +67,41 @@ test("ACP agent starts and resumes native session", async () => {
   assert.deepEqual(second, { summary: "Done", threadId: "native-1" });
 });
 
+test("ACP selects advertised model before prompt and follow-up", async () => {
+  const modelServer = server
+    .replaceAll(
+      "{sessionId:'native-1'}",
+      "{sessionId:'native-1',configOptions:[{id:'model',name:'Model',type:'select'}]}",
+    )
+    .replace(
+      "if (frame.method === 'session/load') send({id:frame.id,result:{}});",
+      "if (frame.method === 'session/load') send({id:frame.id,result:{configOptions:[{id:'model',name:'Model',type:'select'}]}});",
+    )
+    .replace(
+      "    if (frame.method === 'session/prompt') {",
+      "    if (frame.method === 'session/set_config_option') { if (frame.params.configId !== 'model' || frame.params.value !== 'gpt-6.1-sol') process.exit(6); send({id:frame.id,result:{configOptions:[]}}); }\n    if (frame.method === 'session/prompt') {",
+    );
+  const agent = new AcpAgent();
+  const config = { type: "acp" as const, command: "fake-acp", args: [], model: "gpt-6.1-sol" };
+  const first = await agent.run(
+    session(modelServer),
+    config,
+    "First",
+    () => {},
+    new AbortController().signal,
+  );
+  assert.equal(first.summary, "Done");
+  const second = await agent.run(
+    session(modelServer),
+    config,
+    "Second",
+    () => {},
+    new AbortController().signal,
+    first.threadId,
+  );
+  assert.equal(second.summary, "Done");
+});
+
 test("ACP allows one tool call only with explicit recipe permission", async () => {
   const allowServer = server
     .replace("options:[]", "options:[{optionId:'once',kind:'allow_once'}]")
