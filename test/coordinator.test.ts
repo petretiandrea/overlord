@@ -164,6 +164,56 @@ test("retry includes original task when first run failed before Codex session", 
   }
 });
 
+test("stopping active turn preserves task follow-up and workspace runtime", async () => {
+  const root = mkdtempSync(join(tmpdir(), "overlord-stop-turn-"));
+  const workspace = join(root, "repo");
+  mkdirSync(workspace);
+  const store = new Store(join(root, "state.db"));
+  const project: Project = {
+    id: "sample",
+    repository: "unused",
+    baseBranch: "main",
+    recipePath: "overlord.yaml",
+    maxConcurrentRuns: 1,
+  };
+  let stopCalls = 0;
+  let running = false;
+  const runner: TaskRunner = {
+    prepare: async () => workspace,
+    inspectWorkspace: async () => null,
+    execute: async (_path, _recipe, _prompt, _onEvent, signal) => {
+      running = true;
+      await new Promise<void>((_resolve, reject) =>
+        signal.addEventListener("abort", () => reject(new Error("Agent aborted")), { once: true }),
+      );
+      return { summary: "", checks: [] };
+    },
+    stopWorkspace: async () => {
+      stopCalls++;
+    },
+    dispose: async () => {},
+  };
+  const coordinator = new Coordinator([project], store, runner);
+  try {
+    coordinator.start();
+    const task = coordinator.submitTask("sample", "inspect");
+    for (let i = 0; i < 100 && !running; i++)
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(running, true);
+    coordinator.stopTurn(task.id);
+    for (let i = 0; i < 100 && store.getTask(task.id)?.status === "running"; i++)
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(store.getTask(task.id)?.status, "failed");
+    assert.equal(store.getAgentSessionForTask(task.id)?.status, "interrupted");
+    assert.equal(stopCalls, 0);
+    assert.equal(store.addInstruction(task.id, "follow-up", "follow-up").status, "queued");
+  } finally {
+    await coordinator.stop();
+    store.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("idle runtime suspends while shared worktree remains available", async () => {
   const root = mkdtempSync(join(tmpdir(), "overlord-idle-runtime-"));
   const path = join(root, "state.db");

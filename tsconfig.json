@@ -5,6 +5,7 @@
   "references": [
     { "path": "packages/core" },
     { "path": "packages/codex" },
+    { "path": "packages/acp" },
     { "path": "packages/devcontainer" },
     { "path": "packages/github" },
     { "path": "packages/linear" }

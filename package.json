@@ -16,10 +16,11 @@
     "start": "node dist/main.js",
     "test": "npm run build && node --import tsx --test test/*.test.ts",
     "typecheck": "tsc -b && tsc --noEmit -p ui/tsconfig.json",
-    "lint": "eslint src packages/*/src test ui/src/**/*.{ts,tsx} && prettier --check \"src/**/*.ts\" \"packages/*/src/**/*.ts\" \"test/**/*.ts\" \"ui/src/**/*.{ts,tsx,css}\" eslint.config.js package.json \"packages/*/package.json\"",
+    "lint": "eslint \"src/**/*.ts\" \"packages/*/src/**/*.ts\" \"test/**/*.ts\" \"ui/src/**/*.{ts,tsx}\" && prettier --check --end-of-line auto \"src/**/*.ts\" \"packages/*/src/**/*.ts\" \"test/**/*.ts\" \"ui/src/**/*.{ts,tsx,css}\" eslint.config.js package.json \"packages/*/package.json\"",
     "format": "prettier --write \"src/**/*.ts\" \"packages/*/src/**/*.ts\" \"test/**/*.ts\" \"ui/src/**/*.{ts,tsx,css}\" eslint.config.js package.json \"packages/*/package.json\""
   },
   "dependencies": {
+    "@overlord/acp": "0.1.0",
     "@overlord/codex": "0.1.0",
     "@overlord/core": "0.1.0",
     "@overlord/devcontainer": "0.1.0",

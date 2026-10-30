@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import test from "node:test";
 import { Coordinator } from "@overlord/core";
 import { WorkspaceRunner } from "@overlord/core";
@@ -15,14 +15,20 @@ test("setup UI protects login controls and starts Codex device flow", async () =
   const dir = mkdtempSync(join(tmpdir(), "overlord-setup-"));
   const bin = join(dir, "bin");
   mkdirSync(bin);
-  writeFileSync(
-    join(bin, "codex"),
-    '#!/bin/sh\nif [ ! -d "$CODEX_HOME" ]; then echo "CODEX_HOME does not exist" >&2; exit 1; fi\nif [ "$2" = status ]; then echo "Logged in using ChatGPT"; else echo "Open device URL and enter code ABCD-EFGH"; fi\n',
-    { mode: 0o755 },
-  );
+  if (process.platform === "win32")
+    writeFileSync(
+      join(bin, "codex.ps1"),
+      'param($ActionName, $SubAction)\nif (-not (Test-Path $env:CODEX_HOME)) { exit 1 }\nif ($SubAction -eq "status") { Write-Output "Logged in using ChatGPT" } else { Write-Output "Open device URL and enter code ABCD-EFGH" }\n',
+    );
+  else
+    writeFileSync(
+      join(bin, "codex"),
+      '#!/bin/sh\nif [ ! -d "$CODEX_HOME" ]; then echo "CODEX_HOME does not exist" >&2; exit 1; fi\nif [ "$2" = status ]; then echo "Logged in using ChatGPT"; else echo "Open device URL and enter code ABCD-EFGH"; fi\n',
+      { mode: 0o755 },
+    );
   writeFileSync(join(bin, "gh"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
   const oldPath = process.env.PATH;
-  process.env.PATH = `${bin}:${oldPath}`;
+  process.env.PATH = `${bin}${delimiter}${oldPath}`;
   const store = new Store(join(dir, "state.db"));
   const coordinator = new Coordinator(
     [],
@@ -60,10 +66,10 @@ test("setup UI protects login controls and starts Codex device flow", async () =
       202,
     );
     let job: { state: string; output: string; deviceCode?: string } | null = null;
-    for (let attempt = 0; attempt < 20; attempt += 1) {
+    for (let attempt = 0; attempt < 50; attempt += 1) {
       job = (await (await fetch(`${base}/setup/job`, { headers })).json()) as typeof job;
       if (job?.state === "done") break;
-      await new Promise((resolve) => setTimeout(resolve, 10));
+      await new Promise((resolve) => setTimeout(resolve, 100));
     }
     assert.equal(job?.state, "done");
     assert.match(job.output, /Open device URL/);

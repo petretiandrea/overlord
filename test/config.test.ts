@@ -64,6 +64,40 @@ test("loads recipe with default Codex executable", async () => {
   });
 });
 
+test("loads explicit read-only host recipe without Dev Container config", async () => {
+  await writeFile(
+    join(repo, "overlord.yaml"),
+    validRecipe
+      .replace("version: 1", "version: 2")
+      .replace(
+        "type: devcontainer\n  config: .devcontainer/devcontainer.json",
+        "type: host-readonly",
+      )
+      .replace("checks:\n  - npm test", "checks: []"),
+  );
+  const recipe = await loadRecipe(repo, project);
+  assert.deepEqual(recipe.environment, { type: "host-readonly" });
+  assert.deepEqual(recipe.checks, []);
+});
+
+test("loads ACP recipe in Dev Container and rejects ACP on host", async () => {
+  const path = join(repo, "overlord.yaml");
+  const acp = validRecipe
+    .replace("version: 1", "version: 2")
+    .replace("  type: codex", "  type: acp\n  command: opencode\n  args: [acp]");
+  await writeFile(path, acp);
+  const recipe = await loadRecipe(repo, project);
+  assert.deepEqual(recipe.agent, { type: "acp", command: "opencode", args: ["acp"] });
+  await writeFile(
+    path,
+    acp.replace(
+      "type: devcontainer\n  config: .devcontainer/devcontainer.json",
+      "type: host-readonly",
+    ),
+  );
+  await assert.rejects(loadRecipe(repo, project), /Host read-only recipe requires standard Codex/);
+});
+
 test("rejects recipe secrets, invalid limits, and path traversal", async () => {
   const path = join(repo, "overlord.yaml");
   await writeFile(path, `${validRecipe}token: secret\n`);

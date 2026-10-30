@@ -55,6 +55,15 @@ export class LinearStore {
         linear_project_id TEXT UNIQUE,
         CHECK ((team_id IS NOT NULL) != (linear_project_id IS NOT NULL))
       );
+      CREATE TABLE IF NOT EXISTS linear_comment_mentions (
+        comment_id TEXT PRIMARY KEY,
+        reply TEXT NOT NULL,
+        reply_id TEXT NOT NULL,
+        issue_id TEXT,
+        issue_title TEXT,
+        issue_description TEXT,
+        session_started INTEGER NOT NULL DEFAULT 0
+      );
     `);
     const columns = this.db.pragma("table_info(linear_pending_routes)") as { name: string }[];
     if (!columns.some((column) => column.name === "kind"))
@@ -286,5 +295,49 @@ export class LinearStore {
 
   deletePendingRoute(sessionId: string): void {
     this.db.prepare("DELETE FROM linear_pending_routes WHERE session_id=?").run(sessionId);
+  }
+
+  getCommentMention(commentId: string): {
+    reply: string;
+    replyId: string;
+    issueId: string | null;
+    issueTitle: string | null;
+    issueDescription: string | null;
+    sessionStarted: boolean;
+  } | null {
+    const row = this.db
+      .prepare("SELECT * FROM linear_comment_mentions WHERE comment_id=?")
+      .get(commentId) as Record<string, unknown> | undefined;
+    return row
+      ? {
+          reply: String(row.reply),
+          replyId: String(row.reply_id),
+          issueId: row.issue_id as string | null,
+          issueTitle: row.issue_title as string | null,
+          issueDescription: row.issue_description as string | null,
+          sessionStarted: Boolean(row.session_started),
+        }
+      : null;
+  }
+
+  saveCommentMention(
+    commentId: string,
+    reply: string,
+    replyId: string,
+    issueId: string | null,
+    issueTitle: string | null,
+    issueDescription: string | null,
+  ): void {
+    this.db
+      .prepare(
+        "INSERT OR IGNORE INTO linear_comment_mentions (comment_id,reply,reply_id,issue_id,issue_title,issue_description) VALUES (?,?,?,?,?,?)",
+      )
+      .run(commentId, reply, replyId, issueId, issueTitle, issueDescription);
+  }
+
+  markCommentSessionStarted(commentId: string): void {
+    this.db
+      .prepare("UPDATE linear_comment_mentions SET session_started=1 WHERE comment_id=?")
+      .run(commentId);
   }
 }

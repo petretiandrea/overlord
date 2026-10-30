@@ -1,9 +1,24 @@
 import { mkdir } from "node:fs/promises";
 import { resolve, join } from "node:path";
-import { Coordinator, RepositoryResolver, WorkspaceRunner, Store } from "@overlord/core";
+import {
+  ConversationCoordinator,
+  Coordinator,
+  ExecutionEnvironments,
+  HostReadOnlyEnvironment,
+  RepositoryResolver,
+  WorkspaceRunner,
+  Store,
+  type AgentRunner,
+} from "@overlord/core";
+import { AcpAgent } from "@overlord/acp";
 import { createOverlordServer } from "./server.js";
 import { DevContainerEnvironment } from "@overlord/devcontainer";
-import { CodexAgent, CodexChatGptCredentials, listCodexModels } from "@overlord/codex";
+import {
+  CodexAgent,
+  CodexChatGptCredentials,
+  CodexConversationAgent,
+  listCodexModels,
+} from "@overlord/codex";
 import { createGitHubAuthIntegration, GitHubAppAuth } from "@overlord/github";
 import { createManagedLinearIntegration } from "@overlord/linear";
 import { createSetupIntegration } from "./setup.js";
@@ -24,10 +39,27 @@ const environment = new DevContainerEnvironment(
   codexCredentials,
   githubAuth,
 );
+const codexAgent = new CodexAgent();
+const acpAgent = new AcpAgent();
+const agent: AgentRunner = {
+  run: (session, spec, prompt, onEvent, signal, threadId, startPrompt) =>
+    spec.type === "acp"
+      ? acpAgent.run(session, spec, prompt, onEvent, signal, threadId, startPrompt)
+      : codexAgent.run(session, spec, prompt, onEvent, signal, threadId, startPrompt),
+};
 const coordinator = new Coordinator(
   projects,
   store,
-  new WorkspaceRunner(join(dataDir, "workspaces"), environment, new CodexAgent(), githubAuth),
+  new WorkspaceRunner(
+    join(dataDir, "workspaces"),
+    new ExecutionEnvironments(
+      environment,
+      new HostReadOnlyEnvironment(codexCredentials),
+      (workspace) => store.runtimeProviderForWorkspacePath(workspace),
+    ),
+    agent,
+    githubAuth,
+  ),
 );
 
 const repositoryResolver = new RepositoryResolver(
@@ -47,6 +79,10 @@ const linear = await createManagedLinearIntegration(
   dataDir,
   repositoryResolver,
   () => listCodexModels(join(dataDir, "codex-home")),
+  new ConversationCoordinator(
+    store,
+    new CodexConversationAgent(dataDir, codexCredentials, githubAuth),
+  ),
 );
 environment.setAgentTools(linear.agentTools);
 const extensions = [

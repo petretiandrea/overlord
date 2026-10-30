@@ -15,7 +15,7 @@ test("Linear manifest points at Overlord callback and Agent webhook", () => {
   };
   assert.deepEqual(manifest.oauth.redirect_uris, ["https://overlord.example.com/linear/callback"]);
   assert.equal(manifest.webhook.url, "https://overlord.example.com/linear/webhook");
-  assert.deepEqual(manifest.webhook.resourceTypes, ["AgentSessionEvent"]);
+  assert.deepEqual(manifest.webhook.resourceTypes, ["AgentSessionEvent", "AppUserNotification"]);
   assert.throws(() => linearAppManifestUrl("http://example.com"), /HTTPS/);
 });
 
@@ -78,7 +78,8 @@ test("Linear app config activates without restart and keeps secrets server-side"
     });
     const install = await (await fetch(`${base}/linear/install-url`, { headers })).json();
     assert.equal(new URL(install.url).searchParams.get("actor"), "app");
-    assert.equal(statSync(join(dir, "linear-app.json")).mode & 0o777, 0o600);
+    if (process.platform !== "win32")
+      assert.equal(statSync(join(dir, "linear-app.json")).mode & 0o777, 0o600);
     assert.equal(JSON.parse(readFileSync(join(dir, "linear-app.json"), "utf8")).clientId, "client");
     assert.deepEqual(JSON.parse(readFileSync(join(dir, "linear-app.json"), "utf8")).models, []);
     const models = await fetch(`${base}/linear/models`, {

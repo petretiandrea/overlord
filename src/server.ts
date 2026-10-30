@@ -98,6 +98,7 @@ export function createOverlordServer(
       task: tasks.at(-1) ?? null,
       tasks,
       runtime: tasks.length ? store.getRuntime(tasks[0].id) : null,
+      agentSessions: store.getAgentSessionsForWorkspace(workspace.id),
     });
   });
 
@@ -130,6 +131,7 @@ export function createOverlordServer(
       runs: store.getRuns(task.id),
       workspaceDetails: store.getWorkspace(task.workspaceId),
       runtime: store.getRuntime(task.id),
+      agentSession: store.getAgentSessionForTask(task.id),
     });
   });
 
@@ -164,6 +166,11 @@ export function createOverlordServer(
     coordinator.cancelTask(String(request.params.id));
 
     response.json({ cancelled: true });
+  });
+
+  app.post("/tasks/:id/turn/stop", (request, response) => {
+    coordinator.stopTurn(String(request.params.id));
+    response.json({ stopped: true });
   });
 
   const handleError: ErrorRequestHandler = (error: unknown, _request, response, _next) => {

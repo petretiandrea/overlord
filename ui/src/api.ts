@@ -44,6 +44,14 @@ export interface Runtime {
   error: string | null;
 }
 
+export interface AgentSession {
+  id: string;
+  provider: string;
+  runtimeProvider: string | null;
+  nativeId: string | null;
+  status: "idle" | "running" | "interrupted" | "closed";
+}
+
 export interface Skill {
   name: string;
   content: string;

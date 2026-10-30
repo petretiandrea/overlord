@@ -3,7 +3,12 @@ import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import express, { type RequestHandler } from "express";
 import { z } from "zod";
-import { Coordinator, Store, type RepositoryResolver } from "@overlord/core";
+import {
+  Coordinator,
+  Store,
+  type ConversationPlatform,
+  type RepositoryResolver,
+} from "@overlord/core";
 import { createLinearIntegration, type LinearIntegrationConfig } from "./http.js";
 import { linearAppManifestUrl } from "./manifest.js";
 import { LinearAgentTools } from "./agent-tools.js";
@@ -38,6 +43,7 @@ export async function createManagedLinearIntegration(
   dataDir: string,
   repositoryResolver?: RepositoryResolver,
   discoverModels: () => Promise<string[]> = async () => [],
+  conversationPlatform?: ConversationPlatform,
 ) {
   const settingsPath = join(dataDir, "linear-app.json");
   let settings: Settings | null = null;
@@ -68,6 +74,7 @@ export async function createManagedLinearIntegration(
       databasePath,
       integrationConfig({ ...settings, models: activeModels }),
       repositoryResolver,
+      conversationPlatform,
     );
     if (active.adapter.installedOrganizations().length > 0)
       void active.adapter
@@ -115,6 +122,7 @@ export async function createManagedLinearIntegration(
       databasePath,
       integrationConfig({ ...nextSettings, models: nextModels }),
       repositoryResolver,
+      conversationPlatform,
     );
     const temporary = `${settingsPath}.${randomUUID()}.tmp`;
     try {
@@ -151,6 +159,7 @@ export async function createManagedLinearIntegration(
       databasePath,
       integrationConfig({ ...nextSettings, models: nextModels }),
       repositoryResolver,
+      conversationPlatform,
     );
     const temporary = `${settingsPath}.${randomUUID()}.tmp`;
     try {

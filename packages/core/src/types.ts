@@ -7,9 +7,18 @@ export interface Project {
 }
 
 export interface Recipe {
-  version: 1;
-  environment: { type: string; config: string };
-  agent: { type: "codex"; executable: string; model?: string; effort?: string };
+  version: 1 | 2;
+  environment:
+    { type: "devcontainer" | "devcontainer-default"; config: string } | { type: "host-readonly" };
+  agent:
+    | { type: "codex"; executable: string; model?: string; effort?: string }
+    | {
+        type: "acp";
+        command: string;
+        args: string[];
+        authMethod?: string;
+        permissions?: "deny" | "allow-once";
+      };
   checks: string[];
   limits: { timeoutMinutes: number; retainWorkspaceHours: number };
 }

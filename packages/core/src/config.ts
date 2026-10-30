@@ -40,9 +40,7 @@ function defaultRecipe(): Recipe {
   };
 }
 
-const recipeSchema = z.strictObject({
-  version: z.literal(1),
-  environment: z.strictObject({ type: nonEmpty, config: relativePath }),
+const recipeCommon = {
   agent: z.strictObject({
     type: z.literal("codex"),
     executable: nonEmpty.default("codex"),
@@ -54,7 +52,33 @@ const recipeSchema = z.strictObject({
     timeoutMinutes: positiveInteger,
     retainWorkspaceHours: positiveInteger,
   }),
+};
+const acpAgentSchema = z.strictObject({
+  type: z.literal("acp"),
+  command: nonEmpty,
+  args: z.array(nonEmpty).default([]),
+  authMethod: nonEmpty.optional(),
+  permissions: z.enum(["deny", "allow-once"]).optional(),
 });
+const recipeSchema = z.discriminatedUnion("version", [
+  z.strictObject({
+    version: z.literal(1),
+    environment: z.strictObject({
+      type: z.enum(["devcontainer", "devcontainer-default"]),
+      config: relativePath,
+    }),
+    ...recipeCommon,
+  }),
+  z.strictObject({
+    version: z.literal(2),
+    environment: z.discriminatedUnion("type", [
+      z.strictObject({ type: z.literal("devcontainer"), config: relativePath }),
+      z.strictObject({ type: z.literal("host-readonly") }),
+    ]),
+    ...recipeCommon,
+    agent: z.discriminatedUnion("type", [recipeCommon.agent, acpAgentSchema]),
+  }),
+]);
 
 async function repositoryFile(repoDir: string, path: string): Promise<string> {
   const root = await realpath(repoDir);
@@ -104,7 +128,13 @@ export async function resolveRecipe(
     };
   }
 
-  await repositoryFile(repoDir, recipe.environment.config);
+  if (recipe.environment.type === "host-readonly") {
+    if (recipe.agent.type !== "codex" || recipe.agent.executable !== "codex")
+      throw new Error("Host read-only recipe requires standard Codex CLI");
+    if (recipe.checks.length) throw new Error("Host read-only recipe cannot run project checks");
+  }
+  if (recipe.environment.type === "devcontainer")
+    await repositoryFile(repoDir, recipe.environment.config);
 
   return { recipe, usedDefault: false };
 }

@@ -2,6 +2,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import express from "express";
+import { codexCommand } from "@overlord/codex";
 import type { HttpExtension } from "./server.js";
 
 type LoginJob = {
@@ -11,9 +12,16 @@ type LoginJob = {
   deviceCode?: string;
 };
 
-function runStatus(bin: string, args: string[], env: NodeJS.ProcessEnv): Promise<string | null> {
+function runStatus(args: string[], env: NodeJS.ProcessEnv): Promise<string | null> {
+  let bin: string;
+  let commandArgs: string[];
+  try {
+    [bin, commandArgs] = codexCommand(args);
+  } catch {
+    return Promise.resolve(null);
+  }
   return new Promise((resolve) => {
-    const child = spawn(bin, args, { env, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(bin, commandArgs, { env, stdio: ["ignore", "pipe", "pipe"] });
     let output = "";
     child.stdout?.on("data", (chunk) => {
       output += String(chunk);
@@ -36,7 +44,7 @@ export function createSetupIntegration(dataDir: string): HttpExtension {
   const codexEnv = { ...process.env, CODEX_HOME: join(dataDir, "codex-home") };
 
   protectedRouter.get("/setup/status", async (_request, response) => {
-    const codex = await runStatus("codex", ["login", "status"], codexEnv);
+    const codex = await runStatus(["login", "status"], codexEnv);
     response.json({ codex: /Logged in using ChatGPT/i.test(codex ?? "") });
   });
 
@@ -52,9 +60,10 @@ export function createSetupIntegration(dataDir: string): HttpExtension {
       return;
     }
 
+    const [bin, args] = codexCommand(["login", "--device-auth"]);
     const current: LoginJob = { provider: "codex", state: "running", output: "Avvio login…" };
     job = current;
-    child = spawn("codex", ["login", "--device-auth"], {
+    child = spawn(bin, args, {
       env: codexEnv,
       stdio: ["ignore", "pipe", "pipe"],
     });

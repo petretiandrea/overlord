@@ -1,6 +1,6 @@
 # Overlord
 
-Overlord esegue task di sviluppo in Dev Container dedicati. Linear è primo trigger; core task/run/workspace non dipende da Linear. Prima recipe: `overlord.yaml` nel repository; primo agente: Codex CLI. HTTP usa Express; [guida integrazione Linear Agents](docs/linear-agent-api-guide.md) documenta contratto API e scelta SDK.
+Overlord esegue task di sviluppo in Dev Container dedicati e conversazioni senza Dev Container. Linear è primo trigger; core task/run/workspace e piattaforma conversazionale non dipendono da Linear. Prima recipe: `overlord.yaml` nel repository; primo agente: Codex CLI. HTTP usa Express; [guida integrazione Linear Agents](docs/linear-agent-api-guide.md) documenta contratto API e scelta SDK. [Piattaforma conversazionale](docs/conversation-platform.md) descrive sessioni, accesso al repository e richiesta di workspace.
 
 Moduli npm workspace: `packages/core` possiede task, run, store, recipe e interfacce; `packages/codex`, `packages/devcontainer`, `packages/github` e `packages/linear` implementano adapter. Solo `src/main.ts` li collega. `WorkspaceRunner` usa interfacce `AgentRunner` ed `ExecutionEnvironment`: Codex esegue dentro Dev Container. Docker fornisce isolamento; `bubblewrap` interno richiede namespace non disponibili nel container.
 
@@ -40,23 +40,75 @@ Registro progetti e mapping Linear persistono in `OVERLORD_DATA_DIR/state.db` (d
 
 Route core: `/health` è pubblica; altre richiedono `Authorization: Bearer <OVERLORD_API_TOKEN>`. Con integrazione Linear, `/linear/webhook` e `/linear/callback` sono pubbliche; `/linear/install` richiede token admin.
 
-| Metodo | Path | Funzione |
-| --- | --- | --- |
-| GET | `/projects` | Elenco progetti registrati |
-| POST | `/projects` | Crea o aggiorna progetto |
-| GET | `/workspaces` | Elenco Workspace e stato checkout |
-| GET | `/workspaces/:id` | Workspace, Task collegati e runtime associato |
-| POST | `/tasks` | `{"projectId":"backend","prompt":"...","idempotencyKey":"..."}` |
-| GET | `/tasks/:id` | Stato, run, Workspace e runtime |
-| GET | `/tasks/:id/events?after=0` | Eventi persistenti |
-| POST | `/tasks/:id/instructions` | `{"prompt":"...","idempotencyKey":"..."}` |
-| POST | `/tasks/:id/cancel` | Arresto |
+| Metodo | Path                        | Funzione                                                        |
+| ------ | --------------------------- | --------------------------------------------------------------- |
+| GET    | `/projects`                 | Elenco progetti registrati                                      |
+| POST   | `/projects`                 | Crea o aggiorna progetto                                        |
+| GET    | `/workspaces`               | Elenco Workspace e stato checkout                               |
+| GET    | `/workspaces/:id`           | Workspace, Task collegati e runtime associato                   |
+| POST   | `/tasks`                    | `{"projectId":"backend","prompt":"...","idempotencyKey":"..."}` |
+| GET    | `/tasks/:id`                | Stato, run, Workspace e runtime                                 |
+| GET    | `/tasks/:id/events?after=0` | Eventi persistenti                                              |
+| POST   | `/tasks/:id/instructions`   | `{"prompt":"...","idempotencyKey":"..."}`                       |
+| POST   | `/tasks/:id/cancel`         | Arresto                                                         |
 
-Con Linear attivo: `GET /linear/catalog` elenca team e progetti disponibili; `GET /linear/mappings`, `PUT /linear/mappings/:projectId` e `DELETE /linear/mappings/:projectId` gestiscono collegamenti. Ogni collegamento contiene `teamId` oppure `linearProjectId`. Routing: scelta già salvata per issue → repository di PR GitHub collegata → `repo: outbox-go` nella descrizione o nel titolo → tag legacy `[repo=ID]` → label `repo:ID` → progetto Linear → team. Il resolver indipendente da Linear confronta indicazione `repo:` con progetti registrati e repository installati sulla GitHub App; accetta prefissi e piccoli refusi solo con risultato univoco. Match GitHub nuovo crea progetto con branch predefinito, recipe `overlord.yaml` e PR abilitate. Se repository resta incerto, agente chiede quale usare nel thread Linear e verifica risposta prima di creare task. Se manca solo scelta tra progetti Overlord già registrati, agente chiede progetto.
+## Webhook e routing Linear
 
-Linear `created` crea Task della sessione e riusa Workspace di stessa organizzazione, issue e progetto Overlord. Ogni sessione conserva Run e thread Codex distinti; Run dello stesso Workspace sono serializzati. `prompted` aggiunge Run al Task della sessione; `stop` cancella quella sessione. Un progetto diverso usa Workspace diverso. Workspace precedenti alla migrazione restano separati. PR GitHub collegate all'issue entrano nel prompt e hanno precedenza sul branch iniziale `overlord/<taskId>`: l'agente usa PR e branch esistenti. Attività Linear mostrano checkout, provisioning Dev Container, verifiche, azioni Codex e cleanup; provisioning lungo invia aggiornamento ogni 30 secondi. Comandi Codex sono descritti per categoria senza pubblicare argomenti o output. Webhook firmati entrano in inbox SQLite; eventi di stato escono tramite outbox persistente. Ingressi futuri possono chiamare stessa API/core.
+Manifest sottoscrive `AgentSessionEvent` e `AppUserNotification`. Installazioni esistenti devono abilitare anche notifiche inbox per ricevere menzioni nei commenti di progetto. `GET /linear/catalog` elenca team e progetti; `GET /linear/mappings`, `PUT /linear/mappings/:projectId` e `DELETE /linear/mappings/:projectId` gestiscono collegamenti. Ogni mapping associa un progetto Overlord a **un** `linearProjectId` oppure `teamId`.
+
+### Ricezione
+
+`POST /linear/webhook` verifica HMAC-SHA256 sul body originale (`Linear-Signature`), `Linear-Timestamp` entro 60 secondi e presenza di `Linear-Delivery`. Salva consegna in inbox SQLite prima di rispondere `{ "accepted": true }`; consegna duplicata risponde `{ "accepted": false }`. Elaborazione avviene fuori dalla richiesta HTTP, in ordine per Agent Session o thread di commenti. Errori restano pendenti con retry esponenziale. Segnale `stop` cancella subito Task e route pendente, prima di recuperare credenziali Linear. Token OAuth e sessioni sono associati a `organizationId`.
+
+| Webhook                                                     | Azione                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `AgentSessionEvent/created`                                 | Pubblica subito activity `thought`, recupera issue e sceglie progetto/repository. Se scelta è univoca, crea Task e Run nell'ambiente della recipe (Dev Container predefinito). Consegna ripetuta non crea secondo Task per stessa sessione.                                                                                                                                                                                                                                           |
+| `AgentSessionEvent/prompted` con `signal: stop`             | Annulla Task, impedisce nuovi Run e prova a confermare con activity `response`.                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `AgentSessionEvent/prompted` mentre scelta è pendente       | Interpreta risposta come repository (`repo: owner/name` o nome) oppure ID progetto Overlord; se invalida ripropone scelta, se valida crea Task.                                                                                                                                                                                                                                                                                                                                       |
+| `AgentSessionEvent/prompted` con Task esistente             | Aggiunge istruzione/Run allo stesso Task; include PR collegate nel prompt. Se `created` non ha ancora creato Task, ritenta webhook.                                                                                                                                                                                                                                                                                                                                                   |
+| `AppUserNotification/projectCommentMention`                 | Avvia o riprende conversazione Overlord nel thread del commento; repository disponibile solo tramite mapping esatto `linearProjectId`. Agente usa skill configurate, legge clone temporaneo in sola lettura e risponde nel commento. Se richiede workspace e progetto Linear ha un solo team, adapter crea issue nel progetto e Agent Session sull'issue: successivo `created` avvia Task nel Dev Container. Senza mapping può rispondere, senza accesso al repository né escalation. |
+| `AppUserNotification/issueCommentMention` e altre notifiche | Non avviano direttamente Task: menzioni/deleghe su issue usano `AgentSessionEvent` nativo, evitando duplicati. Eventi non riconosciuti sono archiviati come elaborati.                                                                                                                                                                                                                                                                                                                |
+
+Conversazioni di progetto sono indicizzate per organizzazione e thread; turni sono serializzati e deduplicati per commento. Risposta e ID di commento/issue vengono persistiti per retry. Se richiesta di workspace non ha mapping repository o progetto Linear ha zero/più team, agente risponde nel thread senza creare issue o container.
+
+### Scelta repository per `created`
+
+Ordine applicato all'issue della Agent Session:
+
+1. **Route salvata** per coppia `organizationId`/issue, se progetto Overlord esiste ancora.
+2. **PR GitHub collegate**: se puntano a un solo repository distinto, quel repository diventa hint `repo:`. In assenza di hint PR univoco, usa prima occorrenza `repo:` a inizio riga (anche in elenco) nella descrizione o nel titolo issue. Hint esplicito non risolto o ambiguo blocca i fallback automatici.
+3. **Resolver repository**: confronta hint con progetti registrati e repository visibili alla GitHub App; accetta nome completo, prefisso di almeno 4 caratteri o piccolo refuso su almeno 5 caratteri, solo con risultato univoco. Repository GitHub scoperto viene registrato come progetto con branch predefinito, recipe `overlord.yaml` e concorrenza `1`.
+4. **Tag legacy** `[repo=ID]` nella descrizione, purché ID progetto sia registrato.
+5. **Label** `repo:ID` sull'issue, se identifica un solo progetto registrato.
+6. **Mapping Linear**: prima `linearProjectId` esatto; se non esiste mapping per quel progetto Linear, `teamId`. Serve un solo progetto Overlord idoneo.
+7. **Progetto unico** solo se issue non appartiene a progetto Linear, non esistono mapping e Overlord registra un solo progetto.
+8. **Nome progetto Linear** come ultimo hint repository, convertendo spazi in `-`, se nessuna route è stata trovata e non esisteva hint esplicito.
+
+Tag legacy con ID inesistente o più label `repo:ID` impediscono i fallback successivi di `routeIssue`; il nome progetto Linear può comunque essere tentato all'ultimo passo se non c'era hint esplicito. Se non emerge progetto univoco, Overlord salva scelta pendente nella Agent Session: propone repository disponibili quando hint è ambiguo/non risolto, manca qualsiasi progetto o progetto Linear con nome non ha mapping; negli altri casi propone ID dei progetti Overlord. Risposta valida crea Task, salva route issue e chiude scelta pendente. Label `overlord:provider/*`, `overlord:model/*`, `overlord:effort/*` selezionano agente/modello/effort: massimo una per tipo; provider supportato `codex`, modello presente nella configurazione, effort `low`, `medium`, `high` o `xhigh`. Label non valide producono activity `error` e bloccano creazione Task.
+
+Ogni Agent Session instradata crea un Task distinto. Task di stesso `organizationId`, issue e progetto Overlord riusano Workspace attivo; Run nello stesso Workspace sono serializzati. Branch iniziale usa `issue.branchName`, altrimenti identifier minuscolo; se non disponibile usa `overlord/<taskId>`. Prompt iniziale include contesto webhook, titolo/descrizione issue e URL PR collegate: PR e branch esistenti sono visibili all'agente, senza cambiare automaticamente branch iniziale. Progressi, risultato, errori e URL PR escono tramite outbox persistente come `AgentActivity` e `agentSessionUpdate`; eventi generici sono limitati a uno ogni 15 secondi. Runtime e checkout vengono conservati per follow-up fino alla retention configurata.
 
 Nei task Linear, Codex riceve MCP `overlord_linear`: legge issue corrente, crea issue nel team corrente (opzionalmente sottoissue), aggiorna titolo/descrizione/stato dell'issue corrente e aggiunge commenti espliciti. Token OAuth Linear resta sull'host; container riceve token temporaneo revocato a fine run. Bridge MCP usa `host.docker.internal` su Docker Desktop.
+
+## Ambienti e agenti sperimentali
+
+Recipe `version: 1` mantiene Codex nel Dev Container. Recipe `version: 2` può selezionare `devcontainer` oppure `host-readonly`. Quest'ultimo richiede `OVERLORD_ALLOW_HOST_READONLY=1`, Codex CLI standard e `checks: []`; usa sandbox Codex `read-only`, non riceve token GitHub/Linear e non esegue comandi di progetto. Scegliere questa modalità solo per repository fidati: sandbox read-only non isola letture dell'intero host. Fallimento del container non attiva host come fallback.
+
+```yaml
+version: 2
+environment:
+  type: host-readonly
+agent:
+  type: codex
+checks: []
+limits:
+  timeoutMinutes: 30
+  retainWorkspaceHours: 24
+```
+
+Per agenti ACP, `version: 2` accetta `agent: { type: acp, command: opencode, args: [acp] }` in Dev Container che contiene il comando. Overlord gestisce sessioni ACP su stdio, follow-up, eventi, stop e MCP HTTP se server dichiara supporto. Richieste permessi headless vengono negate per default. `agent.permissions: allow-once` richiede anche opt-in operatore `OVERLORD_ALLOW_ACP_PERMISSIONS=1`; ogni richiesta può autorizzare soltanto opzione ACP `allow_once`. Il repository da solo non può abilitare permessi. Server ACP non verificati non sono installati automaticamente. Codex continua a usare `codex exec`; controllo con `codex app-server` resta da implementare.
+
+`GET /tasks/:id` espone `agentSession`; `GET /workspaces/:id` espone `agentSessions`. ID nativo viene conservato separatamente da ID Task e workspace. Su Windows nuovi workspace usano clone Git indipendente per rendere `.git` accessibile al Dev Container Linux; worktree creati da versioni precedenti richiedono migrazione manuale prima di riaprire container. [Checklist piattaforma](docs/execution-platform-tasks.md) traccia lavoro residuo.
 
 ## Verifiche
 

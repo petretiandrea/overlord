@@ -26,6 +26,10 @@ test(
     );
     mkdirSync(join(source, ".devcontainer"), { recursive: true });
     writeFileSync(
+      join(source, ".gitattributes"),
+      ".devcontainer/fake-codex text eol=lf\n.devcontainer/fake-gh text eol=lf\n",
+    );
+    writeFileSync(
       join(source, ".devcontainer", "devcontainer.json"),
       JSON.stringify({
         image: "node:24-bookworm-slim",

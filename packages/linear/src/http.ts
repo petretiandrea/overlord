@@ -1,5 +1,10 @@
 import express from "express";
-import { Coordinator, Store, type RepositoryResolver } from "@overlord/core";
+import {
+  Coordinator,
+  Store,
+  type ConversationPlatform,
+  type RepositoryResolver,
+} from "@overlord/core";
 import { LinearAdapter, type LinearConfig } from "./adapter.js";
 import { verifyWebhook } from "./client.js";
 import { LinearStore } from "./store.js";
@@ -14,6 +19,7 @@ export function createLinearIntegration(
   databasePath: string,
   config: LinearIntegrationConfig,
   repositoryResolver?: RepositoryResolver,
+  conversationPlatform?: ConversationPlatform,
 ) {
   if (!config.webhookSecret) throw new Error("LINEAR_WEBHOOK_SECRET required");
   const linearStore = new LinearStore(databasePath);
@@ -26,6 +32,7 @@ export function createLinearIntegration(
     undefined,
     undefined,
     repositoryResolver,
+    conversationPlatform,
   );
   const publicRouter = express.Router();
   const protectedRouter = express.Router();

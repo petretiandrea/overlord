@@ -12,6 +12,14 @@ export interface LinearAgentEvent {
   deliveryId?: string;
 }
 
+export interface LinearProjectCommentMention {
+  organizationId: string;
+  projectId: string;
+  commentId: string;
+  threadId: string;
+  body: string;
+}
+
 type RecordValue = Record<string, unknown>;
 const object = (value: unknown): RecordValue =>
   value !== null && typeof value === "object" && !Array.isArray(value)
@@ -55,6 +63,21 @@ export function parseAgentEvent(payload: unknown): LinearAgentEvent | null {
   if (organizationId) result.organizationId = organizationId;
   if (deliveryId) result.deliveryId = deliveryId;
   return result;
+}
+
+export function parseProjectCommentMention(payload: unknown): LinearProjectCommentMention | null {
+  const event = object(payload);
+  if (event.type !== "AppUserNotification" || event.action !== "projectCommentMention") return null;
+  const notification = object(event.notification);
+  const comment = object(notification.comment);
+  const organizationId = string(event.organizationId);
+  const projectId = string(notification.projectId) ?? string(object(notification.project).id);
+  const commentId = string(notification.commentId) ?? string(comment.id);
+  const threadId = string(notification.parentCommentId) ?? commentId;
+  const body = string(comment.body);
+  return organizationId && projectId && commentId && threadId && body
+    ? { organizationId, projectId, commentId, threadId, body }
+    : null;
 }
 
 export type LinearActivityType = "thought" | "action" | "elicitation" | "response" | "error";
@@ -255,6 +278,62 @@ export class LinearClient {
     if (!result.success) throw new Error("Linear commentCreate failed");
   }
 
+  async getProjectTeamIds(projectId: string): Promise<string[]> {
+    const project = await this.sdk().project(projectId);
+    const teams = await project.teams();
+    return teams.nodes.map((team) => team.id);
+  }
+
+  async createProjectComment(
+    projectId: string,
+    parentId: string,
+    body: string,
+    commentId: string,
+  ): Promise<void> {
+    try {
+      const result = await this.sdk().createComment({ id: commentId, projectId, parentId, body });
+      if (!result.success) throw new Error("Linear project commentCreate failed");
+    } catch (error) {
+      const existing = await this.sdk()
+        .comment({ id: commentId })
+        .catch(() => null);
+      if (!existing || existing.id !== commentId) throw error;
+    }
+  }
+
+  async createProjectIssue(
+    teamId: string,
+    projectId: string,
+    title: string,
+    description: string,
+    issueId: string,
+  ) {
+    try {
+      const result = await this.sdk().createIssue({
+        id: issueId,
+        teamId,
+        projectId,
+        title,
+        description,
+      });
+      if (!result.success) throw new Error("Linear issueCreate failed");
+      const issue = await result.issue;
+      if (!issue) throw new Error("Linear issueCreate returned no issue");
+      return { id: issue.id, url: issue.url };
+    } catch (error) {
+      const existing = await this.sdk()
+        .issue(issueId)
+        .catch(() => null);
+      if (!existing || existing.id !== issueId) throw error;
+      return { id: existing.id, url: existing.url };
+    }
+  }
+
+  async createAgentSessionOnIssue(issueId: string): Promise<void> {
+    const result = await this.sdk().agentSessionCreateOnIssue({ issueId });
+    if (!result.success) throw new Error("Linear agentSessionCreateOnIssue failed");
+  }
+
   async getOrganizationId(): Promise<string> {
     const organization = await this.sdk().organization;
     if (!organization?.id) throw new Error("Linear organization missing");
@@ -282,6 +361,10 @@ export type LinearAgentClient = Pick<
   | "getCatalog"
   | "requestProjectSelection"
   | "requestRepositorySelection"
+  | "getProjectTeamIds"
+  | "createProjectComment"
+  | "createProjectIssue"
+  | "createAgentSessionOnIssue"
 > & {
   syncAgentLabels?: LinearClient["syncAgentLabels"];
 };

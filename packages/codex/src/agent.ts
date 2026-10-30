@@ -48,14 +48,18 @@ export async function runCodexTurn(
 
   const login = await session.run([executable, "login", "status"], { signal });
   if (login.exitCode !== 0 || !/Logged in using ChatGPT/i.test(login.output)) {
-    throw new Error(
-      "Codex ChatGPT login unavailable in Dev Container. Run `npm run auth -- setup`.",
-    );
+    throw new Error("Codex ChatGPT login unavailable. Run `npm run auth -- setup`.");
   }
 
   const execute = async (resumeId: string | undefined, text: string) => {
-    // Docker is the sandbox; nested Codex bubblewrap needs unavailable user namespaces.
-    const args = [executable, "exec", "--json", "--sandbox", "danger-full-access"];
+    // Docker isolates container runs; host runs retain Codex read-only sandbox.
+    const args = [
+      executable,
+      "exec",
+      "--json",
+      "--sandbox",
+      session.sandbox === "container" ? "danger-full-access" : "read-only",
+    ];
     if (model) args.push("--model", model);
     if (effort) args.push("--config", `model_reasoning_effort=${JSON.stringify(effort)}`);
     for (const server of session.mcpServers ?? []) {

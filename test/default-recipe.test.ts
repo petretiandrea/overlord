@@ -7,55 +7,61 @@ import { Coordinator, resolveRecipe, Store, type Project, type TaskRunner } from
 import { DevContainerEnvironment } from "@overlord/devcontainer";
 import { LinearStore } from "@overlord/linear";
 
-test("missing recipe uses generated Dev Container outside repository", async () => {
-  const root = await mkdtemp(join(tmpdir(), "overlord-default-"));
-  const workspace = join(root, "work", "task-1", "repo");
-  const project: Project = {
-    id: "example",
-    repository: "https://example.com/repo.git",
-    baseBranch: "main",
-    recipePath: "overlord.yaml",
-    maxConcurrentRuns: 1,
-  };
-  const previousBin = process.env.DEVCONTAINER_BIN;
-  try {
-    await mkdir(workspace, { recursive: true });
-    const resolved = await resolveRecipe(workspace, project);
-    assert.equal(resolved.usedDefault, true);
-    assert.equal(resolved.recipe.environment.type, "devcontainer-default");
+test(
+  "missing recipe uses generated Dev Container outside repository",
+  {
+    skip: process.platform === "win32" && "POSIX executable mock",
+  },
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "overlord-default-"));
+    const workspace = join(root, "work", "task-1", "repo");
+    const project: Project = {
+      id: "example",
+      repository: "https://example.com/repo.git",
+      baseBranch: "main",
+      recipePath: "overlord.yaml",
+      maxConcurrentRuns: 1,
+    };
+    const previousBin = process.env.DEVCONTAINER_BIN;
+    try {
+      await mkdir(workspace, { recursive: true });
+      const resolved = await resolveRecipe(workspace, project);
+      assert.equal(resolved.usedDefault, true);
+      assert.equal(resolved.recipe.environment.type, "devcontainer-default");
 
-    const bin = join(root, "devcontainer-mock");
-    await writeFile(
-      bin,
-      '#!/bin/sh\nprintf \'{"containerId":"aaaaaaaaaaaa","remoteWorkspaceFolder":"/workspaces/repo"}\\n\'\n',
-      { mode: 0o755 },
-    );
-    process.env.DEVCONTAINER_BIN = bin;
-    const environment = new DevContainerEnvironment(join(root, "work"));
-    await environment.start(workspace, resolved.recipe.environment, new AbortController().signal);
+      const bin = join(root, "devcontainer-mock");
+      await writeFile(
+        bin,
+        '#!/bin/sh\nprintf \'{"containerId":"aaaaaaaaaaaa","remoteWorkspaceFolder":"/workspaces/repo"}\\n\'\n',
+        { mode: 0o755 },
+      );
+      process.env.DEVCONTAINER_BIN = bin;
+      const environment = new DevContainerEnvironment(join(root, "work"));
+      await environment.start(workspace, resolved.recipe.environment, new AbortController().signal);
 
-    const generated = JSON.parse(
-      await readFile(join(root, "work", "task-1", "devcontainer.json"), "utf8"),
-    ) as { build: { dockerfile: string; context: string } };
-    assert.deepEqual(generated.build, { dockerfile: "Dockerfile", context: "." });
-    const dockerfile = await readFile(join(root, "work", "task-1", "Dockerfile"), "utf8");
-    assert.equal(
-      dockerfile,
-      await readFile(
-        new URL("../packages/devcontainer/default/Dockerfile", import.meta.url),
-        "utf8",
-      ),
-    );
-    assert.match(dockerfile, /^FROM node:24-bookworm-slim/m);
-    assert.match(dockerfile, /apt-get install.*git.*gh/);
-    assert.match(dockerfile, /npm install -g @openai\/codex/);
-    await assert.rejects(readFile(join(workspace, "overlord.yaml"), "utf8"), /ENOENT/);
-  } finally {
-    if (previousBin === undefined) delete process.env.DEVCONTAINER_BIN;
-    else process.env.DEVCONTAINER_BIN = previousBin;
-    await rm(root, { recursive: true, force: true });
-  }
-});
+      const generated = JSON.parse(
+        await readFile(join(root, "work", "task-1", "devcontainer.json"), "utf8"),
+      ) as { build: { dockerfile: string; context: string } };
+      assert.deepEqual(generated.build, { dockerfile: "Dockerfile", context: "." });
+      const dockerfile = await readFile(join(root, "work", "task-1", "Dockerfile"), "utf8");
+      assert.equal(
+        dockerfile,
+        await readFile(
+          new URL("../packages/devcontainer/default/Dockerfile", import.meta.url),
+          "utf8",
+        ),
+      );
+      assert.match(dockerfile, /^FROM node:24-bookworm-slim/m);
+      assert.match(dockerfile, /apt-get install.*git.*gh/);
+      assert.match(dockerfile, /npm install -g @openai\/codex/);
+      await assert.rejects(readFile(join(workspace, "overlord.yaml"), "utf8"), /ENOENT/);
+    } finally {
+      if (previousBin === undefined) delete process.env.DEVCONTAINER_BIN;
+      else process.env.DEVCONTAINER_BIN = previousBin;
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
 
 test("default recipe warning reaches Linear delivery queue", async () => {
   const root = await mkdtemp(join(tmpdir(), "overlord-warning-"));

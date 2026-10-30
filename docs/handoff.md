@@ -1,5 +1,25 @@
 # Overlord handoff
 
+## Update 2026-10-30: Windows verification and consolidation
+
+Full Windows suite: 84 pass, 0 fail, 8 skip. Five skipped cases use POSIX executable mocks; live Docker integration covers ACP plus Codex Dev Container lifecycle, follow-up and failed provisioning (3 pass). `npm run build` and `npm run lint` pass on Windows. GitHub App auth now supports Git 2.28 with `GIT_CONFIG_PARAMETERS` fallback; `GIT_CONFIG_COUNT` remains for newer Git. POSIX mode assertions run only on POSIX: Windows `stat.mode` does not verify private ACLs. Windows ACL hardening remains separate work. Local `.cyrus-research/` and `.overload/` are ignored.
+
+## Update 2026-10-26: ACP permissions and Windows Codex CLI
+
+ACP `allow-once` now requires both recipe setting and `OVERLORD_ALLOW_ACP_PERMISSIONS=1`; requests after turn stop are denied. Default remains deny. Windows Codex login, setup UI and model catalog use a shared PowerShell shim resolver. Build, typecheck, ACP tests, Windows login tests, targeted ESLint/Prettier and live Docker ACP test pass. Full Windows suite: 81 pass, 8 fail, 3 skip; remaining failures involve POSIX executable fixtures, POSIX mode assertions and Git URL expectation. `docs/execution-platform-tasks.md` remains authoritative; T03–T15 are incomplete. No commit or PR created.
+
+## Update 2026-10-26: execution platform implementation in progress
+
+`docs/execution-platform-tasks.md` tracks 15 tasks. T01–T02 completed; remainder partial. New `agent_sessions` table separates native session identity from Task/Workspace and links Runs. Recipe `version: 2` supports `host-readonly` with `OVERLORD_ALLOW_HOST_READONLY=1`, plus ACP agent inside Dev Container. `POST /tasks/:id/turn/stop` interrupts current turn while keeping follow-up possible; task cancellation remains separate. API/UI show agent session and runtime. Windows creates standalone Git clones for new workspaces because worktree Git metadata cannot mount at Windows path inside Linux Docker container. Legacy Windows worktrees are rejected with explicit error until migrated.
+
+ACP adapter handles stdio JSON-RPC, initialize/auth, new/load session, events, permission denial, MCP HTTP when advertised, cancellation and process teardown. Fake ACP protocol tests pass. `RUN_DOCKER_INTEGRATION=1 node --import tsx --test test/acp-docker.integration.test.ts` passed against Docker Desktop (`node:20` image). `npm run build` and targeted tests passed. Last full Windows suite before newest focused tests: 73 pass, 10 fail, 3 skip; failures match existing Windows executable-shim, POSIX mode and Git URL expectations. Real ACP provider, Codex app-server, capability policy, existing Windows worktree migration and persistent-process recovery remain.
+
+## Update 2026-10-26 (uncommitted)
+
+Project-comment mentions now enter a source-independent conversation platform in `packages/core`. Codex can inspect a temporary repository checkout without a Dev Container and return a `workspaceRequest`; the Linear adapter then creates an issue and native Agent Session. Conversation turns and webhook replies are persisted for retry. See `docs/conversation-platform.md`. Existing `issueCommentMention` notifications remain non-triggering to avoid duplicate native sessions.
+
+Focused tests, typecheck, targeted ESLint and Prettier checks pass. Full `npm test` on Windows had 64 passing, 2 skipped, 11 failures, including executable-script `ENOENT` and POSIX file-mode expectations; no live Linear/Codex round trip was run. Current checkout also contains an untracked `.cyrus-research/` clone and pre-existing `.overload/` data. Do not include either in commits.
+
 ## Suggested skills
 
 - `ponytail` for focused implementation and low-noise decisions.

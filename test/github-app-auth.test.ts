@@ -86,8 +86,10 @@ test("GitHub App uses repository installation token for git and gh", async () =>
     );
     assert.equal(rewritten.status, 0);
     assert.equal(rewritten.stdout.trim(), "https://github.com/acme/project.git");
-    assert.equal(statSync(join(dir, "github-app.json")).mode & 0o777, 0o600);
-    assert.equal(statSync(join(dir, "github-askpass.sh")).mode & 0o777, 0o700);
+    if (process.platform !== "win32") {
+      assert.equal(statSync(join(dir, "github-app.json")).mode & 0o777, 0o600);
+      assert.equal(statSync(join(dir, "github-askpass.sh")).mode & 0o777, 0o700);
+    }
     await auth.environment("https://github.com/acme/project.git");
     assert.deepEqual(await auth.listRepositories(), [
       {

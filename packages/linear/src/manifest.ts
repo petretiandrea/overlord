@@ -21,7 +21,7 @@ export function linearAppManifestUrl(baseUrl: string): string {
     webhook: {
       enabled: true,
       url: `${origin}/linear/webhook`,
-      resourceTypes: ["AgentSessionEvent"],
+      resourceTypes: ["AgentSessionEvent", "AppUserNotification"],
     },
   };
   const createUrl = new URL("https://linear.app/settings/api/applications/new");

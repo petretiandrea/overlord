@@ -3,6 +3,7 @@ import { ArrowUpRight, RotateCw, Send, Square } from "lucide-react";
 import {
   api,
   date,
+  type AgentSession,
   type Project,
   type Runtime,
   type Task,
@@ -15,6 +16,7 @@ type Detail = Task & {
   runs: { id: string; status: string; prompt: string }[];
   workspaceDetails: Workspace;
   runtime: Runtime | null;
+  agentSession: AgentSession | null;
 };
 
 const stages: Record<string, string> = {
@@ -47,9 +49,9 @@ function eventTitle(event: TaskEvent): string {
   if (event.type === "agent.event") {
     try {
       const item = JSON.parse(event.body) as { type?: string; item?: { type?: string } };
-      return `Codex · ${item.item?.type ?? item.type ?? "evento"}`;
+      return `Agente · ${item.item?.type ?? item.type ?? "evento"}`;
     } catch {
-      return "Codex · evento";
+      return "Agente · evento";
     }
   }
   return (
@@ -61,6 +63,7 @@ function eventTitle(event: TaskEvent): string {
         "run.failed": "Run fallita",
         "run.warning": "Avviso",
         "runtime.ready": "Ambiente pronto",
+        "runtime.placement": "Ambiente selezionato",
         "runtime.failed": "Ambiente fallito",
         "runtime.suspended": "Container sospeso",
         "runtime.stopped": "Container fermato",
@@ -188,6 +191,20 @@ export function ActivityPage() {
     }
   }
 
+  async function stopTurn() {
+    if (!selected) return;
+    setBusy(true);
+    setError("");
+    try {
+      await api(`/tasks/${selected}/turn/stop`, { method: "POST" });
+      await refresh();
+    } catch (reason) {
+      setError(String(reason));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const active = tasks.filter(
     (task) => task.status === "running" || task.status === "queued",
   ).length;
@@ -305,7 +322,16 @@ export function ActivityPage() {
                     Workspace <strong>{detail.workspaceDetails?.status ?? "—"}</strong>
                   </span>
                   <span>
-                    Container <strong>{detail.runtime?.status ?? "non avviato"}</strong>
+                    Ambiente{" "}
+                    <strong>
+                      {detail.runtime?.provider ?? "—"} · {detail.runtime?.status ?? "non avviato"}
+                    </strong>
+                  </span>
+                  <span>
+                    Agente{" "}
+                    <strong>
+                      {detail.agentSession?.provider ?? "—"} · {detail.agentSession?.status ?? "—"}
+                    </strong>
                   </span>
                 </div>
                 {detail.result && (
@@ -316,13 +342,22 @@ export function ActivityPage() {
                 )}
                 {detail.error && <Notice tone="error">{detail.error}</Notice>}
                 <div className="actions-row">
+                  {detail.status === "running" && detail.agentSession?.status === "running" ? (
+                    <button
+                      className="button button-secondary"
+                      onClick={() => void stopTurn()}
+                      disabled={busy}
+                    >
+                      <Square size={15} /> Ferma turno
+                    </button>
+                  ) : null}
                   {detail.status === "running" || detail.status === "queued" ? (
                     <button
                       className="button button-danger"
                       onClick={() => void cancel()}
                       disabled={busy}
                     >
-                      <Square size={15} /> Ferma
+                      <Square size={15} /> Annulla task
                     </button>
                   ) : null}
                 </div>

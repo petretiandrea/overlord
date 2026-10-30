@@ -1,4 +1,5 @@
 import { readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { spawn } from "node:child_process";
 import {
   basename,
   dirname,
@@ -87,6 +88,12 @@ async function devcontainerBin(): Promise<string> {
   return "devcontainer";
 }
 
+function devcontainerCommand(bin: string, args: string[]): [string, string[]] {
+  return process.platform === "win32" && bin.endsWith(".js")
+    ? [process.execPath, [bin, ...args]]
+    : [bin, args];
+}
+
 export class DevContainerEnvironment implements ExecutionEnvironment {
   private readonly activeRefresh = new Map<string, () => void>();
   private agentTools?: AgentToolProvider;
@@ -135,16 +142,17 @@ export class DevContainerEnvironment implements ExecutionEnvironment {
     try {
       if ((await stat(worktreeGit)).isFile()) {
         gitCommonDir = (
-          await checked(
-            "git",
-            ["-C", workspace, "rev-parse", "--path-format=absolute", "--git-common-dir"],
-            { signal },
-          )
+          await checked("git", ["-C", workspace, "rev-parse", "--git-common-dir"], { signal })
         ).output.trim();
+        gitCommonDir = resolve(workspace, gitCommonDir);
       }
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     }
+    if (gitCommonDir && process.platform === "win32")
+      throw new Error(
+        "Existing Windows Git worktree cannot mount Git metadata in a Linux Dev Container; preserve its checkout and create a new workspace",
+      );
     if (gitCommonDir) {
       const cacheRoot = await realpath(join(this.workRoot, ".repositories"));
       const cachePath = relative(cacheRoot, await realpath(gitCommonDir));
@@ -216,7 +224,7 @@ export class DevContainerEnvironment implements ExecutionEnvironment {
       heartbeat.unref();
       let started: Awaited<ReturnType<typeof checked>>;
       try {
-        started = await checked(bin, upArgs(configPath), { signal });
+        started = await checked(...devcontainerCommand(bin, upArgs(configPath)), { signal });
       } finally {
         clearInterval(heartbeat);
       }
@@ -246,8 +254,7 @@ export class DevContainerEnvironment implements ExecutionEnvironment {
     if (credential) {
       onProgress?.("container.skills");
       await checked(
-        bin,
-        [
+        ...devcontainerCommand(bin, [
           "exec",
           "--container-id",
           containerId,
@@ -263,7 +270,7 @@ export class DevContainerEnvironment implements ExecutionEnvironment {
                if [ ! -e "$target" ] && [ ! -L "$target" ]; then ln -s "$source" "$target"; fi;
              done;
            fi`,
-        ],
+        ]),
         { signal },
       );
     }
@@ -286,7 +293,10 @@ export class DevContainerEnvironment implements ExecutionEnvironment {
         if (!gitIdentity) throw new Error("GitHub App bot identity unavailable");
         githubEnvironment(gitIdentity);
         const user = (
-          await checked(bin, ["exec", "--container-id", containerId, "id", "-u"], { signal })
+          await checked(
+            ...devcontainerCommand(bin, ["exec", "--container-id", containerId, "id", "-u"]),
+            { signal },
+          )
         ).output.trim();
         if (!/^\d+$/.test(user)) throw new Error("Invalid Dev Container user ID");
         const writeToken = async (token: string) => {
@@ -369,10 +379,17 @@ export class DevContainerEnvironment implements ExecutionEnvironment {
 
     return {
       resource: { provider: "devcontainer", id: containerId },
+      sandbox: "container",
+      cwd: remoteFolder,
       ...(toolLease
         ? {
             mcpServers: [
-              { name: "overlord_linear", url: toolLease.url, bearerTokenEnvVar: linearTokenEnv },
+              {
+                name: "overlord_linear",
+                url: toolLease.url,
+                bearerTokenEnvVar: linearTokenEnv,
+                bearerToken: toolLease.token,
+              },
             ],
           }
         : {}),
@@ -380,14 +397,9 @@ export class DevContainerEnvironment implements ExecutionEnvironment {
         closeRefresh?.();
         toolLease?.close();
       },
-      run: (args, options = {}) => {
-        const redact = (value: string) => {
-          for (const token of redactedTokens) value = value.replaceAll(token, "[REDACTED]");
-          return value;
-        };
-        return run(
-          bin,
-          [
+      open: (args, _openSignal) =>
+        spawn(
+          ...devcontainerCommand(bin, [
             "exec",
             "--container-id",
             containerId,
@@ -399,7 +411,28 @@ export class DevContainerEnvironment implements ExecutionEnvironment {
             "sh",
             remoteFolder,
             ...args,
-          ],
+          ]),
+          { stdio: ["pipe", "pipe", "pipe"] },
+        ),
+      run: (args, options = {}) => {
+        const redact = (value: string) => {
+          for (const token of redactedTokens) value = value.replaceAll(token, "[REDACTED]");
+          return value;
+        };
+        return run(
+          ...devcontainerCommand(bin, [
+            "exec",
+            "--container-id",
+            containerId,
+            ...credentialArgs,
+            ...toolArgs,
+            "sh",
+            "-c",
+            `cd "$1" || exit 1; shift; ${githubEnvironment(gitIdentity)}; exec "$@"`,
+            "sh",
+            remoteFolder,
+            ...args,
+          ]),
           {
             signal: options.signal,
             onLine: options.onLine && ((line) => options.onLine?.(redact(line))),

@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { mkdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { CodexChatGptCredentials } from "@overlord/codex";
+import { CodexChatGptCredentials, codexCommand } from "@overlord/codex";
 import { GitHubAppAuth } from "@overlord/github";
 
 type CommandResult = { exitCode: number; output: string };
@@ -34,7 +34,8 @@ function command(
 export async function credentialStatus(
   dataDir: string,
 ): Promise<{ codex: boolean; github: boolean }> {
-  const codex = await command("codex", ["login", "status"], {
+  const [bin, args] = codexCommand(["login", "status"]);
+  const codex = await command(bin, args, {
     ...process.env,
     CODEX_HOME: join(dataDir, "codex-home"),
   });
@@ -59,9 +60,10 @@ export async function setupCredentials(dataDir: string): Promise<void> {
     }
     status = await credentialStatus(dataDir);
     if (!status.codex) {
+      const [bin, args] = codexCommand(["login"]);
       const login = await command(
-        "codex",
-        ["login"],
+        bin,
+        args,
         { ...process.env, CODEX_HOME: join(dataDir, "codex-home") },
         true,
       );

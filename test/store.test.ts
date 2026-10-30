@@ -86,6 +86,77 @@ test("runtime identity and failure survive store restart", () => {
   }
 });
 
+test("agent sessions survive restart and stay distinct on shared workspace", () => {
+  const dir = mkdtempSync(join(tmpdir(), "overlord-agent-sessions-"));
+  const path = join(dir, "state.db");
+  const store = new Store(path);
+  try {
+    const first = store.createTask(
+      "app",
+      "first",
+      "linear",
+      "session-1",
+      "one",
+      "main",
+      null,
+      "issue-1",
+    );
+    const second = store.createTask(
+      "app",
+      "second",
+      "linear",
+      "session-2",
+      "two",
+      "main",
+      null,
+      "issue-1",
+    );
+    assert.equal(first.workspaceId, second.workspaceId);
+    const firstSession = store.getAgentSessionForTask(first.id)!;
+    const secondSession = store.getAgentSessionForTask(second.id)!;
+    assert.notEqual(firstSession.id, secondSession.id);
+    store.setThreadId(first.id, "codex-thread-1");
+    store.saveConversationThread("source:thread", "conversation-thread-1");
+    store.close();
+
+    const reopened = new Store(path);
+    try {
+      assert.equal(reopened.getAgentSessionForTask(first.id)?.nativeId, "codex-thread-1");
+      assert.equal(reopened.getAgentSessionForTask(second.id)?.nativeId, null);
+      assert.equal(
+        reopened.getAgentSessionForConversation("source:thread")?.nativeId,
+        "conversation-thread-1",
+      );
+      assert.equal(reopened.getAgentSessionForTask(first.id)?.id, firstSession.id);
+    } finally {
+      reopened.close();
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("provider switch creates fresh agent session without reusing native thread", () => {
+  const dir = mkdtempSync(join(tmpdir(), "overlord-provider-switch-"));
+  const store = new Store(join(dir, "state.db"));
+  try {
+    const task = store.createTask("app", "work", "api", null, "provider-switch");
+    store.claimRun(new Map([["app", 1]]));
+    store.setThreadId(task.id, "codex-thread");
+    const prior = store.getAgentSessionForTask(task.id)!;
+    store.setAgentSessionProvider(task.id, "acp");
+    const next = store.getAgentSessionForTask(task.id)!;
+    assert.notEqual(next.id, prior.id);
+    assert.equal(next.provider, "acp");
+    assert.equal(next.nativeId, null);
+    assert.equal(store.getTask(task.id)?.threadId, null);
+    assert.equal(store.getAgentSessionsForWorkspace(task.workspaceId).length, 2);
+  } finally {
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("workspace owns checkout and runtime across task runs", () => {
   const dir = mkdtempSync(join(tmpdir(), "overlord-workspace-store-"));
   const store = new Store(join(dir, "state.db"));

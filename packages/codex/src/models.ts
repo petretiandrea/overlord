@@ -1,9 +1,11 @@
 import { spawn } from "node:child_process";
+import { codexCommand } from "./command.js";
 
 /** Query Codex's picker catalog without starting an agent turn. */
 export function listCodexModels(codexHome: string): Promise<string[]> {
   return new Promise((resolve, reject) => {
-    const child = spawn("codex", ["app-server"], {
+    const [bin, args] = codexCommand(["app-server"]);
+    const child = spawn(bin, args, {
       env: { ...process.env, CODEX_HOME: codexHome },
       stdio: ["pipe", "pipe", "ignore"],
     });

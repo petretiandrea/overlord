@@ -92,6 +92,28 @@ export class WorkspaceRunner implements TaskRunner {
     }
 
     await mkdir(dirname(workspace), { recursive: true });
+    if (process.platform === "win32") {
+      const authEnv = await this.repositoryCredentials?.environment(project.repository);
+      try {
+        onProgress?.("repository.clone");
+        await checked(
+          "git",
+          ["clone", "--branch", project.baseBranch, "--", project.repository, workspace],
+          { signal, env: authEnv },
+        );
+        onProgress?.("workspace.create");
+        await checked("git", ["-C", workspace, "checkout", "-b", branch], { signal });
+        return workspace;
+      } catch (error) {
+        await rm(dirname(workspace), {
+          recursive: true,
+          force: true,
+          maxRetries: 5,
+          retryDelay: 100,
+        });
+        throw error;
+      }
+    }
     const repository = join(
       resolve(this.workRoot),
       ".repositories",
@@ -196,6 +218,8 @@ export class WorkspaceRunner implements TaskRunner {
     taskId?: string,
   ): Promise<RunResult> {
     this.validateWorkspace(workspace);
+    if (recipe.environment.type === "host-readonly" && recipe.checks.length)
+      throw new Error("Host read-only runtime cannot execute project checks");
     const timeout = AbortSignal.timeout(recipe.limits.timeoutMinutes * 60_000);
     const combined = AbortSignal.any([signal, timeout]);
     onProgress?.("environment.start");

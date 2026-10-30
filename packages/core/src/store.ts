@@ -1,6 +1,7 @@
 import Database from "better-sqlite3";
 import { randomUUID } from "node:crypto";
 import type { AgentSelection, Project, Recipe, Task, TaskStatus, Workspace } from "./types.js";
+import type { ConversationTurnResult } from "./agent.js";
 import { parseProject } from "./config.js";
 
 export interface Run {
@@ -39,6 +40,19 @@ export interface RuntimeRecord {
     | "stopped"
     | "cleanup_failed";
   error: string | null;
+  updatedAt: string;
+}
+
+export interface AgentSessionRecord {
+  id: string;
+  workspaceId: string | null;
+  taskId: string | null;
+  conversationKey: string | null;
+  provider: string;
+  runtimeProvider: string | null;
+  nativeId: string | null;
+  status: "idle" | "running" | "interrupted" | "closed";
+  createdAt: string;
   updatedAt: string;
 }
 
@@ -102,8 +116,31 @@ export class Store {
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS conversation_sessions (
+        session_key TEXT PRIMARY KEY,
+        thread_id TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS conversation_turns (
+        session_key TEXT NOT NULL,
+        turn_key TEXT NOT NULL,
+        result TEXT NOT NULL,
+        PRIMARY KEY (session_key, turn_key)
+      );
+      CREATE TABLE IF NOT EXISTS agent_sessions (
+        id TEXT PRIMARY KEY,
+        workspace_id TEXT,
+        task_id TEXT UNIQUE,
+        conversation_key TEXT UNIQUE,
+        provider TEXT NOT NULL,
+        runtime_provider TEXT,
+        native_id TEXT,
+        status TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
     `);
     this.migrateWorkspaces();
+    this.migrateAgentSessions();
   }
 
   private migrateWorkspaces(): void {
@@ -237,6 +274,166 @@ export class Store {
     this.db.close();
   }
 
+  private migrateAgentSessions(): void {
+    this.db.transaction(() => {
+      const runColumns = this.db.pragma("table_info(runs)") as { name: string }[];
+      if (!runColumns.some((column) => column.name === "agent_session_id"))
+        this.db.exec("ALTER TABLE runs ADD COLUMN agent_session_id TEXT");
+      const taskRows = this.db
+        .prepare(
+          "SELECT id,workspace_id,agent_selection,thread_id,created_at,updated_at FROM tasks",
+        )
+        .all() as {
+        id: string;
+        workspace_id: string | null;
+        agent_selection: string | null;
+        thread_id: string | null;
+        created_at: string;
+        updated_at: string;
+      }[];
+      const insert = this.db.prepare(
+        `INSERT OR IGNORE INTO agent_sessions
+         (id,workspace_id,task_id,provider,runtime_provider,native_id,status,created_at,updated_at)
+         VALUES (?,?,?,?,?,?,?,?,?)`,
+      );
+      for (const row of taskRows) {
+        const selection = row.agent_selection
+          ? (JSON.parse(row.agent_selection) as AgentSelection)
+          : null;
+        insert.run(
+          randomUUID(),
+          row.workspace_id,
+          row.id,
+          selection?.provider ?? "codex",
+          null,
+          row.thread_id,
+          "idle",
+          row.created_at,
+          row.updated_at,
+        );
+      }
+      const conversations = this.db
+        .prepare("SELECT session_key,thread_id FROM conversation_sessions")
+        .all() as { session_key: string; thread_id: string }[];
+      const insertConversation = this.db.prepare(
+        `INSERT OR IGNORE INTO agent_sessions
+         (id,conversation_key,provider,native_id,status,created_at,updated_at)
+         VALUES (?,?,?,?,?,?,?)`,
+      );
+      for (const row of conversations) {
+        const now = new Date().toISOString();
+        insertConversation.run(
+          randomUUID(),
+          row.session_key,
+          "codex",
+          row.thread_id,
+          "idle",
+          now,
+          now,
+        );
+      }
+      this.db.exec(`UPDATE runs SET agent_session_id=(
+        SELECT id FROM agent_sessions WHERE agent_sessions.task_id=runs.task_id
+      ) WHERE agent_session_id IS NULL`);
+    })();
+  }
+
+  getAgentSessionForTask(taskId: string): AgentSessionRecord | null {
+    const row = this.db.prepare("SELECT * FROM agent_sessions WHERE task_id=?").get(taskId) as
+      Record<string, unknown> | undefined;
+    return row ? agentSessionFromRow(row) : null;
+  }
+
+  getAgentSessionForConversation(sessionKey: string): AgentSessionRecord | null {
+    const row = this.db
+      .prepare("SELECT * FROM agent_sessions WHERE conversation_key=?")
+      .get(sessionKey) as Record<string, unknown> | undefined;
+    return row ? agentSessionFromRow(row) : null;
+  }
+
+  getAgentSessionsForWorkspace(workspaceId: string): AgentSessionRecord[] {
+    return (
+      this.db
+        .prepare("SELECT * FROM agent_sessions WHERE workspace_id=? ORDER BY created_at,id")
+        .all(workspaceId) as Record<string, unknown>[]
+    ).map(agentSessionFromRow);
+  }
+
+  setAgentSessionStatus(taskId: string, status: AgentSessionRecord["status"]): void {
+    this.db
+      .prepare("UPDATE agent_sessions SET status=?,updated_at=? WHERE task_id=?")
+      .run(status, new Date().toISOString(), taskId);
+  }
+
+  setAgentSessionProvider(taskId: string, provider: string): void {
+    this.db.transaction(() => {
+      const current = this.getAgentSessionForTask(taskId);
+      if (!current) throw new Error("Agent session not found");
+      if (current.provider === provider) return;
+      const now = new Date().toISOString();
+      const nextId = randomUUID();
+      this.db
+        .prepare("UPDATE agent_sessions SET task_id=NULL,status='closed',updated_at=? WHERE id=?")
+        .run(now, current.id);
+      this.db
+        .prepare(
+          `INSERT INTO agent_sessions
+           (id,workspace_id,task_id,provider,runtime_provider,status,created_at,updated_at)
+           VALUES (?,?,?,?,?,'idle',?,?)`,
+        )
+        .run(nextId, current.workspaceId, taskId, provider, current.runtimeProvider, now, now);
+      this.db.prepare("UPDATE tasks SET thread_id=NULL,updated_at=? WHERE id=?").run(now, taskId);
+      this.db
+        .prepare("UPDATE runs SET agent_session_id=? WHERE task_id=? AND status='running'")
+        .run(nextId, taskId);
+    })();
+  }
+
+  getConversationThread(sessionKey: string): string | null {
+    const session = this.getAgentSessionForConversation(sessionKey);
+    if (session?.nativeId) return session.nativeId;
+    const row = this.db
+      .prepare("SELECT thread_id FROM conversation_sessions WHERE session_key=?")
+      .get(sessionKey) as { thread_id: string } | undefined;
+    return row?.thread_id ?? null;
+  }
+
+  saveConversationThread(sessionKey: string, threadId: string): void {
+    this.db.transaction(() => {
+      this.db
+        .prepare(
+          "INSERT INTO conversation_sessions VALUES (?,?) ON CONFLICT(session_key) DO UPDATE SET thread_id=excluded.thread_id",
+        )
+        .run(sessionKey, threadId);
+      const now = new Date().toISOString();
+      this.db
+        .prepare(
+          `INSERT INTO agent_sessions
+       (id,conversation_key,provider,native_id,status,created_at,updated_at)
+       VALUES (?,?,?,?,'idle',?,?)
+       ON CONFLICT(conversation_key) DO UPDATE SET native_id=excluded.native_id,
+         status='idle',updated_at=excluded.updated_at`,
+        )
+        .run(randomUUID(), sessionKey, "codex", threadId, now, now);
+    })();
+  }
+
+  getConversationTurn(sessionKey: string, turnKey: string): ConversationTurnResult | null {
+    const row = this.db
+      .prepare("SELECT result FROM conversation_turns WHERE session_key=? AND turn_key=?")
+      .get(sessionKey, turnKey) as { result: string } | undefined;
+    return row ? (JSON.parse(row.result) as ConversationTurnResult) : null;
+  }
+
+  saveConversationTurn(sessionKey: string, turnKey: string, result: ConversationTurnResult): void {
+    this.db.transaction(() => {
+      if (result.threadId) this.saveConversationThread(sessionKey, result.threadId);
+      this.db
+        .prepare("INSERT OR IGNORE INTO conversation_turns VALUES (?,?,?)")
+        .run(sessionKey, turnKey, JSON.stringify(result));
+    })();
+  }
+
   listProjects(): Project[] {
     const rows = this.db.prepare("SELECT configuration FROM projects ORDER BY id").all() as {
       configuration: string;
@@ -358,6 +555,13 @@ export class Store {
           now,
           now,
         );
+      this.db
+        .prepare(
+          `INSERT INTO agent_sessions
+         (id,workspace_id,task_id,provider,status,created_at,updated_at)
+         VALUES (?,?,?,?,'idle',?,?)`,
+        )
+        .run(randomUUID(), workspaceId, id, agentSelection?.provider ?? "codex", now, now);
       this.insertRun(id, prompt, idempotencyKey, now);
       this.addEvent(id, null, "task.queued", "");
 
@@ -397,9 +601,11 @@ export class Store {
     const id = randomUUID();
     this.db
       .prepare(
-        "INSERT INTO runs (id,task_id,prompt,status,idempotency_key,created_at,updated_at) VALUES (?,?,?,?,?,?,?)",
+        `INSERT INTO runs
+         (id,task_id,agent_session_id,prompt,status,idempotency_key,created_at,updated_at)
+         VALUES (?,?,(SELECT id FROM agent_sessions WHERE task_id=?),?,?,?,?,?)`,
       )
-      .run(id, taskId, prompt, "queued", key, now, now);
+      .run(id, taskId, taskId, prompt, "queued", key, now, now);
 
     return this.getRun(id)!;
   }
@@ -515,6 +721,15 @@ export class Store {
       : null;
   }
 
+  runtimeProviderForWorkspacePath(workspace: string): string | null {
+    const row = this.db
+      .prepare(
+        "SELECT r.provider FROM runtimes r JOIN workspaces w ON w.id=r.workspace_id WHERE w.path=?",
+      )
+      .get(workspace) as { provider: string } | undefined;
+    return row?.provider ?? null;
+  }
+
   runtimesToReconcile(terminalOnly = false): {
     workspace: string;
     taskStatus: TaskStatus;
@@ -563,6 +778,9 @@ export class Store {
            updated_at=excluded.updated_at`,
       )
       .run(workspace.id, provider, resourceId, status, error, new Date().toISOString());
+    this.db
+      .prepare("UPDATE agent_sessions SET runtime_provider=?,updated_at=? WHERE workspace_id=?")
+      .run(provider, new Date().toISOString(), workspace.id);
   }
 
   claimRun(projectLimits: Map<string, number>): Run | null {
@@ -684,9 +902,14 @@ export class Store {
   }
 
   setThreadId(taskId: string, threadId: string): void {
-    this.db
-      .prepare("UPDATE tasks SET thread_id=?,updated_at=? WHERE id=?")
-      .run(threadId, new Date().toISOString(), taskId);
+    this.db.transaction(() => {
+      this.db
+        .prepare("UPDATE tasks SET thread_id=?,updated_at=? WHERE id=?")
+        .run(threadId, new Date().toISOString(), taskId);
+      this.db
+        .prepare("UPDATE agent_sessions SET native_id=?,updated_at=? WHERE task_id=?")
+        .run(threadId, new Date().toISOString(), taskId);
+    })();
   }
 
   finishRun(
@@ -749,6 +972,10 @@ export class Store {
       );
     for (const row of rows) {
       const run = this.getRun(row.id)!;
+      this.setAgentSessionStatus(run.taskId, "interrupted");
+    }
+    for (const row of rows) {
+      const run = this.getRun(row.id)!;
       tasks.push(this.getTask(run.taskId)!);
     }
     return tasks;
@@ -785,6 +1012,21 @@ function workspaceFromRow(row: Record<string, unknown>): Workspace {
     startRef: row.start_ref as string | null,
     initialBranch: String(row.initial_branch),
     status: row.status as Workspace["status"],
+    createdAt: String(row.created_at),
+    updatedAt: String(row.updated_at),
+  };
+}
+
+function agentSessionFromRow(row: Record<string, unknown>): AgentSessionRecord {
+  return {
+    id: String(row.id),
+    workspaceId: row.workspace_id as string | null,
+    taskId: row.task_id as string | null,
+    conversationKey: row.conversation_key as string | null,
+    provider: String(row.provider),
+    runtimeProvider: row.runtime_provider as string | null,
+    nativeId: row.native_id as string | null,
+    status: row.status as AgentSessionRecord["status"],
     createdAt: String(row.created_at),
     updatedAt: String(row.updated_at),
   };

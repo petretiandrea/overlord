@@ -10,6 +10,7 @@ export interface CommandOptions {
   input?: string;
   onLine?: (line: string) => void;
   env?: NodeJS.ProcessEnv;
+  cwd?: string;
 }
 
 export function run(
@@ -22,6 +23,7 @@ export function run(
       stdio: ["pipe", "pipe", "pipe"],
       signal: options.signal,
       env: options.env,
+      cwd: options.cwd,
     });
     let output = "";
     let pending = "";

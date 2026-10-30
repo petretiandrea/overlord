@@ -1,10 +1,18 @@
-import { randomBytes } from "node:crypto";
-import { Coordinator, Store, type AgentSelection, type RepositoryResolver } from "@overlord/core";
+import { randomBytes, randomUUID } from "node:crypto";
+import {
+  Coordinator,
+  Store,
+  type AgentSelection,
+  type ConversationPlatform,
+  type ConversationTurnResult,
+  type RepositoryResolver,
+} from "@overlord/core";
 import {
   authorizationUrl,
   exchangeOAuthCode,
   LinearClient,
   parseAgentEvent,
+  parseProjectCommentMention,
   refreshOAuthToken,
   type LinearAgentClient,
 } from "./client.js";
@@ -48,6 +56,7 @@ export class LinearAdapter {
     private readonly makeClient: (token: string) => LinearAgentClient = (token) =>
       new LinearClient(token),
     private readonly repositoryResolver?: RepositoryResolver,
+    private readonly conversationPlatform?: ConversationPlatform,
   ) {
     this.unsubscribe = coordinator.onEvent(() => void this.deliverEvents());
     this.timer = setInterval(() => {
@@ -248,7 +257,11 @@ export class LinearAdapter {
     if (this.processing.has(item.deliveryId)) return;
     this.processing.add(item.deliveryId);
 
-    const sessionId = parseAgentEvent(JSON.parse(item.payload))?.sessionId ?? item.deliveryId;
+    const payload = JSON.parse(item.payload);
+    const mention = parseProjectCommentMention(payload);
+    const sessionId =
+      parseAgentEvent(payload)?.sessionId ??
+      (mention ? `comment:${mention.organizationId}:${mention.threadId}` : item.deliveryId);
     const previous = this.sessionTails.get(sessionId);
     const work = (previous ?? Promise.resolve())
       .catch(() => undefined)
@@ -269,7 +282,14 @@ export class LinearAdapter {
 
   private async processWebhook(item: Webhook): Promise<void> {
     try {
-      const event = parseAgentEvent(JSON.parse(item.payload));
+      const payload = JSON.parse(item.payload);
+      const mention = parseProjectCommentMention(payload);
+      if (mention) {
+        await this.processProjectCommentMention(mention);
+        this.linearStore.markWebhookDone(item.deliveryId);
+        return;
+      }
+      const event = parseAgentEvent(payload);
       if (!event) {
         this.linearStore.markWebhookDone(item.deliveryId);
         return;
@@ -491,6 +511,66 @@ export class LinearAdapter {
       console.error("Linear webhook processing failed", item.deliveryId, error);
       this.linearStore.deferWebhook(item.deliveryId);
     }
+  }
+
+  private async processProjectCommentMention(
+    mention: NonNullable<ReturnType<typeof parseProjectCommentMention>>,
+  ): Promise<void> {
+    const client = await this.client(mention.organizationId);
+    let saved = this.linearStore.getCommentMention(mention.commentId);
+    if (!saved) {
+      const mapping = this.mappings.find((entry) => entry.linearProjectId === mention.projectId);
+      const project = this.coordinator
+        .listProjects()
+        .find((entry) => entry.id === mapping?.projectId);
+      const result: ConversationTurnResult = this.conversationPlatform
+        ? await this.conversationPlatform.runTurn(
+            `linear:${mention.organizationId}:${mention.threadId}`,
+            {
+              ...(project
+                ? { repository: project.repository, baseBranch: project.baseBranch }
+                : {}),
+              prompt: mention.body,
+            },
+            `linear:${mention.organizationId}:${mention.commentId}`,
+          )
+        : { reply: "Agente conversazionale non configurato." };
+      const teams = result.workspaceRequest
+        ? await client.getProjectTeamIds(mention.projectId)
+        : [];
+      const canEscalate = result.workspaceRequest && project && teams.length === 1;
+      const reply =
+        result.workspaceRequest && !canEscalate
+          ? `${result.reply}\n\nNon posso avviare un Dev Container: serve un repository associato e un solo team nel progetto Linear.`
+          : result.reply;
+      this.linearStore.saveCommentMention(
+        mention.commentId,
+        reply,
+        randomUUID(),
+        canEscalate ? randomUUID() : null,
+        canEscalate ? result.workspaceRequest!.title : null,
+        canEscalate ? result.workspaceRequest!.description : null,
+      );
+      saved = this.linearStore.getCommentMention(mention.commentId)!;
+    }
+    let reply = saved.reply;
+    if (saved.issueId && saved.issueTitle && saved.issueDescription) {
+      const teams = await client.getProjectTeamIds(mention.projectId);
+      if (teams.length !== 1) throw new Error("Project team changed during workspace escalation");
+      const issue = await client.createProjectIssue(
+        teams[0],
+        mention.projectId,
+        saved.issueTitle,
+        `${saved.issueDescription}\n\nRequested from project comment ${mention.commentId}.`,
+        saved.issueId,
+      );
+      if (!saved.sessionStarted) {
+        await client.createAgentSessionOnIssue(issue.id);
+        this.linearStore.markCommentSessionStarted(mention.commentId);
+      }
+      reply = `${reply}\n\nHo aperto ${issue.url} e richiesto il lavoro nel Dev Container.`;
+    }
+    await client.createProjectComment(mention.projectId, mention.commentId, reply, saved.replyId);
   }
 
   private async deliverEvents(): Promise<void> {

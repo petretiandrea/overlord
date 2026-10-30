@@ -12,3 +12,28 @@ export interface AgentRunner {
     startPrompt?: string,
   ): Promise<Pick<RunResult, "summary" | "threadId">>;
 }
+
+export interface ConversationTurnRequest {
+  repository?: string;
+  baseBranch?: string;
+  prompt: string;
+  threadId?: string;
+}
+
+export interface ConversationTurnResult {
+  reply: string;
+  threadId?: string;
+  workspaceRequest?: { title: string; description: string };
+}
+
+export interface ConversationAgent {
+  runTurn(request: ConversationTurnRequest): Promise<ConversationTurnResult>;
+}
+
+export interface ConversationPlatform {
+  runTurn(
+    sessionKey: string,
+    request: Omit<ConversationTurnRequest, "threadId">,
+    turnKey?: string,
+  ): Promise<ConversationTurnResult>;
+}

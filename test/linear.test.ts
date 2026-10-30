@@ -8,6 +8,7 @@ import {
   authorizationUrl,
   exchangeOAuthCode,
   parseAgentEvent,
+  parseProjectCommentMention,
   refreshOAuthToken,
   verifyWebhook,
 } from "@overlord/linear";
@@ -126,6 +127,32 @@ test("agent events normalize created, prompted and stop", () => {
   );
   assert.equal(parseAgentEvent({ type: "Issue", action: "created", agentSession }), null);
   assert.equal(parseAgentEvent({ type: "AgentSessionEvent", action: "created" }), null);
+});
+
+test("project comment mentions expose project, thread and body", () => {
+  assert.deepEqual(
+    parseProjectCommentMention({
+      type: "AppUserNotification",
+      action: "projectCommentMention",
+      organizationId: "org-1",
+      notification: {
+        project: { id: "project-1" },
+        comment: { id: "comment-2", body: "@Overlord inspect this" },
+        parentCommentId: "comment-1",
+      },
+    }),
+    {
+      organizationId: "org-1",
+      projectId: "project-1",
+      commentId: "comment-2",
+      threadId: "comment-1",
+      body: "@Overlord inspect this",
+    },
+  );
+  assert.equal(
+    parseProjectCommentMention({ type: "AppUserNotification", action: "issueCommentMention" }),
+    null,
+  );
 });
 
 test("SDK wrapper sends agent activities and appends external URLs", async () => {

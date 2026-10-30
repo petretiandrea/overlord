@@ -15,7 +15,7 @@ test("copies Codex login into private shared home and reuses refreshed session",
     const destination = join(mount.source, "auth.json");
     assert.equal(mount.target, "/overlord/codex-home");
     assert.equal(await readFile(destination, "utf8"), "original");
-    assert.equal((await stat(destination)).mode & 0o777, 0o600);
+    if (process.platform !== "win32") assert.equal((await stat(destination)).mode & 0o777, 0o600);
     await writeFile(destination, "refreshed");
     await credentials.prepare();
     assert.equal(await readFile(destination, "utf8"), "refreshed");

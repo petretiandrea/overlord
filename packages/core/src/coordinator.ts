@@ -17,6 +17,7 @@ function reportedPullRequest(summary: string): string | null {
 export class Coordinator {
   private readonly projects: Map<string, Project>;
   private readonly controllers = new Map<string, AbortController>();
+  private readonly turnStops = new Set<string>();
   private readonly active = new Set<Promise<void>>();
   private readonly events = new EventEmitter();
   private timer: NodeJS.Timeout | undefined;
@@ -81,6 +82,13 @@ export class Coordinator {
     await this.recovery;
     await Promise.allSettled([...this.active]);
     if (this.cleanupPromise) await this.cleanupPromise;
+  }
+
+  stopTurn(taskId: string): void {
+    const controller = this.controllers.get(taskId);
+    if (!controller) throw new Error("No active agent turn");
+    this.turnStops.add(taskId);
+    controller.abort();
   }
 
   onEvent(listener: (event: TaskEvent) => void): () => void {
@@ -245,28 +253,45 @@ export class Coordinator {
         }
       }
       progress("recipe.ready");
+      this.store.setAgentSessionProvider(task.id, recipe.agent.type);
+      this.store.setAgentSessionStatus(task.id, "running");
+      const placement = this.store.addEvent(
+        task.id,
+        runId,
+        "runtime.placement",
+        JSON.stringify({
+          provider: recipe.environment.type,
+          reason: recipe.version === 2 ? "recipe" : "legacy-or-default-recipe",
+        }),
+      );
+      this.events.emit("event", placement);
 
       const startPrompt =
         run.prompt === task.prompt
           ? task.prompt
           : `Original task:\n${task.prompt}\n\nCurrent instruction:\n${run.prompt}`;
-      const prompt = task.threadId ? run.prompt : startPrompt;
+      const nativeSessionId = this.store.getAgentSessionForTask(task.id)?.nativeId ?? task.threadId;
+      const prompt = nativeSessionId ? run.prompt : startPrompt;
       if (["failed", "cleanup_failed"].includes(this.store.getRuntime(task.id)?.status ?? "")) {
         await this.runner.stopWorkspace(workspace);
         this.store.setRuntime(task.id, recipe.environment.type, "stopped");
       }
-      const result = await this.runner.execute(
-        workspace,
-        task.agentSelection
+      if (task.agentSelection && recipe.agent.type !== "codex")
+        throw new Error("Codex selection cannot override ACP recipe");
+      const selectedRecipe: typeof recipe =
+        task.agentSelection && recipe.agent.type === "codex"
           ? {
               ...recipe,
               agent: {
                 ...recipe.agent,
-                ...task.agentSelection,
-                type: task.agentSelection.provider,
+                model: task.agentSelection.model ?? recipe.agent.model,
+                effort: task.agentSelection.effort ?? recipe.agent.effort,
               },
             }
-          : recipe,
+          : recipe;
+      const result = await this.runner.execute(
+        workspace,
+        selectedRecipe,
         prompt,
         (event) => {
           if (
@@ -295,7 +320,7 @@ export class Coordinator {
           this.events.emit("event", saved);
         },
         controller.signal,
-        task.threadId ?? undefined,
+        nativeSessionId ?? undefined,
         progress,
         startPrompt,
         (resource) => {
@@ -324,6 +349,7 @@ export class Coordinator {
         .join("\n\n");
 
       this.store.finishRun(runId, "completed", message, null);
+      this.store.setAgentSessionStatus(task.id, "idle");
       this.emitLatest(task.id);
     } catch (error) {
       const runtime = this.store.getRuntime(task.id);
@@ -348,18 +374,22 @@ export class Coordinator {
           }
         }
       }
+      const turnStopped = this.turnStops.delete(task.id);
       const cancelled =
-        controller.signal.aborted || this.store.getTask(task.id)?.status === "cancelled";
+        !turnStopped &&
+        (controller.signal.aborted || this.store.getTask(task.id)?.status === "cancelled");
       this.store.finishRun(
         runId,
         cancelled ? "cancelled" : "failed",
         null,
-        error instanceof Error ? error.message : String(error),
+        turnStopped ? "Agent turn stopped" : error instanceof Error ? error.message : String(error),
       );
+      this.store.setAgentSessionStatus(task.id, cancelled ? "closed" : "interrupted");
       if (cancelled) await this.stopCancelledRuntime(task.id);
 
       this.emitLatest(task.id);
     } finally {
+      this.turnStops.delete(task.id);
       this.controllers.delete(task.id);
       void this.tick();
     }

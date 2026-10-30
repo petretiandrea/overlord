@@ -1,9 +1,14 @@
 import { useEffect, useState } from "react";
 import { RotateCw } from "lucide-react";
-import { api, date, type Runtime, type Task, type Workspace } from "../api";
+import { api, date, type AgentSession, type Runtime, type Task, type Workspace } from "../api";
 import { Badge, Empty, Notice, PageHeader, Panel } from "../components";
 
-type Detail = { workspace: Workspace; tasks: Task[]; runtime: Runtime | null };
+type Detail = {
+  workspace: Workspace;
+  tasks: Task[];
+  runtime: Runtime | null;
+  agentSessions: AgentSession[];
+};
 
 export function WorkspacesPage() {
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
@@ -52,7 +57,7 @@ export function WorkspacesPage() {
       <PageHeader
         eyebrow="AMBIENTI"
         title="Workspace"
-        description="Un worktree per issue, con container riutilizzato o sospeso durante l’inattività."
+        description="Checkout e sessioni agente, con ambiente riutilizzato o sospeso durante l’inattività."
         action={
           <button className="button button-secondary" onClick={() => void refresh()}>
             <RotateCw size={16} /> Aggiorna
@@ -115,7 +120,10 @@ export function WorkspacesPage() {
                   Stato <strong>{detail.workspace.status}</strong>
                 </span>
                 <span>
-                  Container <strong>{detail.runtime?.status ?? "non avviato"}</strong>
+                  Ambiente{" "}
+                  <strong>
+                    {detail.runtime?.provider ?? "—"} · {detail.runtime?.status ?? "non avviato"}
+                  </strong>
                 </span>
               </div>
               <div className="info-block">
@@ -130,6 +138,13 @@ export function WorkspacesPage() {
                 <span>Worktree</span>
                 <code>{detail.workspace.path ?? "Rimosso"}</code>
               </div>
+              <h3>Sessioni agente</h3>
+              {detail.agentSessions.map((agentSession) => (
+                <div className="related-row" key={agentSession.id}>
+                  <strong>{agentSession.provider}</strong>
+                  <Badge value={agentSession.status} />
+                </div>
+              ))}
               <h3>Task associati</h3>
               {detail.tasks.length ? (
                 detail.tasks.map((task) => (

@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import test from "node:test";
 
 test("auth setup stores Codex login and reads GitHub App without gh login", () => {
@@ -20,16 +20,22 @@ test("auth setup stores Codex login and reads GitHub App without gh login", () =
       privateKey: privateKey.export({ type: "pkcs8", format: "pem" }).toString(),
     }),
   );
-  writeFileSync(
-    join(bin, "codex"),
-    `#!/bin/sh
+  if (process.platform === "win32")
+    writeFileSync(
+      join(bin, "codex.ps1"),
+      'param($ActionName, $SubAction)\nif ($SubAction -eq "status") { if (-not (Test-Path (Join-Path $env:CODEX_HOME "auth.json"))) { exit 1 }; Write-Output "Logged in using ChatGPT" } else { New-Item -ItemType Directory -Force $env:CODEX_HOME | Out-Null; Set-Content (Join-Path $env:CODEX_HOME "auth.json") "subscription" }\n',
+    );
+  else
+    writeFileSync(
+      join(bin, "codex"),
+      `#!/bin/sh
 case "$1 $2" in
   "login status") test -f "$CODEX_HOME/auth.json" || exit 1; echo 'Logged in using ChatGPT' ;;
   "login ") mkdir -p "$CODEX_HOME"; echo subscription > "$CODEX_HOME/auth.json" ;;
 esac
 `,
-    { mode: 0o755 },
-  );
+      { mode: 0o755 },
+    );
   writeFileSync(
     join(bin, "gh"),
     `#!/bin/sh
@@ -41,7 +47,7 @@ exit 1
   try {
     const env = {
       ...process.env,
-      PATH: `${bin}:${process.env.PATH}`,
+      PATH: `${bin}${delimiter}${process.env.PATH}`,
       OVERLORD_DATA_DIR: dataDir,
       OVERLORD_CODEX_AUTH_FILE: join(root, "missing-host-auth.json"),
     };

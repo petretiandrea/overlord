@@ -223,6 +223,16 @@ export class GitHubAppAuth implements RepositoryCredentials {
     env[`GIT_CONFIG_VALUE_${count + 1}`] = "ssh://git@github.com/";
     env[`GIT_CONFIG_KEY_${count + 2}`] = "credential.helper";
     env[`GIT_CONFIG_VALUE_${count + 2}`] = "";
+    // Git before 2.31 ignores GIT_CONFIG_COUNT. Keep SSH rewrite and disable
+    // credential helpers on older installations without writing host config.
+    env.GIT_CONFIG_PARAMETERS = [
+      env.GIT_CONFIG_PARAMETERS,
+      "'url.https://github.com/.insteadOf=git@github.com:'",
+      "'url.https://github.com/.insteadOf=ssh://git@github.com/'",
+      "'credential.helper='",
+    ]
+      .filter(Boolean)
+      .join(" ");
     return env;
   }
 

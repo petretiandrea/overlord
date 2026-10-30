@@ -118,3 +118,18 @@ test("Codex receives selected model and effort", async () => {
   assert.ok(execArgs.includes("gpt-6.1-sol"));
   assert.ok(execArgs.includes('model_reasoning_effort="high"'));
 });
+
+test("host read-only runtime keeps Codex sandbox read-only", async () => {
+  let execArgs: string[] = [];
+  const session: EnvironmentSession = {
+    resource: { provider: "host-readonly", id: "checkout" },
+    sandbox: "read-only",
+    run: async (args) => {
+      if (args.includes("login")) return { exitCode: 0, output: "Logged in using ChatGPT" };
+      if (args.includes("exec")) execArgs = args;
+      return { exitCode: 0, output: "" };
+    },
+  };
+  await runCodexTurn(session, "codex", "Inspect", () => {}, new AbortController().signal);
+  assert.deepEqual(execArgs.slice(0, 5), ["codex", "exec", "--json", "--sandbox", "read-only"]);
+});

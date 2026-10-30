@@ -1,4 +1,5 @@
 import type { CommandOptions, CommandResult } from "./process.js";
+import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import type { Recipe } from "./types.js";
 
 export interface RuntimeResource {
@@ -8,8 +9,11 @@ export interface RuntimeResource {
 
 export interface EnvironmentSession {
   resource: RuntimeResource;
+  sandbox?: "read-only" | "container";
+  cwd?: string;
   run(args: string[], options?: CommandOptions): Promise<CommandResult>;
-  mcpServers?: { name: string; url: string; bearerTokenEnvVar: string }[];
+  open?(args: string[], signal: AbortSignal): ChildProcessWithoutNullStreams;
+  mcpServers?: { name: string; url: string; bearerTokenEnvVar: string; bearerToken?: string }[];
   close?(): void;
 }
 
