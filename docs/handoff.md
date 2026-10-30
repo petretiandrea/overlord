@@ -1,5 +1,9 @@
 # Overlord handoff
 
+## Update 2026-10-30: host read-only project gate
+
+Host read-only task Runs now require both `OVERLORD_ALLOW_HOST_READONLY=1` and project ID in comma-separated `OVERLORD_HOST_READONLY_PROJECTS`. Coordinator rejects other projects before environment start; recipe alone cannot activate host execution. This is an operator gate for trusted projects, not a filesystem isolation boundary. Codex still runs as host user and can read files allowed to that user. A restricted worker or OS sandbox remains required before admitting untrusted repositories.
+
 ## Update 2026-10-30: ACP authentication and MCP provider checks
 
 OpenCode 1.19.5 real-provider test now asserts advertised `opencode-login` and HTTP MCP capabilities. It starts an authenticated temporary MCP HTTP server, calls `pilot_marker` through the ACP provider, checks the Bearer header and verifies lease revocation after the run. OpenCode login itself is interactive and was not tested headlessly. Separate `test/acp-auth-real.integration.test.ts` confirms `codex-acp` 0.16.0 advertises `chatgpt`, accepts `authenticate` with the existing Codex ChatGPT login and creates a native session. Prompt success is not required by that auth test; current ChatGPT account rejects tested models. Both live tests require `RUN_REAL_ACP_INTEGRATION=1`. ACP now rejects recipe auth methods absent from provider advertisement. Coordinator rejects ACP Runs lacking `agent.version` or `agent.model` pins after project rollout opt-in. Remaining work includes persistent-process recovery, host isolation, Windows worktree migration, policy consolidation and Codex app-server.

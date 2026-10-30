@@ -92,7 +92,7 @@ Nei task Linear, Codex riceve MCP `overlord_linear`: legge issue corrente, crea 
 
 ## Ambienti e agenti sperimentali
 
-Recipe `version: 1` mantiene Codex nel Dev Container. Recipe `version: 2` può selezionare `devcontainer` oppure `host-readonly`. Quest'ultimo richiede `OVERLORD_ALLOW_HOST_READONLY=1`, Codex CLI standard e `checks: []`; usa sandbox Codex `read-only`, non riceve token GitHub/Linear e non esegue comandi di progetto. Scegliere questa modalità solo per repository fidati: sandbox read-only non isola letture dell'intero host. Fallimento del container non attiva host come fallback.
+Recipe `version: 1` mantiene Codex nel Dev Container. Recipe `version: 2` può selezionare `devcontainer` oppure `host-readonly`. Quest'ultimo richiede `OVERLORD_ALLOW_HOST_READONLY=1`, ID progetto in `OVERLORD_HOST_READONLY_PROJECTS` (lista separata da virgole), Codex CLI standard e `checks: []`; usa sandbox Codex `read-only`, non riceve token GitHub/Linear e non esegue comandi di progetto. Scegliere questa modalità solo per repository fidati: sandbox read-only non isola letture dell'intero host. Fallimento del container non attiva host come fallback.
 
 ```yaml
 version: 2

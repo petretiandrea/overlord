@@ -174,6 +174,58 @@ test("ACP rollout requires project opt-in and allows retry after activation", as
   }
 });
 
+test("host read-only rollout requires project allowlist before execution", async () => {
+  const root = mkdtempSync(join(tmpdir(), "overlord-host-rollout-"));
+  const workspace = join(root, "repo");
+  mkdirSync(workspace);
+  writeFileSync(
+    join(workspace, "overlord.yaml"),
+    "version: 2\nenvironment:\n  type: host-readonly\nagent:\n  type: codex\nchecks: []\nlimits:\n  timeoutMinutes: 1\n  retainWorkspaceHours: 1\n",
+  );
+  const project: Project = {
+    id: "trusted",
+    repository: "unused",
+    baseBranch: "main",
+    recipePath: "overlord.yaml",
+    maxConcurrentRuns: 1,
+  };
+  let executions = 0;
+  const runner: TaskRunner = {
+    prepare: async () => workspace,
+    inspectWorkspace: async () => null,
+    execute: async () => {
+      executions++;
+      return { summary: "done", checks: [] };
+    },
+    stopWorkspace: async () => {},
+    dispose: async () => {},
+  };
+  const previous = process.env.OVERLORD_HOST_READONLY_PROJECTS;
+  delete process.env.OVERLORD_HOST_READONLY_PROJECTS;
+  const store = new Store(join(root, "state.db"));
+  const coordinator = new Coordinator([project], store, runner);
+  try {
+    const task = coordinator.submitTask("trusted", "work");
+    for (let i = 0; i < 100 && store.getTask(task.id)?.status !== "failed"; i++)
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.match(
+      store.getTask(task.id)?.error ?? "",
+      /Host read-only disabled for project trusted/,
+    );
+    assert.equal(executions, 0);
+    process.env.OVERLORD_HOST_READONLY_PROJECTS = "trusted";
+    coordinator.addInstruction(task.id, "retry");
+    await completed(store, task.id);
+    assert.equal(executions, 1);
+  } finally {
+    await coordinator.stop();
+    store.close();
+    if (previous === undefined) delete process.env.OVERLORD_HOST_READONLY_PROJECTS;
+    else process.env.OVERLORD_HOST_READONLY_PROJECTS = previous;
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("retry includes original task when first run failed before Codex session", async () => {
   const root = mkdtempSync(join(tmpdir(), "overlord-context-"));
   const workspace = join(root, "repo");

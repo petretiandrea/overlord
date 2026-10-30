@@ -254,6 +254,15 @@ export class Coordinator {
       }
       progress("recipe.ready");
       if (
+        recipe.environment.type === "host-readonly" &&
+        !process.env.OVERLORD_HOST_READONLY_PROJECTS?.split(",")
+          .map((id) => id.trim())
+          .includes(project.id)
+      )
+        throw new Error(
+          `Host read-only disabled for project ${project.id}; add it to OVERLORD_HOST_READONLY_PROJECTS`,
+        );
+      if (
         recipe.agent.type === "acp" &&
         !process.env.OVERLORD_ACP_PROJECTS?.split(",")
           .map((id) => id.trim())
