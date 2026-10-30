@@ -86,7 +86,7 @@ test("loads ACP recipe in Dev Container and rejects ACP on host", async () => {
     .replace("version: 1", "version: 2")
     .replace(
       "  type: codex",
-      "  type: acp\n  command: opencode\n  args: [acp]\n  model: gpt-6.1-sol",
+      "  type: acp\n  command: opencode\n  args: [acp]\n  version: 1.19.5\n  model: gpt-6.1-sol",
     );
   await writeFile(path, acp);
   const recipe = await loadRecipe(repo, project);
@@ -94,6 +94,7 @@ test("loads ACP recipe in Dev Container and rejects ACP on host", async () => {
     type: "acp",
     command: "opencode",
     args: ["acp"],
+    version: "1.19.5",
     model: "gpt-6.1-sol",
   });
   await writeFile(

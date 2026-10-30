@@ -1,5 +1,9 @@
 # Overlord handoff
 
+## Update 2026-10-30: ACP pilot policy and lifecycle
+
+OpenCode 1.19.5 pilot test now covers prompt, follow-up across ACP processes, stop during streamed output, denied file-read permission, transport crash after native session creation, and `session/load` recovery. Recipe pins `agent.version` and `agent.model`; runtime checks provider version. `OVERLORD_ACP_PROJECTS` gates new ACP Runs by project ID; remove ID for rollback. Test command: `RUN_REAL_ACP_INTEGRATION=1 node --import tsx --test test/acp-real.integration.test.ts` (PowerShell: set `$env:RUN_REAL_ACP_INTEGRATION='1'`). Auth and MCP with real provider remain untested.
+
 ## Update 2026-10-30: real ACP provider pilot
 
 Opt-in integration test `RUN_REAL_ACP_INTEGRATION=1 node --import tsx --test test/acp-real.integration.test.ts` passes against OpenCode 1.19.5 in a Dev Container with free `opencode/beam-free`: first prompt and follow-up across separate ACP processes. Recipe v2 now supports optional `agent.model` using advertised `session/set_config_option`. `codex-acp` 0.16.0 completed initialize/new but ChatGPT account rejected its default `gpt-5.5` and explicit `gpt-6.1-sol`, `gpt-6-sol`, `gpt-5.3-codex` at prompt. Real-provider cancellation, permissions, crash and MCP remain unverified.

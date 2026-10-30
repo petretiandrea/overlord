@@ -183,6 +183,14 @@ export class AcpAgent implements AgentRunner {
     if (agent.permissions === "allow-once" && process.env.OVERLORD_ALLOW_ACP_PERMISSIONS !== "1")
       throw new Error("ACP permissions require OVERLORD_ALLOW_ACP_PERMISSIONS=1");
     signal.throwIfAborted();
+    if (agent.version) {
+      const result = await session.run([agent.command, "--version"], { signal });
+      const actual = result.output.match(/\b\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?\b/)?.[0];
+      if (result.exitCode !== 0 || actual !== agent.version)
+        throw new Error(
+          `ACP provider version mismatch: expected ${agent.version}, got ${actual ?? "unavailable"}`,
+        );
+    }
     const child = session.open([agent.command, ...agent.args], signal);
     let summary = "";
     let collecting = false;

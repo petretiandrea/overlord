@@ -102,6 +102,30 @@ test("ACP selects advertised model before prompt and follow-up", async () => {
   assert.equal(second.summary, "Done");
 });
 
+test("ACP rejects mismatched provider version before starting process", async () => {
+  const agent = new AcpAgent();
+  const config = { type: "acp" as const, command: "opencode", args: ["acp"], version: "1.19.5" };
+  await assert.rejects(
+    () =>
+      agent.run(
+        { ...session(), run: async () => ({ exitCode: 0, output: "1.19.4\n" }) },
+        config,
+        "work",
+        () => {},
+        new AbortController().signal,
+      ),
+    /ACP provider version mismatch: expected 1\.19\.5, got 1\.19\.4/,
+  );
+  const result = await agent.run(
+    { ...session(), run: async () => ({ exitCode: 0, output: "1.19.5\n" }) },
+    config,
+    "work",
+    () => {},
+    new AbortController().signal,
+  );
+  assert.equal(result.summary, "Done");
+});
+
 test("ACP allows one tool call only with explicit recipe permission", async () => {
   const allowServer = server
     .replace("options:[]", "options:[{optionId:'once',kind:'allow_once'}]")

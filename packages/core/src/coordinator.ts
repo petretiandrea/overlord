@@ -253,6 +253,13 @@ export class Coordinator {
         }
       }
       progress("recipe.ready");
+      if (
+        recipe.agent.type === "acp" &&
+        !process.env.OVERLORD_ACP_PROJECTS?.split(",")
+          .map((id) => id.trim())
+          .includes(project.id)
+      )
+        throw new Error(`ACP disabled for project ${project.id}; add it to OVERLORD_ACP_PROJECTS`);
       this.store.setAgentSessionProvider(task.id, recipe.agent.type);
       this.store.setAgentSessionStatus(task.id, "running");
       const placement = this.store.addEvent(

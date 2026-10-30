@@ -106,7 +106,27 @@ limits:
   retainWorkspaceHours: 24
 ```
 
-Per agenti ACP, `version: 2` accetta `agent: { type: acp, command: opencode, args: [acp] }` in Dev Container che contiene il comando. `agent.model` opzionale seleziona un modello solo se server ACP pubblica `configOptions` con selettore `model`; altrimenti la recipe fallisce esplicitamente. Overlord gestisce sessioni ACP su stdio, follow-up, eventi, stop e MCP HTTP se server dichiara supporto. Richieste permessi headless vengono negate per default. `agent.permissions: allow-once` richiede anche opt-in operatore `OVERLORD_ALLOW_ACP_PERMISSIONS=1`; ogni richiesta può autorizzare soltanto opzione ACP `allow_once`. Il repository da solo non può abilitare permessi. Test opt-in `RUN_REAL_ACP_INTEGRATION=1 node --import tsx --test test/acp-real.integration.test.ts` passa con OpenCode 1.19.5 e modello gratuito `opencode/beam-free` nel Dev Container. `codex-acp` 0.16.0 accetta handshake e `session/new`, ma prompt con account ChatGPT corrente fallisce per modello non supportato. Server ACP non verificati non sono installati automaticamente. Codex continua a usare `codex exec`; controllo con `codex app-server` resta da implementare.
+Per agenti ACP, `version: 2` accetta `agent: { type: acp, command: opencode, args: [acp] }` in Dev Container che contiene il comando. `agent.model` opzionale seleziona un modello solo se server ACP pubblica `configOptions` con selettore `model`; altrimenti la recipe fallisce esplicitamente. Overlord gestisce sessioni ACP su stdio, follow-up, eventi, stop e MCP HTTP se server dichiara supporto. Richieste permessi headless vengono negate per default. `agent.permissions: allow-once` richiede anche opt-in operatore `OVERLORD_ALLOW_ACP_PERMISSIONS=1`; ogni richiesta può autorizzare soltanto opzione ACP `allow_once`. Il repository da solo non può abilitare permessi. Test opt-in `RUN_REAL_ACP_INTEGRATION=1 node --import tsx --test test/acp-real.integration.test.ts` passa con OpenCode 1.19.5 e modello gratuito `opencode/beam-free` nel Dev Container: prompt, follow-up, stop durante stream, permesso negato, crash del trasporto e ripresa. `codex-acp` 0.16.0 accetta handshake e `session/new`, ma prompt con account ChatGPT corrente fallisce per modello non supportato. Server ACP non verificati non sono installati automaticamente. Codex continua a usare `codex exec`; controllo con `codex app-server` resta da implementare.
+
+Pilot ACP per progetto: `OVERLORD_ACP_PROJECTS=project-id` abilita solo ID indicati; rimuovere ID disabilita nuovi Run ACP. La recipe del progetto fissa versione e modello; Overlord controlla `opencode --version` prima del turno. Il Dev Container deve installare versione corrispondente, per esempio `npm install -g opencode-ai@1.19.5` nel Dockerfile.
+
+```yaml
+version: 2
+environment:
+  type: devcontainer
+  config: .devcontainer/devcontainer.json
+agent:
+  type: acp
+  command: opencode
+  args: [acp, --pure]
+  version: 1.19.5
+  model: opencode/beam-free
+  permissions: deny
+checks: []
+limits:
+  timeoutMinutes: 90
+  retainWorkspaceHours: 48
+```
 
 `GET /tasks/:id` espone `agentSession`; `GET /workspaces/:id` espone `agentSessions`. ID nativo viene conservato separatamente da ID Task e workspace. Su Windows nuovi workspace usano clone Git indipendente per rendere `.git` accessibile al Dev Container Linux; worktree creati da versioni precedenti richiedono migrazione manuale prima di riaprire container. [Checklist piattaforma](docs/execution-platform-tasks.md) traccia lavoro residuo.
 
