@@ -1,6 +1,7 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { checked, run, type RepositoryCredentials } from "@overlord/core";
+import { checked, type RepositoryCredentials } from "@overlord/core";
+import { DockerConversationComputer } from "./conversation-computer.js";
 import type {
   ConversationAgent,
   ConversationTurnRequest,
@@ -32,6 +33,8 @@ const outputSchema = {
 };
 
 export class CodexConversationAgent implements ConversationAgent {
+  private readonly computer = new DockerConversationComputer();
+
   constructor(
     private readonly dataDir: string,
     private readonly credentials: { prepare(): Promise<{ source: string }> },
@@ -99,46 +102,28 @@ export class CodexConversationAgent implements ConversationAgent {
         "exec",
         "--json",
         "--sandbox",
-        "read-only",
+        "danger-full-access",
         "--ignore-user-config",
         "--cd",
-        checkout,
+        "/workspace",
         "--output-schema",
-        schemaPath,
+        "/output/schema.json",
         "--output-last-message",
-        answerPath,
+        "/output/answer.json",
       ];
       if (!request.repository) baseArgs.push("--skip-git-repo-check");
-      const env: NodeJS.ProcessEnv = {
-        ...Object.fromEntries(
-          Object.entries(process.env).filter(
-            ([name]) =>
-              !/(?:TOKEN|SECRET|PASSWORD|API_KEY|PRIVATE_KEY|CREDENTIAL)|^(?:GIT_CONFIG_|GIT_ASKPASS|GH_|GITHUB_|LINEAR_)/i.test(
-                name,
-              ),
-          ),
-        ),
-        CODEX_HOME: codexHome,
-        GIT_TERMINAL_PROMPT: "0",
-      };
-      const codex =
-        process.platform === "win32"
-          ? (await checked("where.exe", ["codex.ps1"])).output.trim().split(/\r?\n/)[0]
-          : "codex";
-      const command = process.platform === "win32" ? "powershell.exe" : codex;
       const execute = async (resumeId?: string) => {
         await rm(answerPath, { force: true });
         const args = [...baseArgs, ...(resumeId ? ["resume", resumeId] : [])];
-        const commandArgs =
-          process.platform === "win32" ? ["-NoProfile", "-File", codex, ...args] : args;
         let threadId = resumeId;
         let turnError: string | undefined;
-        const result = await run(command, commandArgs, {
-          cwd: checkout,
-          env,
-          input: prompt,
-          signal: AbortSignal.timeout(15 * 60_000),
-          onLine: (line) => {
+        const result = await this.computer.run(
+          checkout,
+          directory,
+          codexHome,
+          args,
+          prompt,
+          (line) => {
             try {
               const event = JSON.parse(line) as {
                 type?: string;
@@ -152,7 +137,7 @@ export class CodexConversationAgent implements ConversationAgent {
               return;
             }
           },
-        });
+        );
         return { result, threadId, turnError };
       };
       let turn = await execute(request.threadId);

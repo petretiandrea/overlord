@@ -1,6 +1,8 @@
 # Overlord
 
-Overlord esegue task di sviluppo in Dev Container dedicati e conversazioni senza Dev Container. Linear è primo trigger; core task/run/workspace e piattaforma conversazionale non dipendono da Linear. Prima recipe: `overlord.yaml` nel repository; primo agente: Codex CLI. HTTP usa Express; [guida integrazione Linear Agents](docs/linear-agent-api-guide.md) documenta contratto API e scelta SDK. [Piattaforma conversazionale](docs/conversation-platform.md) descrive sessioni, accesso al repository e richiesta di workspace.
+**[Guida per utilizzatori](docs/guida/README.md)** · Installazione, uso, Linear e architettura.
+
+Overlord esegue task di sviluppo in Dev Container dedicati e conversazioni in computer Docker leggeri, senza Dev Container del progetto. Linear è primo trigger; core task/run/workspace e piattaforma conversazionale non dipendono da Linear. Prima recipe: `overlord.yaml` nel repository; primo agente: Codex CLI. HTTP usa Express; [guida integrazione Linear Agents](docs/linear-agent-api-guide.md) documenta contratto API e scelta SDK. [Piattaforma conversazionale](docs/conversation-platform.md) descrive sessioni, accesso al repository e richiesta di workspace.
 
 Moduli npm workspace: `packages/core` possiede task, run, store, recipe e interfacce; `packages/codex`, `packages/devcontainer`, `packages/github` e `packages/linear` implementano adapter. Solo `src/main.ts` li collega. `WorkspaceRunner` usa interfacce `AgentRunner` ed `ExecutionEnvironment`: Codex esegue dentro Dev Container. Docker fornisce isolamento; `bubblewrap` interno richiede namespace non disponibili nel container.
 
