@@ -1,53 +1,33 @@
 # Architettura
 
-## Vista generale
+## Modello
 
 ```mermaid
 flowchart LR
-    U[Console] --> API[Overlord API]
-    L[Linear] --> API
-    API --> DB[(Stato SQLite)]
-    API --> C[Computer conversazionale]
-    API --> W[Workspace Git]
-    W --> D[Dev Container progetto]
-    D --> A[Codex o agente ACP]
-    API --> G[GitHub App]
-    API --> L
+  L[Linear / API / Console] --> C[Coordinator]
+  C --> DB[(SQLite)]
+  C --> W[Workspace Git persistente]
+  W --> R[Runtime]
+  R --> S[Agent Session]
+  C --> G[GitHub App]
 ```
 
-Overlord controlla ingressi, routing, stato e ciclo di vita. Linear fornisce richieste e riceve aggiornamenti; GitHub App fornisce accesso ai repository autorizzati. Stato di progetti, task, run, workspace e consegne Linear vive nella directory dati di Overlord. Riavvio del server conserva stato persistito.
+Overlord gestisce routing, policy, stato e lifecycle. `Workspace` identifica checkout e branch. `Runtime` identifica ambiente di esecuzione associato al workspace; può fermarsi senza perdere checkout. `AgentSession` conserva provider, thread nativo e relazione con task o conversazione. `Run` rappresenta turno; più turni riusano stessa sessione. Più task possono condividere workspace mantenendo sessioni distinte.
 
-## Due ambienti con scopi diversi
+## Scelta runtime
 
-| | Computer conversazionale | Dev Container del progetto |
-| --- | --- | --- |
-| Avvio | Per turno di conversazione | Per task di sviluppo |
-| Repository | Clone temporaneo in sola lettura, se disponibile | Workspace Git modificabile |
-| Strumenti | Codex e Git in immagine leggera | Dipendenze e strumenti definiti dal repository |
-| Stato conservato | Thread e home Codex | Checkout, runtime e sessione del task fino a retention |
-| Uso | Rispondere, leggere, decidere se chiedere ambiente | Modificare, testare, fare commit e pubblicare |
+Conversazione con repository registrato prepara workspace Git persistente. Turno di lettura usa container base effimero, con checkout montato in sola lettura e home Codex persistente. Conversazione senza repository usa workspace vuoto. Agente può chiedere `project-execution`; Overlord verifica policy e handoff. Richiesta approvata mantiene workspace e apre task. Recipe `overlord.yaml` seleziona runtime di progetto; Dev Container prepara dipendenze tramite `devcontainer.json` ed esegue agente sullo stesso checkout. Runtime base e Dev Container hanno identità e lifecycle distinti, gestiti dallo stesso punto di ingresso `WorkspaceRuntimes`.
 
-Overlord avvia computer conversazionale come container Docker effimero. Monta repository in sola lettura; non monta socket Docker. Home Codex persistente consente login e ripresa del thread. Computer dispone di rete per chiamare modello; policy egress per dominio e audit delle singole azioni non sono ancora disponibili. Agente può formulare richiesta strutturata di ambiente, ma decisione e avvio appartengono a Overlord.
+Container base usa root filesystem in sola lettura, capabilities rimosse, `no-new-privileges` e limiti di risorse. Niente socket Docker o credenziali GitHub. Rete necessaria al modello resta abilitata. Policy Dev Container rifiuta mount aggiuntivi, privilegi elevati e setup host; accetta solo configurazioni compatibili con confine gestito da Overlord. Credenziali di progetto sono concesse solo durante Run autorizzato.
 
-Dev Container usa configurazione del progetto. `overlord.yaml` indica ambiente, agente, check e limiti; `devcontainer.json` prepara immagine, dipendenze e comandi di inizializzazione. Agente lavora sul checkout del workspace dentro container. Overlord può sospendere container inattivo e riusarlo per follow-up; poi rimuove risorse secondo retention. Repository con configurazione Dev Container non fidata possono chiedere mount o comandi host: registra solo repository amministrati da persone fidate.
+`OVERLORD_RUNTIME_MODE=remote` richiede Docker TLS e percorsi condivisi identici per workspace e home Codex. Preflight avvia container di prova e verifica accesso ai mount prima del server. Operatore deve predisporre worker, certificati e storage condiviso. Modalità locale resta disponibile per sviluppo.
 
-## Ciclo di un task
+## Lifecycle
 
-1. Ingresso console o Agent Session Linear identifica progetto e richiesta.
-2. Overlord crea task, assegna workspace Git e salva run.
-3. Recipe del repository seleziona ambiente; Overlord avvia o riprende Dev Container.
-4. Agente esegue richiesta, poi Overlord lancia check configurati.
-5. Eventi e risultato finiscono in cronologia; adapter Linear pubblica aggiornamenti nella sessione.
-6. Follow-up usa workspace esistente. Dopo retention, Overlord archivia checkout e runtime.
+1. Adapter valida ingresso; Coordinator assegna workspace e registra turno.
+2. Runtime base o runtime di progetto parte secondo capacità richiesta e recipe.
+3. Agent Session produce eventi e risultato; stato runtime resta visibile via API e console.
+4. Follow-up riprende workspace e thread. Handoff da commento Linear a issue conserva workspace; sessione task registra sessione conversazionale come parent.
+5. Container inattivo viene sospeso; workspace conversazionali senza task scadono dopo retention. Cleanup non rimuove workspace promosso a task.
 
-Task, run, workspace e sessione agente sono entità distinte: più run possono usare stesso workspace; task dello stesso issue Linear possono condividere checkout e sono serializzati. Il contenitore contiene ambiente, mentre Overlord conserva routing, stato e policy.
-
-## Ciclo di una menzione su progetto Linear
-
-1. Webhook verificato viene salvato prima della risposta HTTP; retry non duplica turno.
-2. Overlord recupera mapping progetto Linear → repository, se presente.
-3. Codex risponde nel computer conversazionale, con lettura del clone quando consentita.
-4. Se serve sviluppo, Codex chiede ambiente. Overlord verifica mapping e possibilità di handoff.
-5. Se autorizzato, Overlord crea issue e Agent Session; evento successivo avvia task nel Dev Container.
-
-Webhook, conversazione e task non sono la stessa esecuzione. Questo consente risposta immediata a domande sul progetto senza preparare dipendenze, e ambiente riproducibile quando serve intervenire sul codice.
+Riavvio marca runtime conversazionale interrotto come fermo e recupera cleanup rimasto in corso. Run interrotto non viene rieseguito automaticamente. Stato SQLite, checkout e sessioni restano separati.

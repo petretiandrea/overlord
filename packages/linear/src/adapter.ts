@@ -535,7 +535,11 @@ export class LinearAdapter {
             `linear:${mention.organizationId}:${mention.threadId}`,
             {
               ...(project
-                ? { repository: project.repository, baseBranch: project.baseBranch }
+                ? {
+                    projectId: project.id,
+                    repository: project.repository,
+                    baseBranch: project.baseBranch,
+                  }
                 : {}),
               prompt: mention.body,
             },
@@ -581,6 +585,12 @@ export class LinearAdapter {
         `${saved.issueDescription}\n\nRequested from project comment ${mention.commentId}.`,
         saved.issueId,
       );
+      const conversationKey = `linear:${mention.organizationId}:${mention.threadId}`;
+      if (this.store.getConversationWorkspace(conversationKey))
+        this.store.promoteConversationWorkspace(
+          conversationKey,
+          `linear:${mention.organizationId}:${issue.id}`,
+        );
       if (!saved.sessionStarted) {
         await client.createAgentSessionOnIssue(issue.id);
         this.linearStore.markCommentSessionStarted(mention.commentId);

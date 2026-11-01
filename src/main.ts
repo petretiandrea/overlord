@@ -7,6 +7,7 @@ import {
   HostReadOnlyEnvironment,
   RepositoryResolver,
   WorkspaceRunner,
+  WorkspaceRuntimes,
   Store,
   type AgentRunner,
 } from "@overlord/core";
@@ -17,16 +18,19 @@ import {
   CodexAgent,
   CodexChatGptCredentials,
   CodexConversationAgent,
+  DockerConversationComputer,
   listCodexModels,
 } from "@overlord/codex";
 import { createGitHubAuthIntegration, GitHubAppAuth } from "@overlord/github";
 import { createManagedLinearIntegration } from "@overlord/linear";
 import { createSetupIntegration } from "./setup.js";
 import { createAgentSettingsIntegration } from "./agent-settings.js";
+import { verifyRuntimeWorker } from "./runtime-preflight.js";
 
 const dataDir = resolve(process.env.OVERLORD_DATA_DIR ?? ".overlord");
 
 await mkdir(dataDir, { recursive: true, mode: 0o700 });
+await verifyRuntimeWorker(dataDir);
 
 const codexCredentials = new CodexChatGptCredentials(dataDir);
 const githubAuth = new GitHubAppAuth(dataDir);
@@ -47,20 +51,23 @@ const agent: AgentRunner = {
       ? acpAgent.run(session, spec, prompt, onEvent, signal, threadId, startPrompt)
       : codexAgent.run(session, spec, prompt, onEvent, signal, threadId, startPrompt),
 };
-const coordinator = new Coordinator(
-  projects,
-  store,
-  new WorkspaceRunner(
-    join(dataDir, "workspaces"),
-    new ExecutionEnvironments(
-      environment,
-      new HostReadOnlyEnvironment(codexCredentials),
-      (workspace) => store.runtimeProviderForWorkspacePath(workspace),
-    ),
-    agent,
-    githubAuth,
+const runtimes = new WorkspaceRuntimes(
+  new DockerConversationComputer(dataDir),
+  new ExecutionEnvironments(
+    environment,
+    new HostReadOnlyEnvironment(codexCredentials),
+    (workspace) => store.runtimeProviderForWorkspacePath(workspace),
   ),
 );
+await runtimes.recover();
+store.recoverConversationRuntimes();
+const workspaceRunner = new WorkspaceRunner(
+  join(dataDir, "workspaces"),
+  runtimes,
+  agent,
+  githubAuth,
+);
+const coordinator = new Coordinator(projects, store, workspaceRunner);
 
 const repositoryResolver = new RepositoryResolver(
   {
@@ -72,6 +79,11 @@ const repositoryResolver = new RepositoryResolver(
   },
   githubAuth,
 );
+const conversations = new ConversationCoordinator(
+  store,
+  new CodexConversationAgent(dataDir, codexCredentials, runtimes),
+  workspaceRunner,
+);
 const linear = await createManagedLinearIntegration(
   coordinator,
   store,
@@ -79,10 +91,7 @@ const linear = await createManagedLinearIntegration(
   dataDir,
   repositoryResolver,
   () => listCodexModels(join(dataDir, "codex-home")),
-  new ConversationCoordinator(
-    store,
-    new CodexConversationAgent(dataDir, codexCredentials, githubAuth),
-  ),
+  conversations,
 );
 environment.setAgentTools(linear.agentTools);
 const extensions = [
@@ -105,10 +114,14 @@ if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Invali
 
 server.listen(port, host, () => {
   coordinator.start();
+  void conversations.cleanupExpired();
   console.log(`Overlord listening on http://${host}:${port}`);
 });
+const conversationCleanupTimer = setInterval(() => void conversations.cleanupExpired(), 60_000);
+conversationCleanupTimer.unref();
 
 async function shutdown(): Promise<void> {
+  clearInterval(conversationCleanupTimer);
   await coordinator.stop();
   await close();
   store.close();

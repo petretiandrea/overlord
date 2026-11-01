@@ -7,7 +7,7 @@ Checklist proposta. Obiettivo: separare checkout, ambiente di esecuzione e sessi
 - `Workspace` identifica un checkout Git, riusato per affinità di progetto e issue. `Task` conserva `threadId`; `Run` rappresenta un turno. `RuntimeRecord` è associato al workspace.
 - `WorkspaceRunner` prepara il worktree, avvia `ExecutionEnvironment`, esegue `AgentRunner` e poi le verifiche. La recipe accetta oggi Codex e, operativamente, solo `devcontainer` o `devcontainer-default`.
 - Un Run attivo al riavvio diventa `failed`; il container viene fermato. Il follow-up può riusare checkout e thread, ma il turno interrotto non viene recuperato automaticamente.
-- Conversazioni senza Dev Container usano `CodexConversationAgent` e un clone temporaneo in sola lettura. Questo percorso non condivide ancora workspace, sessioni agente o policy runtime con i task.
+- Conversazioni usano Workspace Git persistente e sessione agente collegata. Runtime base monta checkout in sola lettura; handoff a task riusa checkout e registra sessione conversazionale come parent.
 
 ## Relazioni e invarianti
 
@@ -30,6 +30,8 @@ erDiagram
 ## Stato implementazione
 
 Host read-only richiede ora opt-in operatore globale e allowlist `OVERLORD_HOST_READONLY_PROJECTS` per progetto. Questo limita il rollout ai repository fidati ma non isola il processo dal filesystem dell'utente host; T07 resta aperto.
+
+Percorso conversazionale ora prepara Workspace Git persistente, registra runtime base ed eventi, collega sessione all'handoff e pulisce workspace senza task dopo retention. Smoke Docker/Codex con due turni reali ha conservato checkout, thread e lettura del repository. `OVERLORD_RUNTIME_MODE=remote` verifica TLS Docker e mount condivisi prima dell'avvio. Policy Dev Container rifiuta mount, privilegi e setup host dichiarati nella configurazione. Restano da validare deploy remoto reale, migrazione su database operativo e handoff Linear con servizio esterno; questi limiti impediscono di dichiarare piattaforma production ready.
 
 Completati T01 e T02. In corso T03–T15: recipe `version: 2`, host in sola lettura con opt-in, ACP pilota, stop turno, API/UI sessioni e test Docker sono presenti. Permessi ACP `allow-once` richiedono ora opt-in operatore oltre alla recipe; dopo stop nuove richieste vengono negate. Login Codex e catalogo modelli risolvono lo shim PowerShell su Windows. Test provider ACP reale OpenCode 1.19.5: prompt, follow-up, stop, permesso negato, crash del trasporto, ripresa con `session/load` e chiamata MCP HTTP autenticata passano nel Dev Container con modello gratuito `opencode/beam-free`. Il lease MCP viene revocato a fine Run. OpenCode dichiara `opencode-login`, ma login interattivo non è stato verificato headlessly. `OVERLORD_ACP_PROJECTS` abilita ACP per ID progetto, con rollback rimuovendo ID; dopo opt-in `agent.version` e `agent.model` sono obbligatori. `codex-acp` 0.16.0 dichiara `chatgpt`, accetta `authenticate` con credenziale esistente e crea una sessione nativa; non completa prompt con account ChatGPT corrente perché il backend rifiuta modelli provati. Restano policy capacità e permessi completa, migrazione worktree Windows esistenti, recupero di processi persistenti e Codex app-server. Checklist sotto descrive criteri finali. Suite Windows precedente: 84 pass, 0 fail, 8 skip; cinque skip sono mock eseguibili POSIX. Docker live ACP simulato e Dev Container Codex: 3 pass. Git 2.28 richiede fallback `GIT_CONFIG_PARAMETERS` per riscrivere URL SSH GitHub. La privacy dei file su Windows richiede verifica ACL specifica: `stat.mode` non la misura.
 

@@ -10,7 +10,8 @@
     }
   },
   "dependencies": {
+    "@devcontainers/cli": "^0.89.0",
     "@overlord/core": "0.1.0",
-    "@devcontainers/cli": "^0.89.0"
+    "json5": "^2.2.3"
   }
 }

@@ -214,7 +214,30 @@ test("core API starts without Linear configuration", async () => {
       workspaces.map((workspace) => workspace.id),
       [task.workspaceId],
     );
-    assert.equal((await fetch(`${base}/workspaces/${task.workspaceId}`, { headers })).status, 200);
+    store.addEvent(
+      task.id,
+      null,
+      "agent.action",
+      JSON.stringify({ kind: "tool", phase: "completed", label: "Strumento MCP" }),
+    );
+    store.addEvent(task.id, null, "agent.event", JSON.stringify({ command: "secret" }));
+    const publicEvents = (await (
+      await fetch(`${base}/tasks/${task.id}/events`, { headers })
+    ).json()) as { type: string }[];
+    assert.equal(
+      publicEvents.some((event) => event.type === "agent.event"),
+      false,
+    );
+    const rawEvents = (await (
+      await fetch(`${base}/tasks/${task.id}/events?raw=1`, { headers })
+    ).json()) as { type: string }[];
+    assert.equal(
+      rawEvents.some((event) => event.type === "agent.event"),
+      true,
+    );
+    const workspaceDetail = await fetch(`${base}/workspaces/${task.workspaceId}`, { headers });
+    assert.equal(workspaceDetail.status, 200);
+    assert.equal(((await workspaceDetail.json()) as { actions: unknown[] }).actions.length, 1);
     assert.equal(
       (
         await fetch(`${base}/tasks/${task.id}/instructions`, {

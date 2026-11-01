@@ -1,4 +1,5 @@
 export * from "./agent.js";
+export * from "./agent-actions.js";
 export * from "./config.js";
 export * from "./conversation.js";
 export * from "./coordinator.js";

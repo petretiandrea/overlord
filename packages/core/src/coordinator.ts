@@ -1,4 +1,5 @@
 import { EventEmitter } from "node:events";
+import { agentAction } from "./agent-actions.js";
 import { randomUUID } from "node:crypto";
 import type { AgentSelection, Project, Task } from "./types.js";
 import { resolveRecipe } from "./config.js";
@@ -343,6 +344,16 @@ export class Coordinator {
           }
           const saved = this.store.addEvent(task.id, runId, "agent.event", JSON.stringify(event));
           this.events.emit("event", saved);
+          const action = agentAction(event);
+          if (action) {
+            const recorded = this.store.addEvent(
+              task.id,
+              runId,
+              "agent.action",
+              JSON.stringify(action),
+            );
+            this.events.emit("event", recorded);
+          }
         },
         controller.signal,
         nativeSessionId ?? undefined,

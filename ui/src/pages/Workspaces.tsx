@@ -2,12 +2,15 @@ import { useEffect, useState } from "react";
 import { RotateCw } from "lucide-react";
 import { api, date, type AgentSession, type Runtime, type Task, type Workspace } from "../api";
 import { Badge, Empty, Notice, PageHeader, Panel } from "../components";
+import { AgentActions, type ActionRecord } from "../AgentActions";
 
 type Detail = {
   workspace: Workspace;
   tasks: Task[];
   runtime: Runtime | null;
   agentSessions: AgentSession[];
+  events: { id: number; type: string; body: string; createdAt: string }[];
+  actions: ActionRecord[];
 };
 
 export function WorkspacesPage() {
@@ -94,7 +97,7 @@ export function WorkspacesPage() {
                   aria-pressed={selected === workspace.id}
                 >
                   <span className="task-row-top">
-                    <strong>{workspace.projectId}</strong>
+                    <strong>{workspace.projectId ?? "Sessione senza progetto"}</strong>
                     <Badge value={workspace.status} />
                   </span>
                   <span className="task-summary">{workspace.affinityKey ?? workspace.id}</span>
@@ -114,7 +117,7 @@ export function WorkspacesPage() {
             <div className="stack">
               <div className="detail-meta">
                 <span>
-                  Progetto <strong>{detail.workspace.projectId}</strong>
+                  Progetto <strong>{detail.workspace.projectId ?? "Nessuno"}</strong>
                 </span>
                 <span>
                   Stato <strong>{detail.workspace.status}</strong>
@@ -139,12 +142,19 @@ export function WorkspacesPage() {
                 <code>{detail.workspace.path ?? "Rimosso"}</code>
               </div>
               <h3>Sessioni agente</h3>
-              {detail.agentSessions.map((agentSession) => (
-                <div className="related-row" key={agentSession.id}>
-                  <strong>{agentSession.provider}</strong>
-                  <Badge value={agentSession.status} />
-                </div>
-              ))}
+              {detail.agentSessions.length ? (
+                detail.agentSessions.map((agentSession) => (
+                  <div className="related-row" key={agentSession.id}>
+                    <strong>
+                      {agentSession.provider}
+                      {agentSession.parentId ? " · passaggio da conversazione" : ""}
+                    </strong>
+                    <Badge value={agentSession.status} />
+                  </div>
+                ))
+              ) : (
+                <p>Nessuna sessione registrata.</p>
+              )}
               <h3>Task associati</h3>
               {detail.tasks.length ? (
                 detail.tasks.map((task) => (
@@ -159,6 +169,23 @@ export function WorkspacesPage() {
               ) : (
                 <Empty title="Nessun task" description="Questo workspace non ha ancora task." />
               )}
+              <h3>Cronologia ambiente</h3>
+              {detail.events.some((event) => event.type !== "agent.action") ? (
+                detail.events
+                  .filter((event) => event.type !== "agent.action")
+                  .map((event) => (
+                    <div className="related-row" key={event.id}>
+                      <span>
+                        {event.type} · {event.body}
+                      </span>
+                      <small>{date(event.createdAt)}</small>
+                    </div>
+                  ))
+              ) : (
+                <p>Nessun cambio ambiente registrato.</p>
+              )}
+              <h3>Azioni agente</h3>
+              <AgentActions records={detail.actions} />
             </div>
           ) : (
             <Empty

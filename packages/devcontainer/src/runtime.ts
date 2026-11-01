@@ -19,6 +19,7 @@ import {
   type Recipe,
   type RepositoryCredentials,
 } from "@overlord/core";
+import { validateDevContainerPolicy } from "./policy.js";
 
 const githubTokenPath = "/tmp/overlord-github-token";
 const githubAskpassPath = "/tmp/overlord-git-askpass";
@@ -189,6 +190,8 @@ export class DevContainerEnvironment implements ExecutionEnvironment {
           throw new Error("Dev Container config escapes workspace");
         }
       }
+
+      await validateDevContainerPolicy(configReal);
 
       onProgress?.("container.up");
       const orphan = (

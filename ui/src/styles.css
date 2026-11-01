@@ -587,6 +587,73 @@ pre {
   font-size: 0.72rem;
   white-space: nowrap;
 }
+.action-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+.action-filters button {
+  border: 1px solid #dce5f0;
+  border-radius: 999px;
+  background: #fff;
+  color: #53667e;
+  cursor: pointer;
+  padding: 0.35rem 0.65rem;
+  font: inherit;
+  font-size: 0.73rem;
+}
+.action-filters button.selected {
+  background: #e7efff;
+  border-color: #8aa9e8;
+  color: #254b94;
+}
+.action-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.action-list li {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.7rem;
+  border-bottom: 1px solid #edf0f4;
+  padding: 0.65rem 0;
+}
+.action-list li > div {
+  display: grid;
+  gap: 0.1rem;
+  min-width: 0;
+  flex: 1;
+}
+.action-list strong {
+  font-size: 0.82rem;
+}
+.action-list small,
+.action-list time {
+  color: #71839a;
+  font-size: 0.72rem;
+}
+.action-list time {
+  white-space: nowrap;
+}
+.action-phase {
+  border-radius: 5px;
+  background: #e7eef8;
+  color: #365473;
+  padding: 0.15rem 0.35rem;
+  font-size: 0.68rem;
+  min-width: 5rem;
+  text-align: center;
+}
+.action-phase.failed,
+.action-phase.denied {
+  background: #fce8ea;
+  color: #a72f42;
+}
+.action-phase.completed {
+  background: #e3f5ea;
+  color: #286944;
+}
 .timeline details {
   font-size: 0.78rem;
   margin-top: 0.35rem;

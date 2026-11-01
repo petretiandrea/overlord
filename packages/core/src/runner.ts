@@ -56,6 +56,19 @@ export class WorkspaceRunner implements TaskRunner {
     return this.environment.inspect(workspace, signal);
   }
 
+  async prepareConversation(
+    workspaceId: string,
+    project: Project | null,
+    signal?: AbortSignal,
+  ): Promise<string> {
+    if (project) return this.prepare(workspaceId, project, signal);
+    if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(workspaceId))
+      throw new Error("Invalid workspace ID");
+    const workspace = join(resolve(this.workRoot), workspaceId, "repo");
+    await mkdir(workspace, { recursive: true });
+    return workspace;
+  }
+
   async prepare(
     workspaceId: string,
     project: Project,

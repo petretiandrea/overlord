@@ -11,6 +11,7 @@ import {
   type Workspace,
 } from "../api";
 import { Badge, Empty, Notice, PageHeader, Panel } from "../components";
+import { AgentActions } from "../AgentActions";
 
 type Detail = Task & {
   runs: { id: string; status: string; prompt: string }[];
@@ -118,18 +119,29 @@ export function ActivityPage() {
       return;
     }
     let current = true;
+    let cursor = 0;
+    let loading = false;
+    setDetail(null);
+    setEvents([]);
     const load = async () => {
+      if (loading) return;
+      loading = true;
       try {
         const [nextDetail, nextEvents] = await Promise.all([
           api<Detail>(`/tasks/${selected}`),
-          api<TaskEvent[]>(`/tasks/${selected}/events`),
+          api<TaskEvent[]>(`/tasks/${selected}/events?after=${cursor}`),
         ]);
         if (current) {
           setDetail(nextDetail);
-          setEvents(nextEvents);
+          if (nextEvents.length) {
+            cursor = nextEvents.at(-1)!.id;
+            setEvents((previous) => [...previous, ...nextEvents].slice(-500));
+          }
         }
       } catch (reason) {
         if (current) setError(String(reason));
+      } finally {
+        loading = false;
       }
     };
     void load();
@@ -209,6 +221,10 @@ export function ActivityPage() {
     (task) => task.status === "running" || task.status === "queued",
   ).length;
   const failed = tasks.filter((task) => task.status === "failed").length;
+  const actions = events.filter((event) => event.type === "agent.action");
+  const operationalEvents = events.filter(
+    (event) => event.type !== "agent.event" && event.type !== "agent.action",
+  );
   return (
     <>
       <PageHeader
@@ -380,12 +396,18 @@ export function ActivityPage() {
                 )}
               </Panel>
               <Panel
-                title="Cronologia"
-                action={<span className="count">{events.length} eventi</span>}
+                title="Azioni agente"
+                action={<span className="count">{actions.length} azioni</span>}
               >
-                {events.length ? (
+                <AgentActions records={actions} />
+              </Panel>
+              <Panel
+                title="Cronologia"
+                action={<span className="count">{operationalEvents.length} eventi</span>}
+              >
+                {operationalEvents.length ? (
                   <ol className="timeline">
-                    {[...events].reverse().map((event) => (
+                    {[...operationalEvents].reverse().map((event) => (
                       <li key={event.id}>
                         <span
                           className={`timeline-dot ${event.type.includes("failed") ? "failure" : ""}`}

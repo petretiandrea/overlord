@@ -97,7 +97,9 @@ export function createOverlordServer(
       workspace,
       task: tasks.at(-1) ?? null,
       tasks,
-      runtime: tasks.length ? store.getRuntime(tasks[0].id) : null,
+      runtime: store.getWorkspaceRuntime(workspace.id),
+      events: store.listWorkspaceEvents(workspace.id),
+      actions: store.listWorkspaceActions(workspace.id),
       agentSessions: store.getAgentSessionsForWorkspace(workspace.id),
     });
   });
@@ -148,7 +150,7 @@ export function createOverlordServer(
       return;
     }
 
-    response.json(store.getEvents(task.id, after));
+    response.json(store.getEvents(task.id, after, request.query.raw === "1"));
   });
 
   app.post("/tasks/:id/instructions", (request, response) => {

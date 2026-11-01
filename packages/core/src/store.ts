@@ -45,6 +45,7 @@ export interface RuntimeRecord {
 
 export interface AgentSessionRecord {
   id: string;
+  parentId: string | null;
   workspaceId: string | null;
   taskId: string | null;
   conversationKey: string | null;
@@ -108,8 +109,9 @@ export class Store {
       CREATE INDEX IF NOT EXISTS events_task ON events(task_id, id);
       CREATE TABLE IF NOT EXISTS workspaces (
         id TEXT PRIMARY KEY,
-        project_id TEXT NOT NULL,
+        project_id TEXT,
         affinity_key TEXT,
+        conversation_key TEXT UNIQUE,
         path TEXT,
         start_ref TEXT,
         initial_branch TEXT NOT NULL,
@@ -129,6 +131,7 @@ export class Store {
       );
       CREATE TABLE IF NOT EXISTS agent_sessions (
         id TEXT PRIMARY KEY,
+        parent_id TEXT,
         workspace_id TEXT,
         task_id TEXT UNIQUE,
         conversation_key TEXT UNIQUE,
@@ -139,6 +142,15 @@ export class Store {
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS workspace_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        workspace_id TEXT NOT NULL,
+        type TEXT NOT NULL,
+        body TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS workspace_events_by_workspace
+        ON workspace_events(workspace_id,id);
     `);
     this.migrateWorkspaces();
     this.migrateAgentSessions();
@@ -146,9 +158,30 @@ export class Store {
 
   private migrateWorkspaces(): void {
     this.db.transaction(() => {
-      const workspaceColumns = this.db.pragma("table_info(workspaces)") as { name: string }[];
+      const workspaceColumns = this.db.pragma("table_info(workspaces)") as {
+        name: string;
+        notnull: number;
+      }[];
       if (!workspaceColumns.some((column) => column.name === "affinity_key"))
         this.db.exec("ALTER TABLE workspaces ADD COLUMN affinity_key TEXT");
+      if (workspaceColumns.find((column) => column.name === "project_id")?.notnull) {
+        this.db.exec(`
+          CREATE TABLE workspaces_new (
+            id TEXT PRIMARY KEY, project_id TEXT, affinity_key TEXT,
+            conversation_key TEXT UNIQUE, path TEXT, start_ref TEXT,
+            initial_branch TEXT NOT NULL, status TEXT NOT NULL,
+            created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+          );
+          INSERT INTO workspaces_new
+          (id,project_id,affinity_key,path,start_ref,initial_branch,status,created_at,updated_at)
+          SELECT id,project_id,affinity_key,path,start_ref,initial_branch,status,created_at,updated_at
+          FROM workspaces;
+          DROP TABLE workspaces;
+          ALTER TABLE workspaces_new RENAME TO workspaces;
+        `);
+      } else if (!workspaceColumns.some((column) => column.name === "conversation_key")) {
+        this.db.exec("ALTER TABLE workspaces ADD COLUMN conversation_key TEXT");
+      }
       const taskColumns = this.db.pragma("table_info(tasks)") as { name: string }[];
       if (!taskColumns.some((column) => column.name === "agent_selection"))
         this.db.exec("ALTER TABLE tasks ADD COLUMN agent_selection TEXT");
@@ -236,6 +269,9 @@ export class Store {
       this.db.exec(
         "CREATE UNIQUE INDEX IF NOT EXISTS workspaces_affinity ON workspaces(project_id,affinity_key) WHERE affinity_key IS NOT NULL",
       );
+      this.db.exec(
+        "CREATE UNIQUE INDEX IF NOT EXISTS workspaces_conversation ON workspaces(conversation_key) WHERE conversation_key IS NOT NULL",
+      );
 
       const runtimeTable = this.db
         .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='runtimes'")
@@ -280,6 +316,9 @@ export class Store {
 
   private migrateAgentSessions(): void {
     this.db.transaction(() => {
+      const sessionColumns = this.db.pragma("table_info(agent_sessions)") as { name: string }[];
+      if (!sessionColumns.some((column) => column.name === "parent_id"))
+        this.db.exec("ALTER TABLE agent_sessions ADD COLUMN parent_id TEXT");
       const runColumns = this.db.pragma("table_info(runs)") as { name: string }[];
       if (!runColumns.some((column) => column.name === "agent_session_id"))
         this.db.exec("ALTER TABLE runs ADD COLUMN agent_session_id TEXT");
@@ -355,6 +394,269 @@ export class Store {
     return row ? agentSessionFromRow(row) : null;
   }
 
+  getConversationWorkspace(sessionKey: string): Workspace | null {
+    const row = this.db
+      .prepare("SELECT * FROM workspaces WHERE conversation_key=?")
+      .get(sessionKey) as Record<string, unknown> | undefined;
+    return row ? workspaceFromRow(row) : null;
+  }
+
+  ensureConversationWorkspace(
+    sessionKey: string,
+    projectId: string | null,
+    baseBranch: string | null,
+  ): Workspace {
+    return this.db.transaction(() => {
+      const existing = this.getConversationWorkspace(sessionKey);
+      if (existing) {
+        if (existing.status === "cleaning" || existing.status === "archived")
+          throw new Error("Conversation workspace unavailable during cleanup");
+        if (existing.projectId && existing.projectId !== projectId)
+          throw new Error("Conversation project mapping changed");
+        if (projectId && !existing.projectId)
+          this.db
+            .prepare("UPDATE workspaces SET project_id=?,start_ref=?,updated_at=? WHERE id=?")
+            .run(projectId, baseBranch, new Date().toISOString(), existing.id);
+        return this.getConversationWorkspace(sessionKey)!;
+      }
+      const id = randomUUID();
+      const now = new Date().toISOString();
+      this.db
+        .prepare(
+          `INSERT INTO workspaces
+           (id,project_id,conversation_key,path,start_ref,initial_branch,status,created_at,updated_at)
+           VALUES (?,?,?,NULL,?,?,'planned',?,?)`,
+        )
+        .run(id, projectId, sessionKey, baseBranch, `overlord/${id}`, now, now);
+      this.db
+        .prepare("UPDATE agent_sessions SET workspace_id=?,updated_at=? WHERE conversation_key=?")
+        .run(id, now, sessionKey);
+      return this.getConversationWorkspace(sessionKey)!;
+    })();
+  }
+
+  setConversationWorkspacePath(sessionKey: string, path: string): void {
+    this.db.transaction(() => {
+      const workspace = this.getConversationWorkspace(sessionKey);
+      if (!workspace || workspace.status === "archived")
+        throw new Error("Conversation workspace unavailable");
+      const now = new Date().toISOString();
+      this.db
+        .prepare("UPDATE workspaces SET path=?,status='ready',updated_at=? WHERE id=?")
+        .run(path, now, workspace.id);
+      this.db
+        .prepare("UPDATE agent_sessions SET workspace_id=?,updated_at=? WHERE conversation_key=?")
+        .run(workspace.id, now, sessionKey);
+    })();
+  }
+
+  promoteConversationWorkspace(sessionKey: string, affinityKey: string): Workspace {
+    return this.db.transaction(() => {
+      const workspace = this.getConversationWorkspace(sessionKey);
+      if (!workspace?.projectId || !workspace.path || workspace.status !== "ready")
+        throw new Error("Conversation workspace unavailable for handoff");
+      if (workspace.affinityKey && workspace.affinityKey !== affinityKey)
+        throw new Error("Conversation workspace already handed off");
+      this.db
+        .prepare("UPDATE workspaces SET affinity_key=?,updated_at=? WHERE id=?")
+        .run(affinityKey, new Date().toISOString(), workspace.id);
+      return this.getConversationWorkspace(sessionKey)!;
+    })();
+  }
+
+  setConversationRuntime(
+    sessionKey: string,
+    status: RuntimeRecord["status"],
+    error: string | null = null,
+  ): void {
+    this.db.transaction(() => {
+      const workspace = this.getConversationWorkspace(sessionKey);
+      if (!workspace) throw new Error("Conversation workspace not found");
+      const now = new Date().toISOString();
+      const hasTask = this.db
+        .prepare("SELECT 1 FROM tasks WHERE workspace_id=? LIMIT 1")
+        .get(workspace.id);
+      if (!hasTask)
+        this.db
+          .prepare(
+            `INSERT INTO runtimes (workspace_id,provider,resource_id,status,error,updated_at)
+             VALUES (?,'base-container',?,?,?,?)
+             ON CONFLICT(workspace_id) DO UPDATE SET provider=excluded.provider,
+               resource_id=excluded.resource_id,status=excluded.status,error=excluded.error,
+               updated_at=excluded.updated_at`,
+          )
+          .run(workspace.id, workspace.id, status, error, now);
+      this.db
+        .prepare(
+          "UPDATE agent_sessions SET runtime_provider='base-container',updated_at=? WHERE conversation_key=?",
+        )
+        .run(now, sessionKey);
+      this.db
+        .prepare(
+          "INSERT INTO workspace_events (workspace_id,type,body,created_at) VALUES (?,?,?,?)",
+        )
+        .run(workspace.id, `runtime.${status}`, error ?? "base-container", now);
+    })();
+  }
+
+  listWorkspaceEvents(workspaceId: string): {
+    id: number;
+    type: string;
+    body: string;
+    createdAt: string;
+  }[] {
+    const rows = this.db
+      .prepare(
+        "SELECT id,type,body,created_at FROM workspace_events WHERE workspace_id=? AND type!='agent.action' ORDER BY id",
+      )
+      .all(workspaceId) as { id: number; type: string; body: string; created_at: string }[];
+    return rows.map((row) => ({
+      id: row.id,
+      type: row.type,
+      body: row.body,
+      createdAt: row.created_at,
+    }));
+  }
+
+  addWorkspaceEvent(workspaceId: string, type: string, body: string): void {
+    this.db
+      .prepare("INSERT INTO workspace_events (workspace_id,type,body,created_at) VALUES (?,?,?,?)")
+      .run(workspaceId, type, body, new Date().toISOString());
+  }
+
+  listWorkspaceActions(workspaceId: string): {
+    id: string;
+    taskId: string | null;
+    runId: string | null;
+    body: string;
+    createdAt: string;
+  }[] {
+    const rows = this.db
+      .prepare(
+        `SELECT 'task:' || e.id AS id,e.task_id AS task_id,e.run_id AS run_id,
+                e.body,e.created_at
+         FROM events e JOIN tasks t ON t.id=e.task_id
+         WHERE t.workspace_id=? AND e.type='agent.action'
+         UNION ALL
+         SELECT 'conversation:' || id AS id,NULL AS task_id,NULL AS run_id,body,created_at
+         FROM workspace_events WHERE workspace_id=? AND type='agent.action'
+         ORDER BY created_at DESC,id DESC LIMIT 200`,
+      )
+      .all(workspaceId, workspaceId) as {
+      id: string;
+      task_id: string | null;
+      run_id: string | null;
+      body: string;
+      created_at: string;
+    }[];
+    return rows.map((row) => ({
+      id: row.id,
+      taskId: row.task_id,
+      runId: row.run_id,
+      body: row.body,
+      createdAt: row.created_at,
+    }));
+  }
+
+  recoverConversationRuntimes(): void {
+    this.db.transaction(() => {
+      this.db
+        .prepare(
+          "UPDATE workspaces SET status=CASE WHEN path IS NULL THEN 'planned' ELSE 'ready' END WHERE status='cleaning' AND conversation_key IS NOT NULL",
+        )
+        .run();
+      const rows = this.db
+        .prepare(
+          "SELECT workspace_id FROM runtimes WHERE provider='base-container' AND status='starting'",
+        )
+        .all() as { workspace_id: string }[];
+      const now = new Date().toISOString();
+      for (const row of rows) {
+        this.db
+          .prepare("UPDATE runtimes SET status='stopped',error=?,updated_at=? WHERE workspace_id=?")
+          .run("Overlord restarted during conversation", now, row.workspace_id);
+        this.db
+          .prepare(
+            "INSERT INTO workspace_events (workspace_id,type,body,created_at) VALUES (?,?,?,?)",
+          )
+          .run(row.workspace_id, "runtime.recovered", "Interrupted conversation", now);
+      }
+    })();
+  }
+
+  expiredConversationWorkspaces(retainHours: number): Workspace[] {
+    const cutoff = new Date(Date.now() - retainHours * 3_600_000).toISOString();
+    const rows = this.db
+      .prepare(
+        `SELECT w.* FROM workspaces w
+         LEFT JOIN runtimes r ON r.workspace_id=w.id
+         WHERE w.conversation_key IS NOT NULL AND w.status IN ('planned','ready')
+           AND w.updated_at<? AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.workspace_id=w.id)
+           AND (r.status IS NULL OR r.status!='starting')`,
+      )
+      .all(cutoff) as Record<string, unknown>[];
+    return rows.map(workspaceFromRow);
+  }
+
+  claimConversationCleanup(workspace: Workspace): boolean {
+    return (
+      this.db
+        .prepare(
+          `UPDATE workspaces SET status='cleaning',updated_at=?
+           WHERE id=? AND conversation_key IS NOT NULL AND updated_at=?
+             AND status IN ('planned','ready')
+             AND NOT EXISTS (SELECT 1 FROM tasks WHERE workspace_id=?)
+             AND NOT EXISTS (
+               SELECT 1 FROM runtimes WHERE workspace_id=? AND status='starting'
+             )`,
+        )
+        .run(
+          new Date().toISOString(),
+          workspace.id,
+          workspace.updatedAt,
+          workspace.id,
+          workspace.id,
+        ).changes === 1
+    );
+  }
+
+  finishConversationCleanup(workspaceId: string): void {
+    this.db.transaction(() => {
+      const workspace = this.getWorkspace(workspaceId);
+      const key = this.db
+        .prepare("SELECT conversation_key FROM workspaces WHERE id=?")
+        .get(workspaceId) as { conversation_key: string | null } | undefined;
+      if (!workspace || workspace.status !== "cleaning" || !key?.conversation_key)
+        throw new Error("Conversation workspace cleanup state changed");
+      const now = new Date().toISOString();
+      this.db
+        .prepare(
+          "UPDATE workspaces SET path=NULL,conversation_key=NULL,status='archived',updated_at=? WHERE id=?",
+        )
+        .run(now, workspaceId);
+      this.db
+        .prepare(
+          "UPDATE agent_sessions SET conversation_key=NULL,status='closed',updated_at=? WHERE workspace_id=? AND conversation_key IS NOT NULL",
+        )
+        .run(now, workspaceId);
+      this.db
+        .prepare("DELETE FROM conversation_sessions WHERE session_key=?")
+        .run(key.conversation_key);
+      this.db.prepare("DELETE FROM runtimes WHERE workspace_id=?").run(workspaceId);
+      this.db
+        .prepare(
+          "INSERT INTO workspace_events (workspace_id,type,body,created_at) VALUES (?,?,?,?)",
+        )
+        .run(workspaceId, "workspace.archived", "Conversation retention expired", now);
+    })();
+  }
+
+  releaseConversationCleanup(workspace: Workspace): void {
+    this.db
+      .prepare("UPDATE workspaces SET status='ready',updated_at=? WHERE id=? AND status='cleaning'")
+      .run(workspace.updatedAt, workspace.id);
+  }
+
   getAgentSessionsForWorkspace(workspaceId: string): AgentSessionRecord[] {
     return (
       this.db
@@ -382,10 +684,19 @@ export class Store {
       this.db
         .prepare(
           `INSERT INTO agent_sessions
-           (id,workspace_id,task_id,provider,runtime_provider,status,created_at,updated_at)
-           VALUES (?,?,?,?,?,'idle',?,?)`,
+           (id,parent_id,workspace_id,task_id,provider,runtime_provider,status,created_at,updated_at)
+           VALUES (?,?,?,?,?,?,'idle',?,?)`,
         )
-        .run(nextId, current.workspaceId, taskId, provider, current.runtimeProvider, now, now);
+        .run(
+          nextId,
+          current.parentId,
+          current.workspaceId,
+          taskId,
+          provider,
+          current.runtimeProvider,
+          now,
+          now,
+        );
       this.db.prepare("UPDATE tasks SET thread_id=NULL,updated_at=? WHERE id=?").run(now, taskId);
       this.db
         .prepare("UPDATE runs SET agent_session_id=? WHERE task_id=? AND status='running'")
@@ -419,6 +730,11 @@ export class Store {
          status='idle',updated_at=excluded.updated_at`,
         )
         .run(randomUUID(), sessionKey, "codex", threadId, now, now);
+      const workspace = this.getConversationWorkspace(sessionKey);
+      if (workspace)
+        this.db
+          .prepare("UPDATE agent_sessions SET workspace_id=? WHERE conversation_key=?")
+          .run(workspace.id, sessionKey);
     })();
   }
 
@@ -565,10 +881,18 @@ export class Store {
       this.db
         .prepare(
           `INSERT INTO agent_sessions
-         (id,workspace_id,task_id,provider,status,created_at,updated_at)
-         VALUES (?,?,?,?,'idle',?,?)`,
+         (id,parent_id,workspace_id,task_id,provider,status,created_at,updated_at)
+         VALUES (?,(SELECT id FROM agent_sessions WHERE workspace_id=? AND conversation_key IS NOT NULL LIMIT 1),?,?,?,'idle',?,?)`,
         )
-        .run(randomUUID(), workspaceId, id, agentSelection?.provider ?? "codex", now, now);
+        .run(
+          randomUUID(),
+          workspaceId,
+          workspaceId,
+          id,
+          agentSelection?.provider ?? "codex",
+          now,
+          now,
+        );
       this.insertRun(id, prompt, idempotencyKey, now);
       this.addEvent(id, null, "task.queued", "");
 
@@ -692,10 +1016,13 @@ export class Store {
     ).map(runFromRow);
   }
 
-  getEvents(taskId: string, after = 0): TaskEvent[] {
+  getEvents(taskId: string, after = 0, includeRaw = true): TaskEvent[] {
     return (
       this.db
-        .prepare("SELECT * FROM events WHERE task_id=? AND id>? ORDER BY id")
+        .prepare(
+          `SELECT * FROM events WHERE task_id=? AND id>?
+          ${includeRaw ? "" : "AND type!='agent.event'"} ORDER BY id`,
+        )
         .all(taskId, after) as Record<string, unknown>[]
     ).map(eventFromRow);
   }
@@ -719,6 +1046,21 @@ export class Store {
       ? {
           workspaceId: String(row.workspace_id),
           taskId: String(row.task_id),
+          provider: String(row.provider),
+          resourceId: row.resource_id as string | null,
+          status: row.status as RuntimeRecord["status"],
+          error: row.error as string | null,
+          updatedAt: String(row.updated_at),
+        }
+      : null;
+  }
+
+  getWorkspaceRuntime(workspaceId: string): Omit<RuntimeRecord, "taskId"> | null {
+    const row = this.db.prepare("SELECT * FROM runtimes WHERE workspace_id=?").get(workspaceId) as
+      Record<string, unknown> | undefined;
+    return row
+      ? {
+          workspaceId: String(row.workspace_id),
           provider: String(row.provider),
           resourceId: row.resource_id as string | null,
           status: row.status as RuntimeRecord["status"],
@@ -1016,7 +1358,7 @@ function taskFromRow(row: Record<string, unknown>): Task {
 function workspaceFromRow(row: Record<string, unknown>): Workspace {
   return {
     id: String(row.id),
-    projectId: String(row.project_id),
+    projectId: row.project_id as string | null,
     affinityKey: row.affinity_key as string | null,
     path: row.path as string | null,
     startRef: row.start_ref as string | null,
@@ -1030,6 +1372,7 @@ function workspaceFromRow(row: Record<string, unknown>): Workspace {
 function agentSessionFromRow(row: Record<string, unknown>): AgentSessionRecord {
   return {
     id: String(row.id),
+    parentId: row.parent_id as string | null,
     workspaceId: row.workspace_id as string | null,
     taskId: row.task_id as string | null,
     conversationKey: row.conversation_key as string | null,

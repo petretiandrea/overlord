@@ -1,5 +1,7 @@
 # Overlord: orchestratore indipendente per agenti di sviluppo
 
+> Documento di progettazione iniziale. Modello corrente `Workspace → Runtime → AgentSession`, conversazioni e lifecycle: [guida architettura](guida/architettura.md).
+
 ## Obiettivo
 
 Overlord riceve un task, sceglie un progetto configurato, prepara un workspace isolato, avvia l'ambiente Docker del progetto ed esegue un agente al suo interno. Espone stato, eventi, risultati e comandi di controllo. Linear è primo ingresso operativo; CLI, API HTTP e altri trigger potranno usare lo stesso core.

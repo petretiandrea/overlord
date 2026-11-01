@@ -32,6 +32,7 @@ export interface Workspace {
 export interface TaskEvent {
   id: number;
   taskId: string;
+  runId: string | null;
   type: string;
   body: string;
   createdAt: string;
@@ -46,6 +47,7 @@ export interface Runtime {
 
 export interface AgentSession {
   id: string;
+  parentId: string | null;
   provider: string;
   runtimeProvider: string | null;
   nativeId: string | null;

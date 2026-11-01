@@ -1,7 +1,6 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { checked, type RepositoryCredentials } from "@overlord/core";
-import { DockerConversationComputer } from "./conversation-computer.js";
+import type { BaseWorkspaceRuntime } from "@overlord/core";
 import type {
   ConversationAgent,
   ConversationTurnRequest,
@@ -33,15 +32,17 @@ const outputSchema = {
 };
 
 export class CodexConversationAgent implements ConversationAgent {
-  private readonly computer = new DockerConversationComputer();
-
   constructor(
     private readonly dataDir: string,
     private readonly credentials: { prepare(): Promise<{ source: string }> },
-    private readonly repositoryCredentials?: RepositoryCredentials,
+    private readonly runtimes: BaseWorkspaceRuntime,
   ) {}
 
-  async runTurn(request: ConversationTurnRequest): Promise<ConversationTurnResult> {
+  async runTurn(
+    request: ConversationTurnRequest,
+    onEvent?: (event: unknown) => void,
+  ): Promise<ConversationTurnResult> {
+    if (!request.workspace) throw new Error("Conversation workspace required");
     const codexHome = (await this.credentials.prepare()).source;
     const skillDirectory = join(codexHome, "skills", "overlord-runtime-request");
     const skillContent = await readFile(
@@ -68,32 +69,11 @@ export class CodexConversationAgent implements ConversationAgent {
       await writeFile(skillFile, skillContent, { mode: 0o600 });
       await writeFile(marker, "", { mode: 0o600 });
     }
-    const directory = await mkdtemp(join(this.dataDir, "conversation-"));
+    const outputRoot = join(this.dataDir, "workspaces", ".conversation-output");
+    await mkdir(outputRoot, { recursive: true, mode: 0o700 });
+    const directory = await mkdtemp(join(outputRoot, "turn-"));
     try {
-      const checkout = join(directory, "workspace");
-      if (request.repository) {
-        if (!request.baseBranch) throw new Error("Repository base branch required");
-        const authEnv = await this.repositoryCredentials?.environment(request.repository);
-        await checked(
-          "git",
-          [
-            "clone",
-            "--depth",
-            "1",
-            "--branch",
-            request.baseBranch,
-            "--",
-            request.repository,
-            checkout,
-          ],
-          {
-            env: authEnv,
-            signal: AbortSignal.timeout(120_000),
-          },
-        );
-      } else {
-        await mkdir(checkout);
-      }
+      const checkout = request.workspace;
       const schemaPath = join(directory, "schema.json");
       const answerPath = join(directory, "answer.json");
       await writeFile(schemaPath, JSON.stringify(outputSchema));
@@ -117,7 +97,7 @@ export class CodexConversationAgent implements ConversationAgent {
         const args = [...baseArgs, ...(resumeId ? ["resume", resumeId] : [])];
         let threadId = resumeId;
         let turnError: string | undefined;
-        const result = await this.computer.run(
+        const result = await this.runtimes.runReadOnly(
           checkout,
           directory,
           codexHome,
@@ -131,6 +111,7 @@ export class CodexConversationAgent implements ConversationAgent {
                 error?: { message?: string };
               };
               if (event.type === "thread.started" && event.thread_id) threadId = event.thread_id;
+              onEvent?.(event);
               if (event.type === "turn.failed")
                 turnError = event.error?.message ?? "Codex conversation turn failed";
             } catch {

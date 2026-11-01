@@ -35,7 +35,7 @@ export type TaskStatus = "queued" | "running" | "completed" | "failed" | "cancel
 
 export interface Workspace {
   id: string;
-  projectId: string;
+  projectId: string | null;
   affinityKey: string | null;
   path: string | null;
   startRef: string | null;

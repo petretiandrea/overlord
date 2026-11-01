@@ -14,8 +14,10 @@ export interface AgentRunner {
 }
 
 export interface ConversationTurnRequest {
+  projectId?: string;
   repository?: string;
   baseBranch?: string;
+  workspace?: string;
   prompt: string;
   threadId?: string;
 }
@@ -33,7 +35,10 @@ export interface ConversationTurnResult {
 }
 
 export interface ConversationAgent {
-  runTurn(request: ConversationTurnRequest): Promise<ConversationTurnResult>;
+  runTurn(
+    request: ConversationTurnRequest,
+    onEvent?: (event: unknown) => void,
+  ): Promise<ConversationTurnResult>;
 }
 
 export interface ConversationPlatform {
