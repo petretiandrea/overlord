@@ -9,7 +9,18 @@ export interface Project {
 export interface Recipe {
   version: 1 | 2;
   environment:
-    { type: "devcontainer" | "devcontainer-default"; config: string } | { type: "host-readonly" };
+    | { type: "devcontainer" | "devcontainer-default"; config: string }
+    | {
+        type: "docker";
+        image?: string;
+        dockerfile?: string;
+        context?: string;
+        setup?: string[];
+        setupScript?: string;
+        teardownScript?: string;
+      }
+    | { type: "docker-default" }
+    | { type: "host-readonly" };
   agent:
     | { type: "codex"; executable: string; model?: string; effort?: string }
     | {

@@ -1,5 +1,5 @@
 import { mkdir } from "node:fs/promises";
-import { resolve, join } from "node:path";
+import { resolve, join, basename, dirname } from "node:path";
 import {
   ConversationCoordinator,
   Coordinator,
@@ -13,7 +13,7 @@ import {
 } from "@overlord/core";
 import { AcpAgent } from "@overlord/acp";
 import { createOverlordServer } from "./server.js";
-import { DevContainerEnvironment } from "@overlord/devcontainer";
+import { DockerEnvironment } from "@overlord/docker";
 import {
   CodexAgent,
   CodexChatGptCredentials,
@@ -38,11 +38,17 @@ await githubAuth.load();
 const databasePath = join(dataDir, "state.db");
 const store = new Store(databasePath);
 const projects = store.listProjects();
-const environment = new DevContainerEnvironment(
+const environment = new DockerEnvironment(
   join(dataDir, "workspaces"),
   codexCredentials,
   githubAuth,
 );
+environment.setLifecycleEvents((workspace, event) => {
+  const id = basename(dirname(workspace));
+  if (store.getWorkspace(id)?.path === workspace)
+    store.addWorkspaceEvent(id, "environment.hook", JSON.stringify(event));
+});
+await environment.recoverInterruptedTeardowns();
 const codexAgent = new CodexAgent();
 const acpAgent = new AcpAgent();
 const agent: AgentRunner = {

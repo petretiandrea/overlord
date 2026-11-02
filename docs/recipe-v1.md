@@ -1,5 +1,7 @@
 # `overlord.yaml`: recipe v1
 
+> Specifica storica. Runtime corrente usa [Docker diretto](docker-runtime.md); `devcontainer.json` viene tradotto solo per sottoinsieme supportato, senza Dev Container CLI.
+
 ## Scopo
 
 File `overlord.yaml` nella root del repository. Descrive ambiente di esecuzione di quel repository. Overlord lo legge dal clone iniziale, valida schema, poi conserva snapshot immutabile per il Task. Modifiche prodotte dall'agente non cambiano recipe dei follow-up.

@@ -13,6 +13,33 @@ type Detail = {
   actions: ActionRecord[];
 };
 
+type HookEvent = {
+  hook: "setup" | "teardown";
+  phase: string;
+  durationMs?: number;
+  exitCode?: number;
+  error?: string;
+};
+
+function parseHookEvent(body: string): HookEvent | null {
+  try {
+    const value: unknown = JSON.parse(body);
+    if (!value || typeof value !== "object") return null;
+    const event = value as Record<string, unknown>;
+    if ((event.hook !== "setup" && event.hook !== "teardown") || typeof event.phase !== "string")
+      return null;
+    return {
+      hook: event.hook,
+      phase: event.phase,
+      ...(typeof event.durationMs === "number" ? { durationMs: event.durationMs } : {}),
+      ...(typeof event.exitCode === "number" ? { exitCode: event.exitCode } : {}),
+      ...(typeof event.error === "string" ? { error: event.error } : {}),
+    };
+  } catch {
+    return null;
+  }
+}
+
 export function WorkspacesPage() {
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
@@ -170,9 +197,13 @@ export function WorkspacesPage() {
                 <Empty title="Nessun task" description="Questo workspace non ha ancora task." />
               )}
               <h3>Cronologia ambiente</h3>
-              {detail.events.some((event) => event.type !== "agent.action") ? (
+              {detail.events.some(
+                (event) => event.type !== "agent.action" && event.type !== "environment.hook",
+              ) ? (
                 detail.events
-                  .filter((event) => event.type !== "agent.action")
+                  .filter(
+                    (event) => event.type !== "agent.action" && event.type !== "environment.hook",
+                  )
                   .map((event) => (
                     <div className="related-row" key={event.id}>
                       <span>
@@ -183,6 +214,33 @@ export function WorkspacesPage() {
                   ))
               ) : (
                 <p>Nessun cambio ambiente registrato.</p>
+              )}
+              <h3>Hook ambiente</h3>
+              {detail.events.some((event) => event.type === "environment.hook") ? (
+                detail.events
+                  .filter((event) => event.type === "environment.hook")
+                  .map((event) => {
+                    const hook = parseHookEvent(event.body);
+                    return (
+                      <div className="related-row" key={event.id}>
+                        <div>
+                          <strong>
+                            {hook ? `${hook.hook} · ${hook.phase}` : "Evento hook non valido"}
+                          </strong>
+                          {hook && (
+                            <small>
+                              {hook.durationMs !== undefined ? `${hook.durationMs} ms` : "Durata —"}
+                              {hook.exitCode !== undefined ? ` · exit ${hook.exitCode}` : ""}
+                              {hook.error ? ` · ${hook.error}` : ""}
+                            </small>
+                          )}
+                        </div>
+                        <small>{date(event.createdAt)}</small>
+                      </div>
+                    );
+                  })
+              ) : (
+                <p>Nessun hook registrato.</p>
               )}
               <h3>Azioni agente</h3>
               <AgentActions records={detail.actions} />

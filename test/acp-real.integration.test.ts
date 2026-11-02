@@ -11,7 +11,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { AcpAgent } from "@overlord/acp";
 import { WorkspaceRunner, type Project, type Recipe } from "@overlord/core";
-import { DevContainerEnvironment } from "@overlord/devcontainer";
+import { DockerEnvironment } from "@overlord/docker";
 
 async function pilotMcpServer() {
   const token = randomBytes(32).toString("hex");
@@ -128,7 +128,7 @@ test(
       checks: [],
       limits: { timeoutMinutes: 5, retainWorkspaceHours: 1 },
     };
-    const environment = new DevContainerEnvironment(join(root, "work"));
+    const environment = new DockerEnvironment(join(root, "work"));
     const runner = new WorkspaceRunner(join(root, "work"), environment, new AcpAgent());
     let workspace = "";
     let mcp: Awaited<ReturnType<typeof pilotMcpServer>> | undefined;
@@ -256,7 +256,7 @@ test(
       }
 
       mcp = await pilotMcpServer();
-      const mcpEnvironment = new DevContainerEnvironment(join(root, "work"));
+      const mcpEnvironment = new DockerEnvironment(join(root, "work"));
       mcpEnvironment.setAgentTools(mcp.lease);
       const mcpRunner = new WorkspaceRunner(join(root, "work"), mcpEnvironment, new AcpAgent());
       const mcpResult = await mcpRunner.execute(

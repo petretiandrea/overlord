@@ -1,7 +1,9 @@
-version: 1
+version: 2
 environment:
-  type: devcontainer
-  config: .devcontainer/devcontainer.json
+  type: docker
+  dockerfile: .overlord/Dockerfile
+  setupScript: .overlord/setup.sh
+  teardownScript: .overlord/teardown.sh
 agent:
   type: codex
   executable: codex

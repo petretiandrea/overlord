@@ -25,4 +25,15 @@ export async function validateDevContainerPolicy(path: string): Promise<void> {
     if (key in config)
       throw new Error(`Dev Container option ${key} requires operator-reviewed runtime policy`);
   }
+  for (const key of Object.keys(config)) {
+    if (!["name", "image", "build", "postCreateCommand"].includes(key))
+      throw new Error(`Dev Container option ${key} is not supported by Docker runtime`);
+  }
+  if (config.build && (typeof config.build !== "object" || Array.isArray(config.build)))
+    throw new Error("Dev Container build must be an object");
+  if (config.build) {
+    for (const key of Object.keys(config.build))
+      if (!["dockerfile", "context"].includes(key))
+        throw new Error(`Dev Container build.${key} is not supported by Docker runtime`);
+  }
 }

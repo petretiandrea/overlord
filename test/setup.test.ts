@@ -9,7 +9,7 @@ import { createOverlordServer } from "../src/server.js";
 import { createSetupIntegration } from "../src/setup.js";
 import { Store } from "@overlord/core";
 import { CodexAgent } from "@overlord/codex";
-import { DevContainerEnvironment } from "@overlord/devcontainer";
+import { DockerEnvironment } from "@overlord/docker";
 
 test("setup UI protects login controls and starts Codex device flow", async () => {
   const dir = mkdtempSync(join(tmpdir(), "overlord-setup-"));
@@ -35,7 +35,7 @@ test("setup UI protects login controls and starts Codex device flow", async () =
     store,
     new WorkspaceRunner(
       join(dir, "work"),
-      new DevContainerEnvironment(join(dir, "work")),
+      new DockerEnvironment(join(dir, "work")),
       new CodexAgent(),
     ),
   );

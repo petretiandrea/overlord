@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { validateDevContainerPolicy } from "@overlord/devcontainer";
+import { validateDevContainerPolicy } from "@overlord/docker";
 
 test("Dev Container policy accepts project setup and blocks host escape options", async () => {
   const directory = mkdtempSync(join(tmpdir(), "overlord-devcontainer-policy-"));
@@ -27,6 +27,11 @@ test("Dev Container policy accepts project setup and blocks host escape options"
         /requires operator-reviewed runtime policy/,
       );
     }
+    writeFileSync(path, JSON.stringify({ image: "node:24", remoteUser: "root" }));
+    await assert.rejects(
+      () => validateDevContainerPolicy(path),
+      /remoteUser is not supported by Docker runtime/,
+    );
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }

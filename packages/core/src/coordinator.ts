@@ -231,7 +231,11 @@ export class Coordinator {
       progress("repository.ready");
 
       let recipe = this.store.getRecipe(task.id);
-      if (!recipe || recipe.environment.type === "devcontainer-default") {
+      if (
+        !recipe ||
+        recipe.environment.type === "devcontainer-default" ||
+        recipe.environment.type === "docker-default"
+      ) {
         const firstRecipe = !recipe;
         const resolved = await resolveRecipe(workspace, project, { allowInvalid: true });
         if (!recipe) {
@@ -249,8 +253,8 @@ export class Coordinator {
             runId,
             "run.warning",
             resolved.invalidReason
-              ? `${project.recipePath} non valido: ${resolved.invalidReason}. Uso Dev Container predefinito; correggi la recipe per usare l'ambiente richiesto.`
-              : `${project.recipePath} assente nel repository. Uso Dev Container e Codex predefiniti; aggiungi recipe al repository per personalizzare ambiente e verifiche.`,
+              ? `${project.recipePath} non valido: ${resolved.invalidReason}. Uso Docker predefinito; correggi la recipe per usare l'ambiente richiesto.`
+              : `${project.recipePath} assente nel repository. Uso Docker e Codex predefiniti; aggiungi recipe al repository per personalizzare ambiente e verifiche.`,
           );
           this.events.emit("event", warning);
         }
@@ -260,7 +264,7 @@ export class Coordinator {
         task.requiredEnvironment === "project-execution" &&
         recipe.environment.type === "host-readonly"
       )
-        throw new Error("Project execution request requires a Dev Container runtime");
+        throw new Error("Project execution request requires a container runtime");
       if (
         recipe.environment.type === "host-readonly" &&
         !process.env.OVERLORD_HOST_READONLY_PROJECTS?.split(",")
@@ -536,7 +540,7 @@ export class Coordinator {
       const workspace = this.store.getWorkspace(task.workspaceId);
       const ageMs = workspace ? Date.now() - Date.parse(workspace.updatedAt) : 0;
       const retainMs = (recipe?.limits.retainWorkspaceHours ?? 48) * 3_600_000;
-      const provider = runtime?.provider ?? recipe?.environment.type ?? "devcontainer";
+      const provider = runtime?.provider ?? recipe?.environment.type ?? "docker";
       if (
         workspace?.path &&
         runtime &&

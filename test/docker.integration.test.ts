@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { WorkspaceRunner } from "@overlord/core";
-import { DevContainerEnvironment } from "@overlord/devcontainer";
+import { DockerEnvironment } from "@overlord/docker";
 import { CodexChatGptCredentials } from "@overlord/codex";
 import { CodexAgent } from "@overlord/codex";
 import type { Project, Recipe } from "@overlord/core";
@@ -90,7 +90,7 @@ test(
     };
     const runner = new WorkspaceRunner(
       join(root, "work"),
-      new DevContainerEnvironment(
+      new DockerEnvironment(
         join(root, "work"),
         new CodexChatGptCredentials(join(root, "data"), authFile),
         {
@@ -167,7 +167,7 @@ test(
       join(workspace, ".devcontainer", "devcontainer.json"),
       JSON.stringify({ image: "node:24-bookworm-slim", postCreateCommand: "exit 17" }),
     );
-    const environment = new DevContainerEnvironment(join(root, "work"));
+    const environment = new DockerEnvironment(join(root, "work"));
     try {
       await assert.rejects(
         () =>
@@ -176,7 +176,7 @@ test(
             { type: "devcontainer", config: ".devcontainer/devcontainer.json" },
             AbortSignal.timeout(5 * 60_000),
           ),
-        /postCreateCommand|exit 17/,
+        /Container setup failed.*docker failed \(17\)/,
       );
       await environment.stop(workspace);
       writeFileSync(
@@ -188,7 +188,7 @@ test(
         { type: "devcontainer", config: ".devcontainer/devcontainer.json" },
         AbortSignal.timeout(5 * 60_000),
       );
-      assert.equal(retried.resource?.provider, "devcontainer");
+      assert.equal(retried.resource?.provider, "docker");
       assert.equal((await retried.run(["node", "--version"])).exitCode, 0);
     } finally {
       await environment.stop(workspace);

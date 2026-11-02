@@ -8,7 +8,7 @@ import { Coordinator, RepositoryResolver } from "@overlord/core";
 import { LinearAdapter } from "@overlord/linear";
 import { LinearStore } from "@overlord/linear";
 import { WorkspaceRunner } from "@overlord/core";
-import { DevContainerEnvironment } from "@overlord/devcontainer";
+import { DockerEnvironment } from "@overlord/docker";
 import { Store } from "@overlord/core";
 import { CodexAgent } from "@overlord/codex";
 
@@ -30,7 +30,7 @@ test("Linear follow-up waits for created session task", async () => {
     store,
     new WorkspaceRunner(
       join(dir, "work"),
-      new DevContainerEnvironment(join(dir, "work")),
+      new DockerEnvironment(join(dir, "work")),
       new CodexAgent(),
     ),
   );
@@ -165,7 +165,7 @@ test("Linear response omits container-only file links", async () => {
     store,
     new WorkspaceRunner(
       join(dir, "work"),
-      new DevContainerEnvironment(join(dir, "work")),
+      new DockerEnvironment(join(dir, "work")),
       new CodexAgent(),
     ),
   );
@@ -238,7 +238,7 @@ test("Linear receives workspace lifecycle and concise Codex actions", async () =
     store,
     new WorkspaceRunner(
       join(dir, "work"),
-      new DevContainerEnvironment(join(dir, "work")),
+      new DockerEnvironment(join(dir, "work")),
       new CodexAgent(),
     ),
   );
@@ -299,7 +299,7 @@ test("Linear asks for project, validates choice, and reuses issue route", async 
     store,
     new WorkspaceRunner(
       join(dir, "work"),
-      new DevContainerEnvironment(join(dir, "work")),
+      new DockerEnvironment(join(dir, "work")),
       new CodexAgent(),
     ),
   );
@@ -403,7 +403,7 @@ test("Linear repo hint imports matching GitHub repository before creating task",
     store,
     new WorkspaceRunner(
       join(dir, "work"),
-      new DevContainerEnvironment(join(dir, "work")),
+      new DockerEnvironment(join(dir, "work")),
       new CodexAgent(),
     ),
   );

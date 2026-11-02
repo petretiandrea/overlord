@@ -1,4 +1,4 @@
-import { lstat, realpath } from "node:fs/promises";
+import { lstat, realpath, stat } from "node:fs/promises";
 import { isAbsolute, relative, resolve } from "node:path";
 import { z } from "zod";
 import type { Project, Recipe } from "./types.js";
@@ -33,7 +33,7 @@ export function parseProject(value: unknown): Project {
 function defaultRecipe(): Recipe {
   return {
     version: 1,
-    environment: { type: "devcontainer-default", config: "default" },
+    environment: { type: "docker-default" },
     agent: { type: "codex", executable: "codex" },
     checks: [],
     limits: { timeoutMinutes: 90, retainWorkspaceHours: 48 },
@@ -78,6 +78,20 @@ const recipeSchema = z.discriminatedUnion("version", [
     version: z.literal(2),
     environment: z.discriminatedUnion("type", [
       z.strictObject({ type: z.literal("devcontainer"), config: relativePath }),
+      z
+        .strictObject({
+          type: z.literal("docker"),
+          image: nonEmpty.optional(),
+          dockerfile: relativePath.optional(),
+          context: z.union([z.literal("."), relativePath]).optional(),
+          setup: z.array(nonEmpty).optional(),
+          setupScript: relativePath.optional(),
+          teardownScript: relativePath.optional(),
+        })
+        .refine(
+          (value) => Boolean(value.image) !== Boolean(value.dockerfile),
+          "choose image or dockerfile",
+        ),
       z.strictObject({ type: z.literal("host-readonly") }),
     ]),
     ...recipeCommon,
@@ -140,6 +154,18 @@ export async function resolveRecipe(
   }
   if (recipe.environment.type === "devcontainer")
     await repositoryFile(repoDir, recipe.environment.config);
+  if (recipe.environment.type === "docker" && recipe.environment.dockerfile) {
+    await repositoryFile(repoDir, recipe.environment.dockerfile);
+    if (recipe.environment.context && recipe.environment.context !== ".")
+      await repositoryFile(repoDir, recipe.environment.context);
+  }
+  if (recipe.environment.type === "docker") {
+    for (const script of [recipe.environment.setupScript, recipe.environment.teardownScript]) {
+      if (!script) continue;
+      const file = await repositoryFile(repoDir, script);
+      if (!(await stat(file)).isFile()) throw new Error(`${script} must be a file`);
+    }
+  }
 
   return { recipe, usedDefault: false };
 }

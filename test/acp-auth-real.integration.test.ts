@@ -7,7 +7,7 @@ import test from "node:test";
 import { AcpAgent } from "@overlord/acp";
 import { CodexChatGptCredentials } from "@overlord/codex";
 import { WorkspaceRunner, type Project, type Recipe } from "@overlord/core";
-import { DevContainerEnvironment } from "@overlord/devcontainer";
+import { DockerEnvironment } from "@overlord/docker";
 
 test(
   "real codex-acp authenticates with existing ChatGPT login",
@@ -54,10 +54,7 @@ test(
     };
     const runner = new WorkspaceRunner(
       join(root, "work"),
-      new DevContainerEnvironment(
-        join(root, "work"),
-        new CodexChatGptCredentials(join(root, "data")),
-      ),
+      new DockerEnvironment(join(root, "work"), new CodexChatGptCredentials(join(root, "data"))),
       new AcpAgent(),
     );
     let workspace = "";

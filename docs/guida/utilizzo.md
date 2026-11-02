@@ -8,7 +8,7 @@ Scheda task mostra stato, workspace, ambiente, sessione agente, cronologia, risu
 
 **Azioni agente** mostra comandi, modifiche file, strumenti, ricerche e decisioni sui permessi. Filtri selezionano categoria; fase e ora distinguono avvio, completamento e fallimento. Comandi e output non compaiono in questa vista. **Cronologia** resta dedicata a Run, placement e runtime. Scheda **Workspace** aggrega fino a 200 azioni recenti di conversazione e task collegati.
 
-Agente può modificare file, eseguire comandi e check della recipe. Commit, push e pull request dipendono da richiesta, accesso GitHub App e strumenti presenti nel Dev Container: non sono un effetto automatico di ogni task. Verifica sempre risultato e diff prima di unire pull request.
+Agente può modificare file, eseguire comandi e check della recipe. Commit, push e pull request dipendono da richiesta, accesso GitHub App e strumenti presenti nel container Docker: non sono un effetto automatico di ogni task. Verifica sempre risultato e diff prima di unire pull request.
 
 ## Linear
 
@@ -26,7 +26,7 @@ Puoi anche collegare progetto Overlord a team o progetto Linear in **Progetti**.
 
 In commento di un **progetto Linear**, menziona Overlord per una domanda o una richiesta. Overlord risponde nello stesso thread. Con mapping esatto tra progetto Linear e progetto Overlord può leggere Workspace Git persistente; turno avviene in container Docker base con checkout montato in sola lettura.
 
-Se richiesta richiede modifiche, comandi, test o pubblicazione, agente può chiedere ambiente di progetto. Overlord applica policy, crea issue e Agent Session, quindi avvia task nel Dev Container della recipe. Passaggio richiede mapping repository e progetto Linear associato a un solo team. Senza tali condizioni Overlord risponde nel thread ma non avvia task. Menzioni in commenti di **issue** seguono invece Agent Session nativa: non creano un secondo task tramite notifiche inbox.
+Se richiesta richiede modifiche, comandi, test o pubblicazione, agente può chiedere ambiente di progetto. Overlord applica policy, crea issue e Agent Session, quindi avvia task nel container Docker della recipe. Passaggio richiede mapping repository e progetto Linear associato a un solo team. Senza tali condizioni Overlord risponde nel thread ma non avvia task. Menzioni in commenti di **issue** seguono invece Agent Session nativa: non creano un secondo task tramite notifiche inbox.
 
 ### Modello e agente
 
@@ -39,8 +39,8 @@ Label Linear `overlord:provider/*`, `overlord:model/*` e `overlord:effort/*` sel
 | Nessun task dopo delega Linear | Stato integrazione, installazione app, webhook HTTPS e scelta repository nella Agent Session. |
 | Menzione progetto senza accesso repository | Mapping esatto al progetto Linear in **Progetti**. |
 | Menzione chiede sviluppo ma non avvia task | Mapping e numero di team associati al progetto Linear: deve essere uno. |
-| Ambiente non parte | Docker attivo; `devcontainer.json`, Dockerfile e comandi di setup del repository. |
-| Codex non parte nel task | Login Codex in **Integrazioni** e `codex` disponibile nel Dev Container. |
+| Ambiente non parte | Docker attivo; immagine, Dockerfile e comandi `setup` della recipe. |
+| Codex non parte nel task | Login Codex in **Integrazioni** e `codex` disponibile nell'immagine Docker. |
 | Pull request non creata | GitHub App installata sul repository, permessi Contents/Pull requests e `gh` nel container. |
 
-Per errori di task apri **Attività** → task → **Cronologia**. Un errore di avvio Dev Container resta errore della run: Overlord non passa automaticamente all'host. [Architettura](architettura.md) spiega confini e stato persistente.
+Per errori di task apri **Attività** → task → **Cronologia**. Un errore di avvio Docker resta errore della run: Overlord non passa automaticamente all'host. [Architettura](architettura.md) spiega confini e stato persistente.

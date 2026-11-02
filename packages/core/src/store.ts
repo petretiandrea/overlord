@@ -1194,7 +1194,7 @@ export class Store {
   replaceDefaultRecipe(taskId: string, recipe: Recipe): void {
     this.db
       .prepare(
-        "UPDATE tasks SET recipe_snapshot=? WHERE id=? AND json_extract(recipe_snapshot, '$.environment.type')='devcontainer-default'",
+        "UPDATE tasks SET recipe_snapshot=? WHERE id=? AND json_extract(recipe_snapshot, '$.environment.type') IN ('devcontainer-default','docker-default')",
       )
       .run(JSON.stringify(recipe), taskId);
   }

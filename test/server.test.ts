@@ -6,7 +6,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { Coordinator } from "@overlord/core";
 import { WorkspaceRunner } from "@overlord/core";
-import { DevContainerEnvironment } from "@overlord/devcontainer";
+import { DockerEnvironment } from "@overlord/docker";
 import { createOverlordServer } from "../src/server.js";
 import { Store } from "@overlord/core";
 import { createLinearIntegration } from "@overlord/linear";
@@ -22,7 +22,7 @@ test("HTTP API requires token; Linear webhook checks raw signature and timestamp
     store,
     new WorkspaceRunner(
       join(dir, "work"),
-      new DevContainerEnvironment(join(dir, "work")),
+      new DockerEnvironment(join(dir, "work")),
       new CodexAgent(),
     ),
   );
@@ -97,7 +97,7 @@ test("Linear stop cancels task before credential lookup and records early stop",
     store,
     new WorkspaceRunner(
       join(dir, "work"),
-      new DevContainerEnvironment(join(dir, "work")),
+      new DockerEnvironment(join(dir, "work")),
       new CodexAgent(),
     ),
   );
@@ -162,7 +162,7 @@ test("core API starts without Linear configuration", async () => {
     store,
     new WorkspaceRunner(
       join(dir, "work"),
-      new DevContainerEnvironment(join(dir, "work")),
+      new DockerEnvironment(join(dir, "work")),
       new CodexAgent(),
     ),
   );
@@ -274,7 +274,7 @@ test("project registry and Linear bindings persist through HTTP updates", async 
     store,
     new WorkspaceRunner(
       join(dir, "work"),
-      new DevContainerEnvironment(join(dir, "work")),
+      new DockerEnvironment(join(dir, "work")),
       new CodexAgent(),
     ),
   );

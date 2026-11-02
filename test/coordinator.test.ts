@@ -233,7 +233,7 @@ test("host read-only rollout requires project allowlist before execution", async
     assert.equal(store.getTask(executionRequest.id)?.requiredEnvironment, "project-execution");
     assert.match(
       store.getTask(executionRequest.id)?.error ?? "",
-      /Project execution request requires a Dev Container runtime/,
+      /Project execution request requires a container runtime/,
     );
     assert.equal(executions, 1);
   } finally {

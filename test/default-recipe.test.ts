@@ -4,65 +4,35 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { Coordinator, resolveRecipe, Store, type Project, type TaskRunner } from "@overlord/core";
-import { DevContainerEnvironment } from "@overlord/devcontainer";
 import { LinearStore } from "@overlord/linear";
 
-test(
-  "missing recipe uses generated Dev Container outside repository",
-  {
-    skip: process.platform === "win32" && "POSIX executable mock",
-  },
-  async () => {
-    const root = await mkdtemp(join(tmpdir(), "overlord-default-"));
-    const workspace = join(root, "work", "task-1", "repo");
-    const project: Project = {
-      id: "example",
-      repository: "https://example.com/repo.git",
-      baseBranch: "main",
-      recipePath: "overlord.yaml",
-      maxConcurrentRuns: 1,
-    };
-    const previousBin = process.env.DEVCONTAINER_BIN;
-    try {
-      await mkdir(workspace, { recursive: true });
-      const resolved = await resolveRecipe(workspace, project);
-      assert.equal(resolved.usedDefault, true);
-      assert.equal(resolved.recipe.environment.type, "devcontainer-default");
-
-      const bin = join(root, "devcontainer-mock");
-      await writeFile(
-        bin,
-        '#!/bin/sh\nprintf \'{"containerId":"aaaaaaaaaaaa","remoteWorkspaceFolder":"/workspaces/repo"}\\n\'\n',
-        { mode: 0o755 },
-      );
-      process.env.DEVCONTAINER_BIN = bin;
-      const environment = new DevContainerEnvironment(join(root, "work"));
-      await environment.start(workspace, resolved.recipe.environment, new AbortController().signal);
-
-      const generated = JSON.parse(
-        await readFile(join(root, "work", "task-1", "devcontainer.json"), "utf8"),
-      ) as { build: { dockerfile: string; context: string } };
-      assert.deepEqual(generated.build, { dockerfile: "Dockerfile", context: "." });
-      const dockerfile = await readFile(join(root, "work", "task-1", "Dockerfile"), "utf8");
-      assert.equal(
-        dockerfile,
-        await readFile(
-          new URL("../packages/devcontainer/default/Dockerfile", import.meta.url),
-          "utf8",
-        ),
-      );
-      assert.match(dockerfile, /^FROM node:24-bookworm-slim/m);
-      assert.match(dockerfile, /apt-get install.*git.*gh/);
-      assert.match(dockerfile, /npm install -g @openai\/codex/);
-      await assert.rejects(readFile(join(workspace, "overlord.yaml"), "utf8"), /ENOENT/);
-    } finally {
-      if (previousBin === undefined) delete process.env.DEVCONTAINER_BIN;
-      else process.env.DEVCONTAINER_BIN = previousBin;
-      await rm(root, { recursive: true, force: true });
-    }
-  },
-);
-
+test("missing recipe selects bundled Docker image", async () => {
+  const root = await mkdtemp(join(tmpdir(), "overlord-default-"));
+  const workspace = join(root, "work", "task-1", "repo");
+  const project: Project = {
+    id: "example",
+    repository: "https://example.com/repo.git",
+    baseBranch: "main",
+    recipePath: "overlord.yaml",
+    maxConcurrentRuns: 1,
+  };
+  try {
+    await mkdir(workspace, { recursive: true });
+    const resolved = await resolveRecipe(workspace, project);
+    assert.equal(resolved.usedDefault, true);
+    assert.equal(resolved.recipe.environment.type, "docker-default");
+    const dockerfile = await readFile(
+      new URL("../packages/docker/default/Dockerfile", import.meta.url),
+      "utf8",
+    );
+    assert.match(dockerfile, /^FROM node:24-bookworm-slim/m);
+    assert.match(dockerfile, /apt-get install.*git.*gh/);
+    assert.match(dockerfile, /npm install -g @openai\/codex/);
+    await assert.rejects(readFile(join(workspace, "overlord.yaml"), "utf8"), /ENOENT/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
 test("default recipe warning reaches Linear delivery queue", async () => {
   const root = await mkdtemp(join(tmpdir(), "overlord-warning-"));
   const workspace = join(root, "repo");
@@ -206,7 +176,7 @@ test("a repaired recipe replaces the fallback container in the same workspace", 
     const task = coordinator.submitTask("example", "Inspect");
     for (let attempt = 0; attempt < 100 && seen.length < 1; attempt++)
       await new Promise((resolve) => setTimeout(resolve, 10));
-    assert.equal(seen[0]?.environment, "devcontainer-default");
+    assert.equal(seen[0]?.environment, "docker-default");
 
     await writeFile(
       join(workspace, "overlord.yaml"),
@@ -217,7 +187,7 @@ test("a repaired recipe replaces the fallback container in the same workspace", 
       await new Promise((resolve) => setTimeout(resolve, 10));
 
     assert.deepEqual(seen, [
-      { workspace, environment: "devcontainer-default" },
+      { workspace, environment: "docker-default" },
       { workspace, environment: "devcontainer" },
     ]);
     assert.deepEqual(stopped, [workspace]);

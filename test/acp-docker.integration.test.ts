@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { WorkspaceRunner, type Project, type Recipe } from "@overlord/core";
-import { DevContainerEnvironment } from "@overlord/devcontainer";
+import { DockerEnvironment } from "@overlord/docker";
 import { AcpAgent } from "@overlord/acp";
 
 test(
@@ -70,7 +70,7 @@ test(
     };
     const runner = new WorkspaceRunner(
       join(root, "work"),
-      new DevContainerEnvironment(join(root, "work")),
+      new DockerEnvironment(join(root, "work")),
       new AcpAgent(),
     );
     let workspace = "";

@@ -131,3 +131,51 @@ test("rejects symlink escape for recipe and Dev Container config", async () => {
   );
   await assert.rejects(loadRecipe(repo, project), /escapes repository/);
 });
+
+test("Docker recipe accepts image or Dockerfile and rejects ambiguous build", async () => {
+  const path = join(repo, "overlord.yaml");
+  const imageRecipe = validRecipe
+    .replace("version: 1", "version: 2")
+    .replace(
+      "type: devcontainer\n  config: .devcontainer/devcontainer.json",
+      "type: docker\n  image: node:24-bookworm-slim",
+    );
+  await writeFile(path, imageRecipe);
+  assert.deepEqual((await loadRecipe(repo, project)).environment, {
+    type: "docker",
+    image: "node:24-bookworm-slim",
+  });
+  await writeFile(join(repo, "Dockerfile"), "FROM node:24-bookworm-slim\n");
+  const buildRecipe = imageRecipe.replace(
+    "image: node:24-bookworm-slim",
+    "dockerfile: Dockerfile\n  context: .",
+  );
+  await writeFile(path, buildRecipe);
+  assert.deepEqual((await loadRecipe(repo, project)).environment, {
+    type: "docker",
+    dockerfile: "Dockerfile",
+    context: ".",
+  });
+  await writeFile(path, buildRecipe.replace("dockerfile: Dockerfile", "dockerfile: ../Dockerfile"));
+  await assert.rejects(loadRecipe(repo, project), /stay inside repository/);
+  await writeFile(path, buildRecipe.replace("context: .", "context: .\n  image: node:24"));
+  await assert.rejects(loadRecipe(repo, project), /choose image or dockerfile/);
+  await writeFile(join(repo, "setup.sh"), "echo ready\n");
+  await writeFile(join(repo, "teardown.sh"), "echo done\n");
+  await writeFile(
+    path,
+    imageRecipe.replace(
+      "image: node:24-bookworm-slim",
+      "image: node:24-bookworm-slim\n  setupScript: setup.sh\n  teardownScript: teardown.sh",
+    ),
+  );
+  assert.equal((await loadRecipe(repo, project)).environment.type, "docker");
+  await writeFile(
+    path,
+    imageRecipe.replace(
+      "image: node:24-bookworm-slim",
+      "image: node:24-bookworm-slim\n  setupScript: ../outside.sh",
+    ),
+  );
+  await assert.rejects(loadRecipe(repo, project), /stay inside repository/);
+});
