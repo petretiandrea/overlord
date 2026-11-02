@@ -42,6 +42,19 @@ const stages: Record<string, string> = {
 };
 
 function eventTitle(event: TaskEvent): string {
+  if (event.type === "agent.selection") {
+    try {
+      const choice = JSON.parse(event.body) as {
+        provider?: string;
+        model?: string | null;
+        effort?: string | null;
+        validated?: boolean;
+      };
+      return `${choice.provider ?? "Agente"} · ${choice.model ?? "default"} · effort ${choice.effort ?? "default"}${choice.validated === false ? " · catalogo non verificato" : ""}`;
+    } catch {
+      return "Selezione modello";
+    }
+  }
   if (event.type === "run.progress") {
     if (event.body.startsWith("container.provisioning:"))
       return `Preparazione container · ${event.body.split(":")[1]} s`;
@@ -65,6 +78,7 @@ function eventTitle(event: TaskEvent): string {
         "run.warning": "Avviso",
         "runtime.ready": "Ambiente pronto",
         "runtime.placement": "Ambiente selezionato",
+        "agent.selection": "Selezione modello",
         "runtime.failed": "Ambiente fallito",
         "runtime.suspended": "Container sospeso",
         "runtime.stopped": "Container fermato",
@@ -83,6 +97,11 @@ export function ActivityPage() {
   const [events, setEvents] = useState<TaskEvent[]>([]);
   const [projectId, setProjectId] = useState("");
   const [prompt, setPrompt] = useState("");
+  const [catalog, setCatalog] = useState<
+    { id: string; efforts: string[]; defaultEffort: string | null; isDefault: boolean }[]
+  >([]);
+  const [modelChoice, setModelChoice] = useState("");
+  const [effortChoice, setEffortChoice] = useState("");
   const [followup, setFollowup] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -108,6 +127,9 @@ export function ActivityPage() {
 
   useEffect(() => {
     void refresh();
+    void api<{ models: typeof catalog }>("/agent/models")
+      .then((result) => setCatalog(result.models))
+      .catch(() => setCatalog([]));
     const interval = setInterval(() => void refresh(), 4000);
     return () => clearInterval(interval);
   }, []);
@@ -159,7 +181,19 @@ export function ActivityPage() {
     try {
       const task = await api<Task>("/tasks", {
         method: "POST",
-        body: JSON.stringify({ projectId, prompt }),
+        body: JSON.stringify({
+          projectId,
+          prompt,
+          ...(modelChoice || effortChoice
+            ? {
+                agentSelection: {
+                  provider: "codex",
+                  ...(modelChoice ? { model: modelChoice } : {}),
+                  ...(effortChoice ? { effort: effortChoice } : {}),
+                },
+              }
+            : {}),
+        }),
       });
       setPrompt("");
       setSelected(task.id);
@@ -225,6 +259,13 @@ export function ActivityPage() {
   const operationalEvents = events.filter(
     (event) => event.type !== "agent.event" && event.type !== "agent.action",
   );
+  const chosenModel =
+    modelChoice === "default"
+      ? catalog.find((model) => model.isDefault)
+      : catalog.find((model) => model.id === modelChoice);
+  const availableEfforts = chosenModel?.efforts.length
+    ? chosenModel.efforts
+    : [...new Set(catalog.flatMap((model) => model.efforts))];
   return (
     <>
       <PageHeader
@@ -283,6 +324,44 @@ export function ActivityPage() {
                   required
                 />
               </label>
+              <label>
+                Modello Codex
+                <select
+                  value={modelChoice}
+                  onChange={(event) => {
+                    setModelChoice(event.target.value);
+                    setEffortChoice("");
+                  }}
+                >
+                  <option value="">Recipe o provider default</option>
+                  <option value="default">Provider default</option>
+                  {catalog.map((model) => (
+                    <option key={model.id} value={model.id}>
+                      {model.id}
+                      {model.isDefault ? " · default" : ""}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Effort Codex
+                <select
+                  value={effortChoice}
+                  onChange={(event) => setEffortChoice(event.target.value)}
+                >
+                  <option value="">Recipe o provider default</option>
+                  <option value="default">Provider default</option>
+                  {availableEfforts.map((effort) => (
+                    <option key={effort} value={effort}>
+                      {effort}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <p className="helper">
+                Catalogo host come anteprima. Overlord verifica modello ed effort nel runtime del
+                task.
+              </p>
               <button className="button button-primary" disabled={busy || !projects.length}>
                 <Send size={16} /> Invia task
               </button>

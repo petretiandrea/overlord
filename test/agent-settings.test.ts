@@ -25,7 +25,9 @@ test("agent settings manage global skills without exposing them publicly", async
   };
   const coordinator = new Coordinator([], store, runner);
   const app = createOverlordServer(coordinator, store, { apiToken: "admin" }, [
-    createAgentSettingsIntegration(root),
+    createAgentSettingsIntegration(root, async () => [
+      { id: "gpt-model", efforts: ["medium", "high"], defaultEffort: "medium", isDefault: true },
+    ]),
   ]);
   try {
     await new Promise<void>((resolve) => app.server.listen(0, "127.0.0.1", resolve));
@@ -33,7 +35,14 @@ test("agent settings manage global skills without exposing them publicly", async
     if (!address || typeof address === "string") throw new Error("No TCP address");
     const base = `http://127.0.0.1:${address.port}`;
     assert.equal((await fetch(`${base}/agent/skills`)).status, 401);
+    assert.equal((await fetch(`${base}/agent/models`)).status, 401);
     const headers = { authorization: "Bearer admin", "content-type": "application/json" };
+    assert.deepEqual(await (await fetch(`${base}/agent/models`, { headers })).json(), {
+      provider: "codex",
+      models: [
+        { id: "gpt-model", efforts: ["medium", "high"], defaultEffort: "medium", isDefault: true },
+      ],
+    });
     const saved = await fetch(`${base}/agent/skills/review-code`, {
       method: "PUT",
       headers,

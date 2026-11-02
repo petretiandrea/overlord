@@ -1,7 +1,85 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { spawn } from "node:child_process";
 import type { EnvironmentSession } from "@overlord/core";
-import { runCodexTurn } from "@overlord/codex";
+import { resolveCodexModel, runCodexTurn } from "@overlord/codex";
+
+const catalogServer = `
+let buffer = '';
+process.stdin.on('data', chunk => {
+  buffer += chunk;
+  let end;
+  while ((end = buffer.indexOf('\\n')) >= 0) {
+    const frame = JSON.parse(buffer.slice(0, end));
+    buffer = buffer.slice(end + 1);
+    if (frame.id === 1) process.stdout.write(JSON.stringify({id:1,result:{}})+'\\n');
+    if (frame.id === 2) process.stdout.write(JSON.stringify({id:2,result:{data:[
+      {model:'gpt-model',isDefault:true,defaultReasoningEffort:'medium',supportedReasoningEfforts:[
+        {reasoningEffort:'low'},{reasoningEffort:'medium'},{reasoningEffort:'high'}
+      ]}
+    ]}})+'\\n');
+  }
+});`;
+
+test("Codex validates model and effort against runtime catalog before execution", async () => {
+  let execArgs: string[] = [];
+  const events: unknown[] = [];
+  const session: EnvironmentSession = {
+    resource: { provider: "fake", id: "catalog-runtime" },
+    open: () => spawn(process.execPath, ["-e", catalogServer], { stdio: ["pipe", "pipe", "pipe"] }),
+    run: async (args) => {
+      if (args.includes("login")) return { exitCode: 0, output: "Logged in using ChatGPT" };
+      if (args.includes("exec")) execArgs = args;
+      return { exitCode: 0, output: "" };
+    },
+  };
+  await runCodexTurn(
+    session,
+    "codex",
+    "Work",
+    (event) => events.push(event),
+    new AbortController().signal,
+    undefined,
+    "Work",
+    "gpt-model",
+    "high",
+  );
+  assert.ok(execArgs.includes("gpt-model"));
+  assert.ok(execArgs.includes('model_reasoning_effort="high"'));
+  assert.ok(
+    events.some(
+      (event) =>
+        (event as { type?: string; validated?: boolean }).type === "agent.selection" &&
+        (event as { validated?: boolean }).validated === true,
+    ),
+  );
+  execArgs = [];
+  await assert.rejects(
+    () =>
+      runCodexTurn(
+        session,
+        "codex",
+        "Work",
+        () => {},
+        new AbortController().signal,
+        undefined,
+        "Work",
+        "gpt-model",
+        "xhigh",
+      ),
+    /does not support effort xhigh/,
+  );
+  assert.deepEqual(execArgs, []);
+});
+
+test("Codex default resolves from catalog without forcing CLI flags", () => {
+  assert.deepEqual(
+    resolveCodexModel([
+      { id: "gpt-model", efforts: ["medium"], defaultEffort: "medium", isDefault: true },
+    ]),
+    { model: "gpt-model", effort: "medium" },
+  );
+});
 
 test("Codex turn failure remains a failed run even when process exits zero", async () => {
   const session: EnvironmentSession = {

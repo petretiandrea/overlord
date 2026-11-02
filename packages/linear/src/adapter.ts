@@ -21,6 +21,7 @@ import type { LinearProjectMapping } from "./config.js";
 import { LinearStore } from "./store.js";
 import { routeIssue } from "./routing.js";
 import { activityForEvent } from "./activity.js";
+import { linearInitialPrompt, linearWorkRequest } from "./work-request.js";
 
 export interface LinearConfig {
   accessToken?: string;
@@ -28,6 +29,7 @@ export interface LinearConfig {
   clientSecret?: string;
   redirectUri?: string;
   models?: string[];
+  efforts?: string[];
 }
 
 interface Webhook {
@@ -127,13 +129,13 @@ export class LinearAdapter {
     if (organizations.length === 0 && this.config.accessToken) {
       const client = await this.client();
       if (!client.syncAgentLabels) throw new Error("Linear client cannot sync agent labels");
-      return client.syncAgentLabels(this.config.models ?? []);
+      return client.syncAgentLabels(this.config.models ?? [], this.config.efforts);
     }
     let created = 0;
     for (const organizationId of organizations) {
       const client = await this.client(organizationId);
       if (!client.syncAgentLabels) throw new Error("Linear client cannot sync agent labels");
-      created += await client.syncAgentLabels(this.config.models ?? []);
+      created += await client.syncAgentLabels(this.config.models ?? [], this.config.efforts);
     }
     return created;
   }
@@ -150,9 +152,14 @@ export class LinearAdapter {
       throw new Error("Seleziona una sola label per provider, model ed effort.");
     if (providers[0] && providers[0] !== "codex")
       throw new Error(`Provider non supportato: ${providers[0]}`);
-    if (models[0] && !this.config.models?.includes(models[0]))
+    if (models[0] && models[0] !== "default" && !this.config.models?.includes(models[0]))
       throw new Error(`Modello non configurato: ${models[0]}`);
-    if (efforts[0] && !["low", "medium", "high", "xhigh"].includes(efforts[0]))
+    if (
+      efforts[0] &&
+      efforts[0] !== "default" &&
+      !this.config.efforts?.includes(efforts[0]) &&
+      !(!this.config.efforts && ["low", "medium", "high", "xhigh"].includes(efforts[0]))
+    )
       throw new Error(`Effort non supportato: ${efforts[0]}`);
     if (!providers.length && !models.length && !efforts.length) return null;
     return {
@@ -363,13 +370,7 @@ export class LinearAdapter {
               )) ?? null;
           }
 
-          const prompt = [
-            event.prompt,
-            issue && `Issue ${issue.identifier}: ${issue.title}\n${issue.description ?? ""}`,
-            ...(issue?.linkedPullRequests ?? []).map((url) => `Linked PR: ${url}`),
-          ]
-            .filter(Boolean)
-            .join("\n\n");
+          const prompt = linearInitialPrompt(event.prompt, issue);
 
           if (!selected) {
             if (
@@ -410,18 +411,20 @@ export class LinearAdapter {
           }
 
           if (!this.linearStore.isLinearSessionStopped(event.sessionId)) {
-            this.coordinator.submitTask(
-              selected,
-              prompt,
-              "linear",
-              event.sessionId,
-              item.deliveryId,
-              selection,
-              issueId ? `linear:${event.organizationId}:${issueId}` : null,
-              issue ? issue.branchName || issue.identifier.toLowerCase() : null,
-              issueId && this.linearStore.hasEnvironmentRequestIssue(issueId)
-                ? "project-execution"
-                : null,
+            this.coordinator.submitWork(
+              linearWorkRequest({
+                projectId: selected,
+                prompt,
+                organizationId: event.organizationId,
+                sessionId: event.sessionId,
+                deliveryId: item.deliveryId,
+                issueId: issueId ?? null,
+                issue: issue ?? null,
+                agentSelection: selection,
+                requiredEnvironment: Boolean(
+                  issueId && this.linearStore.hasEnvironmentRequestIssue(issueId),
+                ),
+              }),
             );
             if (issueId) this.linearStore.saveIssueRoute(event.organizationId, issueId, selected);
           }
@@ -458,18 +461,20 @@ export class LinearAdapter {
                 projects.map((project) => project.id),
               );
           } else if (!this.linearStore.isLinearSessionStopped(event.sessionId)) {
-            this.coordinator.submitTask(
-              selected,
-              pending.prompt,
-              "linear",
-              event.sessionId,
-              item.deliveryId,
-              selection,
-              pending.issueId ? `linear:${event.organizationId}:${pending.issueId}` : null,
-              issue ? issue.branchName || issue.identifier.toLowerCase() : null,
-              pending.issueId && this.linearStore.hasEnvironmentRequestIssue(pending.issueId)
-                ? "project-execution"
-                : null,
+            this.coordinator.submitWork(
+              linearWorkRequest({
+                projectId: selected,
+                prompt: pending.prompt,
+                organizationId: event.organizationId,
+                sessionId: event.sessionId,
+                deliveryId: item.deliveryId,
+                issueId: pending.issueId,
+                issue: issue ?? null,
+                agentSelection: selection,
+                requiredEnvironment: Boolean(
+                  pending.issueId && this.linearStore.hasEnvironmentRequestIssue(pending.issueId),
+                ),
+              }),
             );
             if (pending.issueId)
               this.linearStore.saveIssueRoute(event.organizationId, pending.issueId, selected);

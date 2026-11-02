@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { execFileSync } from "node:child_process";
 import { DockerEnvironment } from "@overlord/docker";
+import { listRuntimeCodexModels } from "@overlord/codex";
 
 test(
   "Docker image runtime starts, resumes and stops workspace",
@@ -128,6 +129,9 @@ test(
       );
       assert.equal((await session.run(["git", "--version"])).exitCode, 0);
       assert.equal((await session.run(["codex", "--version"])).exitCode, 0);
+      const catalog = await listRuntimeCodexModels(session, "codex", new AbortController().signal);
+      assert.ok(catalog.length > 0);
+      assert.ok(catalog.some((model) => model.isDefault));
     } finally {
       await environment.stop(workspace);
       rmSync(root, { recursive: true, force: true });

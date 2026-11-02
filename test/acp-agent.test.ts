@@ -71,11 +71,11 @@ test("ACP selects advertised model before prompt and follow-up", async () => {
   const modelServer = server
     .replaceAll(
       "{sessionId:'native-1'}",
-      "{sessionId:'native-1',configOptions:[{id:'model',name:'Model',type:'select'}]}",
+      "{sessionId:'native-1',configOptions:[{id:'model',name:'Model',type:'select',options:[{value:'gpt-6.1-sol'}]}]}",
     )
     .replace(
       "if (frame.method === 'session/load') send({id:frame.id,result:{}});",
-      "if (frame.method === 'session/load') send({id:frame.id,result:{configOptions:[{id:'model',name:'Model',type:'select'}]}});",
+      "if (frame.method === 'session/load') send({id:frame.id,result:{configOptions:[{id:'model',name:'Model',type:'select',options:[{value:'gpt-6.1-sol'}]}]}});",
     )
     .replace(
       "    if (frame.method === 'session/prompt') {",
@@ -100,6 +100,63 @@ test("ACP selects advertised model before prompt and follow-up", async () => {
     first.threadId,
   );
   assert.equal(second.summary, "Done");
+  await assert.rejects(
+    () =>
+      agent.run(
+        session(modelServer.replaceAll(",options:[{value:'gpt-6.1-sol'}]", "")),
+        config,
+        "Third",
+        () => {},
+        new AbortController().signal,
+      ),
+    /does not offer model value gpt-6.1-sol/,
+  );
+});
+
+test("ACP selects advertised effort and rejects unsupported value", async () => {
+  const options =
+    "[{id:'model',type:'select',options:[{value:'model-1'}]},{id:'reasoning_effort',type:'select',options:[{value:'low'},{value:'high'}]}]";
+  const effortServer = server
+    .replace("{sessionId:'native-1'}", `{sessionId:'native-1',configOptions:${options}}`)
+    .replace(
+      "    if (frame.method === 'session/prompt') {",
+      `    if (frame.method === 'session/set_config_option') { send({id:frame.id,result:{configOptions:${options}}}); }\n    if (frame.method === 'session/prompt') {`,
+    );
+  const agent = new AcpAgent();
+  const events: unknown[] = [];
+  const config = {
+    type: "acp" as const,
+    command: "fake-acp",
+    args: [],
+    model: "model-1",
+    effort: "high",
+  };
+  const result = await agent.run(
+    session(effortServer),
+    config,
+    "Work",
+    (event) => events.push(event),
+    new AbortController().signal,
+  );
+  assert.equal(result.summary, "Done");
+  assert.ok(
+    events.some(
+      (event) =>
+        (event as { type?: string; effort?: string }).type === "agent.selection" &&
+        (event as { effort?: string }).effort === "high",
+    ),
+  );
+  await assert.rejects(
+    () =>
+      agent.run(
+        session(effortServer),
+        { ...config, effort: "xhigh" },
+        "Work",
+        () => {},
+        new AbortController().signal,
+      ),
+    /does not offer reasoning_effort value xhigh/,
+  );
 });
 
 test("ACP rejects mismatched provider version before starting process", async () => {

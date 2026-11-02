@@ -106,9 +106,11 @@ test("conversation checkout survives turns and becomes issue task workspace", as
     );
     assert.equal(store.listWorkspaceActions(workspace.id).length, 3);
     assert.equal(
-      store.getAgentSessionForTask(task.id)?.parentId,
+      store.getAgentSessionForTask(task.id)?.id,
       store.getAgentSessionForConversation("linear:org:comment-thread")?.id,
     );
+    assert.equal(store.getAgentSessionForTask(task.id)?.nativeId, "native-thread");
+    assert.equal(store.getAgentSessionsForWorkspace(workspace.id).length, 1);
     assert.equal(await runner.prepare(workspace.id, project), paths[0]);
   } finally {
     store.close();
@@ -164,6 +166,26 @@ test("cleanup claim resumes after restart", async () => {
     store = new Store(database);
     store.recoverConversationRuntimes();
     assert.equal(store.getConversationWorkspace("recover:session")?.status, "planned");
+  } finally {
+    store.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("interrupted conversation releases workspace session after restart", () => {
+  const root = mkdtempSync(join(tmpdir(), "overlord-conversation-session-recovery-"));
+  const database = join(root, "state.db");
+  let store = new Store(database);
+  try {
+    store.ensureConversationWorkspace("recover:thread", null, null);
+    store.claimConversationSession("recover:thread");
+    store.close();
+    store = new Store(database);
+    store.recoverConversationRuntimes();
+    assert.equal(store.getAgentSessionForConversation("recover:thread")?.status, "interrupted");
+    store.claimConversationSession("recover:thread");
+    store.releaseConversationSession("recover:thread");
+    assert.equal(store.getAgentSessionForConversation("recover:thread")?.status, "idle");
   } finally {
     store.close();
     rmSync(root, { recursive: true, force: true });

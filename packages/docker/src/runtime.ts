@@ -518,7 +518,7 @@ export class DockerEnvironment implements ExecutionEnvironment {
         closeRefresh?.();
         toolLease?.close();
       },
-      open: (args, _openSignal) =>
+      open: (args, openSignal) =>
         spawn(
           "docker",
           [
@@ -534,7 +534,7 @@ export class DockerEnvironment implements ExecutionEnvironment {
             remoteFolder,
             ...args,
           ],
-          { stdio: ["pipe", "pipe", "pipe"] },
+          { stdio: ["pipe", "pipe", "pipe"], signal: openSignal },
         ),
       run: (args, options = {}) => {
         const redact = (value: string) => {

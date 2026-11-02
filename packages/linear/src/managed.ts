@@ -23,15 +23,23 @@ const settingsSchema = z.strictObject({
 
 type Settings = z.infer<typeof settingsSchema>;
 type Integration = ReturnType<typeof createLinearIntegration>;
+interface ModelChoice {
+  id: string;
+  efforts: string[];
+  defaultEffort: string | null;
+  isDefault: boolean;
+}
 
-function integrationConfig(settings: Settings): LinearIntegrationConfig {
+function integrationConfig(settings: Settings, catalog: ModelChoice[]): LinearIntegrationConfig {
   const publicUrl = new URL(settings.publicUrl).origin;
+  const efforts = [...new Set(catalog.flatMap((model) => model.efforts))];
   return {
     clientId: settings.clientId,
     clientSecret: settings.clientSecret,
     webhookSecret: settings.webhookSecret,
     redirectUri: `${publicUrl}/linear/callback`,
-    models: settings.models,
+    models: catalog.map((model) => model.id),
+    efforts: efforts.length ? efforts : ["low", "medium", "high", "xhigh"],
   };
 }
 
@@ -42,21 +50,41 @@ export async function createManagedLinearIntegration(
   databasePath: string,
   dataDir: string,
   repositoryResolver?: RepositoryResolver,
-  discoverModels: () => Promise<string[]> = async () => [],
+  discoverModels: () => Promise<string[] | ModelChoice[]> = async () => [],
   conversationPlatform?: ConversationPlatform,
 ) {
   const settingsPath = join(dataDir, "linear-app.json");
   let settings: Settings | null = null;
   let active: Integration | null = null;
   let activeModels: string[] = [];
+  let activeCatalog: ModelChoice[] = [];
   const agentTools = new LinearAgentTools(store, () => active?.adapter ?? null);
-  const modelsFor = async (settings: Settings): Promise<string[]> => {
-    if (settings.models.length) return settings.models;
+  const modelsFor = async (settings: Settings): Promise<ModelChoice[]> => {
     try {
-      return await discoverModels();
+      const discovered = (await discoverModels()).map((item) =>
+        typeof item === "string"
+          ? { id: item, efforts: [], defaultEffort: null, isDefault: false }
+          : item,
+      );
+      return settings.models.length
+        ? settings.models.map(
+            (id) =>
+              discovered.find((item) => item.id === id) ?? {
+                id,
+                efforts: [],
+                defaultEffort: null,
+                isDefault: false,
+              },
+          )
+        : discovered;
     } catch (error) {
       console.error("Codex model discovery failed", error);
-      return [];
+      return settings.models.map((id) => ({
+        id,
+        efforts: [],
+        defaultEffort: null,
+        isDefault: false,
+      }));
     }
   };
 
@@ -67,12 +95,13 @@ export async function createManagedLinearIntegration(
   }
 
   if (settings) {
-    activeModels = await modelsFor(settings);
+    activeCatalog = await modelsFor(settings);
+    activeModels = activeCatalog.map((model) => model.id);
     active = createLinearIntegration(
       coordinator,
       store,
       databasePath,
-      integrationConfig({ ...settings, models: activeModels }),
+      integrationConfig(settings, activeCatalog),
       repositoryResolver,
       conversationPlatform,
     );
@@ -104,6 +133,7 @@ export async function createManagedLinearIntegration(
       hasClientSecret: Boolean(settings?.clientSecret),
       hasWebhookSecret: Boolean(settings?.webhookSecret),
       models: activeModels,
+      modelCatalog: activeCatalog,
       automaticModels: settings?.models.length === 0,
     });
   });
@@ -115,12 +145,13 @@ export async function createManagedLinearIntegration(
   protectedRouter.post("/linear/config", async (request, response) => {
     const nextSettings = settingsSchema.parse(request.body);
     linearAppManifestUrl(nextSettings.publicUrl);
-    const nextModels = await modelsFor(nextSettings);
+    const nextCatalog = await modelsFor(nextSettings);
+    const nextModels = nextCatalog.map((model) => model.id);
     const next = createLinearIntegration(
       coordinator,
       store,
       databasePath,
-      integrationConfig({ ...nextSettings, models: nextModels }),
+      integrationConfig(nextSettings, nextCatalog),
       repositoryResolver,
       conversationPlatform,
     );
@@ -137,6 +168,7 @@ export async function createManagedLinearIntegration(
     const previous = active;
     settings = nextSettings;
     activeModels = nextModels;
+    activeCatalog = nextCatalog;
     active = next;
     await previous?.close();
     response.json({ configured: true });
@@ -152,12 +184,13 @@ export async function createManagedLinearIntegration(
       .parse(request.body.models);
     if (new Set(models).size !== models.length) throw new Error("Duplicate models");
     const nextSettings = { ...settings, models };
-    const nextModels = await modelsFor(nextSettings);
+    const nextCatalog = await modelsFor(nextSettings);
+    const nextModels = nextCatalog.map((model) => model.id);
     const next = createLinearIntegration(
       coordinator,
       store,
       databasePath,
-      integrationConfig({ ...nextSettings, models: nextModels }),
+      integrationConfig(nextSettings, nextCatalog),
       repositoryResolver,
       conversationPlatform,
     );
@@ -173,6 +206,7 @@ export async function createManagedLinearIntegration(
     const previous = active;
     settings = nextSettings;
     activeModels = nextModels;
+    activeCatalog = nextCatalog;
     active = next;
     await previous.close();
     response.json({ models: nextModels, created: await active.adapter.syncAgentLabels() });

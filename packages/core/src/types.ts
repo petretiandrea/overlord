@@ -29,6 +29,8 @@ export interface Recipe {
         args: string[];
         version?: string;
         model?: string;
+        effort?: string;
+        effortOption?: string;
         authMethod?: string;
         permissions?: "deny" | "allow-once";
       };
@@ -78,4 +80,14 @@ export interface AgentSelection {
   provider: "codex";
   model?: string;
   effort?: string;
+}
+
+/** Source-neutral request handed to the coordinator after ingress routing. */
+export interface WorkRequest {
+  projectId: string;
+  prompt: string;
+  source: { type: string; id: string | null; deliveryId?: string };
+  agentSelection?: AgentSelection | null;
+  workspace?: { affinityKey?: string; branchName?: string };
+  requiredEnvironment?: "project-execution";
 }

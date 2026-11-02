@@ -2,6 +2,8 @@
 
 > Stato attuale: runtime di progetto usa Docker diretto da `image` o `dockerfile`; `@devcontainers/cli` rimossa. Recipe `devcontainer` storiche passano da traduzione interna limitata. Vedere [runtime Docker](docker-runtime.md). Checklist sotto conserva decisioni e criteri storici.
 
+> Aggiornamento: workspace ora riusa una sessione agente attiva tra conversazione e task. Criteri T01/T02 che richiedono sessioni distinte sullo stesso checkout descrivono il modello precedente.
+
 Checklist proposta. Obiettivo: separare checkout, ambiente di esecuzione e sessione agente; mantenere Dev Container per lavoro che richiede isolamento, senza imporlo a ogni interazione. ACP serve agenti compatibili; Codex può usare `app-server` quando servono controllo e sessioni interattive.
 
 ## Punto di partenza

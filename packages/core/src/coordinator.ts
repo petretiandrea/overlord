@@ -1,7 +1,8 @@
 import { EventEmitter } from "node:events";
+import { resolveAgentSelection } from "./model-selection.js";
 import { agentAction } from "./agent-actions.js";
 import { randomUUID } from "node:crypto";
-import type { AgentSelection, Project, Task } from "./types.js";
+import type { AgentSelection, Project, Task, WorkRequest } from "./types.js";
 import { resolveRecipe } from "./config.js";
 import type { TaskRunner } from "./runner.js";
 import { Store, type Run, type TaskEvent } from "./store.js";
@@ -108,20 +109,35 @@ export class Coordinator {
     branchName: string | null = null,
     requiredEnvironment: "project-execution" | null = null,
   ): Task {
+    return this.submitWork({
+      projectId,
+      prompt,
+      source: { type: sourceType, id: sourceId, deliveryId: idempotencyKey },
+      agentSelection,
+      workspace: {
+        ...(workspaceKey ? { affinityKey: workspaceKey } : {}),
+        ...(branchName ? { branchName } : {}),
+      },
+      ...(requiredEnvironment ? { requiredEnvironment } : {}),
+    });
+  }
+
+  submitWork(request: WorkRequest): Task {
+    const { projectId, prompt } = request;
     if (!this.projects.has(projectId)) throw new Error(`Unknown project: ${projectId}`);
     if (!prompt.trim()) throw new Error("Prompt required");
 
     const task = this.store.createTask(
       projectId,
       prompt,
-      sourceType,
-      sourceId,
-      idempotencyKey,
+      request.source.type,
+      request.source.id,
+      request.source.deliveryId ?? randomUUID(),
       this.projects.get(projectId)!.baseBranch,
-      agentSelection,
-      workspaceKey,
-      branchName,
-      requiredEnvironment,
+      request.agentSelection ?? null,
+      request.workspace?.affinityKey ?? null,
+      request.workspace?.branchName ?? null,
+      request.requiredEnvironment ?? null,
     );
     void this.tick();
 
@@ -306,19 +322,10 @@ export class Coordinator {
         await this.runner.stopWorkspace(workspace);
         this.store.setRuntime(task.id, recipe.environment.type, "stopped");
       }
-      if (task.agentSelection && recipe.agent.type !== "codex")
-        throw new Error("Codex selection cannot override ACP recipe");
-      const selectedRecipe: typeof recipe =
-        task.agentSelection && recipe.agent.type === "codex"
-          ? {
-              ...recipe,
-              agent: {
-                ...recipe.agent,
-                model: task.agentSelection.model ?? recipe.agent.model,
-                effort: task.agentSelection.effort ?? recipe.agent.effort,
-              },
-            }
-          : recipe;
+      const selectedRecipe: typeof recipe = {
+        ...recipe,
+        agent: resolveAgentSelection(recipe.agent, task.agentSelection),
+      };
       const result = await this.runner.execute(
         workspace,
         selectedRecipe,
@@ -333,6 +340,21 @@ export class Coordinator {
             typeof event.message === "string"
           ) {
             const saved = this.store.addEvent(task.id, runId, "run.warning", event.message);
+            this.events.emit("event", saved);
+            return;
+          }
+          if (
+            event &&
+            typeof event === "object" &&
+            "type" in event &&
+            event.type === "agent.selection"
+          ) {
+            const saved = this.store.addEvent(
+              task.id,
+              runId,
+              "agent.selection",
+              JSON.stringify(event),
+            );
             this.events.emit("event", saved);
             return;
           }

@@ -167,6 +167,31 @@ function object(value: unknown): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 
+function selectOption(options: unknown, id: string, value: string): void {
+  const option = Array.isArray(options)
+    ? options.find(
+        (item: unknown) =>
+          item &&
+          typeof item === "object" &&
+          "id" in item &&
+          item.id === id &&
+          "type" in item &&
+          item.type === "select",
+      )
+    : undefined;
+  if (!option) throw new Error(`ACP provider does not advertise ${id} selection`);
+  if (
+    !Array.isArray(option.options) ||
+    !option.options.some(
+      (choice: unknown) =>
+        choice &&
+        typeof choice === "object" &&
+        (("value" in choice && choice.value === value) || ("id" in choice && choice.id === value)),
+    )
+  )
+    throw new Error(`ACP provider does not offer ${id} value ${value}`);
+}
+
 export class AcpAgent implements AgentRunner {
   async run(
     session: EnvironmentSession,
@@ -305,24 +330,52 @@ export class AcpAgent implements AgentRunner {
         onEvent({ type: "thread.started", thread_id: sessionId });
       }
       if (agent.model) {
-        const modelOption = Array.isArray(sessionConfigOptions)
-          ? sessionConfigOptions.find(
-              (value: unknown) =>
-                value &&
-                typeof value === "object" &&
-                "id" in value &&
-                value.id === "model" &&
-                "type" in value &&
-                value.type === "select",
-            )
-          : undefined;
-        if (!modelOption) throw new Error("ACP provider does not advertise model selection");
+        selectOption(sessionConfigOptions, "model", agent.model);
+        const updated = object(
+          await connection.request(
+            "session/set_config_option",
+            { sessionId, configId: "model", value: agent.model },
+            30_000,
+          ),
+        );
+        sessionConfigOptions = updated.configOptions ?? sessionConfigOptions;
+      }
+      if (agent.effort) {
+        const candidates = agent.effortOption
+          ? [agent.effortOption]
+          : ["reasoning_effort", "effort", "thinking"];
+        const effortId = candidates.find(
+          (id) =>
+            Array.isArray(sessionConfigOptions) &&
+            sessionConfigOptions.some(
+              (option: unknown) =>
+                option &&
+                typeof option === "object" &&
+                "id" in option &&
+                option.id === id &&
+                "type" in option &&
+                option.type === "select",
+            ),
+        );
+        if (!effortId) throw new Error("ACP provider does not advertise effort selection");
+        selectOption(sessionConfigOptions, effortId, agent.effort);
         await connection.request(
           "session/set_config_option",
-          { sessionId, configId: "model", value: agent.model },
+          {
+            sessionId,
+            configId: effortId,
+            value: agent.effort,
+          },
           30_000,
         );
       }
+      onEvent({
+        type: "agent.selection",
+        provider: "acp",
+        model: agent.model ?? null,
+        effort: agent.effort ?? null,
+        validated: true,
+      });
       collecting = true;
       const answer = object(
         await connection.request(

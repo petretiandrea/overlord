@@ -1,4 +1,5 @@
 import { resolve } from "node:path";
+import { spawn } from "node:child_process";
 import { checked, run } from "./process.js";
 import type { ExecutionEnvironment, EnvironmentSession } from "./environment.js";
 import type { Recipe } from "./types.js";
@@ -39,6 +40,21 @@ export class HostReadOnlyEnvironment implements ExecutionEnvironment {
     return {
       resource: { provider: "host-readonly", id: cwd },
       sandbox: "read-only",
+      open: (args, openSignal) => {
+        if (args.length !== 2 || args[0] !== "codex" || args[1] !== "app-server")
+          throw new Error("Host read-only runtime permits Codex app-server discovery only");
+        const command = process.platform === "win32" ? "powershell.exe" : executable;
+        const commandArgs =
+          process.platform === "win32"
+            ? ["-NoProfile", "-File", executable, "app-server"]
+            : ["app-server"];
+        return spawn(command, commandArgs, {
+          cwd,
+          env,
+          signal: openSignal,
+          stdio: ["pipe", "pipe", "pipe"],
+        });
+      },
       run: (args, options = {}) => {
         if (args[0] !== "codex" || !["--version", "login", "exec"].includes(args[1] ?? ""))
           throw new Error("Host read-only runtime permits Codex only");

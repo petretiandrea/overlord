@@ -41,7 +41,9 @@ test("Linear app config activates without restart and keeps secrets server-side"
     join(dir, "state.db"),
     dir,
     undefined,
-    async () => ["gpt-6.1-sol"],
+    async () => [
+      { id: "gpt-6.1-sol", efforts: ["medium", "high"], defaultEffort: "medium", isDefault: true },
+    ],
   );
   const app = createOverlordServer(coordinator, store, { apiToken: "admin" }, [integration]);
 
@@ -74,6 +76,14 @@ test("Linear app config activates without restart and keeps secrets server-side"
       hasClientSecret: true,
       hasWebhookSecret: true,
       models: ["gpt-6.1-sol"],
+      modelCatalog: [
+        {
+          id: "gpt-6.1-sol",
+          efforts: ["medium", "high"],
+          defaultEffort: "medium",
+          isDefault: true,
+        },
+      ],
       automaticModels: true,
     });
     const install = await (await fetch(`${base}/linear/install-url`, { headers })).json();

@@ -3,6 +3,7 @@ import { promisify } from "node:util";
 import { lstat, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import express from "express";
+import { listCodexModelCatalog, type CodexModel } from "@overlord/codex";
 import type { HttpExtension } from "./server.js";
 
 const execute = promisify(execFile);
@@ -15,11 +16,18 @@ function object(value: unknown): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 
-export function createAgentSettingsIntegration(dataDir: string): HttpExtension {
+export function createAgentSettingsIntegration(
+  dataDir: string,
+  discoverModels: (home: string) => Promise<CodexModel[]> = listCodexModelCatalog,
+): HttpExtension {
   const protectedRouter = express.Router();
   const home = join(dataDir, "codex-home");
   const skillsRoot = join(home, "skills");
   const codexEnv = { ...process.env, CODEX_HOME: home };
+
+  protectedRouter.get("/agent/models", async (_request, response) => {
+    response.json({ provider: "codex", models: await discoverModels(home) });
+  });
 
   protectedRouter.get("/agent/skills", async (_request, response) => {
     await mkdir(skillsRoot, { recursive: true, mode: 0o700 });

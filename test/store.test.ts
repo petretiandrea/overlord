@@ -86,7 +86,7 @@ test("runtime identity and failure survive store restart", () => {
   }
 });
 
-test("agent sessions survive restart and stay distinct on shared workspace", () => {
+test("tasks share one workspace session and native thread across restart", () => {
   const dir = mkdtempSync(join(tmpdir(), "overlord-agent-sessions-"));
   const path = join(dir, "state.db");
   const store = new Store(path);
@@ -114,7 +114,7 @@ test("agent sessions survive restart and stay distinct on shared workspace", () 
     assert.equal(first.workspaceId, second.workspaceId);
     const firstSession = store.getAgentSessionForTask(first.id)!;
     const secondSession = store.getAgentSessionForTask(second.id)!;
-    assert.notEqual(firstSession.id, secondSession.id);
+    assert.equal(firstSession.id, secondSession.id);
     store.setThreadId(first.id, "codex-thread-1");
     store.saveConversationThread("source:thread", "conversation-thread-1");
     store.close();
@@ -122,7 +122,7 @@ test("agent sessions survive restart and stay distinct on shared workspace", () 
     const reopened = new Store(path);
     try {
       assert.equal(reopened.getAgentSessionForTask(first.id)?.nativeId, "codex-thread-1");
-      assert.equal(reopened.getAgentSessionForTask(second.id)?.nativeId, null);
+      assert.equal(reopened.getAgentSessionForTask(second.id)?.nativeId, "codex-thread-1");
       assert.equal(
         reopened.getAgentSessionForConversation("source:thread")?.nativeId,
         "conversation-thread-1",
@@ -136,7 +136,7 @@ test("agent sessions survive restart and stay distinct on shared workspace", () 
   }
 });
 
-test("provider switch creates fresh agent session without reusing native thread", () => {
+test("provider switch resets native thread within workspace session", () => {
   const dir = mkdtempSync(join(tmpdir(), "overlord-provider-switch-"));
   const store = new Store(join(dir, "state.db"));
   try {
@@ -146,11 +146,48 @@ test("provider switch creates fresh agent session without reusing native thread"
     const prior = store.getAgentSessionForTask(task.id)!;
     store.setAgentSessionProvider(task.id, "acp");
     const next = store.getAgentSessionForTask(task.id)!;
-    assert.notEqual(next.id, prior.id);
+    assert.equal(next.id, prior.id);
     assert.equal(next.provider, "acp");
     assert.equal(next.nativeId, null);
     assert.equal(store.getTask(task.id)?.threadId, null);
-    assert.equal(store.getAgentSessionsForWorkspace(task.workspaceId).length, 2);
+    assert.equal(store.getAgentSessionsForWorkspace(task.workspaceId).length, 1);
+    store.setThreadId(task.id, "acp-thread");
+    store.setAgentSessionProvider(task.id, "codex");
+    assert.equal(store.getAgentSessionForTask(task.id)?.id, prior.id);
+    assert.equal(store.getAgentSessionForTask(task.id)?.nativeId, null);
+  } finally {
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("conversation and task turns cannot run together on shared workspace", () => {
+  const dir = mkdtempSync(join(tmpdir(), "overlord-shared-session-lock-"));
+  const store = new Store(join(dir, "state.db"));
+  try {
+    const key = "linear:org:comment";
+    const workspace = store.ensureConversationWorkspace(key, "app", "main");
+    store.setConversationWorkspacePath(key, join(dir, "repo"));
+    store.promoteConversationWorkspace(key, "linear:org:issue");
+    const task = store.createTask(
+      "app",
+      "work",
+      "linear",
+      "session",
+      "delivery",
+      "main",
+      null,
+      "linear:org:issue",
+    );
+    assert.equal(task.workspaceId, workspace.id);
+    store.claimConversationSession(key);
+    assert.equal(store.claimRun(new Map([["app", 1]])), null);
+    store.releaseConversationSession(key);
+    const run = store.claimRun(new Map([["app", 1]]));
+    assert.ok(run);
+    assert.throws(() => store.claimConversationSession(key), /busy/);
+    store.finishRun(run.id, "completed", "done", null);
+    store.releaseConversationSession(key);
   } finally {
     store.close();
     rmSync(dir, { recursive: true, force: true });
@@ -193,7 +230,7 @@ test("workspace owns checkout and runtime across task runs", () => {
   }
 });
 
-test("issue affinity shares one workspace while sessions and runs stay separate", () => {
+test("issue affinity shares workspace and session while runs stay separate", () => {
   const dir = mkdtempSync(join(tmpdir(), "overlord-issue-workspace-"));
   const path = join(dir, "state.db");
   const store = new Store(path);
@@ -245,10 +282,15 @@ test("issue affinity shares one workspace while sessions and runs stay separate"
       "linear:org:issue-1",
     );
     assert.equal(first.workspaceId, second.workspaceId);
+    assert.equal(
+      store.getAgentSessionForTask(first.id)?.id,
+      store.getAgentSessionForTask(second.id)?.id,
+    );
     assert.notEqual(first.id, second.id);
     assert.notEqual(first.workspaceId, otherIssue.workspaceId);
     assert.notEqual(first.workspaceId, otherProject.workspaceId);
     assert.equal(store.getTasksForWorkspace(first.workspaceId).length, 2);
+    assert.equal(store.getAgentSessionsForWorkspace(first.workspaceId).length, 1);
     store.setWorkspace(first.id, join(dir, "shared-repo"));
     assert.equal(
       store.terminalTasksWithWorkspace().some((task) => task.workspaceId === first.workspaceId),

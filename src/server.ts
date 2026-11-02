@@ -106,13 +106,24 @@ export function createOverlordServer(
 
   app.post("/tasks", (request, response) => {
     const body = jsonObject(request.body);
-    const task = coordinator.submitTask(
-      stringField(body, "projectId") ?? "",
-      stringField(body, "prompt") ?? "",
-      "api",
-      null,
-      stringField(body, "idempotencyKey"),
-    );
+    const choice = body.agentSelection === undefined ? null : jsonObject(body.agentSelection);
+    const model = choice ? stringField(choice, "model") : undefined;
+    const effort = choice ? stringField(choice, "effort") : undefined;
+    if (
+      choice &&
+      (choice.provider !== "codex" ||
+        (model && !/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(model)) ||
+        (effort && !/^[a-z][a-z0-9_-]*$/.test(effort)))
+    )
+      throw new Error("Invalid agent selection");
+    const task = coordinator.submitWork({
+      projectId: stringField(body, "projectId") ?? "",
+      prompt: stringField(body, "prompt") ?? "",
+      source: { type: "api", id: null, deliveryId: stringField(body, "idempotencyKey") },
+      agentSelection: choice
+        ? { provider: "codex", ...(model ? { model } : {}), ...(effort ? { effort } : {}) }
+        : null,
+    });
 
     response.status(202).json(task);
   });

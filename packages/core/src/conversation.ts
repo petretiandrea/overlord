@@ -40,7 +40,6 @@ export class ConversationCoordinator implements ConversationPlatform {
     const turn = previous.then(async () => {
       const cached = turnKey ? this.store.getConversationTurn(sessionKey, turnKey) : null;
       if (cached) return cached;
-      const threadId = this.store.getConversationThread(sessionKey);
       let workspace: string | undefined;
       if (this.workspaces) {
         const project = request.projectId
@@ -58,38 +57,44 @@ export class ConversationCoordinator implements ConversationPlatform {
         workspace = await this.workspaces.prepareConversation(record.id, project ?? null);
         this.store.setConversationWorkspacePath(sessionKey, workspace);
       }
-      if (workspace) this.store.setConversationRuntime(sessionKey, "starting");
-      let result;
+      if (workspace) this.store.claimConversationSession(sessionKey);
       try {
-        result = await this.agent.runTurn(
-          {
-            ...request,
-            ...(workspace ? { workspace } : {}),
-            ...(threadId ? { threadId } : {}),
-          },
-          (event) => {
-            const action = agentAction(event);
-            if (action && workspace)
-              this.store.addWorkspaceEvent(
-                this.store.getConversationWorkspace(sessionKey)!.id,
-                "agent.action",
-                JSON.stringify(action),
-              );
-          },
-        );
-      } catch (error) {
-        if (workspace)
-          this.store.setConversationRuntime(
-            sessionKey,
-            "failed",
-            error instanceof Error ? error.message : String(error),
+        if (workspace) this.store.setConversationRuntime(sessionKey, "starting");
+        const threadId = this.store.getConversationThread(sessionKey);
+        let result;
+        try {
+          result = await this.agent.runTurn(
+            {
+              ...request,
+              ...(workspace ? { workspace } : {}),
+              ...(threadId ? { threadId } : {}),
+            },
+            (event) => {
+              const action = agentAction(event);
+              if (action && workspace)
+                this.store.addWorkspaceEvent(
+                  this.store.getConversationWorkspace(sessionKey)!.id,
+                  "agent.action",
+                  JSON.stringify(action),
+                );
+            },
           );
-        throw error;
+        } catch (error) {
+          if (workspace)
+            this.store.setConversationRuntime(
+              sessionKey,
+              "failed",
+              error instanceof Error ? error.message : String(error),
+            );
+          throw error;
+        }
+        if (workspace) this.store.setConversationRuntime(sessionKey, "stopped");
+        if (turnKey) this.store.saveConversationTurn(sessionKey, turnKey, result);
+        else if (result.threadId) this.store.saveConversationThread(sessionKey, result.threadId);
+        return result;
+      } finally {
+        if (workspace) this.store.releaseConversationSession(sessionKey);
       }
-      if (workspace) this.store.setConversationRuntime(sessionKey, "stopped");
-      if (turnKey) this.store.saveConversationTurn(sessionKey, turnKey, result);
-      else if (result.threadId) this.store.saveConversationThread(sessionKey, result.threadId);
-      return result;
     });
     const tail = turn.then(
       () => {},

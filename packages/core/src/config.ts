@@ -62,6 +62,8 @@ const acpAgentSchema = z.strictObject({
     .regex(/^\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?$/)
     .optional(),
   model: nonEmpty.optional(),
+  effort: nonEmpty.optional(),
+  effortOption: nonEmpty.optional(),
   authMethod: nonEmpty.optional(),
   permissions: z.enum(["deny", "allow-once"]).optional(),
 });

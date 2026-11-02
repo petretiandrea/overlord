@@ -1,4 +1,5 @@
 import type { AgentRunner, EnvironmentSession, Recipe } from "@overlord/core";
+import { listRuntimeCodexModels, resolveCodexModel } from "./models.js";
 
 export interface CodexTurn {
   summary: string;
@@ -50,6 +51,29 @@ export async function runCodexTurn(
   if (login.exitCode !== 0 || !/Logged in using ChatGPT/i.test(login.output)) {
     throw new Error("Codex ChatGPT login unavailable. Run `npm run auth -- setup`.");
   }
+
+  let resolved: { model: string | null; effort: string | null } = {
+    model: model ?? null,
+    effort: effort ?? null,
+  };
+  let validated = false;
+  if (session.open) {
+    try {
+      resolved = resolveCodexModel(
+        await listRuntimeCodexModels(session, executable, signal),
+        model,
+        effort,
+      );
+      validated = true;
+    } catch (error) {
+      if (model || effort) throw error;
+      onEvent({
+        type: "environment.warning",
+        message: `Codex model catalog unavailable: ${String(error)}`,
+      });
+    }
+  }
+  onEvent({ type: "agent.selection", provider: "codex", ...resolved, validated });
 
   const execute = async (resumeId: string | undefined, text: string) => {
     // Docker isolates container runs; host runs retain Codex read-only sandbox.

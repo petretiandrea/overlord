@@ -120,7 +120,10 @@ export class LinearClient {
     return this.sdk().client.request(query, variables);
   }
 
-  async syncAgentLabels(models: string[]): Promise<number> {
+  async syncAgentLabels(
+    models: string[],
+    efforts: string[] = ["low", "medium", "high", "xhigh"],
+  ): Promise<number> {
     const existing = new Set<string>();
     let after: string | undefined;
     let hasNextPage: boolean;
@@ -149,8 +152,10 @@ export class LinearClient {
     let created = 0;
     const names = [
       "overlord:provider/codex",
+      "overlord:model/default",
+      "overlord:effort/default",
       ...models.map((model) => `overlord:model/${model}`),
-      ...["low", "medium", "high", "xhigh"].map((effort) => `overlord:effort/${effort}`),
+      ...efforts.map((effort) => `overlord:effort/${effort}`),
     ];
     for (const name of names) {
       if (existing.has(name)) continue;

@@ -15,6 +15,12 @@ interface LinearConfig {
   hasClientSecret: boolean;
   hasWebhookSecret: boolean;
   models: string[];
+  modelCatalog: {
+    id: string;
+    efforts: string[];
+    defaultEffort: string | null;
+    isDefault: boolean;
+  }[];
   automaticModels: boolean;
 }
 
@@ -415,7 +421,27 @@ export function IntegrationsPage() {
           </div>
           <details className="subsection">
             <summary>Modelli e label Linear</summary>
-            <p className="helper">Vuoto: Overlord scopre i modelli disponibili da Codex.</p>
+            <p className="helper">
+              Vuoto: Overlord scopre modelli da Codex. Default nelle label usa impostazioni della
+              recipe o del provider; scelta effettiva viene verificata nel runtime.
+            </p>
+            {linearConfig?.modelCatalog?.length ? (
+              <div className="task-list">
+                {linearConfig.modelCatalog.map((model) => (
+                  <div className="related-row" key={model.id}>
+                    <strong>
+                      {model.id}
+                      {model.isDefault ? " · default" : ""}
+                    </strong>
+                    <small>
+                      {model.efforts.length
+                        ? `Effort: ${model.efforts.join(", ")} · default ${model.defaultEffort ?? "provider"}`
+                        : "Effort da verificare nel runtime"}
+                    </small>
+                  </div>
+                ))}
+              </div>
+            ) : null}
             <textarea
               value={models}
               onChange={(event) => setModels(event.target.value)}

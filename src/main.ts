@@ -19,7 +19,7 @@ import {
   CodexChatGptCredentials,
   CodexConversationAgent,
   DockerConversationComputer,
-  listCodexModels,
+  listCodexModelCatalog,
 } from "@overlord/codex";
 import { createGitHubAuthIntegration, GitHubAppAuth } from "@overlord/github";
 import { createManagedLinearIntegration } from "@overlord/linear";
@@ -96,7 +96,7 @@ const linear = await createManagedLinearIntegration(
   databasePath,
   dataDir,
   repositoryResolver,
-  () => listCodexModels(join(dataDir, "codex-home")),
+  () => listCodexModelCatalog(join(dataDir, "codex-home")),
   conversations,
 );
 environment.setAgentTools(linear.agentTools);

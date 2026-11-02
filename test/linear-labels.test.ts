@@ -23,8 +23,10 @@ test("Linear label seed creates missing choices and remains idempotent", async (
   } as unknown as ConstructorParameters<typeof LinearClient>[1];
   const client = new LinearClient("token", sdk);
 
-  assert.equal(await client.syncAgentLabels(["gpt-6.1-sol"]), 4);
+  assert.equal(await client.syncAgentLabels(["gpt-6.1-sol"]), 6);
   assert.equal(await client.syncAgentLabels(["gpt-6.1-sol"]), 0);
   assert.ok(names.has("overlord:model/gpt-6.1-sol"));
   assert.ok(names.has("overlord:effort/xhigh"));
+  assert.ok(names.has("overlord:model/default"));
+  assert.ok(names.has("overlord:effort/default"));
 });

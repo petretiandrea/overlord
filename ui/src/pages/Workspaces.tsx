@@ -174,7 +174,7 @@ export function WorkspacesPage() {
                   <div className="related-row" key={agentSession.id}>
                     <strong>
                       {agentSession.provider}
-                      {agentSession.parentId ? " · passaggio da conversazione" : ""}
+                      {agentSession.conversationKey ? " · iniziata da conversazione" : ""}
                     </strong>
                     <Badge value={agentSession.status} />
                   </div>

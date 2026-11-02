@@ -48,6 +48,7 @@ export interface Runtime {
 export interface AgentSession {
   id: string;
   parentId: string | null;
+  conversationKey: string | null;
   provider: string;
   runtimeProvider: string | null;
   nativeId: string | null;

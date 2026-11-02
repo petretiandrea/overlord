@@ -30,7 +30,9 @@ Se richiesta richiede modifiche, comandi, test o pubblicazione, agente può chie
 
 ### Modello e agente
 
-Label Linear `overlord:provider/*`, `overlord:model/*` e `overlord:effort/*` selezionano provider, modello ed effort per nuova Agent Session. Usa una label per categoria. Modello deve essere disponibile nella configurazione Overlord. Label errate bloccano avvio e producono errore nella sessione. Cambiare label dopo creazione task non riconfigura sessione già avviata.
+Label Linear `overlord:provider/*`, `overlord:model/*` e `overlord:effort/*` selezionano provider, modello ed effort per nuova Agent Session. Usa una label per categoria. Ordine: label, recipe, default provider. Label `*/default` ripristina default provider per quella categoria. Modello deve essere disponibile nella configurazione Overlord; effort deve essere supportato dal modello nel runtime. Scelte errate bloccano avvio e producono errore nella sessione. Pagina Integrazioni mostra catalogo Codex host come anteprima; cronologia task mostra selezione verificata nel runtime. Cambiare label dopo creazione task non riconfigura sessione già avviata.
+
+Per task creati dalla pagina Attività, menu Modello ed Effort Codex usa stesso catalogo host. Opzione «Recipe o provider default» conserva configurazione della recipe; «Provider default» la azzera. API `GET /agent/models` espone catalogo; `POST /tasks` accetta `agentSelection: { provider: "codex", model?, effort? }`. Catalogo host non conferma accesso al modello: controllo nel runtime precede il turno.
 
 ## Quando qualcosa fallisce
 
