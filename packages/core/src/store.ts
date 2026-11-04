@@ -506,34 +506,57 @@ export class Store {
     sessionKey: string,
     status: RuntimeRecord["status"],
     error: string | null = null,
+    provider = "base-container",
   ): void {
-    this.db.transaction(() => {
-      const workspace = this.getConversationWorkspace(sessionKey);
-      if (!workspace) throw new Error("Conversation workspace not found");
+    const workspace = this.getConversationWorkspace(sessionKey);
+    if (!workspace) throw new Error("Conversation workspace not found");
+    if (this.getTaskForWorkspace(workspace.id)) {
       const now = new Date().toISOString();
-      const hasTask = this.db
-        .prepare("SELECT 1 FROM tasks WHERE workspace_id=? LIMIT 1")
-        .get(workspace.id);
-      if (!hasTask)
+      this.db.transaction(() => {
         this.db
           .prepare(
-            `INSERT INTO runtimes (workspace_id,provider,resource_id,status,error,updated_at)
-             VALUES (?,'base-container',?,?,?,?)
-             ON CONFLICT(workspace_id) DO UPDATE SET provider=excluded.provider,
-               resource_id=excluded.resource_id,status=excluded.status,error=excluded.error,
-               updated_at=excluded.updated_at`,
+            "UPDATE agent_sessions SET runtime_provider=?,updated_at=? WHERE conversation_key=?",
           )
-          .run(workspace.id, workspace.id, status, error, now);
+          .run(provider, now, sessionKey);
+        this.db
+          .prepare(
+            "INSERT INTO workspace_events (workspace_id,type,body,created_at) VALUES (?,?,?,?)",
+          )
+          .run(workspace.id, `runtime.${status}`, error ?? provider, now);
+      })();
+      return;
+    }
+    this.setWorkspaceRuntime(workspace.id, provider, status, error);
+  }
+
+  setWorkspaceRuntime(
+    workspaceId: string,
+    provider: string,
+    status: RuntimeRecord["status"],
+    error: string | null = null,
+  ): void {
+    this.db.transaction(() => {
+      const workspace = this.getWorkspace(workspaceId);
+      if (!workspace) throw new Error("Workspace not found");
+      const now = new Date().toISOString();
+      const resourceId = status === "ready" ? workspaceId : null;
       this.db
         .prepare(
-          "UPDATE agent_sessions SET runtime_provider='base-container',updated_at=? WHERE conversation_key=?",
+          `INSERT INTO runtimes (workspace_id,provider,resource_id,status,error,updated_at)
+         VALUES (?,?,?,?,?,?)
+         ON CONFLICT(workspace_id) DO UPDATE SET provider=excluded.provider,
+           resource_id=excluded.resource_id,status=excluded.status,error=excluded.error,
+           updated_at=excluded.updated_at`,
         )
-        .run(now, sessionKey);
+        .run(workspaceId, provider, resourceId, status, error, now);
+      this.db
+        .prepare("UPDATE agent_sessions SET runtime_provider=?,updated_at=? WHERE workspace_id=?")
+        .run(provider, now, workspaceId);
       this.db
         .prepare(
           "INSERT INTO workspace_events (workspace_id,type,body,created_at) VALUES (?,?,?,?)",
         )
-        .run(workspace.id, `runtime.${status}`, error ?? "base-container", now);
+        .run(workspaceId, `runtime.${status}`, error ?? provider, now);
     })();
   }
 
@@ -727,7 +750,7 @@ export class Store {
       .run(status, new Date().toISOString(), session.id);
   }
 
-  claimConversationSession(sessionKey: string): void {
+  claimConversationSession(sessionKey: string, provider = "codex"): void {
     this.db.transaction(() => {
       const workspace = this.getConversationWorkspace(sessionKey);
       if (!workspace) throw new Error("Conversation workspace not found");
@@ -738,9 +761,9 @@ export class Store {
           .prepare(
             `INSERT INTO agent_sessions
              (id,workspace_id,conversation_key,provider,status,created_at,updated_at)
-             VALUES (?,?,?,'codex','idle',?,?)`,
+             VALUES (?,?,?,?, 'idle',?,?)`,
           )
-          .run(randomUUID(), workspace.id, sessionKey, now, now);
+          .run(randomUUID(), workspace.id, sessionKey, provider, now, now);
         session = this.getAgentSessionForConversation(sessionKey);
       }
       const claimed = this.db
@@ -789,7 +812,6 @@ export class Store {
 
   getConversationThread(sessionKey: string): string | null {
     const session = this.getAgentSessionForConversation(sessionKey);
-    if (session && session.provider !== "codex") return null;
     if (session?.nativeId) return session.nativeId;
     const row = this.db
       .prepare("SELECT thread_id FROM conversation_sessions WHERE session_key=?")
@@ -797,10 +819,10 @@ export class Store {
     return row?.thread_id ?? null;
   }
 
-  saveConversationThread(sessionKey: string, threadId: string): void {
+  saveConversationThread(sessionKey: string, threadId: string, provider = "codex"): void {
     this.db.transaction(() => {
       const previous = this.getAgentSessionForConversation(sessionKey);
-      if (previous?.provider !== "codex" && previous?.workspaceId)
+      if (previous?.provider !== provider && previous?.workspaceId)
         this.db
           .prepare("UPDATE tasks SET thread_id=NULL,updated_at=? WHERE workspace_id=?")
           .run(new Date().toISOString(), previous.workspaceId);
@@ -816,9 +838,9 @@ export class Store {
        (id,conversation_key,provider,native_id,status,created_at,updated_at)
        VALUES (?,?,?,?,'idle',?,?)
        ON CONFLICT(conversation_key) DO UPDATE SET native_id=excluded.native_id,
-         provider='codex',updated_at=excluded.updated_at`,
+         provider=excluded.provider,updated_at=excluded.updated_at`,
         )
-        .run(randomUUID(), sessionKey, "codex", threadId, now, now);
+        .run(randomUUID(), sessionKey, provider, threadId, now, now);
       const workspace = this.getConversationWorkspace(sessionKey);
       if (workspace)
         this.db
@@ -834,9 +856,14 @@ export class Store {
     return row ? (JSON.parse(row.result) as ConversationTurnResult) : null;
   }
 
-  saveConversationTurn(sessionKey: string, turnKey: string, result: ConversationTurnResult): void {
+  saveConversationTurn(
+    sessionKey: string,
+    turnKey: string,
+    result: ConversationTurnResult,
+    provider = "codex",
+  ): void {
     this.db.transaction(() => {
-      if (result.threadId) this.saveConversationThread(sessionKey, result.threadId);
+      if (result.threadId) this.saveConversationThread(sessionKey, result.threadId, provider);
       this.db
         .prepare("INSERT OR IGNORE INTO conversation_turns VALUES (?,?,?)")
         .run(sessionKey, turnKey, JSON.stringify(result));

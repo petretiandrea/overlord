@@ -7,6 +7,9 @@ import { checked, run } from "./process.js";
 import type { Project, Recipe, RunResult } from "./types.js";
 
 export interface TaskRunner {
+  usesOpenHands?(projectId: string): boolean;
+  isOpenHandsWorkspace?(workspace: string): boolean;
+  recipeForWorkspace?(workspace: string, project: Project): Promise<Recipe>;
   prepare(
     workspaceId: string,
     project: Project,

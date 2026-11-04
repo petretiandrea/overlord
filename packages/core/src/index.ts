@@ -6,6 +6,7 @@ export * from "./coordinator.js";
 export * from "./environment.js";
 export * from "./environment-request.js";
 export * from "./model-selection.js";
+export * from "./openhands.js";
 export * from "./host-readonly.js";
 export * from "./process.js";
 export * from "./runner.js";

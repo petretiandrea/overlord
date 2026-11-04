@@ -15,6 +15,8 @@ function object(value: unknown): Record<string, unknown> {
 export function agentAction(event: unknown): AgentAction | null {
   const value = object(event);
   const type = value.type;
+  if (type === "openhands.action")
+    return { kind: "tool", phase: "started", label: "Strumento OpenHands" };
   if (type === "agent.permission")
     return {
       kind: "permission",

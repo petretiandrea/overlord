@@ -7,9 +7,12 @@ import {
   HostReadOnlyEnvironment,
   RepositoryResolver,
   WorkspaceRunner,
+  OpenHandsRunner,
+  RoutedTaskRunner,
   WorkspaceRuntimes,
   Store,
   type AgentRunner,
+  type ConversationAgent,
 } from "@overlord/core";
 import { AcpAgent } from "@overlord/acp";
 import { createOverlordServer } from "./server.js";
@@ -73,7 +76,19 @@ const workspaceRunner = new WorkspaceRunner(
   agent,
   githubAuth,
 );
-const coordinator = new Coordinator(projects, store, workspaceRunner);
+const openhandsProjects = JSON.parse(process.env.OVERLORD_OPENHANDS_PROJECTS ?? "{}") as Record<
+  string,
+  { sourcePath: string; agentProfileId: string }
+>;
+const openhands = Object.keys(openhandsProjects).length
+  ? new OpenHandsRunner(
+      process.env.OVERLORD_OPENHANDS_URL ?? "",
+      process.env.OVERLORD_OPENHANDS_API_KEY ?? "",
+      openhandsProjects,
+    )
+  : null;
+const runner = openhands ? new RoutedTaskRunner(workspaceRunner, openhands) : workspaceRunner;
+const coordinator = new Coordinator(projects, store, runner);
 
 const repositoryResolver = new RepositoryResolver(
   {
@@ -85,11 +100,16 @@ const repositoryResolver = new RepositoryResolver(
   },
   githubAuth,
 );
-const conversations = new ConversationCoordinator(
-  store,
-  new CodexConversationAgent(dataDir, codexCredentials, runtimes),
-  workspaceRunner,
-);
+const codexConversation = new CodexConversationAgent(dataDir, codexCredentials, runtimes);
+const conversationAgent: ConversationAgent = openhands
+  ? {
+      runTurn: (request, onEvent) =>
+        request.workspace?.startsWith("openhands:")
+          ? openhands.runTurn(request, onEvent)
+          : codexConversation.runTurn(request, onEvent),
+    }
+  : codexConversation;
+const conversations = new ConversationCoordinator(store, conversationAgent, runner);
 const linear = await createManagedLinearIntegration(
   coordinator,
   store,

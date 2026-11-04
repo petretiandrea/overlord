@@ -4,6 +4,7 @@ import type { Project } from "./types.js";
 import { agentAction } from "./agent-actions.js";
 
 export interface ConversationWorkspaceProvider {
+  usesOpenHands?(projectId: string): boolean;
   prepareConversation(workspaceId: string, project: Project | null): Promise<string>;
   dispose(workspace: string): Promise<void>;
 }
@@ -54,12 +55,20 @@ export class ConversationCoordinator implements ConversationPlatform {
           project?.id ?? null,
           project?.baseBranch ?? null,
         );
+        if (
+          record.path &&
+          "usesOpenHands" in this.workspaces &&
+          typeof this.workspaces.usesOpenHands === "function" &&
+          this.workspaces.usesOpenHands(project?.id ?? "") !== record.path.startsWith("openhands:")
+        )
+          throw new Error("Conversation backend cannot change while workspace is retained");
         workspace = await this.workspaces.prepareConversation(record.id, project ?? null);
         this.store.setConversationWorkspacePath(sessionKey, workspace);
       }
-      if (workspace) this.store.claimConversationSession(sessionKey);
+      const provider = workspace?.startsWith("openhands:") ? "openhands" : "codex";
+      if (workspace) this.store.claimConversationSession(sessionKey, provider);
       try {
-        if (workspace) this.store.setConversationRuntime(sessionKey, "starting");
+        if (workspace) this.store.setConversationRuntime(sessionKey, "starting", null, provider);
         const threadId = this.store.getConversationThread(sessionKey);
         let result;
         try {
@@ -85,12 +94,20 @@ export class ConversationCoordinator implements ConversationPlatform {
               sessionKey,
               "failed",
               error instanceof Error ? error.message : String(error),
+              provider,
             );
           throw error;
         }
-        if (workspace) this.store.setConversationRuntime(sessionKey, "stopped");
-        if (turnKey) this.store.saveConversationTurn(sessionKey, turnKey, result);
-        else if (result.threadId) this.store.saveConversationThread(sessionKey, result.threadId);
+        if (workspace)
+          this.store.setConversationRuntime(
+            sessionKey,
+            provider === "openhands" ? "ready" : "stopped",
+            null,
+            provider,
+          );
+        if (turnKey) this.store.saveConversationTurn(sessionKey, turnKey, result, provider);
+        else if (result.threadId)
+          this.store.saveConversationThread(sessionKey, result.threadId, provider);
         return result;
       } finally {
         if (workspace) this.store.releaseConversationSession(sessionKey);

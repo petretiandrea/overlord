@@ -235,6 +235,13 @@ export class Coordinator {
     try {
       progress("repository.prepare");
       const plannedWorkspace = this.store.getWorkspace(task.workspaceId)!;
+      if (
+        plannedWorkspace.path &&
+        this.runner.usesOpenHands &&
+        this.runner.usesOpenHands(project.id) !==
+          Boolean(this.runner.isOpenHandsWorkspace?.(plannedWorkspace.path))
+      )
+        throw new Error("Workspace backend cannot change while workspace is retained");
       const startRef = plannedWorkspace.startRef ?? project.baseBranch;
       const workspace = await this.runner.prepare(
         plannedWorkspace.id,
@@ -247,7 +254,10 @@ export class Coordinator {
       progress("repository.ready");
 
       let recipe = this.store.getRecipe(task.id);
-      if (
+      if (this.runner.isOpenHandsWorkspace?.(workspace)) {
+        recipe = await this.runner.recipeForWorkspace!(workspace, project);
+        if (!this.store.getRecipe(task.id)) this.store.setRecipe(task.id, recipe);
+      } else if (
         !recipe ||
         recipe.environment.type === "devcontainer-default" ||
         recipe.environment.type === "docker-default"
@@ -281,6 +291,8 @@ export class Coordinator {
         recipe.environment.type === "host-readonly"
       )
         throw new Error("Project execution request requires a container runtime");
+      if (this.runner.isOpenHandsWorkspace?.(workspace) && task.agentSelection)
+        throw new Error("OpenHands agent selection is fixed by operator agent profile");
       if (
         recipe.environment.type === "host-readonly" &&
         !process.env.OVERLORD_HOST_READONLY_PROJECTS?.split(",")
@@ -299,14 +311,19 @@ export class Coordinator {
         throw new Error(`ACP disabled for project ${project.id}; add it to OVERLORD_ACP_PROJECTS`);
       if (recipe.agent.type === "acp" && (!recipe.agent.version || !recipe.agent.model))
         throw new Error("ACP rollout requires agent.version and agent.model pins");
-      this.store.setAgentSessionProvider(task.id, recipe.agent.type);
+      this.store.setAgentSessionProvider(
+        task.id,
+        this.runner.isOpenHandsWorkspace?.(workspace) ? "openhands" : recipe.agent.type,
+      );
       this.store.setAgentSessionStatus(task.id, "running");
       const placement = this.store.addEvent(
         task.id,
         runId,
         "runtime.placement",
         JSON.stringify({
-          provider: recipe.environment.type,
+          provider: this.runner.isOpenHandsWorkspace?.(workspace)
+            ? "openhands"
+            : recipe.environment.type,
           reason: recipe.version === 2 ? "recipe" : "legacy-or-default-recipe",
         }),
       );
@@ -570,6 +587,8 @@ export class Coordinator {
         ageMs < retainMs &&
         ["ready", "failed", "unverified"].includes(runtime.status)
       ) {
+        if (runtime.status === "ready" && this.runner.isOpenHandsWorkspace?.(workspace.path))
+          continue;
         try {
           if (runtime.status === "ready" && this.runner.suspendWorkspace) {
             await this.runner.suspendWorkspace(workspace.path);
