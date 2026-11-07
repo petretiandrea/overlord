@@ -158,7 +158,7 @@ export function AgentPage() {
                     method: "PUT",
                     body: JSON.stringify({ description, instructions }),
                   });
-                }, "Skill salvata. Sarà disponibile nella prossima run Codex.");
+                }, "Skill salvata. Sarà disponibile nella prossima esecuzione agente.");
               }}
             >
               <label>

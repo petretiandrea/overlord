@@ -1,0 +1,14 @@
+.git
+.overlord
+.overload
+.cyrus-research
+node_modules
+dist
+**/dist
+**/*.tsbuildinfo
+.env
+.env.*
+*.db
+*.db-shm
+*.db-wal
+.docker-build-output.txt

@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import type { Store } from "@overlord/core";
 import type { LinearAdapter } from "../packages/linear/src/adapter.js";
@@ -122,7 +125,55 @@ test("Linear MCP tools use host credentials and allow installation-scoped GraphQ
 
     lease.close();
     assert.equal((await request("tools/list", {})).status, 401);
+
+    const conversationLease = await tools.openSession("session-1");
+    const comment = await (
+      await request(
+        "tools/call",
+        { name: "add_current_issue_comment", arguments: { body: "Exploratory note" } },
+        conversationLease.token,
+      )
+    ).json();
+    assert.equal(comment.result.content[0].text, '{"ok":true}');
+    assert.deepEqual(calls.at(-1), ["comment", "issue-1", "Exploratory note"]);
+    conversationLease.close();
+    assert.equal((await request("tools/list", {}, conversationLease.token)).status, 401);
   } finally {
     await tools.close();
+  }
+});
+
+test("Linear capability reattaches after process restart", async () => {
+  const root = mkdtempSync(join(tmpdir(), "overlord-linear-recovery-"));
+  const adapter = {
+    agentToolClient: async () => ({
+      getSession: async () => ({ issue: { id: "issue-1", team: { id: "team-1" } } }),
+    }),
+  } as unknown as LinearAdapter;
+  const store = {} as Store;
+  const first = new LinearAgentTools(store, () => adapter, root);
+  let second: LinearAgentTools | undefined;
+  try {
+    const original = await first.openSession("session-1", "run-1");
+    await first.close();
+    second = new LinearAgentTools(store, () => adapter, root);
+    await second.recoverLeases();
+    const restored = await second.openSession("session-1", "run-1");
+    assert.equal(restored.token, original.token);
+    const response = await fetch(restored.url.replace("host.docker.internal", "127.0.0.1"), {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${restored.token}`,
+        "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream",
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }),
+    });
+    assert.equal(response.status, 200);
+    restored.close();
+  } finally {
+    await second?.close();
+    await first.close();
+    rmSync(root, { recursive: true, force: true });
   }
 });

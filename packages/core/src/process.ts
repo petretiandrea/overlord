@@ -5,12 +5,21 @@ export interface CommandResult {
   output: string;
 }
 
+export class RunDetachedError extends Error {
+  constructor() {
+    super("Run detached for service shutdown");
+    this.name = "RunDetachedError";
+  }
+}
+
 export interface CommandOptions {
   signal?: AbortSignal;
   input?: string;
-  onLine?: (line: string) => void;
+  onLine?: (line: string, nextByte?: number) => void;
   env?: NodeJS.ProcessEnv;
   cwd?: string;
+  runId?: string;
+  fromByte?: number;
 }
 
 export function run(

@@ -251,6 +251,10 @@ export class LinearStore {
     this.db.prepare("INSERT OR IGNORE INTO linear_stops (session_id) VALUES (?)").run(sessionId);
   }
 
+  resumeLinearSession(sessionId: string): void {
+    this.db.prepare("DELETE FROM linear_stops WHERE session_id=?").run(sessionId);
+  }
+
   isLinearSessionStopped(sessionId: string): boolean {
     return Boolean(this.db.prepare("SELECT 1 FROM linear_stops WHERE session_id=?").get(sessionId));
   }

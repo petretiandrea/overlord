@@ -12,7 +12,7 @@ La console è un client React servito da Express. Le pagine stanno sotto `/app/`
 
 ## Skill
 
-- **Globali:** la pagina Agente scrive `SKILL.md` in `OVERLORD_DATA_DIR/codex-home/skills/<nome>/`. Questa home è montata nei Dev Container come `CODEX_HOME`; all’avvio Overlord collega ciascuna skill a `$HOME/.agents/skills`, dove Codex la scopre. La UI modifica e rimuove soltanto le skill che ha creato (contrassegnate da `.overlord-managed`).
+- **Globali:** la pagina Agente scrive `SKILL.md` in `OVERLORD_DATA_DIR/skills/<nome>/`. Overlord monta questa directory nei container e sincronizza le skill nella home di Codex per i turni base. Le skill appartengono a Overlord; ogni adapter agente decide come renderle disponibili. La UI modifica e rimuove soltanto le skill che ha creato (contrassegnate da `.overlord-managed`).
 - **Del repository:** aggiungi `.agents/skills/<nome>/SKILL.md` al repository. Codex le scopre nel worktree; Overlord conserva il file nel progetto senza copiarlo nella home globale.
 
 Ogni skill contiene un nome, una descrizione che indica quando usarla e istruzioni Markdown. La UI genera il frontmatter di `SKILL.md`. La disponibilità di una skill non obbliga Codex a usarla in ogni task.

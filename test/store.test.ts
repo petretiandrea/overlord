@@ -6,6 +6,39 @@ import { join } from "node:path";
 import test from "node:test";
 import { Store } from "@overlord/core";
 
+test("Run attachment checkpoints events atomically and survives restart", () => {
+  const dir = mkdtempSync(join(tmpdir(), "overlord-run-attachment-"));
+  const path = join(dir, "state.db");
+  let store = new Store(path);
+  try {
+    const task = store.createTask("app", "work", "api", null, "attachment-key");
+    const run = store.claimRun(new Map([["app", 1]]))!;
+    assert.equal(store.claimRunAttachment(run.id, "first", 60_000)?.consumedBytes, 0);
+    store.commitRunLine(run.id, "first", 12, () =>
+      store.addEvent(task.id, run.id, "agent.event", "first"),
+    );
+    assert.throws(
+      () =>
+        store.commitRunLine(run.id, "first", 24, () => {
+          store.addEvent(task.id, run.id, "agent.event", "rollback");
+          throw new Error("write failed");
+        }),
+      /write failed/,
+    );
+    assert.equal(store.getRunAttachment(run.id)?.consumedBytes, 12);
+    assert.equal(store.getEvents(task.id).filter((event) => event.body === "rollback").length, 0);
+    assert.equal(store.claimRunAttachment(run.id, "second", 60_000), null);
+    store.releaseRunAttachment(run.id, "first");
+    store.close();
+    store = new Store(path);
+    assert.equal(store.claimRunAttachment(run.id, "second", 60_000)?.consumedBytes, 12);
+    assert.throws(() => store.commitRunLine(run.id, "first", 20, () => {}), /lease lost/);
+  } finally {
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("deduplicates source and follow-up; enforces one active run per task", () => {
   const dir = mkdtempSync(join(tmpdir(), "overlord-store-"));
   const store = new Store(join(dir, "state.db"));

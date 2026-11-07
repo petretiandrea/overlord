@@ -15,6 +15,13 @@ export interface Run {
   updatedAt: string;
 }
 
+export interface RunAttachment {
+  runId: string;
+  owner: string | null;
+  leaseUntil: number;
+  consumedBytes: number;
+}
+
 export interface TaskEvent {
   id: number;
   taskId: string;
@@ -98,6 +105,12 @@ export class Store {
         updated_at TEXT NOT NULL
       );
       CREATE INDEX IF NOT EXISTS runs_pending ON runs(status, created_at);
+      CREATE TABLE IF NOT EXISTS run_attachments (
+        run_id TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
+        owner TEXT,
+        lease_until INTEGER NOT NULL DEFAULT 0,
+        consumed_bytes INTEGER NOT NULL DEFAULT 0
+      );
       CREATE TABLE IF NOT EXISTS events (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         task_id TEXT NOT NULL,
@@ -119,6 +132,16 @@ export class Store {
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS workspace_repositories (
+        workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+        repository TEXT NOT NULL,
+        checkout_path TEXT NOT NULL,
+        branch TEXT,
+        role TEXT NOT NULL CHECK(role IN ('primary','attached')),
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (workspace_id, repository)
+      );
       CREATE TABLE IF NOT EXISTS conversation_sessions (
         session_key TEXT PRIMARY KEY,
         thread_id TEXT NOT NULL
@@ -127,6 +150,21 @@ export class Store {
         session_key TEXT NOT NULL,
         turn_key TEXT NOT NULL,
         result TEXT NOT NULL,
+        PRIMARY KEY (session_key, turn_key)
+      );
+      CREATE TABLE IF NOT EXISTS conversation_run_events (
+        session_key TEXT NOT NULL,
+        turn_key TEXT NOT NULL,
+        sequence INTEGER NOT NULL,
+        body TEXT NOT NULL,
+        PRIMARY KEY (session_key, turn_key, sequence)
+      );
+      CREATE TABLE IF NOT EXISTS conversation_run_attachments (
+        session_key TEXT NOT NULL,
+        turn_key TEXT NOT NULL,
+        owner TEXT,
+        lease_until INTEGER NOT NULL DEFAULT 0,
+        consumed_bytes INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (session_key, turn_key)
       );
       CREATE TABLE IF NOT EXISTS agent_sessions (
@@ -443,6 +481,7 @@ export class Store {
     sessionKey: string,
     projectId: string | null,
     baseBranch: string | null,
+    branchName?: string,
   ): Workspace {
     return this.db.transaction(() => {
       const existing = this.getConversationWorkspace(sessionKey);
@@ -453,8 +492,16 @@ export class Store {
           throw new Error("Conversation project mapping changed");
         if (projectId && !existing.projectId)
           this.db
-            .prepare("UPDATE workspaces SET project_id=?,start_ref=?,updated_at=? WHERE id=?")
-            .run(projectId, baseBranch, new Date().toISOString(), existing.id);
+            .prepare(
+              "UPDATE workspaces SET project_id=?,start_ref=?,initial_branch=?,updated_at=? WHERE id=?",
+            )
+            .run(
+              projectId,
+              baseBranch,
+              branchName || existing.initialBranch,
+              new Date().toISOString(),
+              existing.id,
+            );
         return this.getConversationWorkspace(sessionKey)!;
       }
       const id = randomUUID();
@@ -465,7 +512,7 @@ export class Store {
            (id,project_id,conversation_key,path,start_ref,initial_branch,status,created_at,updated_at)
            VALUES (?,?,?,NULL,?,?,'planned',?,?)`,
         )
-        .run(id, projectId, sessionKey, baseBranch, `overlord/${id}`, now, now);
+        .run(id, projectId, sessionKey, baseBranch, branchName || `overlord/${id}`, now, now);
       this.db
         .prepare("UPDATE agent_sessions SET workspace_id=?,updated_at=? WHERE conversation_key=?")
         .run(id, now, sessionKey);
@@ -535,6 +582,15 @@ export class Store {
         )
         .run(workspace.id, `runtime.${status}`, error ?? "base-container", now);
     })();
+  }
+
+  suspendBaseRuntime(workspaceId: string): void {
+    const changed = this.db
+      .prepare(
+        "UPDATE runtimes SET status='suspended',updated_at=? WHERE workspace_id=? AND provider='base-container' AND status='ready'",
+      )
+      .run(new Date().toISOString(), workspaceId);
+    if (changed.changes) this.addWorkspaceEvent(workspaceId, "runtime.suspended", "base-container");
   }
 
   listWorkspaceEvents(workspaceId: string): {
@@ -621,7 +677,9 @@ export class Store {
         .run(now);
       for (const row of rows) {
         this.db
-          .prepare("UPDATE runtimes SET status='stopped',error=?,updated_at=? WHERE workspace_id=?")
+          .prepare(
+            "UPDATE runtimes SET status='unverified',error=?,updated_at=? WHERE workspace_id=?",
+          )
           .run("Overlord restarted during conversation", now, row.workspace_id);
         this.db
           .prepare(
@@ -690,7 +748,11 @@ export class Store {
       this.db
         .prepare("DELETE FROM conversation_sessions WHERE session_key=?")
         .run(key.conversation_key);
+      this.db
+        .prepare("DELETE FROM conversation_run_attachments WHERE session_key=?")
+        .run(key.conversation_key);
       this.db.prepare("DELETE FROM runtimes WHERE workspace_id=?").run(workspaceId);
+      this.db.prepare("DELETE FROM workspace_repositories WHERE workspace_id=?").run(workspaceId);
       this.db
         .prepare(
           "INSERT INTO workspace_events (workspace_id,type,body,created_at) VALUES (?,?,?,?)",
@@ -834,12 +896,136 @@ export class Store {
     return row ? (JSON.parse(row.result) as ConversationTurnResult) : null;
   }
 
+  getConversationRunEvents(sessionKey: string, turnKey: string): string[] {
+    return (
+      this.db
+        .prepare(
+          "SELECT body FROM conversation_run_events WHERE session_key=? AND turn_key=? ORDER BY sequence",
+        )
+        .all(sessionKey, turnKey) as { body: string }[]
+    ).map((row) => row.body);
+  }
+
+  getConversationRunAttachment(sessionKey: string, turnKey: string): RunAttachment | null {
+    const row = this.db
+      .prepare("SELECT * FROM conversation_run_attachments WHERE session_key=? AND turn_key=?")
+      .get(sessionKey, turnKey) as Record<string, unknown> | undefined;
+    return row
+      ? {
+          runId: `${sessionKey}:${turnKey}`,
+          owner: row.owner as string | null,
+          leaseUntil: Number(row.lease_until),
+          consumedBytes: Number(row.consumed_bytes),
+        }
+      : null;
+  }
+
+  claimConversationRunAttachment(
+    sessionKey: string,
+    turnKey: string,
+    owner: string,
+    leaseMs: number,
+  ): RunAttachment | null {
+    const now = Date.now();
+    return this.db.transaction(() => {
+      this.db
+        .prepare(
+          "INSERT OR IGNORE INTO conversation_run_attachments (session_key,turn_key) VALUES (?,?)",
+        )
+        .run(sessionKey, turnKey);
+      const updated = this.db
+        .prepare(
+          "UPDATE conversation_run_attachments SET owner=?,lease_until=? WHERE session_key=? AND turn_key=? AND (owner IS NULL OR owner=? OR lease_until<=?)",
+        )
+        .run(owner, now + leaseMs, sessionKey, turnKey, owner, now);
+      return updated.changes === 1 ? this.getConversationRunAttachment(sessionKey, turnKey) : null;
+    })();
+  }
+
+  renewConversationRunAttachment(
+    sessionKey: string,
+    turnKey: string,
+    owner: string,
+    leaseMs: number,
+  ): boolean {
+    return (
+      this.db
+        .prepare(
+          "UPDATE conversation_run_attachments SET lease_until=? WHERE session_key=? AND turn_key=? AND owner=?",
+        )
+        .run(Date.now() + leaseMs, sessionKey, turnKey, owner).changes === 1
+    );
+  }
+
+  commitConversationRunLine(
+    sessionKey: string,
+    turnKey: string,
+    owner: string,
+    consumedBytes: number,
+    write: () => void,
+  ): void {
+    if (!Number.isSafeInteger(consumedBytes) || consumedBytes < 0)
+      throw new Error("Invalid Run stream offset");
+    this.db.transaction(() => {
+      const attachment = this.getConversationRunAttachment(sessionKey, turnKey);
+      if (!attachment || attachment.owner !== owner || attachment.leaseUntil <= Date.now())
+        throw new Error("Run attachment lease lost");
+      if (consumedBytes < attachment.consumedBytes) throw new Error("Run stream moved backwards");
+      write();
+      this.db
+        .prepare(
+          "UPDATE conversation_run_attachments SET consumed_bytes=? WHERE session_key=? AND turn_key=? AND owner=?",
+        )
+        .run(consumedBytes, sessionKey, turnKey, owner);
+    })();
+  }
+
+  resetConversationRunCheckpoint(sessionKey: string, turnKey: string, owner: string): void {
+    const updated = this.db
+      .prepare(
+        "UPDATE conversation_run_attachments SET consumed_bytes=0 WHERE session_key=? AND turn_key=? AND owner=?",
+      )
+      .run(sessionKey, turnKey, owner);
+    if (updated.changes !== 1) throw new Error("Run attachment lease lost");
+  }
+
+  releaseConversationRunAttachment(sessionKey: string, turnKey: string, owner: string): void {
+    this.db
+      .prepare(
+        "UPDATE conversation_run_attachments SET owner=NULL,lease_until=0 WHERE session_key=? AND turn_key=? AND owner=?",
+      )
+      .run(sessionKey, turnKey, owner);
+  }
+
+  replaceConversationRunEventsFrom(
+    sessionKey: string,
+    turnKey: string,
+    sequence: number,
+    body: string,
+  ): void {
+    this.db.transaction(() => {
+      this.db
+        .prepare(
+          "DELETE FROM conversation_run_events WHERE session_key=? AND turn_key=? AND sequence>=?",
+        )
+        .run(sessionKey, turnKey, sequence);
+      this.db
+        .prepare(
+          "INSERT INTO conversation_run_events (session_key,turn_key,sequence,body) VALUES (?,?,?,?)",
+        )
+        .run(sessionKey, turnKey, sequence, body);
+    })();
+  }
+
   saveConversationTurn(sessionKey: string, turnKey: string, result: ConversationTurnResult): void {
     this.db.transaction(() => {
       if (result.threadId) this.saveConversationThread(sessionKey, result.threadId);
       this.db
         .prepare("INSERT OR IGNORE INTO conversation_turns VALUES (?,?,?)")
         .run(sessionKey, turnKey, JSON.stringify(result));
+      this.db
+        .prepare("DELETE FROM conversation_run_events WHERE session_key=? AND turn_key=?")
+        .run(sessionKey, turnKey);
     })();
   }
 
@@ -994,11 +1180,22 @@ export class Store {
     })();
   }
 
-  addInstruction(taskId: string, prompt: string, idempotencyKey: string): Run {
+  addInstruction(
+    taskId: string,
+    prompt: string,
+    idempotencyKey: string,
+    resumeCancelled = false,
+  ): Run {
     return this.db.transaction(() => {
       const task = this.getTask(taskId);
       if (!task) throw new Error("Task not found");
-      if (task.status === "cancelled") throw new Error("Task cancelled");
+      if (task.status === "cancelled" && !resumeCancelled) throw new Error("Task cancelled");
+      if (task.status === "cancelled" && resumeCancelled) {
+        const active = this.db
+          .prepare("SELECT 1 FROM runs WHERE task_id=? AND status='running' LIMIT 1")
+          .get(taskId);
+        if (active) throw new Error("Task cancellation in progress");
+      }
       if (this.getRuntime(taskId)?.status === "stopping")
         throw new Error("Workspace cleanup in progress; retry after cleanup");
 
@@ -1019,6 +1216,56 @@ export class Store {
       this.addEvent(taskId, run.id, "run.queued", "");
 
       return run;
+    })();
+  }
+
+  retargetTask(
+    taskId: string,
+    projectId: string,
+    startRef: string,
+    affinityKey: string,
+    branchName: string,
+  ): Task {
+    return this.db.transaction(() => {
+      const task = this.getTask(taskId);
+      if (!task) throw new Error("Task not found");
+      if (task.projectId === projectId) return task;
+      if (task.status !== "completed" && task.status !== "failed")
+        throw new Error("Cannot reroute active task");
+      const active = this.db
+        .prepare("SELECT 1 FROM runs WHERE task_id=? AND status IN ('queued','running') LIMIT 1")
+        .get(taskId);
+      if (active) throw new Error("Cannot reroute task with active runs");
+      const now = new Date().toISOString();
+      const existing = this.db
+        .prepare(
+          "SELECT id FROM workspaces WHERE project_id=? AND affinity_key=? AND status IN ('planned','ready')",
+        )
+        .get(projectId, affinityKey) as { id: string } | undefined;
+      const workspaceId = existing?.id ?? randomUUID();
+      if (!existing)
+        this.db
+          .prepare(
+            `INSERT INTO workspaces
+             (id,project_id,affinity_key,path,start_ref,initial_branch,status,created_at,updated_at)
+             VALUES (?,?,?,NULL,?,?,'planned',?,?)`,
+          )
+          .run(workspaceId, projectId, affinityKey, startRef, branchName, now, now);
+      this.db.prepare("UPDATE agent_sessions SET task_id=NULL WHERE task_id=?").run(taskId);
+      this.db
+        .prepare(
+          "UPDATE tasks SET project_id=?,workspace_id=?,thread_id=NULL,updated_at=? WHERE id=?",
+        )
+        .run(projectId, workspaceId, now, taskId);
+      this.db
+        .prepare(
+          `INSERT INTO agent_sessions
+           (id,workspace_id,task_id,provider,status,created_at,updated_at)
+           VALUES (?,?,?,?,'idle',?,?)`,
+        )
+        .run(randomUUID(), workspaceId, taskId, task.agentSelection?.provider ?? "codex", now, now);
+      this.addEvent(taskId, null, "task.rerouted", projectId);
+      return this.getTask(taskId)!;
     })();
   }
 
@@ -1067,10 +1314,58 @@ export class Store {
     return row ? workspaceFromRow(row) : null;
   }
 
+  attachWorkspaceRepository(
+    workspaceId: string,
+    repository: string,
+    checkoutPath: string,
+    branch: string | null,
+    role: "primary" | "attached",
+  ): void {
+    if (!this.getWorkspace(workspaceId)) throw new Error("Workspace not found");
+    if (!repository || (checkoutPath !== "/workspace" && !checkoutPath.startsWith("/workspace/")))
+      throw new Error("Invalid workspace repository binding");
+    const now = new Date().toISOString();
+    this.db
+      .prepare(
+        `INSERT INTO workspace_repositories
+       (workspace_id,repository,checkout_path,branch,role,created_at,updated_at)
+       VALUES (?,?,?,?,?,?,?)
+       ON CONFLICT(workspace_id,repository) DO UPDATE SET
+       checkout_path=excluded.checkout_path,branch=excluded.branch,role=excluded.role,
+       updated_at=excluded.updated_at`,
+      )
+      .run(workspaceId, repository, checkoutPath, branch, role, now, now);
+  }
+
+  listWorkspaceRepositories(workspaceId: string): {
+    repository: string;
+    checkoutPath: string;
+    branch: string | null;
+    role: "primary" | "attached";
+  }[] {
+    return this.db
+      .prepare(
+        "SELECT repository,checkout_path AS checkoutPath,branch,role FROM workspace_repositories WHERE workspace_id=? ORDER BY role DESC,repository",
+      )
+      .all(workspaceId) as {
+      repository: string;
+      checkoutPath: string;
+      branch: string | null;
+      role: "primary" | "attached";
+    }[];
+  }
+
   getWorkspaceForTask(taskId: string): Workspace | null {
     const row = this.db
       .prepare("SELECT w.* FROM workspaces w JOIN tasks t ON t.workspace_id=w.id WHERE t.id=?")
       .get(taskId) as Record<string, unknown> | undefined;
+    return row ? workspaceFromRow(row) : null;
+  }
+
+  getWorkspaceByAffinity(projectId: string, affinityKey: string): Workspace | null {
+    const row = this.db
+      .prepare("SELECT * FROM workspaces WHERE project_id=? AND affinity_key=? AND status='ready'")
+      .get(projectId, affinityKey) as Record<string, unknown> | undefined;
     return row ? workspaceFromRow(row) : null;
   }
 
@@ -1100,6 +1395,71 @@ export class Store {
     const row = this.db.prepare("SELECT * FROM runs WHERE id=?").get(id) as
       Record<string, unknown> | undefined;
     return row ? runFromRow(row) : null;
+  }
+
+  getRunAttachment(runId: string): RunAttachment | null {
+    const row = this.db.prepare("SELECT * FROM run_attachments WHERE run_id=?").get(runId) as
+      Record<string, unknown> | undefined;
+    return row
+      ? {
+          runId,
+          owner: row.owner as string | null,
+          leaseUntil: Number(row.lease_until),
+          consumedBytes: Number(row.consumed_bytes),
+        }
+      : null;
+  }
+
+  claimRunAttachment(runId: string, owner: string, leaseMs: number): RunAttachment | null {
+    const now = Date.now();
+    return this.db.transaction(() => {
+      if (this.getRun(runId)?.status !== "running") return null;
+      this.db.prepare("INSERT OR IGNORE INTO run_attachments (run_id) VALUES (?)").run(runId);
+      const updated = this.db
+        .prepare(
+          "UPDATE run_attachments SET owner=?,lease_until=? WHERE run_id=? AND (owner IS NULL OR owner=? OR lease_until<=?)",
+        )
+        .run(owner, now + leaseMs, runId, owner, now);
+      return updated.changes === 1 ? this.getRunAttachment(runId) : null;
+    })();
+  }
+
+  renewRunAttachment(runId: string, owner: string, leaseMs: number): boolean {
+    return (
+      this.db
+        .prepare(
+          "UPDATE run_attachments SET lease_until=? WHERE run_id=? AND owner=? AND EXISTS (SELECT 1 FROM runs WHERE id=? AND status='running')",
+        )
+        .run(Date.now() + leaseMs, runId, owner, runId).changes === 1
+    );
+  }
+
+  releaseRunAttachment(runId: string, owner: string): void {
+    this.db
+      .prepare("UPDATE run_attachments SET owner=NULL,lease_until=0 WHERE run_id=? AND owner=?")
+      .run(runId, owner);
+  }
+
+  commitRunLine(runId: string, owner: string, consumedBytes: number, write: () => void): void {
+    if (!Number.isSafeInteger(consumedBytes) || consumedBytes < 0)
+      throw new Error("Invalid Run stream offset");
+    this.db.transaction(() => {
+      const attachment = this.getRunAttachment(runId);
+      if (!attachment || attachment.owner !== owner || attachment.leaseUntil <= Date.now())
+        throw new Error("Run attachment lease lost");
+      if (consumedBytes < attachment.consumedBytes) throw new Error("Run stream moved backwards");
+      write();
+      this.db
+        .prepare("UPDATE run_attachments SET consumed_bytes=? WHERE run_id=? AND owner=?")
+        .run(consumedBytes, runId, owner);
+    })();
+  }
+
+  resetRunCheckpoint(runId: string, owner: string): void {
+    const updated = this.db
+      .prepare("UPDATE run_attachments SET consumed_bytes=0 WHERE run_id=? AND owner=?")
+      .run(runId, owner);
+    if (updated.changes !== 1) throw new Error("Run attachment lease lost");
   }
 
   getRuns(taskId: string): Run[] {
@@ -1343,6 +1703,16 @@ export class Store {
     })();
   }
 
+  releaseWorkspaceCleanup(taskId: string, workspace: string): void {
+    const current = this.getWorkspaceForTask(taskId);
+    if (!current) return;
+    this.db
+      .prepare(
+        "UPDATE workspaces SET status='ready',updated_at=? WHERE id=? AND path=? AND status='cleaning'",
+      )
+      .run(new Date().toISOString(), current.id, workspace);
+  }
+
   finishWorkspaceCleanup(taskId: string, workspace: string, provider: string): void {
     this.db.transaction(() => {
       const current = this.getWorkspaceForTask(taskId);
@@ -1353,6 +1723,7 @@ export class Store {
         )
         .run(new Date().toISOString(), current.id, workspace);
       if (info.changes !== 1) throw new Error("Workspace changed during cleanup");
+      this.db.prepare("DELETE FROM workspace_repositories WHERE workspace_id=?").run(current.id);
       this.setRuntime(taskId, provider, "stopped");
       this.db
         .prepare("UPDATE agent_sessions SET status='closed',updated_at=? WHERE workspace_id=?")
@@ -1440,6 +1811,14 @@ export class Store {
       tasks.push(this.getTask(run.taskId)!);
     }
     return tasks;
+  }
+
+  runningRuns(): Run[] {
+    return (
+      this.db
+        .prepare("SELECT * FROM runs WHERE status='running' ORDER BY created_at,id")
+        .all() as Record<string, unknown>[]
+    ).map(runFromRow);
   }
 }
 

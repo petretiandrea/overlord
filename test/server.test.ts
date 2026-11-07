@@ -238,6 +238,18 @@ test("core API starts without Linear configuration", async () => {
     const workspaceDetail = await fetch(`${base}/workspaces/${task.workspaceId}`, { headers });
     assert.equal(workspaceDetail.status, 200);
     assert.equal(((await workspaceDetail.json()) as { actions: unknown[] }).actions.length, 1);
+    const running = store.claimRun(new Map([["project", 1]]))!;
+    const workState = async () =>
+      (
+        (await (await fetch(`${base}/tasks/${task.id}`, { headers })).json()) as {
+          workState: string;
+        }
+      ).workState;
+    assert.equal(await workState(), "reconnecting");
+    store.claimRunAttachment(running.id, "server-test", 60_000);
+    assert.equal(await workState(), "running");
+    store.finishRun(running.id, "failed", null, "Execution environment lost; outcome uncertain");
+    assert.equal(await workState(), "needs_attention");
     assert.equal(
       (
         await fetch(`${base}/tasks/${task.id}/instructions`, {

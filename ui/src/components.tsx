@@ -1,9 +1,18 @@
 import type { ReactNode } from "react";
 
 export function Badge({ value }: { value: string }) {
+  const label =
+    (
+      {
+        reconnecting: "Riconnessione",
+        needs_attention: "Serve intervento",
+        interrupted: "Serve intervento",
+        done: "Completato",
+      } as Record<string, string>
+    )[value] ?? value;
   return (
     <span className={`badge badge-${value.replaceAll(/[^a-z0-9]+/gi, "-").toLowerCase()}`}>
-      {value}
+      {label}
     </span>
   );
 }

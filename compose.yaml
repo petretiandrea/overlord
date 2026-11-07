@@ -1,0 +1,84 @@
+services:
+  overlord:
+    build: .
+    restart: unless-stopped
+    environment:
+      OVERLORD_API_TOKEN: ${OVERLORD_API_TOKEN:?Set OVERLORD_API_TOKEN in .env}
+      OVERLORD_CODEX_AUTH_FILE: /run/codex/auth.json
+      OVERLORD_COMPOSE_RUNTIME: "1"
+      OVERLORD_AGENT_TOOL_IP: host-gateway
+      DOCKER_HOST: tcp://docker:2376
+      DOCKER_TLS_VERIFY: "1"
+      DOCKER_CERT_PATH: /certs/client
+    volumes:
+      - overlord_data:/overlord/data
+      - type: volume
+        source: docker_certs
+        target: /certs
+        read_only: true
+      - type: bind
+        source: ${CODEX_AUTH_FILE:?Set CODEX_AUTH_FILE in .env}
+        target: /run/codex/auth.json
+        read_only: true
+    ports:
+      - "127.0.0.1:3000:3000"
+    networks:
+      runtime:
+        aliases: [overlord-runtime]
+    depends_on:
+      docker:
+        condition: service_healthy
+      agent-tools-proxy:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 3s
+      retries: 12
+
+  docker:
+    image: docker:29-dind
+    privileged: true
+    restart: unless-stopped
+    environment:
+      DOCKER_TLS_CERTDIR: /certs
+    volumes:
+      - overlord_data:/overlord/data
+      - docker_data:/var/lib/docker
+      - docker_certs:/certs
+    networks: [runtime]
+    healthcheck:
+      test: ["CMD", "docker", "info"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  agent-tools-proxy:
+    image: alpine/socat:1.8.0.3
+    restart: unless-stopped
+    network_mode: service:docker
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - "socat TCP-LISTEN:3101,bind=0.0.0.0,reuseaddr,fork TCP:overlord:3101 & exec socat TCP-LISTEN:3102,bind=0.0.0.0,reuseaddr,fork TCP:overlord:3102"
+    depends_on:
+      docker:
+        condition: service_healthy
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    command: ["tunnel", "--no-autoupdate", "run"]
+    environment:
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:?Set CLOUDFLARE_TUNNEL_TOKEN in .env}
+    networks: [runtime]
+    depends_on:
+      overlord:
+        condition: service_healthy
+
+networks:
+  runtime: {}
+
+volumes:
+  overlord_data: {}
+  docker_data: {}
+  docker_certs: {}

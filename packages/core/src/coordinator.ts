@@ -6,6 +6,7 @@ import type { AgentSelection, Project, Task, WorkRequest } from "./types.js";
 import { resolveRecipe } from "./config.js";
 import type { TaskRunner } from "./runner.js";
 import { Store, type Run, type TaskEvent } from "./store.js";
+import { RunDetachedError } from "./process.js";
 
 function reportedPullRequest(summary: string): string | null {
   const urls = new Set(
@@ -17,6 +18,8 @@ function reportedPullRequest(summary: string): string | null {
 }
 
 export class Coordinator {
+  private readonly attachmentOwner = randomUUID();
+  private readonly attachmentLeaseMs = 15_000;
   private readonly projects: Map<string, Project>;
   private readonly controllers = new Map<string, AbortController>();
   private readonly turnStops = new Set<string>();
@@ -28,7 +31,7 @@ export class Coordinator {
   private lastCleanup = 0;
   private lastReconcile = 0;
   private readonly stoppingRuntimes = new Set<string>();
-  private readonly interrupted: Task[];
+  private readonly recovering: Run[];
   private recovery: Promise<void> = Promise.resolve();
   private cleanupPromise: Promise<void> | null = null;
 
@@ -38,7 +41,7 @@ export class Coordinator {
     private readonly runner: TaskRunner,
   ) {
     this.projects = new Map(projects.map((project) => [project.id, project]));
-    this.interrupted = this.store.failInterruptedRuns();
+    this.recovering = this.store.runningRuns();
   }
 
   start(): void {
@@ -47,28 +50,40 @@ export class Coordinator {
     this.timer = setInterval(() => void this.tick(), 1000);
 
     this.recovery = Promise.all(
-      this.interrupted.map(async (task) => {
-        if (task.workspace) {
+      this.recovering.map(async (run) => {
+        const held = this.store.getRunAttachment(run.id);
+        if (held?.owner && held.leaseUntil > Date.now()) return;
+        const task = this.store.getTask(run.taskId);
+        const runtime = task && this.store.getRuntime(task.id);
+        if (task?.workspace && runtime?.resourceId && this.projects.has(task.projectId)) {
           try {
-            await this.runner.stopWorkspace(task.workspace);
-            const runtime = this.store.getRuntime(task.id);
-            if (runtime) this.store.setRuntime(task.id, runtime.provider, "stopped");
+            const resource = await this.runner.inspectWorkspace(task.workspace);
+            if (
+              resource?.id === runtime.resourceId &&
+              (await this.runner.hasRun?.(task.workspace, run.id))
+            ) {
+              const active = this.execute(run.id);
+              this.active.add(active);
+              void active
+                .catch((error) => console.error("recovered run failed", run.id, error))
+                .finally(() => this.active.delete(active));
+              return;
+            }
           } catch (error) {
-            const runtime = this.store.getRuntime(task.id);
-            if (runtime)
-              this.store.setRuntime(
-                task.id,
-                runtime.provider,
-                "cleanup_failed",
-                runtime.resourceId,
-                error instanceof Error ? error.message : String(error),
-              );
-            console.error("interrupted container cleanup failed", task.id, error);
+            console.error("run recovery inspection failed", run.id, error);
+            return;
           }
         }
+        this.store.finishRun(
+          run.id,
+          "failed",
+          null,
+          "Execution environment lost after restart; outcome uncertain",
+        );
+        this.store.setAgentSessionStatus(run.taskId, "interrupted");
       }),
     ).then(async () => {
-      await this.reconcileRuntimes(false, new Set(this.interrupted.map((task) => task.id)));
+      await this.reconcileRuntimes(false, new Set(this.recovering.map((run) => run.taskId)));
       this.lastReconcile = Date.now();
     });
 
@@ -80,7 +95,7 @@ export class Coordinator {
     if (this.timer) clearInterval(this.timer);
     this.timer = undefined;
 
-    for (const controller of this.controllers.values()) controller.abort();
+    for (const controller of this.controllers.values()) controller.abort(new RunDetachedError());
     await this.recovery;
     await Promise.allSettled([...this.active]);
     if (this.cleanupPromise) await this.cleanupPromise;
@@ -144,13 +159,23 @@ export class Coordinator {
     return task;
   }
 
-  addInstruction(taskId: string, prompt: string, idempotencyKey: string = randomUUID()): Run {
+  addInstruction(
+    taskId: string,
+    prompt: string,
+    idempotencyKey: string = randomUUID(),
+    resumeCancelled = false,
+  ): Run {
     if (!prompt.trim()) throw new Error("Prompt required");
     const task = this.store.getTask(taskId);
-    if (task && !task.workspace && ["completed", "failed"].includes(task.status))
+    if (
+      task &&
+      !task.workspace &&
+      this.store.getWorkspace(task.workspaceId)?.status !== "planned" &&
+      ["completed", "failed"].includes(task.status)
+    )
       throw new Error("Workspace expired; create a new task");
 
-    const run = this.store.addInstruction(taskId, prompt, idempotencyKey);
+    const run = this.store.addInstruction(taskId, prompt, idempotencyKey, resumeCancelled);
     void this.tick();
 
     return run;
@@ -189,6 +214,43 @@ export class Coordinator {
 
     try {
       await this.recovery;
+      for (const run of this.store.runningRuns()) {
+        if (this.controllers.has(run.taskId)) continue;
+        const attachment = this.store.getRunAttachment(run.id);
+        if (attachment?.owner && attachment.leaseUntil > Date.now()) continue;
+        if (this.recovering.some((entry) => entry.id === run.id)) {
+          const task = this.store.getTask(run.taskId);
+          const runtime = task && this.store.getRuntime(task.id);
+          try {
+            const resource = task?.workspace
+              ? await this.runner.inspectWorkspace(task.workspace)
+              : null;
+            if (
+              !task?.workspace ||
+              !runtime?.resourceId ||
+              resource?.id !== runtime.resourceId ||
+              !(await this.runner.hasRun?.(task.workspace, run.id))
+            ) {
+              this.store.finishRun(
+                run.id,
+                "failed",
+                null,
+                "Execution environment lost after restart; outcome uncertain",
+              );
+              this.store.setAgentSessionStatus(run.taskId, "interrupted");
+              continue;
+            }
+          } catch (error) {
+            console.error("run reattachment inspection failed", run.id, error);
+            continue;
+          }
+        }
+        const active = this.execute(run.id);
+        this.active.add(active);
+        void active
+          .catch((error) => console.error("run reattachment failed", run.id, error))
+          .finally(() => this.active.delete(active));
+      }
       if (Date.now() - this.lastReconcile > 60_000) {
         this.lastReconcile = Date.now();
         await this.reconcileRuntimes(true);
@@ -221,10 +283,21 @@ export class Coordinator {
 
   private async execute(runId: string): Promise<void> {
     const run = this.store.getRun(runId)!;
+    const attachment = this.store.claimRunAttachment(
+      runId,
+      this.attachmentOwner,
+      this.attachmentLeaseMs,
+    );
+    if (!attachment) return;
     const task = this.store.getTask(run.taskId)!;
     const project = this.projects.get(task.projectId)!;
     const controller = new AbortController();
     this.controllers.set(task.id, controller);
+    const renewal = setInterval(() => {
+      if (!this.store.renewRunAttachment(runId, this.attachmentOwner, this.attachmentLeaseMs))
+        controller.abort(new Error("Run attachment lease lost"));
+    }, 5_000);
+    renewal.unref();
     const progress = (stage: string) => {
       if (stage === "environment.start")
         this.store.setRuntime(task.id, this.store.getRecipe(task.id)!.environment.type, "starting");
@@ -244,6 +317,13 @@ export class Coordinator {
         progress,
       );
       this.store.setWorkspace(task.id, workspace);
+      this.store.attachWorkspaceRepository(
+        task.workspaceId,
+        project.repository,
+        "/workspace",
+        plannedWorkspace.initialBranch,
+        "primary",
+      );
       progress("repository.ready");
 
       let recipe = this.store.getRecipe(task.id);
@@ -270,7 +350,7 @@ export class Coordinator {
             "run.warning",
             resolved.invalidReason
               ? `${project.recipePath} non valido: ${resolved.invalidReason}. Uso Docker predefinito; correggi la recipe per usare l'ambiente richiesto.`
-              : `${project.recipePath} assente nel repository. Uso Docker e Codex predefiniti; aggiungi recipe al repository per personalizzare ambiente e verifiche.`,
+              : `${project.recipePath} assente nel repository. Uso configurazione predefinita; aggiungi recipe al repository per personalizzare agente, ambiente e verifiche.`,
           );
           this.events.emit("event", warning);
         }
@@ -303,7 +383,7 @@ export class Coordinator {
       this.store.setAgentSessionStatus(task.id, "running");
       const placement = this.store.addEvent(
         task.id,
-        runId,
+        run.id,
         "runtime.placement",
         JSON.stringify({
           provider: recipe.environment.type,
@@ -326,60 +406,107 @@ export class Coordinator {
         ...recipe,
         agent: resolveAgentSelection(recipe.agent, task.agentSelection),
       };
+      const replay =
+        attachment.consumedBytes === 0 && this.recovering.some((entry) => entry.id === runId)
+          ? this.store
+              .getEvents(task.id)
+              .filter(
+                (event) =>
+                  event.runId === runId &&
+                  ["agent.event", "agent.selection", "run.warning"].includes(event.type),
+              )
+          : [];
+      let replayIndex = 0;
       const result = await this.runner.execute(
         workspace,
         selectedRecipe,
         prompt,
-        (event) => {
-          if (
-            event &&
-            typeof event === "object" &&
-            "type" in event &&
-            event.type === "environment.warning" &&
-            "message" in event &&
-            typeof event.message === "string"
-          ) {
-            const saved = this.store.addEvent(task.id, runId, "run.warning", event.message);
+        (event, nextByte) => {
+          const save = () => {
+            if (
+              event &&
+              typeof event === "object" &&
+              "type" in event &&
+              event.type === "run.attempt.restarted"
+            )
+              this.store.resetRunCheckpoint(runId, this.attachmentOwner);
+            const eventType =
+              event && typeof event === "object" && "type" in event
+                ? event.type === "agent.selection"
+                  ? "agent.selection"
+                  : event.type === "environment.warning"
+                    ? "run.warning"
+                    : "agent.event"
+                : "agent.event";
+            const eventBody =
+              eventType === "run.warning" &&
+              event &&
+              typeof event === "object" &&
+              "message" in event &&
+              typeof event.message === "string"
+                ? event.message
+                : JSON.stringify(event);
+            if (replayIndex < replay.length) {
+              const previous = replay[replayIndex];
+              if (previous.type === eventType && previous.body === eventBody) {
+                replayIndex++;
+                return;
+              }
+              replayIndex = replay.length;
+            }
+            if (
+              event &&
+              typeof event === "object" &&
+              "type" in event &&
+              event.type === "environment.warning" &&
+              "message" in event &&
+              typeof event.message === "string"
+            ) {
+              const saved = this.store.addEvent(task.id, runId, "run.warning", event.message);
+              this.events.emit("event", saved);
+              return;
+            }
+            if (
+              event &&
+              typeof event === "object" &&
+              "type" in event &&
+              event.type === "agent.selection"
+            ) {
+              const saved = this.store.addEvent(
+                task.id,
+                runId,
+                "agent.selection",
+                JSON.stringify(event),
+              );
+              this.events.emit("event", saved);
+              return;
+            }
+            if (
+              event &&
+              typeof event === "object" &&
+              "type" in event &&
+              event.type === "thread.started" &&
+              "thread_id" in event &&
+              typeof event.thread_id === "string"
+            ) {
+              this.store.setThreadId(task.id, event.thread_id);
+            }
+            const saved = this.store.addEvent(task.id, runId, "agent.event", JSON.stringify(event));
             this.events.emit("event", saved);
-            return;
-          }
-          if (
-            event &&
-            typeof event === "object" &&
-            "type" in event &&
-            event.type === "agent.selection"
-          ) {
-            const saved = this.store.addEvent(
-              task.id,
-              runId,
-              "agent.selection",
-              JSON.stringify(event),
-            );
-            this.events.emit("event", saved);
-            return;
-          }
-          if (
-            event &&
-            typeof event === "object" &&
-            "type" in event &&
-            event.type === "thread.started" &&
-            "thread_id" in event &&
-            typeof event.thread_id === "string"
-          ) {
-            this.store.setThreadId(task.id, event.thread_id);
-          }
-          const saved = this.store.addEvent(task.id, runId, "agent.event", JSON.stringify(event));
-          this.events.emit("event", saved);
-          const action = agentAction(event);
-          if (action) {
-            const recorded = this.store.addEvent(
-              task.id,
-              runId,
-              "agent.action",
-              JSON.stringify(action),
-            );
-            this.events.emit("event", recorded);
-          }
+            const action = agentAction(event);
+            if (action) {
+              const recorded = this.store.addEvent(
+                task.id,
+                runId,
+                "agent.action",
+                JSON.stringify(action),
+              );
+              this.events.emit("event", recorded);
+            }
+          };
+          if (nextByte !== undefined)
+            this.store.commitRunLine(runId, this.attachmentOwner, nextByte, save);
+          else save();
         },
         controller.signal,
         nativeSessionId ?? undefined,
@@ -391,10 +518,32 @@ export class Coordinator {
           this.events.emit("event", saved);
         },
         task.id,
+        run.id,
+        attachment.consumedBytes,
       );
 
       if (result.threadId) this.store.setThreadId(task.id, result.threadId);
-      const summary = result.summary || "Codex completed without summary";
+      const priorMessage = attachment.consumedBytes
+        ? this.store
+            .getEvents(task.id)
+            .filter((event) => event.runId === runId && event.type === "agent.event")
+            .reverse()
+            .map((event) => {
+              try {
+                const value = JSON.parse(event.body) as {
+                  type?: string;
+                  item?: { type?: string; text?: string };
+                };
+                return value.type === "item.completed" && value.item?.type === "agent_message"
+                  ? value.item.text
+                  : undefined;
+              } catch {
+                return undefined;
+              }
+            })
+            .find(Boolean)
+        : undefined;
+      const summary = result.summary || priorMessage || "Agent completed without summary";
       const checks = result.checks
         .map((check) => `${check.command}: ${check.exitCode === 0 ? "passed" : "failed"}`)
         .join("\n");
@@ -414,6 +563,7 @@ export class Coordinator {
       this.store.setAgentSessionStatus(task.id, "idle");
       this.emitLatest(task.id);
     } catch (error) {
+      if (controller.signal.reason instanceof RunDetachedError) return;
       const runtime = this.store.getRuntime(task.id);
       if (runtime?.status === "starting") {
         const message = error instanceof Error ? error.message : String(error);
@@ -451,6 +601,13 @@ export class Coordinator {
 
       this.emitLatest(task.id);
     } finally {
+      clearInterval(renewal);
+      this.store.releaseRunAttachment(runId, this.attachmentOwner);
+      const finishedWorkspace = this.store.getTask(task.id)?.workspace;
+      if (finishedWorkspace && this.store.getRun(runId)?.status !== "running")
+        await this.runner
+          .finishRun?.(finishedWorkspace, runId)
+          .catch((error: unknown) => console.error("run artifact cleanup failed", runId, error));
       this.turnStops.delete(task.id);
       this.controllers.delete(task.id);
       void this.tick();
@@ -560,14 +717,26 @@ export class Coordinator {
       const recipe = this.store.getRecipe(task.id);
       const runtime = this.store.getRuntime(task.id);
       const workspace = this.store.getWorkspace(task.workspaceId);
-      const ageMs = workspace ? Date.now() - Date.parse(workspace.updatedAt) : 0;
+      const idleAgeMs = workspace ? Date.now() - Date.parse(workspace.updatedAt) : 0;
+      // Cleanup claims update workspace timestamps; task activity is the stable
+      // retention anchor across failed cleanup retries.
+      const retentionAgeMs = Date.now() - Date.parse(task.updatedAt);
       const retainMs = (recipe?.limits.retainWorkspaceHours ?? 48) * 3_600_000;
       const provider = runtime?.provider ?? recipe?.environment.type ?? "docker";
       if (
         workspace?.path &&
+        workspace.status === "cleaning" &&
+        runtime?.status === "cleanup_failed" &&
+        retentionAgeMs < retainMs
+      ) {
+        this.store.releaseWorkspaceCleanup(task.id, workspace.path);
+        continue;
+      }
+      if (
+        workspace?.path &&
         runtime &&
-        ageMs >= idleMs &&
-        ageMs < retainMs &&
+        idleAgeMs >= idleMs &&
+        retentionAgeMs < retainMs &&
         ["ready", "failed", "unverified"].includes(runtime.status)
       ) {
         try {
@@ -595,7 +764,8 @@ export class Coordinator {
       }
       if (
         !workspace?.path ||
-        (runtime?.status !== "stopping" && runtime?.status !== "cleanup_failed" && ageMs < retainMs)
+        (retentionAgeMs < retainMs &&
+          !(workspace.status === "cleaning" && runtime?.status === "stopping"))
       )
         continue;
       if (!this.store.claimWorkspaceCleanup(task, provider)) continue;

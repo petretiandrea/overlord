@@ -20,6 +20,6 @@ test("selection precedence: Linear, recipe, provider default", () => {
   );
   assert.throws(
     () => resolveAgentSelection({ type: "acp", command: "agent", args: [] }, { provider: "codex" }),
-    /cannot override ACP recipe/,
+    /does not match recipe/,
   );
 });

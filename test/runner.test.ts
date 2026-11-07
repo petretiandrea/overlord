@@ -136,12 +136,20 @@ test("runner executes through environment interface", async () => {
 
   assert.equal(result.summary, "Done");
   assert.equal(environmentTaskId, "task-1");
-  assert.deepEqual(calls, [
+  assert.deepEqual(calls.slice(0, 2), [
     ["codex", "--version"],
     ["codex", "login", "status"],
-    ["codex", "exec", "--json", "--sandbox", "danger-full-access", "Do work"],
-    ["sh", "-lc", "npm test"],
   ]);
+  assert.deepEqual(calls[2].slice(0, 5), [
+    "codex",
+    "exec",
+    "--json",
+    "--sandbox",
+    "danger-full-access",
+  ]);
+  assert.match(calls[2].at(-1) ?? "", /already provisioned this project environment/);
+  assert.match(calls[2].at(-1) ?? "", /Do work$/);
+  assert.deepEqual(calls[3], ["sh", "-lc", "npm test"]);
   assert.deepEqual(stages, [
     "environment.start",
     "environment.ready",

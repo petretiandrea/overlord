@@ -18,7 +18,7 @@ test(
     const source = join(root, "source");
     const authFile = join(root, "auth.json");
     writeFileSync(authFile, "test-login", { mode: 0o600 });
-    const skillDir = join(root, "data", "codex-home", "skills", "test-skill");
+    const skillDir = join(root, "data", "skills", "test-skill");
     mkdirSync(skillDir, { recursive: true });
     writeFileSync(
       join(skillDir, "SKILL.md"),

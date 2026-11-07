@@ -2,7 +2,36 @@ import { createServer, type Server } from "node:http";
 import { timingSafeEqual } from "node:crypto";
 import { join } from "node:path";
 import express, { type ErrorRequestHandler, type Request, type Router } from "express";
-import { Coordinator, Store } from "@overlord/core";
+import { Coordinator, Store, type Task } from "@overlord/core";
+
+function taskAttention(
+  store: Store,
+  task: Task,
+): {
+  workState:
+    "queued" | "running" | "reconnecting" | "needs_attention" | "done" | "failed" | "cancelled";
+  workReason: string | null;
+} {
+  if (task.status === "running") {
+    const run = store.getRuns(task.id).find((entry) => entry.status === "running");
+    const attachment = run && store.getRunAttachment(run.id);
+    if (!attachment || attachment.leaseUntil <= Date.now())
+      return {
+        workState: "reconnecting",
+        workReason: "Connessione all'agente interrotta; recupero in corso",
+      };
+    return { workState: "running", workReason: null };
+  }
+  if (task.status === "failed" && /outcome uncertain|esito incerto/i.test(task.error ?? ""))
+    return {
+      workState: "needs_attention",
+      workReason: "Esito incerto; controlla workspace prima di riprovare",
+    };
+  return {
+    workState: task.status === "completed" ? "done" : task.status,
+    workReason: task.error,
+  };
+}
 
 export interface ServerConfig {
   apiToken: string;
@@ -95,8 +124,9 @@ export function createOverlordServer(
     const tasks = store.getTasksForWorkspace(workspace.id);
     response.json({
       workspace,
-      task: tasks.at(-1) ?? null,
-      tasks,
+      task: tasks.at(-1) ? { ...tasks.at(-1), ...taskAttention(store, tasks.at(-1)!) } : null,
+      tasks: tasks.map((task) => ({ ...task, ...taskAttention(store, task) })),
+      repositories: store.listWorkspaceRepositories(workspace.id),
       runtime: store.getWorkspaceRuntime(workspace.id),
       events: store.listWorkspaceEvents(workspace.id),
       actions: store.listWorkspaceActions(workspace.id),
@@ -129,7 +159,7 @@ export function createOverlordServer(
   });
 
   app.get("/tasks", (_request, response) => {
-    response.json(store.listTasks());
+    response.json(store.listTasks().map((task) => ({ ...task, ...taskAttention(store, task) })));
   });
 
   app.get("/tasks/:id", (request, response) => {
@@ -141,7 +171,11 @@ export function createOverlordServer(
 
     response.json({
       ...task,
-      runs: store.getRuns(task.id),
+      ...taskAttention(store, task),
+      runs: store.getRuns(task.id).map((run) => ({
+        ...run,
+        attachment: store.getRunAttachment(run.id),
+      })),
       workspaceDetails: store.getWorkspace(task.workspaceId),
       runtime: store.getRuntime(task.id),
       agentSession: store.getAgentSessionForTask(task.id),

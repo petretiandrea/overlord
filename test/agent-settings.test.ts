@@ -49,10 +49,7 @@ test("agent settings manage global skills without exposing them publicly", async
       body: JSON.stringify({ description: "Review code", instructions: "Read changes first." }),
     });
     assert.equal(saved.status, 200);
-    const skill = await readFile(
-      join(root, "codex-home", "skills", "review-code", "SKILL.md"),
-      "utf8",
-    );
+    const skill = await readFile(join(root, "skills", "review-code", "SKILL.md"), "utf8");
     assert.match(skill, /name: review-code/);
     assert.match(skill, /Read changes first/);
     assert.equal(

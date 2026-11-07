@@ -22,7 +22,7 @@ test("missing recipe selects bundled Docker image", async () => {
     assert.equal(resolved.usedDefault, true);
     assert.equal(resolved.recipe.environment.type, "docker-default");
     const dockerfile = await readFile(
-      new URL("../packages/docker/default/Dockerfile", import.meta.url),
+      new URL("../packages/codex/default/Dockerfile", import.meta.url),
       "utf8",
     );
     assert.match(dockerfile, /^FROM node:24-bookworm-slim/m);

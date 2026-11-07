@@ -647,6 +647,62 @@ test("restart resumes interrupted workspace cleanup", async () => {
   }
 });
 
+test("failed runtime stop preserves workspace until retention expires", async () => {
+  const root = mkdtempSync(join(tmpdir(), "overlord-cleanup-retention-"));
+  const workspace = join(root, "repo");
+  mkdirSync(workspace);
+  const path = join(root, "state.db");
+  const store = new Store(path);
+  const task = store.createTask("sample", "Done", "api", null, "initial");
+  const run = store.claimRun(new Map([["sample", 1]]))!;
+  store.setWorkspace(task.id, workspace);
+  store.setRecipe(task.id, {
+    version: 1,
+    environment: { type: "devcontainer", config: ".devcontainer/devcontainer.json" },
+    agent: { type: "codex", executable: "codex" },
+    checks: [],
+    limits: { timeoutMinutes: 1, retainWorkspaceHours: 48 },
+  });
+  store.finishRun(run.id, "failed", null, "Docker unavailable");
+  assert.equal(store.claimWorkspaceCleanup(store.getTask(task.id)!, "devcontainer"), true);
+  store.setRuntime(task.id, "devcontainer", "cleanup_failed", "abc123", "Docker unavailable");
+  let disposals = 0;
+  const runner = {
+    prepare: async () => workspace,
+    execute: async (): Promise<RunResult> => ({ summary: "done", checks: [] }),
+    stopWorkspace: async () => {},
+    dispose: async () => {
+      disposals++;
+    },
+  } satisfies TaskRunner;
+  const coordinator = new Coordinator([], store, runner);
+  const maintenance = coordinator as unknown as { cleanup(): Promise<void> };
+  try {
+    await maintenance.cleanup();
+    assert.equal(disposals, 0);
+    assert.equal(store.getTask(task.id)?.workspace, workspace);
+    assert.equal(store.getRuntime(task.id)?.status, "cleanup_failed");
+    assert.equal(store.getWorkspace(task.workspaceId)?.status, "ready");
+
+    const db = new Database(path);
+    try {
+      db.prepare("UPDATE tasks SET updated_at=? WHERE id=?").run(
+        new Date(Date.now() - 49 * 3_600_000).toISOString(),
+        task.id,
+      );
+    } finally {
+      db.close();
+    }
+    await maintenance.cleanup();
+    assert.equal(disposals, 1);
+    assert.equal(store.getTask(task.id)?.workspace, null);
+    assert.equal(store.getRuntime(task.id)?.status, "stopped");
+  } finally {
+    store.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("startup reconciles missing runtime and records inspection failure", async () => {
   const root = mkdtempSync(join(tmpdir(), "overlord-runtime-reconcile-"));
   const store = new Store(join(root, "state.db"));
@@ -691,6 +747,130 @@ test("startup reconciles missing runtime and records inspection failure", async 
     assert.match(store.getRuntime(unavailable.id)?.error ?? "", /Docker unavailable/);
     assert.ok(store.getEvents(missing.id).some((event) => event.type === "runtime.stopped"));
     assert.ok(store.getEvents(unavailable.id).some((event) => event.type === "runtime.unverified"));
+  } finally {
+    await coordinator.stop();
+    store.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("startup reattaches active Run without duplicating replayed agent events", async () => {
+  const root = mkdtempSync(join(tmpdir(), "overlord-run-reattach-"));
+  const store = new Store(join(root, "state.db"));
+  const project: Project = {
+    id: "sample",
+    repository: "unused",
+    baseBranch: "main",
+    recipePath: "overlord.yaml",
+    maxConcurrentRuns: 1,
+  };
+  const task = store.createTask("sample", "Build", "api", null, "reattach");
+  const run = store.claimRun(new Map([["sample", 1]]))!;
+  const workspace = join(root, task.id, "repo");
+  mkdirSync(workspace, { recursive: true });
+  store.setWorkspace(task.id, workspace);
+  store.setRecipe(task.id, {
+    version: 1,
+    environment: { type: "devcontainer", config: ".devcontainer/devcontainer.json" },
+    agent: { type: "codex", executable: "codex" },
+    checks: [],
+    limits: { timeoutMinutes: 1, retainWorkspaceHours: 48 },
+  });
+  store.setRuntime(task.id, "devcontainer", "ready", "container-1");
+  const previous = { type: "item.completed", item: { type: "agent_message", text: "First" } };
+  const next = { type: "item.completed", item: { type: "agent_message", text: "Second" } };
+  store.addEvent(task.id, run.id, "agent.event", JSON.stringify(previous));
+  const runner = {
+    prepare: async () => workspace,
+    inspectWorkspace: async () => ({ provider: "docker", id: "container-1" }),
+    hasRun: async (_workspace: string, id: string) => id === run.id,
+    execute: async (
+      _workspace: string,
+      _recipe: Recipe,
+      _prompt: string,
+      onEvent: (event: unknown) => void,
+    ): Promise<RunResult> => {
+      onEvent(previous);
+      onEvent(next);
+      return { summary: "Done", checks: [] };
+    },
+    finishRun: async () => {},
+    stopWorkspace: async () => {},
+    dispose: async () => {},
+  } satisfies TaskRunner;
+  const coordinator = new Coordinator([project], store, runner);
+  try {
+    coordinator.start();
+    await completed(store, task.id);
+    const events = store.getEvents(task.id).filter((event) => event.type === "agent.event");
+    assert.deepEqual(
+      events.map((event) => JSON.parse(event.body)),
+      [previous, next],
+    );
+  } finally {
+    await coordinator.stop();
+    store.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("startup resumes Run stream at committed byte offset", async () => {
+  const root = mkdtempSync(join(tmpdir(), "overlord-run-offset-"));
+  const store = new Store(join(root, "state.db"));
+  const project: Project = {
+    id: "sample",
+    repository: "unused",
+    baseBranch: "main",
+    recipePath: "overlord.yaml",
+    maxConcurrentRuns: 1,
+  };
+  const task = store.createTask("sample", "Build", "api", null, "offset-recovery");
+  const run = store.claimRun(new Map([["sample", 1]]))!;
+  const workspace = join(root, task.id, "repo");
+  mkdirSync(workspace, { recursive: true });
+  store.setWorkspace(task.id, workspace);
+  store.setRecipe(task.id, {
+    version: 1,
+    environment: { type: "docker-default" },
+    agent: { type: "codex", executable: "codex" },
+    checks: [],
+    limits: { timeoutMinutes: 1, retainWorkspaceHours: 48 },
+  });
+  store.setRuntime(task.id, "docker", "ready", "container-1");
+  const previous = { type: "item.completed", item: { type: "agent_message", text: "First" } };
+  const next = { type: "item.completed", item: { type: "agent_message", text: "Second" } };
+  store.claimRunAttachment(run.id, "old", 60_000);
+  store.commitRunLine(run.id, "old", 42, () =>
+    store.addEvent(task.id, run.id, "agent.event", JSON.stringify(previous)),
+  );
+  store.releaseRunAttachment(run.id, "old");
+  let observedOffset = -1;
+  const runner = {
+    prepare: async () => workspace,
+    inspectWorkspace: async () => ({ provider: "docker", id: "container-1" }),
+    hasRun: async () => true,
+    execute: async (...args: Parameters<TaskRunner["execute"]>): Promise<RunResult> => {
+      observedOffset = args[11] ?? -1;
+      args[3](next, 85);
+      return { summary: "Done", checks: [] };
+    },
+    finishRun: async () => {},
+    stopWorkspace: async () => {},
+    dispose: async () => {},
+  } satisfies TaskRunner;
+  const coordinator = new Coordinator([project], store, runner);
+  try {
+    coordinator.start();
+    await completed(store, task.id);
+    assert.equal(observedOffset, 42);
+    assert.equal(store.getRunAttachment(run.id)?.consumedBytes, 85);
+    assert.deepEqual(
+      store
+        .getEvents(task.id)
+        .filter((event) => event.type === "agent.event")
+        .map((event) => JSON.parse(event.body)),
+      [previous, next],
+    );
   } finally {
     await coordinator.stop();
     store.close();

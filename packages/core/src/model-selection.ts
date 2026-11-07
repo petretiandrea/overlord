@@ -6,8 +6,8 @@ export function resolveAgentSelection(
   selection: AgentSelection | null,
 ): Recipe["agent"] {
   if (!selection) return agent;
-  if (agent.type !== "codex" || selection.provider !== "codex")
-    throw new Error("Codex selection cannot override ACP recipe");
+  if (agent.type !== selection.provider)
+    throw new Error("Agent selection provider does not match recipe");
   return {
     ...agent,
     model: selection.model === "default" ? undefined : (selection.model ?? agent.model),

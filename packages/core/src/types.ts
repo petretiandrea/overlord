@@ -77,7 +77,7 @@ export interface Task {
 }
 
 export interface AgentSelection {
-  provider: "codex";
+  provider: string;
   model?: string;
   effort?: string;
 }

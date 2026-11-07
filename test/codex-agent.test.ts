@@ -211,3 +211,68 @@ test("host read-only runtime keeps Codex sandbox read-only", async () => {
   await runCodexTurn(session, "codex", "Inspect", () => {}, new AbortController().signal);
   assert.deepEqual(execArgs.slice(0, 5), ["codex", "exec", "--json", "--sandbox", "read-only"]);
 });
+
+test("project agent continues in attached runtime after requesting another environment", async () => {
+  const prompts: string[] = [];
+  const session: EnvironmentSession = {
+    resource: { provider: "docker", id: "container-1" },
+    sandbox: "container",
+    run: async (args, options) => {
+      if (args.includes("login")) return { exitCode: 0, output: "Logged in using ChatGPT" };
+      if (args.includes("exec")) {
+        prompts.push(args.at(-1) ?? "");
+        options?.onLine?.('{"type":"thread.started","thread_id":"project-thread"}');
+        options?.onLine?.(
+          JSON.stringify({
+            type: "item.completed",
+            item: {
+              type: "agent_message",
+              text:
+                prompts.length === 1
+                  ? '```json\n{"environmentRequest":{"kind":"project-execution","title":"work","description":"do work"}}\n```'
+                  : "Implemented and tested",
+            },
+          }),
+        );
+      }
+      return { exitCode: 0, output: "" };
+    },
+  };
+  const result = await runCodexTurn(
+    session,
+    "codex",
+    "Implement issue",
+    () => {},
+    new AbortController().signal,
+  );
+  assert.equal(prompts.length, 2);
+  assert.match(prompts[0], /already provisioned this project environment/);
+  assert.match(prompts[1], /Implement the requested task in \/workspace now/);
+  assert.equal(result.summary, "Implemented and tested");
+  assert.equal(result.threadId, "project-thread");
+});
+
+test("repeated environment request fails project run", async () => {
+  const session: EnvironmentSession = {
+    resource: { provider: "docker", id: "container-1" },
+    sandbox: "container",
+    run: async (args, options) => {
+      if (args.includes("login")) return { exitCode: 0, output: "Logged in using ChatGPT" };
+      if (args.includes("exec"))
+        options?.onLine?.(
+          JSON.stringify({
+            type: "item.completed",
+            item: {
+              type: "agent_message",
+              text: '{"environmentRequest":{"kind":"project-execution"}}',
+            },
+          }),
+        );
+      return { exitCode: 0, output: "" };
+    },
+  };
+  await assert.rejects(
+    () => runCodexTurn(session, "codex", "Implement issue", () => {}, new AbortController().signal),
+    /already provisioned/,
+  );
+});

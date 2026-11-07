@@ -12,6 +12,16 @@ function object(value: unknown): Record<string, unknown> {
     : {};
 }
 
+/** Codex MCP identifiers only; arguments and result content never enter action labels. */
+export function mcpToolName(item: unknown): string | null {
+  const value = object(item);
+  const identifier = (part: unknown): part is string =>
+    typeof part === "string" && /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$/.test(part);
+  return identifier(value.server) && identifier(value.tool)
+    ? `${value.server}.${value.tool}`
+    : null;
+}
+
 export function agentAction(event: unknown): AgentAction | null {
   const value = object(event);
   const type = value.type;
@@ -66,7 +76,10 @@ export function agentAction(event: unknown): AgentAction | null {
       label: "Modifica file",
       ...(Array.isArray(item.changes) ? { detail: `${item.changes.length} file` } : {}),
     };
-  if (item.type === "mcp_tool_call") return { kind: "tool", phase, label: "Strumento MCP" };
+  if (item.type === "mcp_tool_call") {
+    const name = mcpToolName(item);
+    return { kind: "tool", phase, label: name ? `Strumento ${name}` : "Strumento MCP" };
+  }
   if (item.type === "web_search") return { kind: "web", phase, label: "Ricerca web" };
   return null;
 }

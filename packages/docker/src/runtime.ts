@@ -10,7 +10,6 @@ import {
   sep as pathSeparator,
 } from "node:path";
 import { createHash } from "node:crypto";
-import { fileURLToPath } from "node:url";
 import JSON5 from "json5";
 import {
   checked,
@@ -20,13 +19,15 @@ import {
   type ExecutionEnvironment,
   type Recipe,
   type RepositoryCredentials,
+  type SessionCapabilityProvider,
 } from "@overlord/core";
 import { validateDevContainerPolicy } from "./policy.js";
+import { DockerRunProtocol } from "./run-protocol.js";
 
 const githubTokenPath = "/tmp/overlord-github-token";
 const githubAskpassPath = "/tmp/overlord-git-askpass";
 const githubBinDir = "/tmp/overlord-bin";
-const linearTokenEnv = "OVERLORD_LINEAR_TOOL_TOKEN";
+const githubBashEnvPath = "/tmp/overlord-github-bashenv";
 type HookPhase = "started" | "completed" | "failed" | "uncertain";
 export interface LifecycleHookEvent {
   hook: "setup" | "teardown";
@@ -36,15 +37,6 @@ export interface LifecycleHookEvent {
   error?: string;
 }
 
-export interface AgentToolLease {
-  url: string;
-  token: string;
-  close(): void;
-}
-
-export interface AgentToolProvider {
-  open(workspace: string, taskId?: string): Promise<AgentToolLease | undefined>;
-}
 const githubAskpass = `#!/bin/sh
 case "$1" in
   *Username*) printf '%s\\n' 'x-access-token' ;;
@@ -72,6 +64,7 @@ function githubEnvironment(identity?: { name: string; email: string }): string {
   return `if [ -f ${githubTokenPath} ]; then
   unset GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN
   export PATH=${githubBinDir}:$PATH GIT_ASKPASS=${githubAskpassPath} GIT_TERMINAL_PROMPT=0
+  export BASH_ENV=${githubBashEnvPath}
   export GIT_CONFIG_COUNT=3
   export GIT_CONFIG_KEY_0=url.https://github.com/.insteadOf GIT_CONFIG_VALUE_0=git@github.com:
   export GIT_CONFIG_KEY_1=url.https://github.com/.insteadOf GIT_CONFIG_VALUE_1=ssh://git@github.com/
@@ -86,9 +79,25 @@ fi`;
 }
 
 export class DockerEnvironment implements ExecutionEnvironment {
+  private readonly commandRuns = new DockerRunProtocol();
+
+  async hasRun(workspace: string, runId: string): Promise<boolean> {
+    const container = await this.storedContainerId(workspace);
+    return container
+      ? (await this.commandRuns.exists(container, runId)) ||
+          (await this.commandRuns.exists(container, `${runId}-retry`))
+      : false;
+  }
+
+  async finishProjectRun(workspace: string, runId: string): Promise<void> {
+    const container = await this.storedContainerId(workspace);
+    if (!container) return;
+    await this.commandRuns.remove(container, runId);
+    await this.commandRuns.remove(container, `${runId}-retry`);
+  }
   private readonly activeRefresh = new Map<string, () => void>();
   private readonly stopping = new Map<string, Promise<void>>();
-  private agentTools?: AgentToolProvider;
+  private agentTools?: SessionCapabilityProvider;
   private lifecycleEvents?: (workspace: string, event: LifecycleHookEvent) => void;
 
   constructor(
@@ -96,9 +105,10 @@ export class DockerEnvironment implements ExecutionEnvironment {
     private readonly credentials?: ContainerCredentials,
     private readonly repositoryCredentials?: RepositoryCredentials,
     private readonly teardownTimeoutMs = 30_000,
+    private readonly defaultRuntime?: { image: string; dockerfile: string },
   ) {}
 
-  setAgentTools(provider: AgentToolProvider): void {
+  setAgentTools(provider: SessionCapabilityProvider): void {
     this.agentTools = provider;
   }
 
@@ -206,6 +216,7 @@ export class DockerEnvironment implements ExecutionEnvironment {
     signal: AbortSignal,
     onProgress?: (stage: string) => void,
     runTaskId?: string,
+    runId?: string,
   ): Promise<EnvironmentSession> {
     if (
       config.type !== "docker" &&
@@ -299,6 +310,9 @@ export class DockerEnvironment implements ExecutionEnvironment {
             [
               "run",
               "-d",
+              ...(process.env.OVERLORD_AGENT_TOOL_IP
+                ? [`--add-host=host.docker.internal:${process.env.OVERLORD_AGENT_TOOL_IP}`]
+                : []),
               "--label",
               `overlord.task=${taskId}`,
               "--security-opt=no-new-privileges",
@@ -308,6 +322,12 @@ export class DockerEnvironment implements ExecutionEnvironment {
               `type=bind,source=${workspace},target=/workspace`,
               ...(credential
                 ? ["--mount", `type=bind,source=${credential.source},target=${credential.target}`]
+                : []),
+              ...(credential?.skillsSource
+                ? [
+                    "--mount",
+                    `type=bind,source=${credential.skillsSource},target=/overlord/skills,readonly`,
+                  ]
                 : []),
               ...(gitCommonDir
                 ? ["--mount", `type=bind,source=${gitCommonDir},target=${gitCommonDir}`]
@@ -374,7 +394,7 @@ export class DockerEnvironment implements ExecutionEnvironment {
     const remoteFolder = await this.remoteWorkspaceFolder(workspace);
     if (!remoteFolder) throw new Error("Remote workspace folder missing after startup");
 
-    if (credential) {
+    if (credential?.skillsSource) {
       onProgress?.("container.skills");
       await checked(
         "docker",
@@ -385,7 +405,7 @@ export class DockerEnvironment implements ExecutionEnvironment {
           containerId,
           "sh",
           "-c",
-          `source_dir="$CODEX_HOME/skills"; target_dir="$HOME/.agents/skills";
+          `source_dir="/overlord/skills"; target_dir="$HOME/.agents/skills";
            if [ -d "$source_dir" ]; then
              mkdir -p "$target_dir";
              for source in "$source_dir"/*; do
@@ -399,8 +419,8 @@ export class DockerEnvironment implements ExecutionEnvironment {
       );
     }
 
-    const toolLease = await this.agentTools?.open(workspace, runTaskId);
-    const toolArgs = toolLease ? ["-e", `${linearTokenEnv}=${toolLease.token}`] : [];
+    const toolLease = await this.agentTools?.open({ workspace, taskId: runTaskId, runId });
+    const toolArgs = toolLease ? ["-e", `${toolLease.bearerTokenEnvVar}=${toolLease.token}`] : [];
 
     const redactedTokens = new Set<string>();
     let gitIdentity: { name: string; email: string } | undefined;
@@ -466,6 +486,23 @@ export class DockerEnvironment implements ExecutionEnvironment {
           ],
           { signal, input: githubGh },
         );
+        await checked(
+          "docker",
+          [
+            "exec",
+            "-i",
+            "-u",
+            user,
+            containerId,
+            "sh",
+            "-c",
+            `umask 077; cat > ${githubBashEnvPath}; chmod 600 ${githubBashEnvPath}`,
+          ],
+          {
+            signal,
+            input: `${githubEnvironment(gitIdentity)}\nexport GH_TOKEN="$(cat ${githubTokenPath})"\n`,
+          },
+        );
 
         let closed = false;
         let timer: NodeJS.Timeout | undefined;
@@ -506,9 +543,9 @@ export class DockerEnvironment implements ExecutionEnvironment {
         ? {
             mcpServers: [
               {
-                name: "overlord_linear",
+                name: toolLease.name,
                 url: toolLease.url,
-                bearerTokenEnvVar: linearTokenEnv,
+                bearerTokenEnvVar: toolLease.bearerTokenEnvVar,
                 bearerToken: toolLease.token,
               },
             ],
@@ -541,27 +578,29 @@ export class DockerEnvironment implements ExecutionEnvironment {
           for (const token of redactedTokens) value = value.replaceAll(token, "[REDACTED]");
           return value;
         };
-        return run(
-          "docker",
-          [
-            "exec",
-            "-i",
-            ...credentialArgs,
-            ...toolArgs,
+        const shell = `cd "$1" || exit 1; shift; ${githubEnvironment(gitIdentity)}; exec "$@"`;
+        const command = ["sh", "-c", shell, "sh", remoteFolder, ...args];
+        return (async () => {
+          const id = await this.commandRuns.start(
             containerId,
-            "sh",
-            "-c",
-            `cd "$1" || exit 1; shift; ${githubEnvironment(gitIdentity)}; exec "$@"`,
-            "sh",
             remoteFolder,
-            ...args,
-          ],
-          {
-            signal: options.signal,
-            onLine: options.onLine && ((line) => options.onLine?.(redact(line))),
-            input: options.input,
-          },
-        ).then((result) => ({ ...result, output: redact(result.output) }));
+            command,
+            options.input,
+            options.runId,
+            [...credentialArgs, ...toolArgs],
+          );
+          try {
+            const result = await this.commandRuns.attach(containerId, id, {
+              signal: options.signal,
+              fromByte: options.fromByte,
+              onLine:
+                options.onLine && ((line, nextByte) => options.onLine?.(redact(line), nextByte)),
+            });
+            return { exitCode: result.exitCode, output: redact(result.output) };
+          } finally {
+            if (!options.runId) await this.commandRuns.remove(containerId, id);
+          }
+        })();
       },
     };
   }
@@ -579,9 +618,10 @@ export class DockerEnvironment implements ExecutionEnvironment {
     teardownScript?: string;
   }> {
     if (isDefault) {
-      const dockerfile = fileURLToPath(new URL("../default/Dockerfile", import.meta.url));
+      if (!this.defaultRuntime) throw new Error("Default project runtime not configured");
+      const { dockerfile, image } = this.defaultRuntime;
       return {
-        image: "overlord-default:node24",
+        image,
         dockerfile,
         context: dirname(dockerfile),
         setup: [],
@@ -637,9 +677,9 @@ export class DockerEnvironment implements ExecutionEnvironment {
         throw new Error("Dev Container postCreateCommand must be a string");
     }
     if (config.type === "devcontainer" && !image && !dockerfile) {
-      const defaultFile = fileURLToPath(new URL("../default/Dockerfile", import.meta.url));
-      dockerfile = defaultFile;
-      context = dirname(defaultFile);
+      if (!this.defaultRuntime) throw new Error("Default project runtime not configured");
+      dockerfile = this.defaultRuntime.dockerfile;
+      context = dirname(dockerfile);
     }
     if (!image && !dockerfile) throw new Error("Docker environment requires image or Dockerfile");
     if (image && dockerfile)

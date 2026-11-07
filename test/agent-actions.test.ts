@@ -28,6 +28,30 @@ test("Codex action records omit commands and tool payloads", () => {
   );
 });
 
+test("MCP action records show bounded server and tool names only", () => {
+  const event = {
+    type: "item.started",
+    item: {
+      type: "mcp_tool_call",
+      server: "overlord_runtime",
+      tool: "attach_repository",
+      arguments: { repository: "secret-owner/private-repo", token: "secret-token" },
+      result: { content: "secret-result" },
+    },
+  };
+  assert.deepEqual(agentAction(event), {
+    kind: "tool",
+    phase: "started",
+    label: "Strumento overlord_runtime.attach_repository",
+  });
+  assert.doesNotMatch(JSON.stringify(agentAction(event)), /secret/);
+  assert.deepEqual(agentAction({ ...event, item: { ...event.item, tool: "read secret-token" } }), {
+    kind: "tool",
+    phase: "started",
+    label: "Strumento MCP",
+  });
+});
+
 test("ACP tool and permission updates have bounded action records", () => {
   assert.deepEqual(
     agentAction({

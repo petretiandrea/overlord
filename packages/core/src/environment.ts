@@ -18,7 +18,7 @@ export interface EnvironmentSession {
 }
 
 export interface ContainerCredentials {
-  prepare(): Promise<{ source: string; target: string; env: string }>;
+  prepare(): Promise<{ source: string; target: string; env: string; skillsSource?: string }>;
 }
 
 export interface ExecutionEnvironment {
@@ -29,22 +29,37 @@ export interface ExecutionEnvironment {
     signal: AbortSignal,
     onProgress?: (stage: string) => void,
     taskId?: string,
+    runId?: string,
   ): Promise<EnvironmentSession>;
   suspend?(workspace: string): Promise<void>;
   stop(workspace: string): Promise<void>;
+  finishProjectRun?(workspace: string, runId: string): Promise<void>;
+  hasRun?(workspace: string, runId: string): Promise<boolean>;
 }
 
-/** One workspace can use a read-only base runtime before its project recipe. */
+/** Session runtime options; repository presence does not change these capabilities. */
+export interface BaseRuntimeOptions {
+  fromByte?: number;
+  env?: Record<string, string>;
+  tools?: { envVar: string; token: string }[];
+  workspaceWritable?: boolean;
+  runId?: string;
+}
+
 export interface BaseWorkspaceRuntime {
   runReadOnly(
     workspace: string,
     output: string,
     agentHome: string,
-    args: string[],
+    command: string[],
     input: string,
-    onLine: (line: string) => void,
+    onLine: (line: string, nextByte?: number) => void,
+    options?: BaseRuntimeOptions,
   ): Promise<CommandResult>;
   recover?(): Promise<void>;
+  finishRun?(runId: string, workspace?: string): Promise<void>;
+  suspendIdle?(idleMs: number): Promise<string[]>;
+  stop?(workspace: string): Promise<void>;
 }
 
 /** Shared runtime entry point for conversations and project runs. */
@@ -58,15 +73,32 @@ export class WorkspaceRuntimes implements ExecutionEnvironment, BaseWorkspaceRun
     workspace: string,
     output: string,
     agentHome: string,
-    args: string[],
+    command: string[],
     input: string,
-    onLine: (line: string) => void,
+    onLine: (line: string, nextByte?: number) => void,
+    options?: BaseRuntimeOptions,
   ): Promise<CommandResult> {
-    return this.base.runReadOnly(workspace, output, agentHome, args, input, onLine);
+    return this.base.runReadOnly(workspace, output, agentHome, command, input, onLine, options);
   }
 
   recover(): Promise<void> {
     return this.base.recover?.() ?? Promise.resolve();
+  }
+
+  finishRun(runId: string, workspace?: string): Promise<void> {
+    return this.base.finishRun?.(runId, workspace) ?? Promise.resolve();
+  }
+
+  suspendIdle(idleMs: number): Promise<string[]> {
+    return this.base.suspendIdle?.(idleMs) ?? Promise.resolve([]);
+  }
+
+  finishProjectRun(workspace: string, runId: string): Promise<void> {
+    return this.project.finishProjectRun?.(workspace, runId) ?? Promise.resolve();
+  }
+
+  hasRun(workspace: string, runId: string): Promise<boolean> {
+    return this.project.hasRun?.(workspace, runId) ?? Promise.resolve(false);
   }
 
   inspect(workspace: string, signal?: AbortSignal) {
@@ -79,8 +111,12 @@ export class WorkspaceRuntimes implements ExecutionEnvironment, BaseWorkspaceRun
     signal: AbortSignal,
     onProgress?: (stage: string) => void,
     taskId?: string,
+    runId?: string,
   ) {
-    return this.project.start(workspace, config, signal, onProgress, taskId);
+    return (async () => {
+      await this.base.stop?.(workspace);
+      return this.project.start(workspace, config, signal, onProgress, taskId, runId);
+    })();
   }
 
   suspend(workspace: string) {
@@ -88,6 +124,6 @@ export class WorkspaceRuntimes implements ExecutionEnvironment, BaseWorkspaceRun
   }
 
   stop(workspace: string) {
-    return this.project.stop(workspace);
+    return Promise.all([this.base.stop?.(workspace), this.project.stop(workspace)]).then(() => {});
   }
 }

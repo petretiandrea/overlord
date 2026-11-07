@@ -12,6 +12,9 @@ export interface Task {
   workspaceId: string;
   prompt: string;
   status: "queued" | "running" | "completed" | "failed" | "cancelled";
+  workState?:
+    "queued" | "running" | "reconnecting" | "needs_attention" | "done" | "failed" | "cancelled";
+  workReason?: string | null;
   sourceType: string;
   createdAt: string;
   updatedAt: string;

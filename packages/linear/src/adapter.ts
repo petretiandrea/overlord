@@ -3,6 +3,7 @@ import {
   Coordinator,
   Store,
   decideEnvironmentRequest,
+  extractRepositoryHint,
   type AgentSelection,
   type ConversationPlatform,
   type ConversationTurnResult,
@@ -20,7 +21,7 @@ import {
 import type { LinearProjectMapping } from "./config.js";
 import { LinearStore } from "./store.js";
 import { routeIssue } from "./routing.js";
-import { activityForEvent } from "./activity.js";
+import { activityForEvent, agentActivity } from "./activity.js";
 import { linearInitialPrompt, linearWorkRequest } from "./work-request.js";
 
 export interface LinearConfig {
@@ -35,6 +36,31 @@ export interface LinearConfig {
 interface Webhook {
   deliveryId: string;
   payload: string;
+}
+
+function repositoryHint(
+  issue: { description: string | null; linkedPullRequests: string[] } | null,
+  prompt: string | undefined,
+): string | null {
+  const direct = extractRepositoryHint(issue?.description ?? "");
+  if (direct) return `repo: ${direct}`;
+  const parent = prompt?.match(
+    /<parent-issue\b[^>]*>[\s\S]*?<description>([\s\S]*?)<\/description>[\s\S]*?<\/parent-issue>/i,
+  )?.[1];
+  const inherited = parent?.match(/\brepo\s*:\s*([^\s<\])]+)/i)?.[1];
+  if (inherited) return `repo: ${inherited}`;
+  const linked = new Set(
+    (issue?.linkedPullRequests ?? [])
+      .map((url) => {
+        try {
+          return new URL(url).pathname.split("/").slice(1, 3).join("/");
+        } catch {
+          return "";
+        }
+      })
+      .filter(Boolean),
+  );
+  return linked.size === 1 ? `repo: ${[...linked][0]}` : null;
 }
 
 /** Owns Linear credentials, webhook inbox, and event outbox. Core remains Linear-free. */
@@ -345,24 +371,18 @@ export class LinearAdapter {
             cached && this.coordinator.listProjects().some((project) => project.id === cached)
               ? cached
               : null;
-          const linkedRepositories = new Set(
-            (issue?.linkedPullRequests ?? []).map((url) =>
-              new URL(url).pathname.split("/").slice(1, 3).join("/"),
-            ),
-          );
-          const repositoryHint =
-            linkedRepositories.size === 1 ? `repo: ${[...linkedRepositories][0]}` : null;
-          const resolved = cachedProject
-            ? undefined
-            : await this.repositoryResolver?.resolve(
-                repositoryHint ?? [issue?.description, issue?.title].filter(Boolean).join("\n"),
-              );
+          const hint = repositoryHint(issue, event.prompt);
+          const resolved =
+            hint || !cachedProject
+              ? await this.repositoryResolver?.resolve(
+                  hint ?? [issue?.description, issue?.title].filter(Boolean).join("\n"),
+                )
+              : undefined;
           const projects = this.coordinator.listProjects();
-          let selected = cachedProject
-            ? cachedProject
-            : resolved !== undefined
+          let selected =
+            resolved !== undefined
               ? resolved
-              : routeIssue(issue, teamId, projectId, projects, this.mappings);
+              : (cachedProject ?? routeIssue(issue, teamId, projectId, projects, this.mappings));
           if (!selected && resolved === undefined && issue?.project?.name) {
             selected =
               (await this.repositoryResolver?.resolve(
@@ -371,6 +391,55 @@ export class LinearAdapter {
           }
 
           const prompt = linearInitialPrompt(event.prompt, issue);
+
+          const previousWorkspace =
+            selected && issueId
+              ? this.store.getWorkspaceByAffinity(
+                  selected,
+                  `linear:${event.organizationId}:${issueId}`,
+                )
+              : null;
+          const previousTask = previousWorkspace
+            ? this.store.getTaskForWorkspace(previousWorkspace.id)
+            : null;
+          if (selected && previousWorkspace?.path && previousTask) {
+            this.coordinator.submitWork(
+              linearWorkRequest({
+                projectId: selected,
+                prompt,
+                organizationId: event.organizationId,
+                sessionId: event.sessionId,
+                deliveryId: item.deliveryId,
+                issueId: issueId ?? null,
+                issue: issue ?? null,
+                agentSelection: selection,
+                requiredEnvironment: previousTask.requiredEnvironment === "project-execution",
+              }),
+            );
+            this.linearStore.markWebhookDone(item.deliveryId);
+            return;
+          }
+
+          if (
+            this.conversationPlatform &&
+            !this.linearStore.hasEnvironmentRequestIssue(issueId ?? "") &&
+            (!hint || selected)
+          ) {
+            await this.runIssueConversation(
+              client,
+              event.organizationId,
+              event.sessionId,
+              issue,
+              prompt,
+              item.deliveryId,
+              selection,
+              selected ?? undefined,
+            );
+            if (selected && issueId)
+              this.linearStore.saveIssueRoute(event.organizationId, issueId, selected);
+            this.linearStore.markWebhookDone(item.deliveryId);
+            return;
+          }
 
           if (!selected) {
             if (
@@ -431,6 +500,45 @@ export class LinearAdapter {
         }
       } else {
         const pending = this.linearStore.getPendingRoute(event.sessionId);
+        const conversationKey = `linear:${event.organizationId}:${event.sessionId}`;
+        if (
+          !task &&
+          !pending &&
+          event.action === "prompted" &&
+          event.prompt &&
+          this.conversationPlatform &&
+          this.store.getConversationWorkspace(conversationKey)
+        ) {
+          if (!this.linearStore.isLinearSessionStopped(event.sessionId)) {
+            const session = await client.getSession(event.sessionId);
+            const answer = event.prompt.trim();
+            const hint =
+              extractRepositoryHint(event.prompt) ??
+              (/^[\w.-]+\/[\w.-]+$/.test(answer) ? answer : undefined);
+            const selected = hint
+              ? await this.repositoryResolver?.resolve(`repo: ${hint}`)
+              : this.store.getConversationWorkspace(conversationKey)?.projectId;
+            if (hint && !selected) {
+              await client.requestRepositorySelection(
+                event.sessionId,
+                (await this.repositoryResolver?.candidates()) ?? [],
+              );
+            } else {
+              await this.runIssueConversation(
+                client,
+                event.organizationId,
+                event.sessionId,
+                session.issue,
+                event.prompt,
+                item.deliveryId,
+                this.selectionForLabels(session.issue?.labels),
+                selected ?? undefined,
+              );
+            }
+          }
+          this.linearStore.markWebhookDone(item.deliveryId);
+          return;
+        }
         if (event.action === "prompted" && pending && !task) {
           let selection: AgentSelection | null;
           let issue: Awaited<ReturnType<LinearClient["getSession"]>>["issue"];
@@ -439,6 +547,26 @@ export class LinearAdapter {
             selection = this.selectionForLabels(issue?.labels);
           } catch (error) {
             await client.createActivity(event.sessionId, "error", String(error));
+            this.linearStore.markWebhookDone(item.deliveryId);
+            return;
+          }
+          if (
+            pending.kind === "repository" &&
+            this.conversationPlatform &&
+            event.prompt &&
+            !extractRepositoryHint(event.prompt) &&
+            !/^[\w.-]+\/[\w.-]+$/.test(event.prompt.trim())
+          ) {
+            await this.runIssueConversation(
+              client,
+              event.organizationId,
+              event.sessionId,
+              issue,
+              `${pending.prompt}\n\n${event.prompt}`,
+              item.deliveryId,
+              selection,
+            );
+            this.linearStore.deletePendingRoute(event.sessionId);
             this.linearStore.markWebhookDone(item.deliveryId);
             return;
           }
@@ -461,21 +589,36 @@ export class LinearAdapter {
                 projects.map((project) => project.id),
               );
           } else if (!this.linearStore.isLinearSessionStopped(event.sessionId)) {
-            this.coordinator.submitWork(
-              linearWorkRequest({
-                projectId: selected,
-                prompt: pending.prompt,
-                organizationId: event.organizationId,
-                sessionId: event.sessionId,
-                deliveryId: item.deliveryId,
-                issueId: pending.issueId,
-                issue: issue ?? null,
-                agentSelection: selection,
-                requiredEnvironment: Boolean(
-                  pending.issueId && this.linearStore.hasEnvironmentRequestIssue(pending.issueId),
-                ),
-              }),
-            );
+            if (
+              this.conversationPlatform &&
+              !this.linearStore.hasEnvironmentRequestIssue(pending.issueId ?? "")
+            )
+              await this.runIssueConversation(
+                client,
+                event.organizationId,
+                event.sessionId,
+                issue,
+                pending.prompt,
+                item.deliveryId,
+                selection,
+                selected,
+              );
+            else
+              this.coordinator.submitWork(
+                linearWorkRequest({
+                  projectId: selected,
+                  prompt: pending.prompt,
+                  organizationId: event.organizationId,
+                  sessionId: event.sessionId,
+                  deliveryId: item.deliveryId,
+                  issueId: pending.issueId,
+                  issue: issue ?? null,
+                  agentSelection: selection,
+                  requiredEnvironment: Boolean(
+                    pending.issueId && this.linearStore.hasEnvironmentRequestIssue(pending.issueId),
+                  ),
+                }),
+              );
             if (pending.issueId)
               this.linearStore.saveIssueRoute(event.organizationId, pending.issueId, selected);
             this.linearStore.deletePendingRoute(event.sessionId);
@@ -503,18 +646,61 @@ export class LinearAdapter {
 
         if (event.action === "stop") {
           await client.createActivity(event.sessionId, "response", "Stopped");
-        } else if (
-          task &&
-          event.prompt &&
-          !this.linearStore.isLinearSessionStopped(event.sessionId)
-        ) {
+        } else if (task && event.prompt) {
           const session = await client.getSession(event.sessionId);
-          const instruction = [
+          let instruction = [
             event.prompt,
             ...(session.issue?.linkedPullRequests ?? []).map((url) => `Linked PR: ${url}`),
           ].join("\n\n");
-          this.coordinator.addInstruction(task.id, instruction, item.deliveryId);
-          await client.createActivity(event.sessionId, "thought", "Follow-up queued");
+          let freshWorkspace =
+            ["completed", "failed"].includes(task.status) &&
+            !task.workspace &&
+            this.store.getWorkspace(task.workspaceId)?.status === "planned";
+          const hint = repositoryHint(session.issue, task.prompt);
+          if (hint && this.repositoryResolver) {
+            const selected = await this.repositoryResolver.resolve(hint);
+            if (!selected) {
+              await client.createActivity(
+                event.sessionId,
+                "error",
+                `Repository unavailable: ${hint}`,
+              );
+              this.linearStore.markWebhookDone(item.deliveryId);
+              return;
+            }
+            if (selected !== task.projectId) {
+              const project = this.coordinator.listProjects().find((item) => item.id === selected);
+              if (!project) throw new Error(`Unknown project: ${selected}`);
+              this.store.retargetTask(
+                task.id,
+                selected,
+                project.baseBranch,
+                `linear:${event.organizationId}:${session.issue?.id ?? event.issueId}`,
+                session.issue?.branchName ||
+                  session.issue?.identifier.toLowerCase() ||
+                  `overlord/${task.id}`,
+              );
+              if (session.issue?.id)
+                this.linearStore.saveIssueRoute(event.organizationId, session.issue.id, selected);
+              freshWorkspace = true;
+              await client.createActivity(
+                event.sessionId,
+                "thought",
+                `Repository corrected: ${selected}`,
+              );
+            }
+          }
+          if (freshWorkspace)
+            instruction = [
+              "Repository routing corrected. Inspect the current repository and linked pull requests before acting.",
+              task.prompt,
+              instruction,
+            ].join("\n\n");
+          const resuming =
+            task.status === "cancelled" || this.linearStore.isLinearSessionStopped(event.sessionId);
+          this.coordinator.addInstruction(task.id, instruction, item.deliveryId, resuming);
+          if (resuming) this.linearStore.resumeLinearSession(event.sessionId);
+          await client.createActivity(event.sessionId, "thought", "Richiesta ricevuta");
         }
       }
 
@@ -523,6 +709,90 @@ export class LinearAdapter {
       console.error("Linear webhook processing failed", item.deliveryId, error);
       this.linearStore.deferWebhook(item.deliveryId);
     }
+  }
+
+  private async runIssueConversation(
+    client: LinearAgentClient,
+    organizationId: string,
+    sessionId: string,
+    issue: Awaited<ReturnType<LinearAgentClient["getSession"]>>["issue"],
+    prompt: string,
+    deliveryId: string,
+    selection: AgentSelection | null,
+    projectId?: string,
+  ): Promise<void> {
+    if (!this.conversationPlatform) throw new Error("Conversational agent unavailable");
+    const project = projectId
+      ? this.coordinator.listProjects().find((entry) => entry.id === projectId)
+      : undefined;
+    const sessionKey = `linear:${organizationId}:${sessionId}`;
+    let pendingActivities = Promise.resolve();
+    let lastGenericActivityAt = 0;
+    const result = await this.conversationPlatform
+      .runTurn(
+        sessionKey,
+        {
+          source: { type: "linear", id: sessionId },
+          agentSelection: selection,
+          ...(project
+            ? {
+                projectId: project.id,
+                repository: project.repository,
+                baseBranch: project.baseBranch,
+                branchName: issue?.branchName || issue?.identifier.toLowerCase(),
+              }
+            : {}),
+          prompt,
+        },
+        `linear:${organizationId}:${deliveryId}`,
+        (event) => {
+          const activity = agentActivity(event);
+          if (!activity) return;
+          if (activity.throttle) {
+            if (Date.now() - lastGenericActivityAt < 15_000) return;
+            lastGenericActivityAt = Date.now();
+          }
+          pendingActivities = pendingActivities
+            .then(() => client.createActivity(sessionId, activity.type, activity.body))
+            .catch((error: unknown) => console.error("Linear conversation activity failed", error));
+        },
+      )
+      .finally(async () => {
+        await pendingActivities;
+      });
+    const environmentRequest =
+      result.environmentRequest ??
+      (result.workspaceRequest
+        ? { kind: "project-execution" as const, ...result.workspaceRequest }
+        : undefined);
+    await client.createActivity(sessionId, "response", result.reply);
+    if (!environmentRequest) return;
+    if (!project) {
+      await client.requestRepositorySelection(
+        sessionId,
+        (await this.repositoryResolver?.candidates()) ?? [],
+      );
+      return;
+    }
+    const workspace = this.store.getConversationWorkspace(sessionKey);
+    if (workspace?.path && issue?.id)
+      this.store.promoteConversationWorkspace(sessionKey, `linear:${organizationId}:${issue.id}`);
+    this.coordinator.submitWork(
+      linearWorkRequest({
+        projectId: project.id,
+        prompt: linearInitialPrompt(
+          `${environmentRequest.title}\n\n${environmentRequest.description}`,
+          issue,
+        ),
+        organizationId,
+        sessionId,
+        deliveryId,
+        issueId: issue?.id ?? null,
+        issue: issue ?? null,
+        agentSelection: selection,
+        requiredEnvironment: true,
+      }),
+    );
   }
 
   private async processProjectCommentMention(
@@ -622,7 +892,12 @@ export class LinearAdapter {
           this.linearStore.markLinearDelivered(event.id);
           continue;
         }
-        const activity = activityForEvent(event, task.status);
+        const firstRunId = event.runId ? this.store.getRuns(task.id)[0]?.id : null;
+        const activity = activityForEvent(
+          event,
+          task.status,
+          Boolean(event.runId && firstRunId && event.runId !== firstRunId),
+        );
         if (event.type !== "artifact.pr" && !activity) {
           this.linearStore.markLinearDelivered(event.id);
           continue;

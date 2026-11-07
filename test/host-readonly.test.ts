@@ -1,10 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {
-  ExecutionEnvironments,
-  HostReadOnlyEnvironment,
-  type ExecutionEnvironment,
-} from "@overlord/core";
+import { ExecutionEnvironments, type ExecutionEnvironment } from "@overlord/core";
+import { HostReadOnlyEnvironment } from "@overlord/codex";
 
 test("host read-only runtime requires explicit operator opt-in", async () => {
   const previous = process.env.OVERLORD_ALLOW_HOST_READONLY;

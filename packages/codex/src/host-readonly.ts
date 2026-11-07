@@ -1,8 +1,12 @@
 import { resolve } from "node:path";
 import { spawn } from "node:child_process";
-import { checked, run } from "./process.js";
-import type { ExecutionEnvironment, EnvironmentSession } from "./environment.js";
-import type { Recipe } from "./types.js";
+import {
+  checked,
+  run,
+  type ExecutionEnvironment,
+  type EnvironmentSession,
+  type Recipe,
+} from "@overlord/core";
 
 /** Explicit opt-in for read-only Codex turns on trusted host repositories. */
 export class HostReadOnlyEnvironment implements ExecutionEnvironment {

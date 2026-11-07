@@ -52,13 +52,14 @@ export async function createManagedLinearIntegration(
   repositoryResolver?: RepositoryResolver,
   discoverModels: () => Promise<string[] | ModelChoice[]> = async () => [],
   conversationPlatform?: ConversationPlatform,
+  toolPort = 0,
 ) {
   const settingsPath = join(dataDir, "linear-app.json");
   let settings: Settings | null = null;
   let active: Integration | null = null;
   let activeModels: string[] = [];
   let activeCatalog: ModelChoice[] = [];
-  const agentTools = new LinearAgentTools(store, () => active?.adapter ?? null);
+  const agentTools = new LinearAgentTools(store, () => active?.adapter ?? null, dataDir, toolPort);
   const modelsFor = async (settings: Settings): Promise<ModelChoice[]> => {
     try {
       const discovered = (await discoverModels()).map((item) =>
@@ -78,7 +79,7 @@ export async function createManagedLinearIntegration(
           )
         : discovered;
     } catch (error) {
-      console.error("Codex model discovery failed", error);
+      console.error("Agent model discovery failed", error);
       return settings.models.map((id) => ({
         id,
         efforts: [],

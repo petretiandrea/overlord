@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
+import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
-import { basename, dirname } from "node:path";
+import { basename, dirname, join } from "node:path";
 import express from "express";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
@@ -12,6 +13,7 @@ interface Lease {
   sessionId: string;
   issueId: string;
   teamId: string;
+  expiresAt?: number;
 }
 
 /** Task-scoped MCP endpoint. Installation credentials never enter the container. */
@@ -24,36 +26,105 @@ export class LinearAgentTools {
   constructor(
     private readonly store: Store,
     private readonly adapter: () => LinearAdapter | null,
+    private readonly dataDir?: string,
+    private readonly listenPort = 0,
   ) {}
+
+  async recoverLeases(): Promise<void> {
+    if (!this.dataDir) return;
+    const directory = join(this.dataDir, "capability-leases");
+    const files = await readdir(directory).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return [];
+      throw error;
+    });
+    for (const file of files.filter((name) => /^linear-[A-Za-z0-9_-]+\.json$/.test(name))) {
+      try {
+        const saved = JSON.parse(await readFile(join(directory, file), "utf8")) as Lease & {
+          token: string;
+        };
+        if (saved.expiresAt && saved.expiresAt > Date.now() && /^[a-f0-9]{64}$/.test(saved.token))
+          this.leases.set(saved.token, saved);
+        else await rm(join(directory, file), { force: true });
+      } catch (error) {
+        console.error("Linear capability lease recovery failed", file, error);
+      }
+    }
+    if (this.leases.size) await this.listen();
+  }
 
   async open(
     workspace: string,
     taskId?: string,
-  ): Promise<{ url: string; token: string; close(): void } | undefined> {
+    runId?: string,
+  ): Promise<
+    | { name: string; bearerTokenEnvVar: string; url: string; token: string; close(): void }
+    | undefined
+  > {
     const task = taskId
       ? this.store.getTask(taskId)
       : this.store.getTaskForWorkspace(basename(dirname(workspace)));
     if (taskId && task && task.workspaceId !== basename(dirname(workspace)))
       throw new Error("Agent task does not belong to workspace");
     if (task?.sourceType !== "linear" || !task.sourceId) return;
+    return this.openSession(task.sourceId, runId);
+  }
+
+  async openSession(
+    sessionId: string,
+    runId?: string,
+  ): Promise<{
+    name: string;
+    bearerTokenEnvVar: string;
+    url: string;
+    token: string;
+    close(): void;
+  }> {
     const adapter = this.adapter();
     if (!adapter) throw new Error("Linear integration unavailable for agent tools");
-    const session = await (await adapter.agentToolClient(task.sourceId)).getSession(task.sourceId);
+    const session = await (await adapter.agentToolClient(sessionId)).getSession(sessionId);
     if (!session.issue?.team.id)
       throw new Error("Linear issue or team unavailable for agent tools");
 
     await this.listen();
-    const token = randomBytes(32).toString("hex");
-    this.leases.set(token, {
-      sessionId: task.sourceId,
+    const path =
+      runId && this.dataDir && /^[A-Za-z0-9_-]{1,128}$/.test(runId)
+        ? join(this.dataDir, "capability-leases", `linear-${runId}.json`)
+        : undefined;
+    const saved = path
+      ? await readFile(path, "utf8").then(
+          (value) => JSON.parse(value) as Lease & { token: string },
+          () => null,
+        )
+      : null;
+    const token =
+      saved?.sessionId === sessionId &&
+      saved.expiresAt &&
+      saved.expiresAt > Date.now() &&
+      /^[a-f0-9]{64}$/.test(saved.token)
+        ? saved.token
+        : randomBytes(32).toString("hex");
+    const lease: Lease = {
+      sessionId,
       issueId: session.issue.id,
       teamId: session.issue.team.id,
-    });
+      expiresAt: Date.now() + 2 * 60 * 60_000,
+    };
+    this.leases.set(token, lease);
+    if (path) {
+      await mkdir(dirname(path), { recursive: true, mode: 0o700 });
+      await writeFile(path, JSON.stringify({ ...lease, token }), { mode: 0o600 });
+    }
     return {
+      name: "overlord_linear",
+      bearerTokenEnvVar: "OVERLORD_LINEAR_TOOL_TOKEN",
       url: `http://host.docker.internal:${this.port}/mcp`,
       token,
       close: () => {
         this.leases.delete(token);
+        if (path)
+          void rm(path, { force: true }).catch((error) =>
+            console.error("Linear lease cleanup failed", error),
+          );
       },
     };
   }
@@ -113,7 +184,7 @@ export class LinearAgentTools {
     const server = createServer(app);
     await new Promise<void>((resolve, reject) => {
       server.once("error", reject);
-      server.listen(0, "0.0.0.0", resolve);
+      server.listen(this.listenPort, "0.0.0.0", resolve);
     });
     this.server = server;
     const address = server.address();

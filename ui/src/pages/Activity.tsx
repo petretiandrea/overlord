@@ -379,7 +379,7 @@ export function ActivityPage() {
                   >
                     <span className="task-row-top">
                       <strong>{task.projectId}</strong>
-                      <Badge value={task.status} />
+                      <Badge value={task.workState ?? task.status} />
                     </span>
                     <span className="task-summary">{task.prompt}</span>
                     <small>
@@ -399,7 +399,10 @@ export function ActivityPage() {
         <div className="stack">
           {detail ? (
             <>
-              <Panel title="Dettaglio task" action={<Badge value={detail.status} />}>
+              <Panel
+                title="Dettaglio task"
+                action={<Badge value={detail.workState ?? detail.status} />}
+              >
                 <div className="detail-meta">
                   <span>
                     Progetto <strong>{detail.projectId}</strong>
@@ -412,6 +415,9 @@ export function ActivityPage() {
                   </span>
                 </div>
                 <p className="task-prompt">{detail.prompt}</p>
+                {detail.workState === "reconnecting" || detail.workState === "needs_attention" ? (
+                  <Notice tone="error">{detail.workReason}</Notice>
+                ) : null}
                 <div className="detail-meta">
                   <span>
                     Workspace <strong>{detail.workspaceDetails?.status ?? "—"}</strong>

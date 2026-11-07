@@ -19,17 +19,21 @@ export interface TaskRunner {
     workspace: string,
     recipe: Recipe,
     prompt: string,
-    onEvent: (event: unknown) => void,
+    onEvent: (event: unknown, nextByte?: number) => void,
     signal: AbortSignal,
     threadId?: string,
     onProgress?: (stage: string) => void,
     startPrompt?: string,
     onRuntime?: (resource: RuntimeResource) => void,
     taskId?: string,
+    runId?: string,
+    fromByte?: number,
   ): Promise<RunResult>;
   suspendWorkspace?(workspace: string): Promise<void>;
   stopWorkspace(workspace: string): Promise<void>;
   dispose(workspace: string): Promise<void>;
+  finishRun?(workspace: string, runId: string): Promise<void>;
+  hasRun?(workspace: string, runId: string): Promise<boolean>;
 }
 
 export interface RepositoryCredentials {
@@ -59,9 +63,10 @@ export class WorkspaceRunner implements TaskRunner {
   async prepareConversation(
     workspaceId: string,
     project: Project | null,
+    branch?: string,
     signal?: AbortSignal,
   ): Promise<string> {
-    if (project) return this.prepare(workspaceId, project, signal);
+    if (project) return this.prepare(workspaceId, project, signal, branch);
     if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(workspaceId))
       throw new Error("Invalid workspace ID");
     const workspace = join(resolve(this.workRoot), workspaceId, "repo");
@@ -222,13 +227,15 @@ export class WorkspaceRunner implements TaskRunner {
     workspace: string,
     recipe: Recipe,
     prompt: string,
-    onEvent: (event: unknown) => void,
+    onEvent: (event: unknown, nextByte?: number) => void,
     signal: AbortSignal,
     threadId?: string,
     onProgress?: (stage: string) => void,
     startPrompt?: string,
     onRuntime?: (resource: RuntimeResource) => void,
     taskId?: string,
+    runId?: string,
+    fromByte?: number,
   ): Promise<RunResult> {
     this.validateWorkspace(workspace);
     if (recipe.environment.type === "host-readonly" && recipe.checks.length)
@@ -242,6 +249,7 @@ export class WorkspaceRunner implements TaskRunner {
       combined,
       onProgress,
       taskId,
+      runId,
     );
     try {
       onProgress?.("environment.ready");
@@ -255,6 +263,8 @@ export class WorkspaceRunner implements TaskRunner {
         combined,
         threadId,
         startPrompt,
+        runId,
+        fromByte,
       );
       onProgress?.("agent.ready");
 
@@ -277,6 +287,16 @@ export class WorkspaceRunner implements TaskRunner {
   async stopWorkspace(workspace: string): Promise<void> {
     this.validateWorkspace(workspace);
     await this.environment.stop(workspace);
+  }
+
+  async finishRun(workspace: string, runId: string): Promise<void> {
+    this.validateWorkspace(workspace);
+    await this.environment.finishProjectRun?.(workspace, runId);
+  }
+
+  async hasRun(workspace: string, runId: string): Promise<boolean> {
+    this.validateWorkspace(workspace);
+    return this.environment.hasRun?.(workspace, runId) ?? false;
   }
 
   async suspendWorkspace(workspace: string): Promise<void> {

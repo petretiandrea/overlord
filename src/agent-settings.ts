@@ -22,7 +22,7 @@ export function createAgentSettingsIntegration(
 ): HttpExtension {
   const protectedRouter = express.Router();
   const home = join(dataDir, "codex-home");
-  const skillsRoot = join(home, "skills");
+  const skillsRoot = join(dataDir, "skills");
   const codexEnv = { ...process.env, CODEX_HOME: home };
 
   protectedRouter.get("/agent/models", async (_request, response) => {

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { test } from "node:test";
 import type { LinearClient as SdkLinearClient } from "@linear/sdk";
-import { activityForEvent } from "../packages/linear/src/activity.js";
+import { activityForEvent, agentActivity } from "../packages/linear/src/activity.js";
 import {
   LinearClient,
   authorizationUrl,
@@ -27,6 +27,52 @@ test("workspace cleanup keeps terminal Linear session status", () => {
   assert.equal(activityForEvent(event, "running")?.type, "thought");
 });
 
+test("Linear reports MCP tool name without arguments", () => {
+  const activity = agentActivity({
+    type: "item.started",
+    item: {
+      type: "mcp_tool_call",
+      server: "overlord_runtime",
+      tool: "attach_repository",
+      arguments: { repository: "secret-owner/private-repo" },
+    },
+  });
+  assert.deepEqual(activity, {
+    type: "action",
+    body: "Agente usa overlord_runtime.attach_repository",
+  });
+  assert.doesNotMatch(JSON.stringify(activity), /secret-owner/);
+});
+
+test("Linear follow-up hides repeated setup stages but reports Codex resume", () => {
+  const event = (type: string, body: string) => ({
+    id: 1,
+    taskId: "task-1",
+    runId: "run-2",
+    type,
+    body,
+    createdAt: new Date().toISOString(),
+  });
+  for (const stage of [
+    "repository.prepare",
+    "workspace.reuse",
+    "environment.start",
+    "container.resume",
+    "container.ready",
+  ])
+    assert.equal(activityForEvent(event("run.progress", stage), "running", true), null);
+  assert.equal(activityForEvent(event("run.started", ""), "running", true), null);
+  assert.equal(activityForEvent(event("runtime.ready", "container"), "running", true), null);
+  assert.deepEqual(activityForEvent(event("run.progress", "agent.start"), "running", true), {
+    type: "thought",
+    body: "Ripresa conversazione Agente",
+  });
+  assert.deepEqual(activityForEvent(event("run.completed", "Done"), "completed", true), {
+    type: "response",
+    body: "Done",
+  });
+});
+
 test("recoverable Codex command failures do not mark the Linear session as errored", () => {
   for (const exitCode of [1, 127]) {
     const event = {
@@ -42,7 +88,7 @@ test("recoverable Codex command failures do not mark the Linear session as error
     };
     assert.deepEqual(activityForEvent(event, "running"), {
       type: "thought",
-      body: `Codex esamina un comando non riuscito (exit ${exitCode})`,
+      body: `Agente esamina un comando non riuscito (exit ${exitCode})`,
       throttle: true,
     });
   }
@@ -228,7 +274,7 @@ test("SDK wrapper sends agent activities and appends external URLs", async () =>
   assert.deepEqual(sent[0], { agentSessionId: "s1", content: { type: "response", body: "Done" } });
   assert.deepEqual(sent[1], {
     agentSessionId: "s1",
-    content: { type: "action", action: "Codex", parameter: "Codex esegue verifiche" },
+    content: { type: "action", action: "Agente", parameter: "Codex esegue verifiche" },
   });
   assert.deepEqual(sent[2], {
     id: "s1",

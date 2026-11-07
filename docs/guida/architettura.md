@@ -18,9 +18,9 @@ Ingressi API e Linear consegnano al coordinator un `WorkRequest`: progetto, prom
 
 ## Scelta runtime
 
-Conversazione con repository registrato prepara workspace Git persistente. Turno di lettura usa container base effimero, con checkout montato in sola lettura e home Codex persistente. Conversazione senza repository usa workspace vuoto. Agente può chiedere `project-execution`; Overlord verifica policy e handoff. Richiesta approvata mantiene workspace e apre task. Recipe `overlord.yaml` seleziona runtime di progetto; runtime Docker prepara dipendenze da immagine o Dockerfile ed esegue agente sullo stesso checkout. Runtime base e Docker di progetto hanno identità e lifecycle distinti, gestiti dallo stesso punto di ingresso `WorkspaceRuntimes`.
+Ogni conversazione prepara workspace persistente e scrivibile nel container base. Repository registrato può fornire checkout iniziale; repository ulteriori si collegano tramite GitHub App e tool `attach_repository`. Agente usa Git e `gh` con credenziali temporanee per repository. Se servono dipendenze della recipe, agente chiede `project-execution`; Overlord verifica policy e handoff. Richiesta approvata mantiene workspace e apre task. Recipe `overlord.yaml` seleziona runtime con immagine o Dockerfile e prepara dipendenze. Runtime base e Docker della recipe hanno lifecycle distinti, gestiti dallo stesso punto di ingresso `WorkspaceRuntimes`.
 
-Container base usa root filesystem in sola lettura, capabilities rimosse, `no-new-privileges` e limiti di risorse. Niente socket Docker o credenziali GitHub. Rete necessaria al modello resta abilitata. Policy Docker rifiuta mount aggiuntivi, privilegi elevati e setup host; accetta solo configurazioni compatibili con confine gestito da Overlord. Credenziali di progetto sono concesse solo durante Run autorizzato.
+Container base usa root filesystem in sola lettura e mount workspace scrivibile, capabilities rimosse, `no-new-privileges` e limiti di risorse. Niente socket Docker. Credenziali GitHub App temporanee sono concesse ai repository collegati nel workspace. Rete necessaria al modello resta abilitata. Policy Docker rifiuta mount aggiuntivi, privilegi elevati e setup host; accetta solo configurazioni compatibili con confine gestito da Overlord.
 
 `OVERLORD_RUNTIME_MODE=remote` richiede Docker TLS e percorsi condivisi identici per workspace e home Codex. Preflight avvia container di prova e verifica accesso ai mount prima del server. Operatore deve predisporre worker, certificati e storage condiviso. Modalità locale resta disponibile per sviluppo.
 
@@ -32,4 +32,4 @@ Container base usa root filesystem in sola lettura, capabilities rimosse, `no-ne
 4. Follow-up riprende workspace e thread. Handoff da commento Linear a issue conserva workspace e sessione; commento e issue restano eventi sorgente distinti.
 5. Container inattivo viene sospeso; workspace conversazionali senza task scadono dopo retention. Cleanup non rimuove workspace promosso a task.
 
-Riavvio marca runtime conversazionale interrotto come fermo e recupera cleanup rimasto in corso. Run interrotto non viene rieseguito automaticamente. Stato SQLite, checkout e sessioni restano separati.
+Riavvio marca runtime conversazionale interrotto come non verificato e recupera cleanup rimasto in corso. Webhook ancora pendente può riagganciarsi al Run Docker e riprodurre eventi mancanti. Stato SQLite, checkout e sessioni restano separati.

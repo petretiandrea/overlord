@@ -441,17 +441,21 @@ pre {
   color: #18754c;
 }
 .badge-queued,
+.badge-reconnecting,
 .badge-planned,
 .badge-da-installare {
   background: #fef3d9;
   color: #906411;
 }
 .badge-failed,
+.badge-needs-attention,
+.badge-interrupted,
 .badge-cleaning {
   background: #fce8eb;
   color: #ad3348;
 }
-.badge-completed {
+.badge-completed,
+.badge-done {
   background: #e7efff;
   color: #315ec6;
 }

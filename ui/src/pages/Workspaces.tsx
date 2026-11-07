@@ -9,6 +9,12 @@ type Detail = {
   tasks: Task[];
   runtime: Runtime | null;
   agentSessions: AgentSession[];
+  repositories: {
+    repository: string;
+    checkoutPath: string;
+    branch: string | null;
+    role: "primary" | "attached";
+  }[];
   events: { id: number; type: string; body: string; createdAt: string }[];
   actions: ActionRecord[];
 };
@@ -135,7 +141,7 @@ export function WorkspacesPage() {
           ) : (
             <Empty
               title="Nessun workspace"
-              description="Verrà creato al primo task di un progetto."
+              description="Verrà creato alla prima sessione o al primo task."
             />
           )}
         </Panel>
@@ -168,7 +174,29 @@ export function WorkspacesPage() {
                 <span>Worktree</span>
                 <code>{detail.workspace.path ?? "Rimosso"}</code>
               </div>
+              <h3>Repository</h3>
+              {detail.repositories.length ? (
+                detail.repositories.map((repository) => (
+                  <div className="related-row" key={repository.repository}>
+                    <div>
+                      <strong>{repository.repository}</strong>
+                      <small>
+                        {repository.role} · {repository.checkoutPath} ·{" "}
+                        {repository.branch ?? "HEAD detached"}
+                      </small>
+                    </div>
+                  </div>
+                ))
+              ) : (
+                <p>Nessun repository associato. La sessione può aggiungerne uno quando serve.</p>
+              )}
               <h3>Sessioni agente</h3>
+              {detail.agentSessions.some((session) => session.status === "interrupted") ? (
+                <Notice tone="error">
+                  Sessione interrotta: controlla attività e workspace prima di inviare nuova
+                  istruzione.
+                </Notice>
+              ) : null}
               {detail.agentSessions.length ? (
                 detail.agentSessions.map((agentSession) => (
                   <div className="related-row" key={agentSession.id}>

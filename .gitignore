@@ -4,6 +4,9 @@ dist/
 .overlord/
 .overload/
 .cyrus-research/
+.env
+.env.*
+!.env.example
 *.db
 *.db-shm
 *.db-wal
