@@ -5,7 +5,7 @@ export interface AgentProfile {
   name: string;
   instructions: string;
   enabled: boolean;
-  agentSelection: { provider: "codex"; model?: string; effort?: string } | null;
+  agentSelection: { provider: "codex" | "claude"; model?: string; effort?: string } | null;
   createdAt: string;
   updatedAt: string;
 }

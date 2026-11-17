@@ -46,10 +46,13 @@ Obiettivo: agente che riceve task da Linear/UI/GitHub, lavora in sandbox prepara
 
 ## P1 — Capacità core
 
-### T06 Secondo AgentRuntime
-- [ ] Scegliere (Claude Code / OpenCode) e implementare dietro la porta esistente
-- [ ] Selezione per agente nel catalogo; test con provider finto
-- Accettazione: stesso Work eseguibile con due runtime
+### T06 Secondo AgentRuntime: Claude Code
+- [x] `packages/claude` (`ClaudeCodeRuntime`): `claude -p --output-format stream-json`, sessioni native `--resume`, MCP (repo/Linear) via file privato, `gh`/Git con token App, redazione segreti, cancellazione
+- [x] Contesto trusted condiviso con Codex (`trustedAgentContext` in core) e helper `gh` spostato in core
+- [x] Selezione per agente (`agentSelection.provider: codex|claude`) in API, catalogo e console; credenziale `claude.login`; immagine default con `@anthropic-ai/claude-code`
+- [x] Test con CLI finta (`test/claude-runtime.test.ts`); flag CLI controllati con `claude --help`
+- [ ] Mai eseguito contro Claude reale: servono `CLAUDE_CODE_OAUTH_TOKEN` o `ANTHROPIC_API_KEY` nel controller e rebuild dell'immagine (`overlord-default:codex-node24` esistente non ha la CLI). Config già persistite vanno aggiornate con `claude.login` in `allowedCredentials`
+- Accettazione: stesso Work eseguibile con due runtime (da provare dal vivo)
 
 ### T07 Verifica autonoma (test/lint/build)
 - [ ] Comandi di verifica per repository in config
@@ -142,3 +145,4 @@ Obiettivo: agente che riceve task da Linear/UI/GitHub, lavora in sandbox prepara
 | 2026-11-17 | T03 | Drain + `release.mjs` + tag immagini. 121 test, 116 pass. Da provare su un rilascio reale a stato inattivo |
 | 2026-11-17 | T04 | Test regressione BEAES-6/16, `diagnoseRecovery` + UI recupero. 124 test, 119 pass. UI non provata a mano |
 | 2026-11-17 | T05 | Reconciler + verify GitHub/Linear + endpoint/UI. 126 test, 121 pass. Mai provato su provider reali |
+| 2026-11-17 | T06 | ClaudeCodeRuntime + selezione agente + immagine. 130 test, 125 pass. Non provato su Claude reale |

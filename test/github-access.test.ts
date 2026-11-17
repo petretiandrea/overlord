@@ -5,7 +5,7 @@ import { mkdtemp, writeFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { run } from "@overlord/core";
-import { githubAccessScript } from "../packages/codex/src/github-access.js";
+import { githubAccessScript } from "../packages/core/src/application/github-access.js";
 
 test("native Git helper resolves per-repository App credentials without storing tokens", async () => {
   const directory = await mkdtemp(join(tmpdir(), "overlord-native-github-"));

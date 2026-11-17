@@ -21,6 +21,7 @@
   },
   "dependencies": {
     "@overlord/ssh": "0.1.0",
+    "@overlord/claude": "0.1.0",
     "@overlord/codex": "0.1.0",
     "@overlord/core": "0.1.0",
     "@overlord/docker": "0.1.0",

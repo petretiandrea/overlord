@@ -23,12 +23,15 @@ const profileSchema = z.strictObject({
   enabled: z.boolean().default(true),
   agentSelection: z
     .strictObject({
-      provider: z.literal("codex"),
+      provider: z.enum(["codex", "claude"]),
       model: z
         .string()
         .regex(/^[A-Za-z0-9._:/-]{1,128}$/)
         .optional(),
       effort: z.enum(["low", "medium", "high", "xhigh"]).optional(),
+    })
+    .refine((value) => !(value.provider === "claude" && value.effort), {
+      message: "Effort non supportato da Claude Code",
     })
     .nullable()
     .default(null),

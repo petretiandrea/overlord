@@ -1,0 +1,207 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { randomUUID } from "node:crypto";
+import { ClaudeCodeRuntime } from "@overlord/claude";
+import type { AgentRunRequest } from "@overlord/core/application";
+import { IngestEvent } from "@overlord/core/application";
+import { ExecutionFailure, SessionUnavailable } from "@overlord/core/domain";
+import type { RuntimeActivity } from "@overlord/core/domain";
+import { config, event, MemoryIngestionRepository } from "./fixtures/orchestration.js";
+
+function request(settings?: Record<string, string>): AgentRunRequest {
+  const repository = new MemoryIngestionRepository();
+  const raw = config();
+  raw.agents[0].runtime = "claude";
+  if (settings) raw.agents[0].settings = settings;
+  new IngestEvent(repository, raw, randomUUID).execute(event());
+  const work = repository.works[0];
+  return {
+    executionId: randomUUID(),
+    work,
+    session: repository.sessions[0],
+    environment: {
+      id: "compute",
+      backend: "compute-x",
+      providerResourceId: "opaque",
+      definitionId: "go",
+      definitionVersion: 1,
+      fingerprint: "fingerprint",
+      scope: { kind: "work", key: work.id, tenantId: work.integrationId },
+      state: "busy",
+      createdAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + 60000).toISOString(),
+    },
+    workspace: {
+      id: "workspace",
+      workId: work.id,
+      definitionId: "alpha",
+      location: "opaque-workspace",
+      artifactRef: null,
+    },
+    context: "do the task",
+    instructions: "Trusted instructions",
+  };
+}
+const signal = () => AbortSignal.timeout(5000);
+const token = "sk-ant-test-secret-value";
+const sessionValue = "11111111-aaaa-bbbb-cccc-222222222222";
+
+interface Seen {
+  args?: readonly string[];
+  env?: Record<string, string>;
+  input?: string;
+}
+function runtime(
+  events: unknown[],
+  options: { exitCode?: number; stderr?: string; seen?: Seen } = {},
+) {
+  return new ClaudeCodeRuntime(
+    async (_request, command) => {
+      if (command.executable === "claude" && command.args[0] === "-p") {
+        if (options.seen) {
+          options.seen.args = command.args;
+          options.seen.env = command.environment;
+          options.seen.input = command.input;
+        }
+        const output =
+          events.map((entry) => JSON.stringify(entry)).join("\n") + (options.stderr ?? "");
+        output.split("\n").forEach((line) => command.onLine?.(line));
+        return { exitCode: options.exitCode ?? 0, output };
+      }
+      return { exitCode: 0, output: "" };
+    },
+    async () => ({ env: { ANTHROPIC_API_KEY: token } }),
+  );
+}
+const happy = [
+  { type: "system", subtype: "init", session_id: sessionValue },
+  {
+    type: "assistant",
+    session_id: sessionValue,
+    message: {
+      id: "m1",
+      content: [
+        { type: "text", text: "Working on it" },
+        { type: "tool_use", id: "t1", name: "Bash" },
+      ],
+    },
+  },
+  { type: "user", message: { content: [{ type: "tool_result", tool_use_id: "t1" }] } },
+  {
+    type: "result",
+    subtype: "success",
+    is_error: false,
+    result: "All done " + token,
+    session_id: sessionValue,
+  },
+];
+
+test("Claude Code runtime runs a turn, reports activity, stores handle and redacts secrets", async () => {
+  const seen: Seen = {};
+  const activity: RuntimeActivity[] = [];
+  const result = await runtime(happy, { seen }).start(
+    request({ model: "sonnet" }),
+    signal(),
+    (entry) => activity.push(entry),
+  );
+  assert.equal(result.output, "All done [REDACTED]");
+  assert.deepEqual(result.handle, { namespace: "claude", value: sessionValue });
+  assert.equal(seen.input, "do the task");
+  assert.ok(seen.args!.includes("--permission-mode"));
+  assert.equal(seen.args![seen.args!.indexOf("--model") + 1], "sonnet");
+  assert.ok(!seen.args!.includes("--resume"));
+  // Secrets stay in the environment, never argv.
+  assert.ok(!seen.args!.join(" ").includes(token));
+  assert.equal(seen.env!.ANTHROPIC_API_KEY, token);
+  assert.deepEqual(
+    activity.map((entry) =>
+      entry.kind === "tool" ? `${entry.status}:${entry.label}` : entry.kind,
+    ),
+    ["message", "running:Terminale", "completed:Strumento agente"],
+  );
+});
+
+test("Claude Code runtime resumes native sessions and maps missing sessions to SessionUnavailable", async () => {
+  const resumed = request();
+  resumed.session.handle = { namespace: "claude", value: sessionValue };
+  const seen: Seen = {};
+  await runtime(happy, { seen }).resume(resumed, signal());
+  assert.equal(seen.args![seen.args!.indexOf("--resume") + 1], sessionValue);
+  await assert.rejects(
+    runtime([], { exitCode: 1, stderr: "No conversation found with session ID x" }).resume(
+      resumed,
+      signal(),
+    ),
+    SessionUnavailable,
+  );
+  await assert.rejects(runtime(happy).resume(request(), signal()), /handle invalid/);
+});
+
+test("Claude Code runtime fails closed on errors, bad settings and ambiguous credentials", async () => {
+  await assert.rejects(
+    runtime([
+      {
+        type: "result",
+        subtype: "error_during_execution",
+        is_error: true,
+        result: "boom " + token,
+      },
+    ]).start(request(), signal()),
+    (error: unknown) =>
+      error instanceof ExecutionFailure && /boom \[REDACTED\]/.test(error.message),
+  );
+  await assert.rejects(
+    runtime(happy).start(request({ effort: "high" }), signal()),
+    /Unsupported Claude Code agent settings/,
+  );
+  await assert.rejects(
+    runtime(happy).start(request({ model: "bad model; rm -rf" }), signal()),
+    /Invalid Claude Code model/,
+  );
+  const both = new ClaudeCodeRuntime(
+    async () => ({ exitCode: 0, output: "" }),
+    async () => ({ env: { ANTHROPIC_API_KEY: "a", CLAUDE_CODE_OAUTH_TOKEN: "b" } }),
+  );
+  await assert.rejects(both.start(request(), signal()), /exactly one of/);
+  const missingCli = new ClaudeCodeRuntime(
+    async (_r, command) => ({ exitCode: command.executable === "claude" ? 127 : 0, output: "" }),
+    async () => ({ env: { ANTHROPIC_API_KEY: "a" } }),
+  );
+  await assert.rejects(missingCli.start(request(), signal()), /does not provide Claude Code CLI/);
+});
+
+test("Claude Code runtime writes MCP config privately and never puts tool tokens in argv", async () => {
+  const commands: { executable: string; args: readonly string[]; input?: string }[] = [];
+  let released = false;
+  const rt = new ClaudeCodeRuntime(
+    async (_r, command) => {
+      commands.push(command);
+      if (command.executable === "claude" && command.args[0] === "-p") {
+        const out = JSON.stringify(happy.at(-1));
+        command.onLine?.(out);
+        return { exitCode: 0, output: out };
+      }
+      return { exitCode: 0, output: "" };
+    },
+    async () => ({
+      env: { CLAUDE_CODE_OAUTH_TOKEN: "oauth-secret-123" },
+      tools: {
+        url: "http://overlord/execution-tools",
+        linearUrl: "http://overlord/execution-linear",
+        token: "tool-grant-token",
+        release: () => {
+          released = true;
+        },
+      },
+    }),
+  );
+  await rt.start(request(), signal());
+  const prepare = commands.find((entry) => entry.executable === "node")!;
+  const payload = JSON.parse(prepare.input!);
+  assert.deepEqual(Object.keys(payload.mcp), ["overlord_repositories", "linear"]);
+  assert.equal(payload.mcp.linear.headers.Authorization, "Bearer tool-grant-token");
+  const claude = commands.find((entry) => entry.args[0] === "-p")!;
+  assert.ok(claude.args.includes("--mcp-config"));
+  assert.ok(!claude.args.join(" ").includes("tool-grant-token"));
+  assert.equal(released, true);
+});

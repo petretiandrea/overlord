@@ -6,6 +6,9 @@ import {
   ExecutionScheduler,
   WorkRepositories,
   WorkReconciler,
+  type AgentRunRequest,
+  type AgentRuntime,
+  type Command,
   type ExternalActionPublisher,
   type ExecutionBackend,
   type WorkspaceManager,
@@ -30,6 +33,7 @@ import { WorkTools } from "./work-tools.js";
 import { AgentStore, run } from "@overlord/core";
 import { createOverlordServer } from "./server.js";
 import { DockerExecutionBackend } from "@overlord/docker";
+import { ClaudeCodeRuntime } from "@overlord/claude";
 import { CodexChatGptCredentials, CodexRuntime } from "@overlord/codex";
 import {
   createGitHubAuthIntegration,
@@ -237,37 +241,51 @@ let activeSettings!: OrchestrationSettings;
       )
         throw new Error("Release manual environment allocations before enabling execution");
       const credentials = new ScopedCredentials();
-      const runtime = new CodexRuntime(
-        (request, command, signal) => {
-          const backend = backends.get(request.environment.backend);
-          if (!backend)
+      const runOnBackend = (request: AgentRunRequest, command: Command, signal: AbortSignal) => {
+        const backend = backends.get(request.environment.backend);
+        if (!backend)
+          throw new ExecutionFailure("unsupported_capability", "Execution backend not registered");
+        return backend.exec(request.environment, command, signal);
+      };
+      const botIdentity = async () => {
+        try {
+          return await githubAuth.gitIdentity();
+        } catch (error) {
+          if (error instanceof GitHubAppApiError)
             throw new ExecutionFailure(
-              "unsupported_capability",
-              "Execution backend not registered",
+              (error.status === 401 || error.status === 403) && !error.rateLimited
+                ? "policy_denied"
+                : "infrastructure",
+              `GitHub App identity lookup failed (${error.status})${error.rateLimited ? ": API rate limit exceeded" : ": verify App access and active installation"}`,
+              error.rateLimited || error.status >= 500,
             );
-          return backend.exec(request.environment, command, signal);
-        },
-        async (request) => {
-          credentials.authorize("codex.login", settings.execution);
-          const prepared = await codexCredentials.prepare();
-          const authJson = await readFile(join(prepared.source, "auth.json"), "utf8");
-          let gitIdentity: { name: string; email: string } | null;
-          try {
-            gitIdentity = await githubAuth.gitIdentity();
-          } catch (error) {
-            if (error instanceof GitHubAppApiError)
-              throw new ExecutionFailure(
-                (error.status === 401 || error.status === 403) && !error.rateLimited
-                  ? "policy_denied"
-                  : "infrastructure",
-                `GitHub App identity lookup failed (${error.status})${error.rateLimited ? ": API rate limit exceeded" : ": verify App access and active installation"}`,
-                error.rateLimited || error.status >= 500,
-              );
-            throw error;
-          }
-          return { authJson, gitIdentity, tools: tools.issue(request.executionId) };
-        },
-      );
+          throw error;
+        }
+      };
+      const runtime = new CodexRuntime(runOnBackend, async (request) => {
+        credentials.authorize("codex.login", settings.execution);
+        const prepared = await codexCredentials.prepare();
+        const authJson = await readFile(join(prepared.source, "auth.json"), "utf8");
+        return {
+          authJson,
+          gitIdentity: await botIdentity(),
+          tools: tools.issue(request.executionId),
+        };
+      });
+      const claudeRuntime = new ClaudeCodeRuntime(runOnBackend, async (request) => {
+        credentials.authorize("claude.login", settings.execution);
+        // Operator-provided secret from the controller environment; never stored in config/DB.
+        const env: Record<string, string> = {};
+        for (const key of ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"])
+          if (process.env[key]) env[key] = process.env[key]!;
+        return {
+          env: process.env.CLAUDE_CODE_OAUTH_TOKEN
+            ? { CLAUDE_CODE_OAUTH_TOKEN: env.CLAUDE_CODE_OAUTH_TOKEN }
+            : env,
+          gitIdentity: await botIdentity(),
+          tools: tools.issue(request.executionId),
+        };
+      });
       publishers.set(
         "github",
         new GitHubPullRequestPublisher(async (repository) => {
@@ -316,7 +334,10 @@ let activeSettings!: OrchestrationSettings;
       scheduler = new ExecutionScheduler(
         executions,
         resources,
-        new Map([["codex", runtime]]),
+        new Map<string, AgentRuntime>([
+          ["codex", runtime],
+          ["claude", claudeRuntime],
+        ]),
         publishers,
         sharedAgents,
         randomUUID,

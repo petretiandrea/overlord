@@ -3,6 +3,7 @@ import { api, type AgentDefinition } from "../api";
 import { Badge, Notice, PageHeader, Panel } from "../components";
 
 type Model = { id: string; efforts: string[]; isDefault: boolean };
+const claudeModels = ["sonnet", "opus", "haiku"];
 
 export function AgentsPage() {
   const [agents, setAgents] = useState<AgentDefinition[]>([]);
@@ -12,6 +13,7 @@ export function AgentsPage() {
   const [instructions, setInstructions] = useState("");
   const [model, setModel] = useState("");
   const [effort, setEffort] = useState("");
+  const [provider, setProvider] = useState<"codex" | "claude">("codex");
   const [enabled, setEnabled] = useState(true);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -42,6 +44,7 @@ export function AgentsPage() {
     setInstructions(agent?.instructions ?? "");
     setModel(agent?.agentSelection?.model ?? "");
     setEffort(agent?.agentSelection?.effort ?? "");
+    setProvider(agent?.agentSelection?.provider === "claude" ? "claude" : "codex");
     setEnabled(agent?.enabled ?? true);
   }, [selected, agents]);
 
@@ -57,9 +60,11 @@ export function AgentsPage() {
           instructions,
           enabled,
           agentSelection:
-            model || effort
-              ? { provider: "codex", ...(model ? { model } : {}), ...(effort ? { effort } : {}) }
-              : null,
+            provider === "claude"
+              ? { provider: "claude", ...(model ? { model } : {}) }
+              : model || effort
+                ? { provider: "codex", ...(model ? { model } : {}), ...(effort ? { effort } : {}) }
+                : null,
         }),
       });
       await refresh();
@@ -162,7 +167,21 @@ export function AgentsPage() {
                 />
               </label>
               <label>
-                Modello Codex
+                Agente
+                <select
+                  value={provider}
+                  onChange={(event) => {
+                    setProvider(event.target.value as "codex" | "claude");
+                    setModel("");
+                    setEffort("");
+                  }}
+                >
+                  <option value="codex">Codex</option>
+                  <option value="claude">Claude Code</option>
+                </select>
+              </label>
+              <label>
+                {provider === "claude" ? "Modello Claude" : "Modello Codex"}
                 <select
                   value={model}
                   onChange={(event) => {
@@ -171,31 +190,40 @@ export function AgentsPage() {
                   }}
                 >
                   <option value="">Default</option>
-                  {model && !models.some((entry) => entry.id === model) && (
-                    <option value={model}>{model} · configurato</option>
-                  )}
-                  {models.map((item) => (
-                    <option key={item.id} value={item.id}>
-                      {item.id}
-                      {item.isDefault ? " · default" : ""}
-                    </option>
-                  ))}
+                  {model &&
+                    !(
+                      provider === "claude" ? claudeModels : models.map((entry) => entry.id)
+                    ).includes(model) && <option value={model}>{model} · configurato</option>}
+                  {provider === "claude"
+                    ? claudeModels.map((id) => (
+                        <option key={id} value={id}>
+                          {id}
+                        </option>
+                      ))
+                    : models.map((item) => (
+                        <option key={item.id} value={item.id}>
+                          {item.id}
+                          {item.isDefault ? " · default" : ""}
+                        </option>
+                      ))}
                 </select>
               </label>
-              <label>
-                Effort
-                <select value={effort} onChange={(event) => setEffort(event.target.value)}>
-                  <option value="">Default</option>
-                  {effort && !efforts.includes(effort) && (
-                    <option value={effort}>{effort} · configurato</option>
-                  )}
-                  {efforts.map((item) => (
-                    <option key={item} value={item}>
-                      {item}
-                    </option>
-                  ))}
-                </select>
-              </label>
+              {provider === "codex" && (
+                <label>
+                  Effort
+                  <select value={effort} onChange={(event) => setEffort(event.target.value)}>
+                    <option value="">Default</option>
+                    {effort && !efforts.includes(effort) && (
+                      <option value={effort}>{effort} · configurato</option>
+                    )}
+                    {efforts.map((item) => (
+                      <option key={item} value={item}>
+                        {item}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
               {selected !== "default" && (
                 <label className="checkbox-row">
                   <input
