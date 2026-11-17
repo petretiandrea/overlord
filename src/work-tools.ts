@@ -5,6 +5,7 @@ import { ExecutionFailure, type Work } from "@overlord/core/domain";
 import type { LinearClient } from "@overlord/linear";
 import type { RepositoryRecipes } from "./recipes.js";
 import type { PlanApproval } from "./approval.js";
+import type { KnowledgeStore } from "./knowledge.js";
 
 export interface ExecutionTool {
   name: string;
@@ -78,6 +79,12 @@ const pullRequestTool: ExecutionTool = {
     "body",
   ]),
 };
+const noteTool: ExecutionTool = {
+  name: "remember_note",
+  description:
+    "Save a durable, short fact about a repository for FUTURE Works (build/test commands, conventions, pitfalls). Not for task status. Notes are shown to later agents as unverified hints. Never include secrets.",
+  inputSchema: schema({ note: string, repository: string }, ["note"]),
+};
 const approvalTool: ExecutionTool = {
   name: "request_plan_approval",
   description:
@@ -101,12 +108,14 @@ export class WorkTools {
     private readonly linear: (work: Work) => Promise<IssueClient>,
     private readonly recipes?: RepositoryRecipes,
     private readonly approval?: PlanApproval,
+    private readonly knowledge?: KnowledgeStore,
   ) {}
   list(_work: Work): ExecutionTool[] {
     return [
       ...progressTools,
       ...(this.recipes?.hasVerification() ? [verificationTool] : []),
       ...(this.approval?.required() ? [approvalTool] : []),
+      ...(this.knowledge ? [noteTool] : []),
       pullRequestTool,
     ];
   }
@@ -188,6 +197,19 @@ export class WorkTools {
         this.repository.saveWorkState(fresh);
         return fresh.plan;
       });
+    }
+    if (name === "remember_note") {
+      const note = field("note", true, 1500);
+      const repository = field("repository", false, 200)?.trim() || null;
+      if (/(?:token|secret|password|api[_-]?key)\s*[:=]/i.test(note!))
+        throw new Error("Notes must not contain secrets");
+      const saved = this.knowledge!.add({
+        repository,
+        text: note!,
+        source: "agent",
+        workId: work.id,
+      });
+      return { saved: saved.id };
     }
     if (name === "record_verification") {
       const command = field("command", true, 2048)!,
@@ -296,6 +318,23 @@ export class WorkTools {
         signal,
       );
       if (!receipt.url) throw new Error("PR delivery missing confirmed URL");
+      const pr = /github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)/.exec(receipt.url);
+      if (pr)
+        this.repository.transaction(() => {
+          const fresh = this.work(executionId);
+          const known = fresh.pullRequests ?? [];
+          if (!known.some((item) => item.url === receipt.url))
+            fresh.pullRequests = [
+              ...known,
+              {
+                url: receipt.url!,
+                repository: pr[1].toLowerCase(),
+                number: Number(pr[2]),
+                followUps: 0,
+              },
+            ];
+          this.repository.saveWorkState(fresh);
+        });
       if (issue) {
         try {
           await perform(

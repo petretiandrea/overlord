@@ -21,7 +21,7 @@ import {
   type SessionContinuityPolicy,
 } from "../domain/execution-policy.js";
 import { EnvironmentError } from "../domain/environment-policy.js";
-import { SessionUnavailable } from "../domain/execution-policy.js";
+import { SessionUnavailable, budgetExceeded } from "../domain/execution-policy.js";
 import type { WorkMigrationRecord } from "../domain/execution-policy.js";
 import { snapshotBinding, type OrchestrationConfig } from "../domain/orchestration.js";
 import type { Work, WorkInput } from "../domain/orchestration.js";
@@ -549,6 +549,13 @@ export class ExecutionScheduler {
       if (!runtime)
         throw new ExecutionFailure("unsupported_capability", "Agent runtime not registered");
       this.policies.network.authorize(work, runtime.capabilities(), this.config);
+      const exceeded = budgetExceeded(
+        this.config.budget,
+        this.repository.listExecutions(work.id).filter((entry) => entry.id !== execution.id),
+      );
+      if (exceeded)
+        throw new ExecutionFailure("policy_denied", "Budget del lavoro superato: " + exceeded);
+      const runStartedAt = this.clock();
       let session = this.repository.getExecutionSession(work.id);
       if (session.instructionsSnapshot === null) {
         const snapshot = await this.bounded(this.instructions.load(work, signal), signal);
@@ -678,6 +685,12 @@ export class ExecutionScheduler {
         } else {
           current.status = "succeeded";
           current.output = result.output;
+          current.usage = {
+            inputTokens: result.usage?.inputTokens ?? 0,
+            outputTokens: result.usage?.outputTokens ?? 0,
+            costUsd: result.usage?.costUsd,
+            durationMs: Math.max(0, this.clock() - runStartedAt),
+          };
           session.status = "idle";
           session.consumedThrough = current.inputWatermark;
           session.handle = result.handle;

@@ -7,6 +7,7 @@ import type {
   WorkspaceInstance,
   RecoveryItem,
 } from "@overlord/core/domain";
+import { api } from "../api";
 import { Badge, Empty, Panel, Notice } from "../components";
 
 export type WorkDetail = {
@@ -155,6 +156,43 @@ const actionLabels: Record<string, string> = {
   "resource.update": "Issue aggiornata",
   "resource.comment": "Messaggio inviato",
 };
+
+type Diff = {
+  checkoutId: string;
+  repository: string;
+  branch: string;
+  diff: string;
+  truncated: boolean;
+};
+function ChangesPanel({ workId, running }: { workId: string; running: boolean }) {
+  const [diffs, setDiffs] = useState<Diff[]>();
+  const [error, setError] = useState("");
+  if (!running) return null;
+  return (
+    <Panel title="Modifiche in corso (sola lettura)">
+      <button
+        onClick={() =>
+          void api<{ diffs: Diff[] }>(`/work/${encodeURIComponent(workId)}/diff`)
+            .then((value) => {
+              setDiffs(value.diffs);
+              setError("");
+            })
+            .catch((reason: unknown) => setError(String(reason)))
+        }
+      >
+        Aggiorna modifiche
+      </button>
+      {error && <p className="helper">{error}</p>}
+      {diffs?.map((entry) => (
+        <div key={entry.checkoutId}>
+          <strong>{entry.repository}</strong> <code>{entry.branch}</code>
+          <pre className="diff">{entry.diff || "Nessuna modifica"}</pre>
+          {entry.truncated && <p className="helper">Output troncato.</p>}
+        </div>
+      ))}
+    </Panel>
+  );
+}
 
 export function WorkDetailView({
   detail,
@@ -529,6 +567,7 @@ export function WorkDetailView({
               </p>
             )}
           </Panel>
+          <ChangesPanel workId={detail.work.id} running={detail.work.status === "in_progress"} />
           <Panel title="Verifiche">
             {checks.length ? (
               <div className="stack compact">

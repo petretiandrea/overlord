@@ -40,3 +40,25 @@ export async function api<T>(path: string, options: RequestInit = {}): Promise<T
 export function date(value: string): string {
   return new Date(value).toLocaleString("it-IT", { dateStyle: "short", timeStyle: "short" });
 }
+
+/** Streams server-sent events with the admin token (EventSource cannot send headers). */
+export async function stream<T>(path: string, onValue: (value: T) => void, signal: AbortSignal) {
+  const token = sessionStorage.getItem("overlord-token") ?? "";
+  const response = await fetch(path, { headers: { Authorization: `Bearer ${token}` }, signal });
+  if (!response.ok || !response.body)
+    throw new ApiError(`HTTP ${response.status}`, response.status);
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  for (;;) {
+    const chunk = await reader.read();
+    if (chunk.done) return;
+    buffer += decoder.decode(chunk.value, { stream: true });
+    let end: number;
+    while ((end = buffer.indexOf("\n\n")) >= 0) {
+      const event = buffer.slice(0, end);
+      buffer = buffer.slice(end + 2);
+      if (event.startsWith("data: ")) onValue(JSON.parse(event.slice(6)) as T);
+    }
+  }
+}

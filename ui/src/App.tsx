@@ -1,5 +1,14 @@
 import { useEffect, useState } from "react";
-import { Activity, Boxes, FolderGit2, KeyRound, Settings2, ShieldCheck, Bot } from "lucide-react";
+import {
+  Activity,
+  Boxes,
+  FolderGit2,
+  KeyRound,
+  Settings2,
+  ShieldCheck,
+  Bot,
+  Coins,
+} from "lucide-react";
 import { api, ApiError } from "./api";
 import { ActivityPage } from "./pages/Activity";
 import { WorkspacesPage } from "./pages/Workspaces";
@@ -7,8 +16,10 @@ import { ProjectsPage } from "./pages/Projects";
 import { IntegrationsPage } from "./pages/Integrations";
 import { AgentsPage } from "./pages/Agents";
 import { OrchestrationPage } from "./pages/Orchestration";
+import { UsagePage } from "./pages/Usage";
 
-type Page = "dashboard" | "workspaces" | "projects" | "agents" | "integrations" | "orchestration";
+type Page =
+  "dashboard" | "workspaces" | "projects" | "agents" | "integrations" | "orchestration" | "usage";
 
 const navigation = [
   { id: "dashboard", label: "Lavori", icon: Activity },
@@ -16,6 +27,7 @@ const navigation = [
   { id: "workspaces", label: "Workspace", icon: Boxes },
   { id: "projects", label: "Repository", icon: FolderGit2 },
   { id: "integrations", label: "Integrazioni", icon: KeyRound },
+  { id: "usage", label: "Costi", icon: Coins },
   { id: "orchestration", label: "Regole", icon: Settings2 },
 ] as const;
 
@@ -163,6 +175,7 @@ export function App() {
           {page === "orchestration" && <OrchestrationPage />}
           {page === "workspaces" && <WorkspacesPage />}
           {page === "agents" && <AgentsPage />}
+          {page === "usage" && <UsagePage />}
           {page === "projects" && <ProjectsPage />}
           {page === "integrations" && <IntegrationsPage />}
         </main>

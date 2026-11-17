@@ -155,6 +155,15 @@ export interface Work {
   plan?: WorkPlan;
   verifications?: WorkVerification[];
   approval?: WorkApproval;
+  pullRequests?: WorkPullRequest[];
+}
+/** PR opened through Overlord; webhook events on it reopen the Work (bounded by followUps). */
+export interface WorkPullRequest {
+  url: string;
+  /** owner/name, lower-cased for matching. */
+  repository: string;
+  number: number;
+  followUps: number;
 }
 
 export interface WorkInput {

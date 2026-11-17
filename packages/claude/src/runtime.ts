@@ -57,6 +57,8 @@ interface StreamEvent {
   session_id?: unknown;
   is_error?: boolean;
   result?: unknown;
+  usage?: unknown;
+  total_cost_usd?: unknown;
   message?: { id?: string; content?: Block[] };
 }
 interface Block {
@@ -287,6 +289,7 @@ export class ClaudeCodeRuntime implements AgentRuntime {
       let output = "";
       let nativeId = resume ? request.session.handle!.value : null;
       let completed = false;
+      let usage: AgentRunResult["usage"];
       let failed = false;
       let protocolError: string | undefined;
       const seenMessages = new Set<string>();
@@ -362,6 +365,16 @@ export class ClaudeCodeRuntime implements AgentRuntime {
             }
         if (event.type === "result") {
           completed = true;
+          const u = event.usage as Record<string, unknown> | undefined;
+          const n = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
+          usage = {
+            inputTokens:
+              n(u?.input_tokens) +
+              n(u?.cache_read_input_tokens) +
+              n(u?.cache_creation_input_tokens),
+            outputTokens: n(u?.output_tokens),
+            costUsd: typeof event.total_cost_usd === "number" ? event.total_cost_usd : undefined,
+          };
           if (event.is_error || event.subtype !== "success") {
             failed = true;
             protocolError =
@@ -399,6 +412,7 @@ export class ClaudeCodeRuntime implements AgentRuntime {
         );
       return {
         output: redact(output),
+        usage,
         handle: nativeId ? { namespace: request.work.route.agent.runtime, value: nativeId } : null,
       };
     } catch (error) {

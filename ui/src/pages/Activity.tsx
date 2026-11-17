@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { Work, OrchestrationConfig } from "@overlord/core/domain";
-import { api } from "../api";
+import { api, stream } from "../api";
 import { Badge, Empty, Notice, PageHeader, Panel } from "../components";
 import { WorkDetailView, type WorkDetail } from "./WorkDetail";
 
@@ -79,19 +79,34 @@ export function ActivityPage() {
     setDetail(undefined);
     if (!selected) return;
     let mounted = true;
+    const path = `/work/${encodeURIComponent(selected)}`;
     const poll = () =>
-      void api<WorkDetail>(`/work/${encodeURIComponent(selected)}`)
+      void api<WorkDetail>(path)
         .then((value) => {
           if (mounted) setDetail(value);
         })
         .catch((error) => {
           if (mounted) setError(String(error));
         });
-    poll();
-    const timer = setInterval(poll, 3000);
+    // Live stream; if it drops or is blocked by a proxy, fall back to polling.
+    const abort = new AbortController();
+    let timer: ReturnType<typeof setInterval> | undefined;
+    const fallback = () => {
+      if (!mounted || timer) return;
+      poll();
+      timer = setInterval(poll, 3000);
+    };
+    stream<WorkDetail>(
+      path + "/events",
+      (value) => {
+        if (mounted) setDetail(value);
+      },
+      abort.signal,
+    ).then(fallback, fallback);
     return () => {
       mounted = false;
-      clearInterval(timer);
+      abort.abort();
+      if (timer) clearInterval(timer);
     };
   }, [selected]);
   async function run(action: () => Promise<void>) {

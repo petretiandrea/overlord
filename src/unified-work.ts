@@ -10,9 +10,11 @@ import {
 import {
   defaultPolicySet,
   diagnoseRecovery,
+  sumUsage,
   EnvironmentError,
   type Binding,
   type TriggerEvent,
+  type Work,
   type PolicySet,
 } from "@overlord/core/domain";
 import type { SqliteExecutionRepository } from "@overlord/core/adapters/sqlite-executions";
@@ -155,7 +157,7 @@ export class UnifiedWorkService {
       throw new EnvironmentError("policy_denied", result.record.reason);
     return this.repository.getWork(result.record.workId)!;
   }
-  async followUp(id: string, prompt: string, key = randomUUID()) {
+  async followUp(id: string, prompt: string, key: string = randomUUID()) {
     const work = this.repository.getWork(id);
     if (!work) throw new EnvironmentError("not_found", "Lavoro non trovato");
     if (!prompt?.trim() || prompt.length > 100000)
@@ -279,27 +281,139 @@ export function unifiedWorkHttp(
   router.post("/work", async (request, response) =>
     response.status(202).json(await service.create(request.body)),
   );
+  router.get("/usage", (_request, response) => {
+    const byAgent = new Map<string, ReturnType<typeof sumUsage> & { agent: string }>();
+    const works = service.repository.listWorks().map((work) => {
+      const executions = service.repository.listExecutions(work.id);
+      const usage = sumUsage(executions);
+      const agent = work.route.agent.id;
+      const current = byAgent.get(agent) ?? { agent, ...sumUsage([]) };
+      for (const key of [
+        "executions",
+        "inputTokens",
+        "outputTokens",
+        "costUsd",
+        "durationMs",
+      ] as const)
+        current[key] += usage[key];
+      byAgent.set(agent, current);
+      return {
+        id: work.id,
+        title: work.resource.title ?? work.resource.display ?? work.resource.id,
+        status: work.status,
+        agent,
+        ...usage,
+      };
+    });
+    response.json({
+      total: works.reduce(
+        (sum, work) => ({
+          executions: sum.executions + work.executions,
+          inputTokens: sum.inputTokens + work.inputTokens,
+          outputTokens: sum.outputTokens + work.outputTokens,
+          costUsd: sum.costUsd + work.costUsd,
+          durationMs: sum.durationMs + work.durationMs,
+        }),
+        sumUsage([]),
+      ),
+      agents: [...byAgent.values()],
+      works: works.reverse(),
+    });
+  });
+  const detail = (work: Work) => ({
+    work,
+    inputs: service.repository.listInputs(work.id),
+    session: service.repository.getExecutionSession(work.id),
+    executions: service.repository.listExecutions(work.id),
+    outbox: service.repository.listOutbox(work.id),
+    workspace: resources.workspace(work.id),
+    environments: resources.list(work.id),
+    recovery: diagnoseRecovery({
+      work,
+      executions: service.repository.listExecutions(work.id),
+      outbox: service.repository.listOutbox(work.id),
+      workspace: resources.workspace(work.id),
+    }),
+  });
   router.get("/work/:id", (request, response) => {
     const work = service.repository.getWork(String(request.params.id));
     if (!work) {
       response.status(404).json({ error: "Lavoro non trovato" });
       return;
     }
-    response.json({
-      work,
-      inputs: service.repository.listInputs(work.id),
-      session: service.repository.getExecutionSession(work.id),
-      executions: service.repository.listExecutions(work.id),
-      outbox: service.repository.listOutbox(work.id),
-      workspace: resources.workspace(work.id),
-      environments: resources.list(work.id),
-      recovery: diagnoseRecovery({
-        work,
-        executions: service.repository.listExecutions(work.id),
-        outbox: service.repository.listOutbox(work.id),
-        workspace: resources.workspace(work.id),
-      }),
+    response.json(detail(work));
+  });
+  // Server-sent events: pushes the full detail whenever it changes (activity, plan, status).
+  router.get("/work/:id/events", (request, response) => {
+    const id = String(request.params.id);
+    if (!service.repository.getWork(id)) {
+      response.status(404).json({ error: "Lavoro non trovato" });
+      return;
+    }
+    response.writeHead(200, {
+      "Content-Type": "text/event-stream",
+      "Cache-Control": "no-cache",
+      Connection: "keep-alive",
     });
+    let last = "";
+    const send = () => {
+      const work = service.repository.getWork(id);
+      if (!work) return;
+      const body = JSON.stringify(detail(work));
+      if (body === last) return;
+      last = body;
+      response.write("data: " + body + "\n\n");
+    };
+    send();
+    const timer = setInterval(send, 1000);
+    const heartbeat = setInterval(() => response.write(": ping\n\n"), 15000);
+    request.on("close", () => {
+      clearInterval(timer);
+      clearInterval(heartbeat);
+    });
+  });
+  // Read-only diff of the live workspace; only possible while an execution holds the environment.
+  router.get("/work/:id/diff", async (request, response) => {
+    const id = String(request.params.id);
+    if (!service.repository.getWork(id))
+      throw new EnvironmentError("not_found", "Lavoro non trovato");
+    const running = service.repository
+      .listExecutions(id)
+      .find((execution) => execution.status === "running");
+    const checkouts = (resources.workspace(id)?.repositories ?? []).filter(
+      (checkout) => checkout.status === "ready",
+    );
+    if (!running || !checkouts.length)
+      throw new EnvironmentError(
+        "conflict",
+        "Le modifiche sono leggibili solo mentre l'agente lavora in un repository",
+      );
+    const signal = AbortSignal.timeout(20000);
+    const diffs = [];
+    for (const checkout of checkouts) {
+      const result = await resources.execute(
+        id,
+        running.id,
+        {
+          executable: "sh",
+          args: [
+            "-c",
+            "git status --short && git diff --no-color --stat HEAD && git diff --no-color HEAD",
+          ],
+          cwd: checkout.directory,
+          environment: {},
+        },
+        signal,
+      );
+      diffs.push({
+        checkoutId: checkout.id,
+        repository: checkout.fullName,
+        branch: checkout.branch,
+        diff: result.output.slice(0, 200000),
+        truncated: result.output.length > 200000,
+      });
+    }
+    response.json({ diffs });
   });
   router.post("/work/:id/reconcile", async (request, response) => {
     if (!reconciler) {

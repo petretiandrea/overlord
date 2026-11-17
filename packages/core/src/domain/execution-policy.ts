@@ -36,7 +36,48 @@ export interface ExecutionSession extends Session {
   instructionsSnapshot: string | null;
   batchPendingOnRetry?: boolean;
 }
+export interface ExecutionUsage {
+  inputTokens: number;
+  outputTokens: number;
+  costUsd?: number;
+  durationMs: number;
+}
+export interface WorkBudget {
+  maxTokens?: number;
+  maxCostUsd?: number;
+  maxExecutions?: number;
+  maxMinutes?: number;
+}
+export function sumUsage(executions: readonly { usage?: ExecutionUsage }[]) {
+  const total = { executions: 0, inputTokens: 0, outputTokens: 0, costUsd: 0, durationMs: 0 };
+  for (const e of executions) {
+    total.executions += 1;
+    total.inputTokens += e.usage?.inputTokens ?? 0;
+    total.outputTokens += e.usage?.outputTokens ?? 0;
+    total.costUsd += e.usage?.costUsd ?? 0;
+    total.durationMs += e.usage?.durationMs ?? 0;
+  }
+  return total;
+}
+/** Returns the exceeded limit, or null. Counts executions already finished or started. */
+export function budgetExceeded(
+  budget: WorkBudget | undefined,
+  executions: readonly { usage?: ExecutionUsage }[],
+): string | null {
+  if (!budget) return null;
+  const used = sumUsage(executions);
+  if (budget.maxExecutions !== undefined && used.executions >= budget.maxExecutions)
+    return `esecuzioni (${budget.maxExecutions})`;
+  if (budget.maxTokens !== undefined && used.inputTokens + used.outputTokens >= budget.maxTokens)
+    return `token (${budget.maxTokens})`;
+  if (budget.maxCostUsd !== undefined && used.costUsd >= budget.maxCostUsd)
+    return `costo (${budget.maxCostUsd} USD)`;
+  if (budget.maxMinutes !== undefined && used.durationMs >= budget.maxMinutes * 60000)
+    return `tempo (${budget.maxMinutes} min)`;
+  return null;
+}
 export interface ScheduledExecution extends Execution {
+  usage?: ExecutionUsage;
   createdAt: string;
   availableAt: number;
   finishedAt: string | null;
@@ -63,6 +104,23 @@ export interface RepositoryRecipe {
   verify: readonly string[];
   timeoutMs: number;
 }
+/** Administrator playbook: instructions injected when the first request matches the pattern. */
+export interface Playbook {
+  id: string;
+  /** Case-insensitive regular expression tested against the Work's first request. */
+  match: string;
+  instructions: string;
+}
+/** Where a Work started from an external channel runs. Empty allowedUsers denies everyone. */
+export interface ChannelConfig {
+  agentId: string;
+  environmentId: string;
+  workspaceId?: string;
+  bindingId?: string;
+  /** GitHub logins or Slack user IDs allowed to start Work. */
+  allowedUsers: string[];
+  allowedRepositories?: string[];
+}
 export interface ExecutionConfig {
   maxConcurrent: number;
   leaseMs: number;
@@ -79,6 +137,12 @@ export interface ExecutionConfig {
   requireVerification?: boolean;
   /** When true, publication stays blocked until a human approves the proposed plan. */
   requirePlanApproval?: boolean;
+  /** Max times review/CI events on a PR may reopen a Work (default 3). */
+  maxFollowUps?: number;
+  /** Per-Work limits; when exceeded the next execution is denied and the Work needs attention. */
+  budget?: WorkBudget;
+  playbooks?: Playbook[];
+  channels?: { github?: ChannelConfig; slack?: ChannelConfig };
 }
 export const defaultExecutionConfig: Readonly<ExecutionConfig> = {
   maxConcurrent: 2,

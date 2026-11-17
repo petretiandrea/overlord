@@ -21,6 +21,9 @@ import {
 import { DirectoryWorkspaces } from "@overlord/core/adapters/directory-workspaces";
 import { UnifiedWorkService, unifiedWorkHttp } from "./unified-work.js";
 import { createLinearIntake } from "./unified-linear.js";
+import { KnowledgeInstructions, KnowledgeStore, knowledgeHttp } from "./knowledge.js";
+import { GitHubIssueIntake, slackHttp } from "./channels.js";
+import { githubWebhookHttp, PullRequestFollower } from "./pr-follow.js";
 import { routingHttp } from "./routing-http.js";
 import { WorkspaceRegistry } from "@overlord/core/adapters/workspace-registry";
 import { SshTransport, SshWorkspaces } from "@overlord/ssh";
@@ -62,6 +65,7 @@ await mkdir(dataDir, { recursive: true, mode: 0o700 });
 const workerDocker = await verifyRuntimeWorker(dataDir);
 
 const codexCredentials = new CodexChatGptCredentials(dataDir);
+const knowledge = new KnowledgeStore(dataDir);
 const githubAuth = new GitHubAppAuth(dataDir);
 await githubAuth.load();
 const databasePath = join(dataDir, "execution.db");
@@ -205,6 +209,7 @@ let activeSettings!: OrchestrationSettings;
         },
         recipes,
         approval,
+        knowledge,
       ),
       {
         available: (work) =>
@@ -347,7 +352,12 @@ let activeSettings!: OrchestrationSettings;
           ["claude", claudeRuntime],
         ]),
         publishers,
-        sharedAgents,
+        new KnowledgeInstructions(
+          sharedAgents!,
+          knowledge,
+          executions,
+          () => activeSettings.execution,
+        ),
         randomUUID,
         settings.execution,
       );
@@ -441,12 +451,41 @@ const { server, close } = createOverlordServer(
     tools,
     createSetupIntegration(dataDir),
     createAgentSettingsIntegration(dataDir),
+    knowledgeHttp(knowledge),
     createGitHubAuthIntegration(githubAuth, async () =>
       (await githubAuth.listRepositories()).map((repo) => ({
         id: repo.fullName,
         repository: repo.cloneUrl,
       })),
     ),
+    ...(process.env.GITHUB_WEBHOOK_SECRET
+      ? [
+          githubWebhookHttp(
+            [
+              new PullRequestFollower(
+                environmentRepository,
+                (id, prompt, key) => work.followUp(id, prompt, key),
+                () => activeSettings.execution,
+              ),
+              new GitHubIssueIntake(
+                (request) => work.create(request),
+                () => activeSettings.execution,
+              ),
+            ],
+            process.env.GITHUB_WEBHOOK_SECRET,
+          ),
+        ]
+      : []),
+    ...(process.env.SLACK_SIGNING_SECRET
+      ? [
+          slackHttp({
+            signingSecret: process.env.SLACK_SIGNING_SECRET,
+            botToken: process.env.SLACK_BOT_TOKEN,
+            config: () => activeSettings.execution.channels?.slack,
+            create: (request) => work.create(request),
+          }),
+        ]
+      : []),
     linear,
   ],
 );

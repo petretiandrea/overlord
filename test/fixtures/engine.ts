@@ -14,7 +14,7 @@ import { config } from "./orchestration.js";
 import { FakeBackend } from "./environments.js";
 import { FakeRuntime } from "./executions.js";
 
-export async function fixture() {
+export async function fixture(executionOverrides: Record<string, unknown> = {}) {
   const directory = await mkdtemp(join(tmpdir(), "overlord-single-"));
   const database = join(directory, "state.db");
   const path = join(directory, "orchestration.json");
@@ -51,7 +51,7 @@ export async function fixture() {
   const settings = orchestrationConfigSchema.parse({
     ...raw,
     environmentManagement: { enabled: true },
-    execution: { enabled: true, allowedCredentials: ["linear.write"] },
+    execution: { enabled: true, allowedCredentials: ["linear.write"], ...executionOverrides },
   });
   await writeFile(path, JSON.stringify(settings));
   const configuration = new FileBindingConfigurationStore(path, settings);

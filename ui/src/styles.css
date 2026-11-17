@@ -1595,3 +1595,9 @@ a.button {
     display: contents;
   }
 }
+.diff {
+  max-height: 360px;
+  overflow: auto;
+  font-size: 12px;
+  white-space: pre;
+}

@@ -297,6 +297,7 @@ export class CodexRuntime implements AgentRuntime {
       let nativeId = resume ? request.session.handle!.value : null;
       let failed = false;
       let completed = false;
+      let usage: AgentRunResult["usage"];
       let protocolError: string | undefined;
       const seenMessages = new Set<string>();
       let pendingMessage: { id: string; text: string } | undefined;
@@ -335,6 +336,12 @@ export class CodexRuntime implements AgentRuntime {
           protocolError = event.message;
         if (event.type === "turn.completed") {
           completed = true;
+          const u = event.usage as Record<string, unknown> | undefined;
+          if (u && typeof u.input_tokens === "number")
+            usage = {
+              inputTokens: u.input_tokens,
+              outputTokens: typeof u.output_tokens === "number" ? u.output_tokens : 0,
+            };
           pendingMessage = undefined;
           if (typeof event.summary === "string") output = event.summary;
         }
@@ -405,6 +412,7 @@ export class CodexRuntime implements AgentRuntime {
         );
       return {
         output: redact(output),
+        usage,
         handle: nativeId ? { namespace: request.work.route.agent.runtime, value: nativeId } : null,
       };
     } catch (error) {

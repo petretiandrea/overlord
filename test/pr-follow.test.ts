@@ -1,0 +1,144 @@
+import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
+import test from "node:test";
+import { defaultExecutionConfig } from "@overlord/core/domain";
+import { githubWebhookHttp, PullRequestFollower, verifySignature } from "../src/pr-follow.js";
+import { createOverlordServer } from "../src/server.js";
+import { fixture } from "./fixtures/engine.js";
+
+test("PR review and failed CI reopen the work until the follow-up limit", async () => {
+  const f = await fixture();
+  const secret = "s3cret";
+  const follower = new PullRequestFollower(
+    f.repository,
+    (id, prompt, key) => f.service.followUp(id, prompt, key),
+    () => ({ ...defaultExecutionConfig, maxFollowUps: 2 }),
+  );
+  const server = createOverlordServer(f.store, { apiToken: "t" }, [
+    githubWebhookHttp([follower], secret),
+  ]);
+  await new Promise<void>((resolve) => server.server.listen(0, "127.0.0.1", resolve));
+  const address = server.server.address();
+  assert.ok(address && typeof address !== "string");
+  const url = "http://127.0.0.1:" + address.port + "/github/webhook";
+  const send = async (event: string, delivery: string, payload: unknown, sign = secret) => {
+    const body = JSON.stringify(payload);
+    return fetch(url, {
+      method: "POST",
+      headers: {
+        "x-github-event": event,
+        "x-github-delivery": delivery,
+        "x-hub-signature-256": "sha256=" + createHmac("sha256", sign).update(body).digest("hex"),
+      },
+      body,
+    });
+  };
+  try {
+    const work = await f.service.create({
+      prompt: "Fix it",
+      agentId: "developer",
+      workspaceId: "empty",
+      environmentId: "docker",
+      idempotencyKey: "pr-follow-1",
+    });
+    await f.scheduler.tick();
+    await f.scheduler.drain();
+    const stored = f.repository.getWork(work.id)!;
+    stored.pullRequests = [
+      {
+        url: "https://github.com/acme/backend/pull/7",
+        repository: "acme/backend",
+        number: 7,
+        followUps: 0,
+      },
+    ];
+    f.repository.saveWorkState(stored);
+    const repository = { full_name: "Acme/Backend" };
+    const human = { login: "rev", type: "User" };
+
+    assert.equal((await send("ping", "d0", {}, "wrong")).status, 401);
+    assert.equal(verifySignature(Buffer.from("x"), "sha256=00", secret), false);
+
+    const review = await (
+      await send("pull_request_review", "d1", {
+        action: "submitted",
+        repository,
+        sender: human,
+        pull_request: { number: 7, html_url: "https://github.com/acme/backend/pull/7" },
+        review: { state: "changes_requested", body: "Rename foo" },
+      })
+    ).json();
+    assert.equal(review.status, "followed");
+    assert.match(f.repository.listInputs(work.id).at(-1)!.input, /Rename foo/);
+
+    // Bot comments and unrelated PRs never wake the agent.
+    for (const [event, payload] of [
+      [
+        "issue_comment",
+        {
+          action: "created",
+          repository,
+          sender: { login: "b", type: "Bot" },
+          issue: { number: 7, pull_request: {} },
+          comment: { body: "x" },
+        },
+      ],
+      [
+        "issue_comment",
+        {
+          action: "created",
+          repository,
+          sender: human,
+          issue: { number: 99, pull_request: {} },
+          comment: { body: "x" },
+        },
+      ],
+      [
+        "check_run",
+        {
+          action: "completed",
+          repository,
+          sender: human,
+          check_run: { name: "ci", conclusion: "success", pull_requests: [{ number: 7 }] },
+        },
+      ],
+    ] as const)
+      assert.equal(
+        (await (await send(event, "ignored-" + event, payload)).json()).status,
+        "ignored",
+      );
+
+    const ci = await (
+      await send("check_run", "d2", {
+        action: "completed",
+        repository,
+        sender: human,
+        check_run: {
+          name: "ci",
+          conclusion: "failure",
+          html_url: "https://github.com/acme/backend/runs/1",
+          output: { title: "Tests failed", summary: "2 failing" },
+          pull_requests: [{ number: 7 }],
+        },
+      })
+    ).json();
+    assert.equal(ci.status, "followed");
+    assert.match(f.repository.listInputs(work.id).at(-1)!.input, /CI fallita[\s\S]*2 failing/);
+
+    const limited = await (
+      await send("issue_comment", "d3", {
+        action: "created",
+        repository,
+        sender: human,
+        issue: { number: 7, pull_request: {}, html_url: "u" },
+        comment: { body: "again" },
+      })
+    ).json();
+    assert.equal(limited.status, "ignored");
+    assert.match(limited.reason, /limit/);
+    assert.equal(f.repository.getWork(work.id)!.pullRequests![0].followUps, 2);
+  } finally {
+    await server.close();
+    await f.close();
+  }
+});

@@ -61,6 +61,7 @@ export interface AgentRunRequest {
 export interface AgentRunResult {
   output: string;
   handle: Session["handle"];
+  usage?: { inputTokens: number; outputTokens: number; costUsd?: number };
 }
 
 export interface AgentRuntime {

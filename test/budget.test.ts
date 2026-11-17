@@ -1,0 +1,65 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { budgetExceeded, sumUsage } from "@overlord/core/domain";
+import { unifiedWorkHttp } from "../src/unified-work.js";
+import { createOverlordServer } from "../src/server.js";
+import { fixture } from "./fixtures/engine.js";
+
+test("budget math sums usage and names the exceeded limit", () => {
+  const usage = { inputTokens: 600, outputTokens: 500, costUsd: 0.5, durationMs: 120000 };
+  assert.deepEqual(sumUsage([{ usage }, {}]).executions, 2);
+  assert.equal(budgetExceeded(undefined, [{ usage }]), null);
+  assert.match(budgetExceeded({ maxTokens: 1000 }, [{ usage }])!, /token/);
+  assert.match(budgetExceeded({ maxCostUsd: 0.5 }, [{ usage }])!, /costo/);
+  assert.match(budgetExceeded({ maxMinutes: 2 }, [{ usage }])!, /tempo/);
+  assert.match(budgetExceeded({ maxExecutions: 1 }, [{ usage }])!, /esecuzioni/);
+  assert.equal(budgetExceeded({ maxTokens: 5000, maxCostUsd: 1 }, [{ usage }]), null);
+});
+
+test("usage is recorded per execution and the budget stops the next turn", async () => {
+  const f = await fixture({ budget: { maxTokens: 1000 } });
+  const server = createOverlordServer(f.store, { apiToken: "t" }, [
+    { protectedRouter: unifiedWorkHttp(f.service, f.resources), close: async () => {} },
+  ]);
+  await new Promise<void>((resolve) => server.server.listen(0, "127.0.0.1", resolve));
+  const address = server.server.address();
+  assert.ok(address && typeof address !== "string");
+  try {
+    f.runtime.run = async () => ({
+      output: "done",
+      handle: null,
+      usage: { inputTokens: 900, outputTokens: 200, costUsd: 0.25 },
+    });
+    const work = await f.service.create({
+      prompt: "Costly",
+      agentId: "developer",
+      workspaceId: "empty",
+      environmentId: "docker",
+      idempotencyKey: "budget-1",
+    });
+    await f.scheduler.tick();
+    await f.scheduler.drain();
+    const first = f.repository.listExecutions(work.id)[0];
+    assert.equal(first.status, "succeeded");
+    assert.equal(first.usage?.inputTokens, 900);
+    assert.equal(first.usage?.costUsd, 0.25);
+
+    await f.service.followUp(work.id, "more");
+    await f.scheduler.tick();
+    await f.scheduler.drain();
+    const second = f.repository.listExecutions(work.id).at(-1)!;
+    assert.notEqual(second.status, "succeeded");
+    assert.match(second.error ?? "", /Budget del lavoro superato: token/);
+
+    const res = await fetch("http://127.0.0.1:" + address.port + "/usage", {
+      headers: { Authorization: "Bearer t" },
+    });
+    const report = await res.json();
+    assert.equal(report.total.inputTokens, 900);
+    assert.equal(report.agents[0].costUsd, 0.25);
+    assert.equal(report.works[0].id, work.id);
+  } finally {
+    await server.close();
+    await f.close();
+  }
+});

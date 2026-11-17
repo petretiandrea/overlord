@@ -3,6 +3,14 @@ import { defaultPolicySet } from "@overlord/core/domain";
 import { defaultExecutionConfig } from "@overlord/core/domain";
 
 const id = z.string().trim().min(1);
+const channel = z.strictObject({
+  agentId: id,
+  environmentId: id,
+  workspaceId: id.optional(),
+  bindingId: id.optional(),
+  allowedUsers: z.array(z.string().trim().min(1)).max(100).default([]),
+  allowedRepositories: z.array(z.string().trim().min(1)).max(100).optional(),
+});
 const version = z.number().int().positive();
 const strings = z.record(z.string().min(1), z.string());
 const policySchema = z.strictObject({
@@ -156,6 +164,42 @@ export const orchestrationConfigSchema = z
           .default({}),
         requireVerification: z.boolean().default(false),
         requirePlanApproval: z.boolean().default(false),
+        maxFollowUps: z.number().int().min(0).max(20).default(3),
+        channels: z
+          .strictObject({
+            github: channel.optional(),
+            slack: channel.optional(),
+          })
+          .default({}),
+        playbooks: z
+          .array(
+            z.strictObject({
+              id,
+              match: z
+                .string()
+                .min(1)
+                .max(300)
+                .refine((value) => {
+                  try {
+                    new RegExp(value, "i");
+                    return true;
+                  } catch {
+                    return false;
+                  }
+                }, "Espressione regolare non valida"),
+              instructions: z.string().trim().min(1).max(8000),
+            }),
+          )
+          .max(30)
+          .default([]),
+        budget: z
+          .strictObject({
+            maxTokens: z.number().int().min(1).optional(),
+            maxCostUsd: z.number().positive().optional(),
+            maxExecutions: z.number().int().min(1).optional(),
+            maxMinutes: z.number().positive().optional(),
+          })
+          .optional(),
       })
       .default(() => ({
         ...structuredClone(defaultExecutionConfig),
@@ -164,6 +208,9 @@ export const orchestrationConfigSchema = z
         repositories: {},
         requireVerification: false,
         requirePlanApproval: false,
+        maxFollowUps: 3,
+        playbooks: [],
+        channels: {},
         enabled: false,
       })),
     outboundIntegrations: z
