@@ -19,10 +19,10 @@ Obiettivo: agente che riceve task da Linear/UI/GitHub, lavora in sandbox prepara
 - Accettazione: working tree pulito, `npm test`, `lint`, `typecheck`, `build` verdi su CI
 
 ### T02 Smoke test end-to-end in CI
-- [ ] Runtime finto Codex + backend finto/Docker opzionale
-- [ ] Scenario: evento manuale → Work → esecuzione → output → consegna
-- [ ] Scenario: ripresa Work dopo `failed`/`needs_attention`
-- [ ] `/health` esteso: coda, lease, backend raggiungibile
+- [x] Runtime e backend finti (`test/fixtures/engine.ts`, fixture condivisa)
+- [x] Scenario HTTP: richiesta → Work → esecuzione → `waiting` (`test/smoke-e2e.test.ts`); consegna a provider non coperta
+- [x] Scenario: follow-up fallito → `failed`/`needs_attention` → nuovo input riprende lo stesso Work
+- [~] `/health` espone contatori (queued/provisioning/running/unroutable), 503 se un check lancia. Mancano lease e backend raggiungibile
 - Accettazione: job CI che fallisce se il flusso base si rompe
 
 ### T03 Rilascio sicuro (drain + rollback)
@@ -138,3 +138,4 @@ Obiettivo: agente che riceve task da Linear/UI/GitHub, lavora in sandbox prepara
 | --- | --- | --- |
 | 2026-11-17 | — | Roadmap creata dall'analisi iniziale |
 | 2026-11-17 | T01 | 6 commit su `chore/commit-unified-engine`, pushati. typecheck/lint ok, test 114 pass/5 skip. PR non aperta: `gh auth login` mancante |
+| 2026-11-17 | T02 | Smoke e2e HTTP + fixture condivisa, `/health` con contatori, `typecheck` aggiunto alla CI. 120 test, 115 pass, 5 skip. Aperti: lease/backend in health, consegna provider nello smoke |

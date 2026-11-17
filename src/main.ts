@@ -384,7 +384,21 @@ const { server, close } = createOverlordServer(
   { apiToken: process.env.OVERLORD_API_TOKEN ?? "" },
   [
     { protectedRouter: unifiedWorkHttp(work, resources), close: async () => {} },
-    { protectedRouter: routingHttp(configuration, environmentRepository), close: async () => {} },
+    {
+      protectedRouter: routingHttp(configuration, environmentRepository),
+      health: () => {
+        const executions = environmentRepository.listExecutions();
+        const count = (status: string) => executions.filter((e) => e.status === status).length;
+        return {
+          queued: count("queued"),
+          provisioning: count("provisioning"),
+          running: count("running"),
+          unroutable: environmentRepository.listEvents().filter((e) => e.status === "unroutable")
+            .length,
+        };
+      },
+      close: async () => {},
+    },
     orchestration!,
     tools,
     createSetupIntegration(dataDir),

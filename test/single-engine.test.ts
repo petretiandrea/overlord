@@ -1,121 +1,17 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { randomUUID } from "node:crypto";
-import { mkdtemp, writeFile, readFile, rm } from "node:fs/promises";
+import { writeFile, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { tmpdir } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
-import { AgentStore } from "@overlord/core";
-import { EnvironmentService, ExecutionScheduler } from "@overlord/core/application";
-import { SqliteExecutionRepository } from "@overlord/core/adapters/sqlite-executions";
-import { DirectoryWorkspaces } from "@overlord/core/adapters/directory-workspaces";
-import {
-  LinearAdapter,
-  LinearStore,
-  LinearExecutionPublisher,
-  type LinearAgentClient,
-} from "@overlord/linear";
+import { LinearAdapter, LinearExecutionPublisher, type LinearAgentClient } from "@overlord/linear";
 import { ExecutionFailure, type ExternalAction } from "@overlord/core/domain";
-import { FileBindingConfigurationStore } from "../src/orchestration-config-store.js";
-import { orchestrationConfigSchema } from "../src/orchestration-config.js";
-import { UnifiedWorkService, unifiedWorkHttp } from "../src/unified-work.js";
+import { unifiedWorkHttp } from "../src/unified-work.js";
 import { createLinearIntake } from "../src/unified-linear.js";
 import { createOverlordServer } from "../src/server.js";
-import { config } from "./fixtures/orchestration.js";
 import { event } from "./fixtures/orchestration.js";
-import { FakeBackend } from "./fixtures/environments.js";
-import { FakeRuntime } from "./fixtures/executions.js";
 
-async function fixture() {
-  const directory = await mkdtemp(join(tmpdir(), "overlord-single-"));
-  const database = join(directory, "state.db");
-  const path = join(directory, "orchestration.json");
-  const raw = config();
-  raw.agents[0].runtime = "runtime-x";
-  raw.workspaces = [
-    {
-      id: "empty",
-      version: 1,
-      provider: "directory",
-      isolation: "per_work",
-    },
-  ];
-  raw.environments = [
-    { id: "docker", version: 1, backend: "docker", capabilities: ["exec"], configuration: {} },
-  ];
-  raw.integrations.push({
-    id: "manual",
-    provider: "manual",
-    eventTypes: ["work.requested", "input.received"],
-    createWorkOn: ["work.requested"],
-  });
-  raw.integrations[0].id = "linear:org";
-  raw.integrations[0].eventTypes = ["work.requested", "input.received", "work.cancel.requested"];
-  raw.bindings = [
-    {
-      ...raw.bindings[0],
-      integrationId: "linear:org",
-      workspaceId: "empty",
-      environmentId: "docker",
-      match: {},
-    },
-  ];
-  const settings = orchestrationConfigSchema.parse({
-    ...raw,
-    environmentManagement: { enabled: true },
-    execution: { enabled: true, allowedCredentials: ["linear.write"] },
-  });
-  await writeFile(path, JSON.stringify(settings));
-  const configuration = new FileBindingConfigurationStore(path, settings);
-  const repository = new SqliteExecutionRepository(database);
-  const store = new AgentStore(database);
-  const linearStore = new LinearStore(database);
-  const files = new DirectoryWorkspaces(join(directory, "files"), join(directory, "archives"));
-  const resources = new EnvironmentService(
-    repository,
-    new Map([["docker", new FakeBackend("docker")]]),
-    files,
-    randomUUID,
-    (value) => value,
-  );
-  const runtime = new FakeRuntime();
-  const scheduler = new ExecutionScheduler(
-    repository,
-    resources,
-    new Map([["runtime-x", runtime]]),
-    new Map(),
-    {
-      async load() {
-        return "Trusted instructions";
-      },
-    },
-    randomUUID,
-    settings.execution,
-  );
-  const service = new UnifiedWorkService(repository, configuration, scheduler);
-  return {
-    directory,
-    database,
-    path,
-    settings,
-    configuration,
-    repository,
-    store,
-    linearStore,
-    files,
-    resources,
-    runtime,
-    scheduler,
-    service,
-    async close() {
-      await scheduler.close();
-      linearStore.close();
-      repository.close();
-      store.close();
-      await rm(directory, { recursive: true, force: true });
-    },
-  };
-}
+import { fixture } from "./fixtures/engine.js";
 const manual = {
   prompt: "Research requested",
   agentId: "developer",

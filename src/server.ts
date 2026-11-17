@@ -11,6 +11,8 @@ export interface ServerConfig {
 export interface HttpExtension {
   beforeDeleteAgent?(id: string): void;
   agentUsage?(id: string): { bindings: number; works: number };
+  /** Counters for /health; throw to report the service as unhealthy. */
+  health?(): Record<string, number>;
   publicRouter?: Router;
   protectedRouter?: Router;
   close(): Promise<void>;
@@ -44,7 +46,14 @@ export function createOverlordServer(
     app.get(route, (_req, res) =>
       res.set("Cache-Control", "no-store").sendFile(join(uiRoot, "index.html")),
     );
-  app.get("/health", (_req, res) => res.json({ ok: true }));
+  app.get("/health", (_req, res) => {
+    try {
+      const engine = Object.assign({}, ...extensions.map((extension) => extension.health?.()));
+      res.json({ ok: true, engine });
+    } catch {
+      res.status(503).json({ ok: false });
+    }
+  });
   for (const extension of extensions) if (extension.publicRouter) app.use(extension.publicRouter);
   app.use(express.json({ limit: "1mb" }));
   app.use((req, res, next) => {
