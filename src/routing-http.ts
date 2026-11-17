@@ -1,0 +1,68 @@
+import express from "express";
+import { EnvironmentError } from "@overlord/core/domain";
+import type { SqliteExecutionRepository } from "@overlord/core/adapters/sqlite-executions";
+import type { FileBindingConfigurationStore } from "./orchestration-config-store.js";
+
+export function routingHttp(
+  configuration: FileBindingConfigurationStore,
+  repository: SqliteExecutionRepository,
+) {
+  const router = express.Router();
+  for (const method of ["put", "delete"] as const)
+    router[method]("/definitions/:collection/:id", async (request, response) => {
+      const collection = String(request.params.collection);
+      if (collection !== "workspaces" && collection !== "environments") {
+        response.status(404).json({ error: "Catalogo non trovato" });
+        return;
+      }
+      if (!Number.isSafeInteger(request.body?.expectedRevision)) {
+        response.status(400).json({ error: "expectedRevision required" });
+        return;
+      }
+      const id = String(request.params.id);
+      const next = await configuration.updateRouting((config) => {
+        const previous = config[collection].find((entry) => entry.id === id);
+        if (method === "delete") {
+          if (!previous) throw new EnvironmentError("not_found", "Definizione non trovata");
+          if (collection === "workspaces")
+            config.workspaces = config.workspaces.filter((entry) => entry.id !== id);
+          else config.environments = config.environments.filter((entry) => entry.id !== id);
+        } else {
+          const definition = request.body.definition;
+          if (!definition || definition.id !== id)
+            throw new EnvironmentError("policy_denied", "ID definizione non corrisponde");
+          if (collection === "workspaces")
+            config.workspaces = [
+              ...config.workspaces.filter((entry) => entry.id !== id),
+              { ...definition, version: (previous?.version ?? 0) + 1 },
+            ];
+          else
+            config.environments = [
+              ...config.environments.filter((entry) => entry.id !== id),
+              { ...definition, version: (previous?.version ?? 0) + 1 },
+            ];
+        }
+      }, request.body.expectedRevision);
+      response.json({ configuration: next, editable: true });
+    });
+  router.get("/engine/status", async (_request, response) => {
+    const config = await configuration.load();
+    response.json({
+      engine: "v2",
+      enabled: config.execution.enabled,
+      pending: repository
+        .listExecutions()
+        .filter((entry) => ["queued", "provisioning", "running"].includes(entry.status)).length,
+      unroutable: repository.listEvents().filter((entry) => entry.status === "unroutable").length,
+    });
+  });
+  const errors: express.ErrorRequestHandler = (error, _request, response, next) => {
+    if (error instanceof EnvironmentError)
+      response
+        .status(error.code === "conflict" ? 409 : error.code === "not_found" ? 404 : 422)
+        .json({ error: error.message });
+    else next(error);
+  };
+  router.use(errors);
+  return router;
+}

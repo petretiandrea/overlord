@@ -20,7 +20,7 @@
     "format": "prettier --write \"src/**/*.ts\" \"packages/*/src/**/*.ts\" \"test/**/*.ts\" \"ui/src/**/*.{ts,tsx,css}\" eslint.config.js package.json \"packages/*/package.json\""
   },
   "dependencies": {
-    "@overlord/acp": "0.1.0",
+    "@overlord/ssh": "0.1.0",
     "@overlord/codex": "0.1.0",
     "@overlord/core": "0.1.0",
     "@overlord/docker": "0.1.0",
@@ -34,7 +34,6 @@
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",
-    "@modelcontextprotocol/sdk": "^1.32.2",
     "@types/better-sqlite3": "^7.6.13",
     "@types/express": "5.0.6",
     "@types/node": "^22.0.0",

@@ -5,13 +5,22 @@ services:
     environment:
       OVERLORD_API_TOKEN: ${OVERLORD_API_TOKEN:?Set OVERLORD_API_TOKEN in .env}
       OVERLORD_CODEX_AUTH_FILE: /run/codex/auth.json
-      OVERLORD_COMPOSE_RUNTIME: "1"
-      OVERLORD_AGENT_TOOL_IP: host-gateway
+      OVERLORD_RUNTIME_MODE: remote
+      OVERLORD_ORCHESTRATION_SEED: /etc/overlord/orchestration.json
       DOCKER_HOST: tcp://docker:2376
       DOCKER_TLS_VERIFY: "1"
       DOCKER_CERT_PATH: /certs/client
+    env_file:
+      - path: .env.orchestration
+        required: false
     volumes:
       - overlord_data:/overlord/data
+      - type: bind
+        source: ${OVERLORD_ORCHESTRATION_CONFIG:-./deploy/orchestration.json}
+        target: /etc/overlord/orchestration.json
+        read_only: true
+        bind:
+          create_host_path: false
       - type: volume
         source: docker_certs
         target: /certs
@@ -28,13 +37,12 @@ services:
     depends_on:
       docker:
         condition: service_healthy
-      agent-tools-proxy:
-        condition: service_started
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 10s
       timeout: 3s
       retries: 12
+      start_period: 10m
 
   docker:
     image: docker:29-dind
@@ -52,17 +60,6 @@ services:
       interval: 5s
       timeout: 3s
       retries: 20
-
-  agent-tools-proxy:
-    image: alpine/socat:1.8.0.3
-    restart: unless-stopped
-    network_mode: service:docker
-    entrypoint: ["/bin/sh", "-c"]
-    command:
-      - "socat TCP-LISTEN:3101,bind=0.0.0.0,reuseaddr,fork TCP:overlord:3101 & exec socat TCP-LISTEN:3102,bind=0.0.0.0,reuseaddr,fork TCP:overlord:3102"
-    depends_on:
-      docker:
-        condition: service_healthy
 
   cloudflared:
     image: cloudflare/cloudflared:latest

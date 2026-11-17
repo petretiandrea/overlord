@@ -1,0 +1,310 @@
+import { createHash, randomUUID } from "node:crypto";
+import express from "express";
+import { z } from "zod";
+import {
+  IngestEvent,
+  type EnvironmentService,
+  type ExecutionScheduler,
+} from "@overlord/core/application";
+import {
+  defaultPolicySet,
+  EnvironmentError,
+  type Binding,
+  type TriggerEvent,
+  type PolicySet,
+} from "@overlord/core/domain";
+import type { SqliteExecutionRepository } from "@overlord/core/adapters/sqlite-executions";
+import type { BindingConfigurationStore } from "./orchestration-config-store.js";
+
+const createWorkRequest = z.strictObject({
+  prompt: z.string().trim().min(1).max(100000),
+  agentId: z.string().min(1),
+  environmentId: z.string().min(1),
+  workspaceId: z.string().min(1).optional(),
+  bindingId: z.string().min(1).optional(),
+  idempotencyKey: z
+    .string()
+    .regex(/^[A-Za-z0-9_-]{1,128}$/)
+    .optional(),
+  repositoryHints: z.array(z.string().trim().min(1).max(512)).max(20).optional(),
+});
+
+export class UnifiedWorkService {
+  constructor(
+    readonly repository: SqliteExecutionRepository,
+    readonly configuration: BindingConfigurationStore,
+    private readonly scheduler?: ExecutionScheduler,
+  ) {}
+  async ingest(event: TriggerEvent, raw: string) {
+    const settings = await this.configuration.load();
+    return this.repository.transaction(() => {
+      this.repository.savePayload(event.payloadRef, raw);
+      return new IngestEvent(this.repository, settings, randomUUID, undefined, {
+        cancelWork: (id) =>
+          this.scheduler
+            ? this.scheduler.cancelWork(id)
+            : this.repository.requestWorkStop(id, "canceled"),
+        reopenWork: this.scheduler ? (id) => this.scheduler!.retryWork(id) : undefined,
+      }).execute(event);
+    });
+  }
+  async create(request: unknown) {
+    const parsed = createWorkRequest.safeParse(request);
+    if (!parsed.success)
+      throw new EnvironmentError(
+        "policy_denied",
+        "Richiesta lavoro non valida: " +
+          parsed.error.issues.map((issue) => issue.path.join(".") + " " + issue.message).join("; "),
+      );
+    const input = parsed.data;
+    const config = await this.configuration.load();
+    if (!config.integrations.some((entry) => entry.id === "manual" && entry.provider === "manual"))
+      throw new EnvironmentError("policy_denied", "Ingresso manuale non configurato");
+    const environment = config.environments.find((entry) => entry.id === input.environmentId);
+    const workspace = config.workspaces.find((entry) =>
+      input.workspaceId
+        ? entry.id === input.workspaceId
+        : environment?.backend === "docker"
+          ? !entry.provider || entry.provider === "directory"
+          : entry.provider === environment?.backend,
+    );
+    const agent = config.agents.find((entry) => entry.id === input.agentId);
+    if (!workspace || !environment || !agent)
+      throw new EnvironmentError(
+        "policy_denied",
+        "Seleziona agente, workspace e ambiente configurati",
+      );
+    if (environment.backend !== "docker" && workspace.provider !== environment.backend)
+      throw new EnvironmentError("policy_denied", "Workspace e backend remoto non corrispondono");
+    if (environment.backend === "docker" && ![undefined, "directory"].includes(workspace.provider))
+      throw new EnvironmentError(
+        "policy_denied",
+        "Workspace remoto richiede relativo backend remoto",
+      );
+    const preset = input.bindingId
+      ? config.bindings.find((entry) => entry.id === input.bindingId && entry.enabled)
+      : undefined;
+    if (input.bindingId && !preset)
+      throw new EnvironmentError("not_found", "Regola non disponibile");
+    const policies: PolicySet = structuredClone(preset?.policies ?? defaultPolicySet);
+    policies.postExecution = { comment: false };
+    if (
+      input.repositoryHints &&
+      (!Array.isArray(input.repositoryHints) ||
+        input.repositoryHints.length > 20 ||
+        input.repositoryHints.some(
+          (hint) => typeof hint !== "string" || !hint.trim() || hint.length > 512,
+        ))
+    )
+      throw new EnvironmentError("policy_denied", "Repository di riferimento non validi");
+    const resourceId = input.idempotencyKey ?? randomUUID();
+    if (!/^[A-Za-z0-9_-]{1,128}$/.test(resourceId))
+      throw new EnvironmentError("policy_denied", "Chiave idempotenza non valida");
+    const binding: Binding = {
+      id: `manual:${resourceId}`,
+      version: 1,
+      enabled: true,
+      integrationId: "manual",
+      match: {},
+      priority: 0,
+      agentId: agent.id,
+      workspaceId: workspace.id,
+      environmentId: environment.id,
+      policies,
+      repositoryHints: input.repositoryHints ?? [],
+    };
+    const event = this.event(
+      "manual",
+      "manual",
+      "request",
+      resourceId,
+      "work.requested",
+      input.prompt.trim(),
+      resourceId,
+    );
+    event.resource.title = input.prompt.split("\n")[0].slice(0, 140);
+    const result = this.repository.transaction(() => {
+      const existing = this.repository.findWork("manual", event.resource);
+      if (existing) {
+        const first = this.repository.listInputs(existing.id)[0];
+        if (
+          first?.input !== input.prompt.trim() ||
+          existing.route.agent.id !== agent.id ||
+          existing.route.workspace.id !== workspace.id ||
+          existing.route.environment.id !== environment.id ||
+          JSON.stringify(existing.route.repositoryHints ?? []) !==
+            JSON.stringify(input.repositoryHints ?? []) ||
+          JSON.stringify(existing.route.policies.postExecution) !==
+            JSON.stringify(policies.postExecution)
+        )
+          throw new EnvironmentError(
+            "conflict",
+            "Chiave idempotenza già usata con richiesta diversa",
+          );
+      }
+      this.repository.savePayload(event.payloadRef, input.prompt);
+      return new IngestEvent(
+        this.repository,
+        { ...config, bindings: [binding] },
+        randomUUID,
+      ).execute(event);
+    });
+    if (!result.record.workId || result.record.status !== "routed")
+      throw new EnvironmentError("policy_denied", result.record.reason);
+    return this.repository.getWork(result.record.workId)!;
+  }
+  async followUp(id: string, prompt: string, key = randomUUID()) {
+    const work = this.repository.getWork(id);
+    if (!work) throw new EnvironmentError("not_found", "Lavoro non trovato");
+    if (!prompt?.trim() || prompt.length > 100000)
+      throw new EnvironmentError(
+        "policy_denied",
+        "Richiesta obbligatoria, massimo 100000 caratteri",
+      );
+    const event = this.event(
+      work.integrationId,
+      work.resource.provider,
+      work.resource.type,
+      work.resource.id,
+      "input.received",
+      prompt.trim(),
+      key,
+    );
+    event.intent = "reopen";
+    const result = await this.ingest(event, prompt);
+    if (result.record.status !== "routed")
+      throw new EnvironmentError("conflict", result.record.reason);
+    return result;
+  }
+  cancelResource(integrationId: string, issueId: string) {
+    const work = this.repository.findWork(integrationId, {
+      provider: "linear",
+      type: "issue",
+      id: issueId,
+    });
+    if (work) this.repository.requestWorkStop(work.id, "canceled");
+  }
+  private event(
+    integrationId: string,
+    provider: string,
+    type: string,
+    resourceId: string,
+    eventType: string,
+    input: string,
+    delivery: string,
+  ): TriggerEvent {
+    const now = new Date().toISOString();
+    return {
+      schemaVersion: 1,
+      id: randomUUID(),
+      integrationId,
+      provider,
+      providerEventId: delivery,
+      eventType,
+      resource: { provider, type, id: resourceId },
+      actor: { id: "administrator" },
+      occurredAt: now,
+      receivedAt: now,
+      payloadRef: `sha256:${createHash("sha256").update(input).digest("hex")}`,
+      context: { trigger: "manual" },
+      input,
+    };
+  }
+}
+
+export function unifiedWorkHttp(service: UnifiedWorkService, resources: EnvironmentService) {
+  const router = express.Router();
+  router.get("/routing/unassigned", (_request, response) =>
+    response.json(
+      service.repository
+        .listEvents()
+        .filter(
+          (record) =>
+            record.status === "unroutable" &&
+            !service.repository.findWork(record.event.integrationId, record.event.resource),
+        ),
+    ),
+  );
+  router.post("/routing/events/:id/retry", async (request, response) => {
+    const record = service.repository
+      .listEvents()
+      .find((entry) => entry.event.id === String(request.params.id));
+    if (!record || record.status !== "unroutable")
+      throw new EnvironmentError("not_found", "Richiesta non trovata tra ingressi senza regola");
+    const existing = service.repository.findWork(record.event.integrationId, record.event.resource);
+    if (existing) {
+      response.json({ workId: existing.id });
+      return;
+    }
+    const result = await service.ingest(
+      {
+        ...record.event,
+        id: randomUUID(),
+        providerEventId: "admin-retry:" + randomUUID(),
+        receivedAt: new Date().toISOString(),
+      },
+      JSON.stringify(record.event),
+    );
+    if (result.record.status !== "routed")
+      throw new EnvironmentError("conflict", result.record.reason);
+    response.status(202).json(result);
+  });
+  router.get("/work", (_request, response) =>
+    response.json(
+      service.repository
+        .listWorks()
+        .map((work) => {
+          const inputs = service.repository.listInputs(work.id);
+          const consumed = service.repository.getExecutionSession(work.id).consumedThrough;
+          return {
+            ...work,
+            title:
+              work.resource.title ??
+              work.resource.display ??
+              inputs[0]?.input.split("\n")[0].slice(0, 140) ??
+              work.resource.id,
+            executions: service.repository.listExecutions(work.id).length,
+            pendingInputs: inputs.filter((input) => input.sequence > consumed).length,
+          };
+        })
+        .reverse(),
+    ),
+  );
+  router.post("/work", async (request, response) =>
+    response.status(202).json(await service.create(request.body)),
+  );
+  router.get("/work/:id", (request, response) => {
+    const work = service.repository.getWork(String(request.params.id));
+    if (!work) {
+      response.status(404).json({ error: "Lavoro non trovato" });
+      return;
+    }
+    response.json({
+      work,
+      inputs: service.repository.listInputs(work.id),
+      session: service.repository.getExecutionSession(work.id),
+      executions: service.repository.listExecutions(work.id),
+      outbox: service.repository.listOutbox(work.id),
+      workspace: resources.workspace(work.id),
+      environments: resources.list(work.id),
+    });
+  });
+  router.post("/work/:id/turns", async (request, response) => {
+    await service.followUp(
+      String(request.params.id),
+      request.body?.prompt,
+      request.body?.idempotencyKey,
+    );
+    response.status(202).json({ queued: true });
+  });
+  router.get("/workspaces", (_request, response) => response.json(resources.workspaceInventory()));
+  const errors: express.ErrorRequestHandler = (error, _request, response, next) => {
+    if (error instanceof EnvironmentError)
+      response
+        .status(error.code === "not_found" ? 404 : error.code === "conflict" ? 409 : 422)
+        .json({ error: error.message });
+    else next(error);
+  };
+  router.use(errors);
+  return router;
+}

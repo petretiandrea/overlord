@@ -1,0 +1,273 @@
+import { createHash } from "node:crypto";
+import type { EnvironmentService, ExecutionScheduler } from "@overlord/core/application";
+import type { SqliteExecutionRepository } from "@overlord/core/adapters/sqlite-executions";
+import { ExecutionFailure, type Work } from "@overlord/core/domain";
+import type { LinearClient } from "@overlord/linear";
+
+export interface ExecutionTool {
+  name: string;
+  description: string;
+  inputSchema: {
+    type: string;
+    properties: Record<string, unknown>;
+    required?: string[];
+    additionalProperties: boolean;
+  };
+}
+const schema = (properties: Record<string, unknown>, required: string[] = []) => ({
+  type: "object",
+  properties,
+  required,
+  additionalProperties: false,
+});
+const string = { type: "string" };
+const progressTools: ExecutionTool[] = [
+  {
+    name: "get_work_progress",
+    description: "Read this Work's durable plan and verification results across turns.",
+    inputSchema: schema({}),
+  },
+  {
+    name: "update_work_plan",
+    description:
+      "Maintain plan for multi-step work. Record actual progress; use pending, in_progress or completed for each step. Replaces current plan, preserving Work and files.",
+    inputSchema: schema(
+      {
+        explanation: string,
+        steps: {
+          type: "array",
+          minItems: 1,
+          maxItems: 30,
+          items: {
+            type: "object",
+            properties: {
+              title: string,
+              status: { type: "string", enum: ["pending", "in_progress", "completed"] },
+            },
+            required: ["title", "status"],
+            additionalProperties: false,
+          },
+        },
+      },
+      ["steps"],
+    ),
+  },
+  {
+    name: "record_verification",
+    description:
+      "Record an observed verification result for this Work. Include actual command and concise evidence. Never mark passed without running check; use not_run with reason when unavailable.",
+    inputSchema: schema(
+      {
+        command: string,
+        status: { type: "string", enum: ["passed", "failed", "not_run"] },
+        summary: string,
+      },
+      ["command", "status", "summary"],
+    ),
+  },
+];
+const pullRequestTool: ExecutionTool = {
+  name: "create_pull_request",
+  description:
+    "Create or find PR for an attached, published checkout. Returns actual GitHub URL immediately. For Linear Work, also attaches PR to issue. Commit and push_repository first.",
+  inputSchema: schema({ checkoutId: string, title: string, body: string }, [
+    "checkoutId",
+    "title",
+    "body",
+  ]),
+};
+type IssueClient = Pick<LinearClient, "getIssue">;
+
+/** Context comes from execution grant, never an issue ID or provider token supplied by model. */
+export class WorkTools {
+  constructor(
+    private readonly repository: SqliteExecutionRepository,
+    private readonly resources: EnvironmentService,
+    private readonly scheduler: () => ExecutionScheduler,
+    private readonly linear: (work: Work) => Promise<IssueClient>,
+  ) {}
+  list(_work: Work): ExecutionTool[] {
+    return [...progressTools, pullRequestTool];
+  }
+  private isLinearIssue(work: Work) {
+    return (
+      work.resource.provider === "linear" &&
+      work.resource.type === "issue" &&
+      work.integrationId.startsWith("linear:")
+    );
+  }
+  private work(id: string) {
+    const execution = this.repository.getExecution(id);
+    const work = execution && this.repository.getWork(execution.workId);
+    if (
+      !work ||
+      work.status !== "in_progress" ||
+      execution?.status !== "running" ||
+      execution.cancelRequested ||
+      !execution.lease ||
+      Date.parse(execution.lease.expiresAt) <= Date.now()
+    )
+      throw new ExecutionFailure("policy_denied", "Active execution required");
+    return work;
+  }
+  async call(
+    executionId: string,
+    name: string,
+    args: Record<string, unknown>,
+    signal: AbortSignal,
+  ) {
+    signal.throwIfAborted();
+    const work = this.work(executionId);
+    const tool = this.list(work).find((item) => item.name === name);
+    if (!tool) throw new ExecutionFailure("policy_denied", "Tool unavailable in this Work context");
+    if (Object.keys(args).some((key) => !(key in tool.inputSchema.properties)))
+      throw new Error("Unknown tool argument");
+    const field = (key: string, required = true, max = 20000, empty = false) => {
+      const value = args[key];
+      if (value === undefined && !required) return undefined;
+      if (typeof value !== "string" || (!empty && !value.trim()) || value.length > max)
+        throw new Error("Invalid " + key);
+      return value;
+    };
+    const hash = (value: string) => createHash("sha256").update(value).digest("hex");
+    if (name === "get_work_progress")
+      return { plan: work.plan ?? null, verifications: work.verifications ?? [] };
+    if (name === "update_work_plan") {
+      const explanation = field("explanation", false, 2000, true) ?? "";
+      const steps = args.steps;
+      if (!Array.isArray(steps) || !steps.length || steps.length > 30)
+        throw new Error("Plan requires 1 to 30 steps");
+      const validated = steps.map((step) => {
+        if (
+          !step ||
+          typeof step !== "object" ||
+          Array.isArray(step) ||
+          Object.keys(step).some((key) => !["title", "status"].includes(key)) ||
+          typeof step.title !== "string" ||
+          !step.title.trim() ||
+          step.title.length > 512 ||
+          !["pending", "in_progress", "completed"].includes(step.status)
+        )
+          throw new Error("Invalid plan step");
+        return {
+          title: step.title.trim(),
+          status: step.status as "pending" | "in_progress" | "completed",
+        };
+      });
+      return this.repository.transaction(() => {
+        signal.throwIfAborted();
+        const fresh = this.work(executionId);
+        fresh.plan = {
+          revision: (fresh.plan?.revision ?? 0) + 1,
+          executionId,
+          updatedAt: new Date().toISOString(),
+          explanation,
+          steps: validated,
+        };
+        this.repository.saveWorkState(fresh);
+        return fresh.plan;
+      });
+    }
+    if (name === "record_verification") {
+      const command = field("command", true, 2048)!,
+        status = field("status", true, 16)!,
+        summary = field("summary", true, 4000)!;
+      if (!["passed", "failed", "not_run"].includes(status))
+        throw new Error("Invalid verification status");
+      return this.repository.transaction(() => {
+        signal.throwIfAborted();
+        const fresh = this.work(executionId);
+        const id = hash(JSON.stringify({ executionId, command, status, summary }));
+        const existing = fresh.verifications?.find((check) => check.id === id);
+        if (existing) return existing;
+        const check = {
+          id,
+          executionId,
+          command,
+          status: status as "passed" | "failed" | "not_run",
+          summary,
+          recordedAt: new Date().toISOString(),
+        };
+        (fresh.verifications ??= []).push(check);
+        this.repository.saveWorkState(fresh);
+        return check;
+      });
+    }
+    const perform = (kind: string, attributes: Record<string, string>, key: string) =>
+      this.scheduler().performAction(
+        executionId,
+        {
+          kind,
+          integrationId: work.integrationId,
+          target: {
+            provider: work.resource.provider,
+            type: work.resource.type,
+            id: work.resource.id,
+          },
+          attributes,
+          idempotencyKey: executionId + ":" + key,
+        },
+        signal,
+      );
+    if (name === "create_pull_request") {
+      const checkoutId = field("checkoutId", true, 128)!;
+      const checkout = this.resources
+        .workspace(work.id)
+        ?.repositories?.find((item) => item.id === checkoutId);
+      if (
+        !checkout ||
+        checkout.status !== "ready" ||
+        !checkout.publishedHead ||
+        checkout.publishedHead === checkout.initialHead
+      )
+        throw new Error("Checkout must contain published changes; call push_repository first");
+      const title = field("title", true, 256)!,
+        body = field("body", true, 30000)!;
+      const issue = this.isLinearIssue(work)
+        ? await (await this.linear(work)).getIssue(work.resource.id)
+        : null;
+      signal.throwIfAborted();
+      this.work(executionId);
+      const receipt = await this.scheduler().performAction(
+        executionId,
+        {
+          kind: "pull_request.ensure",
+          integrationId: "github",
+          target: { provider: "repository", type: "repository", id: checkout.repository },
+          idempotencyKey: executionId + ":pull-request:" + checkout.id,
+          attributes: {
+            repository: checkout.repository,
+            head: checkout.branch,
+            base: checkout.ref,
+            title:
+              issue && !title.includes(issue.identifier) ? issue.identifier + ": " + title : title,
+            body:
+              body +
+              (issue ? "\n\nRelated issue: [" + issue.identifier + "](" + issue.url + ")" : ""),
+          },
+        },
+        signal,
+      );
+      if (!receipt.url) throw new Error("PR delivery missing confirmed URL");
+      if (issue) {
+        try {
+          await perform(
+            "resource.link",
+            { url: receipt.url, title: issue.identifier + " · Pull request" },
+            "linear-link:" + hash(receipt.url),
+          );
+        } catch (error) {
+          throw new Error(
+            "PR created: " +
+              receipt.url +
+              ". Linear link failed: " +
+              (error instanceof Error ? error.message : "unknown error") +
+              ". Retry same create_pull_request arguments to complete link.",
+          );
+        }
+      }
+      return { ...receipt, linkedToLinear: !!issue };
+    }
+    throw new Error("Unknown tool");
+  }
+}

@@ -1,0 +1,61 @@
+{
+  "version": 1,
+  "revision": 1,
+  "environmentManagement": {
+    "enabled": true
+  },
+  "workspaceRetention": {
+    "enabled": true,
+    "archiveAfterMs": 172800000
+  },
+  "integrations": [
+    {
+      "id": "manual",
+      "provider": "manual",
+      "eventTypes": ["work.requested", "input.received", "work.cancel.requested"],
+      "createWorkOn": ["work.requested"]
+    }
+  ],
+  "agents": [],
+  "workspaces": [
+    {
+      "id": "empty",
+      "version": 1,
+      "provider": "directory",
+      "isolation": "per_work"
+    }
+  ],
+  "environments": [
+    {
+      "id": "codex-default",
+      "version": 1,
+      "backend": "docker",
+      "capabilities": ["exec"],
+      "configuration": {
+        "image": "overlord-default:codex-node24",
+        "user": "1000:1000"
+      },
+      "network": "egress"
+    }
+  ],
+  "bindings": [],
+  "execution": {
+    "enabled": true,
+    "allowNetworkEgress": true,
+    "allowedCredentials": [
+      "codex.login",
+      "repository.write",
+      "github.write",
+      "linear.write",
+      "linear.read"
+    ],
+    "allowedActions": [
+      "resource.comment",
+      "pull_request.ensure",
+      "resource.link",
+      "resource.update",
+      "linear.mcp",
+      "github.cli"
+    ]
+  }
+}

@@ -15,7 +15,7 @@ FROM docker:29-dind AS docker-plugin
 FROM node:24-bookworm-slim
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates git gh \
+    && apt-get install -y --no-install-recommends ca-certificates git gh openssh-client \
     && rm -rf /var/lib/apt/lists/* \
     && npm install -g @openai/codex@0.164.0
 
@@ -24,6 +24,8 @@ COPY --from=docker-cli /usr/local/bin/docker /usr/local/bin/docker
 COPY --from=docker-plugin /usr/local/libexec/docker/cli-plugins/docker-buildx /usr/local/libexec/docker/cli-plugins/docker-buildx
 COPY --from=build /app /app
 COPY deploy/overlord-entrypoint.sh /usr/local/bin/overlord-entrypoint
+COPY deploy/bootstrap-orchestration.mjs /app/deploy/bootstrap-orchestration.mjs
+COPY deploy/orchestration.json /etc/overlord/orchestration.json
 RUN sed -i 's/\r$//' /usr/local/bin/overlord-entrypoint \
     && chmod 755 /usr/local/bin/overlord-entrypoint
 

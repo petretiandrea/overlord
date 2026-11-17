@@ -1,0 +1,16 @@
+# Optional SSH credentials for backends declared in orchestration.json.
+services:
+  overlord:
+    environment:
+      OVERLORD_SSH_KEY_SOURCE: /run/overlord-ssh/id_ed25519
+      OVERLORD_SSH_KEY: /run/overlord-ssh-private/id_ed25519
+      OVERLORD_SSH_KNOWN_HOSTS: /run/overlord-ssh/known_hosts
+    volumes:
+      - type: bind
+        source: ${OVERLORD_SSH_DIRECTORY:?Set OVERLORD_SSH_DIRECTORY to directory containing id_ed25519 and known_hosts}
+        target: /run/overlord-ssh
+        read_only: true
+        bind:
+          create_host_path: false
+    tmpfs:
+      - /run/overlord-ssh-private:mode=0700

@@ -3,13 +3,9 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import test from "node:test";
-import { Coordinator } from "@overlord/core";
-import { WorkspaceRunner } from "@overlord/core";
 import { createOverlordServer } from "../src/server.js";
 import { createSetupIntegration } from "../src/setup.js";
-import { Store } from "@overlord/core";
-import { CodexAgent } from "@overlord/codex";
-import { DockerEnvironment } from "@overlord/docker";
+import { AgentStore } from "@overlord/core";
 
 test("setup UI protects login controls and starts Codex device flow", async () => {
   const dir = mkdtempSync(join(tmpdir(), "overlord-setup-"));
@@ -29,26 +25,15 @@ test("setup UI protects login controls and starts Codex device flow", async () =
   writeFileSync(join(bin, "gh"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
   const oldPath = process.env.PATH;
   process.env.PATH = `${bin}${delimiter}${oldPath}`;
-  const store = new Store(join(dir, "state.db"));
-  const coordinator = new Coordinator(
-    [],
-    store,
-    new WorkspaceRunner(
-      join(dir, "work"),
-      new DockerEnvironment(join(dir, "work")),
-      new CodexAgent(),
-    ),
-  );
-  const app = createOverlordServer(coordinator, store, { apiToken: "admin" }, [
-    createSetupIntegration(dir),
-  ]);
+  const store = new AgentStore(join(dir, "state.db"));
+  const app = createOverlordServer(store, { apiToken: "admin" }, [createSetupIntegration(dir)]);
 
   try {
     await new Promise<void>((resolve) => app.server.listen(0, "127.0.0.1", resolve));
     const address = app.server.address();
     if (!address || typeof address === "string") throw new Error("No TCP address");
     const base = `http://127.0.0.1:${address.port}`;
-    const page = await fetch(`${base}/setup`);
+    const page = await fetch(`${base}/app/integrations`);
     assert.equal(page.status, 200);
     const html = await page.text();
     assert.match(html, /<div id="root"><\/div>/);
@@ -76,7 +61,6 @@ test("setup UI protects login controls and starts Codex device flow", async () =
     assert.equal(job.deviceCode, "ABCD-EFGH");
   } finally {
     await app.close();
-    await coordinator.stop();
     store.close();
     process.env.PATH = oldPath;
     rmSync(dir, { recursive: true, force: true });

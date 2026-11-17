@@ -1,13 +1,30 @@
 {
   "extends": "./tsconfig.base.json",
-  "compilerOptions": { "rootDir": "src", "outDir": "dist" },
-  "include": ["src"],
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "dist"
+  },
+  "include": [
+    "src"
+  ],
   "references": [
-    { "path": "packages/core" },
-    { "path": "packages/codex" },
-    { "path": "packages/acp" },
-    { "path": "packages/docker" },
-    { "path": "packages/github" },
-    { "path": "packages/linear" }
+    {
+      "path": "packages/ssh"
+    },
+    {
+      "path": "packages/core"
+    },
+    {
+      "path": "packages/codex"
+    },
+    {
+      "path": "packages/docker"
+    },
+    {
+      "path": "packages/github"
+    },
+    {
+      "path": "packages/linear"
+    }
   ]
 }
