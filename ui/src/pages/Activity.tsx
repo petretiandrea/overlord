@@ -385,6 +385,20 @@ export function ActivityPage() {
                   );
                 })
               }
+              onRecover={(item) =>
+                run(async () => {
+                  if (item.kind === "retry_work")
+                    await api(`/orchestration/works/${encodeURIComponent(detail.work.id)}/retry`, {
+                      method: "POST",
+                      body: "{}",
+                    });
+                  else if (item.kind === "retry_action")
+                    await api(`/orchestration/outbox/${encodeURIComponent(item.id)}/retry`, {
+                      method: "POST",
+                      body: "{}",
+                    });
+                })
+              }
             />
           )}
         </section>

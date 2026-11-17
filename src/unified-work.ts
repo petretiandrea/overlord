@@ -8,6 +8,7 @@ import {
 } from "@overlord/core/application";
 import {
   defaultPolicySet,
+  diagnoseRecovery,
   EnvironmentError,
   type Binding,
   type TriggerEvent,
@@ -287,6 +288,12 @@ export function unifiedWorkHttp(service: UnifiedWorkService, resources: Environm
       outbox: service.repository.listOutbox(work.id),
       workspace: resources.workspace(work.id),
       environments: resources.list(work.id),
+      recovery: diagnoseRecovery({
+        work,
+        executions: service.repository.listExecutions(work.id),
+        outbox: service.repository.listOutbox(work.id),
+        workspace: resources.workspace(work.id),
+      }),
     });
   });
   router.post("/work/:id/turns", async (request, response) => {

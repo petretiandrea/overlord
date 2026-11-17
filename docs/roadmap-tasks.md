@@ -32,8 +32,8 @@ Obiettivo: agente che riceve task da Linear/UI/GitHub, lavora in sandbox prepara
 - Accettazione: deploy senza intervento manuale e senza interrompere turni attivi
 
 ### T04 Regressioni dai recuperi manuali
-- [ ] Test per BEAES-6 (push/branch recuperata), BEAES-16 (checkout fallito + clone manuale)
-- [ ] Azione console "recupera Work" (ritenta checkout/push/consegna)
+- [x] `test/recovery.test.ts`: BEAES-16 (base errata → retry; base locale diversa → rifiuto con file conservati) e BEAES-6 (push divergente rifiutato, commit intatti, pubblicazione su nuova branch). Già coperto prima: broker credenziali con checkout `preparing`
+- [~] `diagnoseRecovery` (puro, core/domain) → campo `recovery` in `GET /work/:id` → sezione "Gestisci lavoro" nella console con pulsanti per riprova Work e consegna fallita. Checkout incompleto: solo diagnosi. UI non provata in browser
 - Accettazione: i casi storici coperti da test; nessun recupero amministrativo manuale ripetibile
 
 ### T05 Reconciler per esiti incerti
@@ -137,6 +137,7 @@ Obiettivo: agente che riceve task da Linear/UI/GitHub, lavora in sandbox prepara
 | Data | Task | Nota |
 | --- | --- | --- |
 | 2026-11-17 | — | Roadmap creata dall'analisi iniziale |
-| 2026-11-17 | T01 | 6 commit su `chore/commit-unified-engine`, pushati. typecheck/lint ok, test 114 pass/5 skip. PR non aperta: `gh auth login` mancante |
+| 2026-11-17 | T01 | 6 commit pushati direttamente su `main`. typecheck/lint ok, test 114 pass/5 skip |
 | 2026-11-17 | T02 | Smoke e2e HTTP + fixture condivisa, `/health` con contatori, `typecheck` aggiunto alla CI. 120 test, 115 pass, 5 skip. Aperti: lease/backend in health, consegna provider nello smoke |
 | 2026-11-17 | T03 | Drain + `release.mjs` + tag immagini. 121 test, 116 pass. Da provare su un rilascio reale a stato inattivo |
+| 2026-11-17 | T04 | Test regressione BEAES-6/16, `diagnoseRecovery` + UI recupero. 124 test, 119 pass. UI non provata a mano |

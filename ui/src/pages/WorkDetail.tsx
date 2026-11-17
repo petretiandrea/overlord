@@ -5,6 +5,7 @@ import type {
   ScheduledExecution,
   OutboxRecord,
   WorkspaceInstance,
+  RecoveryItem,
 } from "@overlord/core/domain";
 import { Badge, Empty, Panel, Notice } from "../components";
 
@@ -14,6 +15,7 @@ export type WorkDetail = {
   executions: ScheduledExecution[];
   outbox: OutboxRecord[];
   workspace?: WorkspaceInstance | null;
+  recovery?: RecoveryItem[];
 };
 const time = (value?: string | null) =>
   value
@@ -160,12 +162,14 @@ export function WorkDetailView({
   enabled,
   onSend,
   onCommand,
+  onRecover,
 }: {
   detail: WorkDetail;
   busy: boolean;
   enabled: boolean;
   onSend: (text: string, key: string) => Promise<boolean>;
   onCommand: (command: string) => Promise<boolean>;
+  onRecover: (item: RecoveryItem) => Promise<boolean>;
 }) {
   const [reply, setReply] = useState("");
   const [messageKey, setMessageKey] = useState(() => crypto.randomUUID());
@@ -334,6 +338,28 @@ export function WorkDetailView({
           </Panel>
           <details className="work-controls">
             <summary>Gestisci lavoro</summary>
+            {!!detail.recovery?.length && (
+              <div className="stack" aria-label="Recupero">
+                {detail.recovery.map((item) => (
+                  <div className="work-action-row" key={item.kind + ("id" in item ? item.id : "")}>
+                    <span>
+                      <strong>{item.label}</strong>
+                      <br />
+                      <small>{item.detail}</small>
+                    </span>
+                    {item.kind !== "checkout_incomplete" && (
+                      <button
+                        className="button"
+                        disabled={busy || !enabled}
+                        onClick={() => void onRecover(item)}
+                      >
+                        Esegui
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
             <div className="actions-row">
               {closed && (
                 <button
