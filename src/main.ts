@@ -24,7 +24,7 @@ import { createLinearIntake } from "./unified-linear.js";
 import { KnowledgeInstructions, KnowledgeStore, knowledgeHttp } from "./knowledge.js";
 import { GitHubIssueIntake, slackHttp } from "./channels.js";
 import { githubWebhookHttp, PullRequestFollower } from "./pr-follow.js";
-import { prepareExecutionImages } from "./images.js";
+import { prepareBlueprintImages, prepareExecutionImages } from "./images.js";
 import { routingHttp } from "./routing-http.js";
 import { WorkspaceRegistry } from "@overlord/core/adapters/workspace-registry";
 import { SshTransport, SshWorkspaces } from "@overlord/ssh";
@@ -65,6 +65,7 @@ const dataDir = resolve(process.env.OVERLORD_DATA_DIR ?? ".overlord");
 
 await mkdir(dataDir, { recursive: true, mode: 0o700 });
 const workerDocker = await verifyRuntimeWorker(dataDir);
+const blueprintImages = new Map<string, string>();
 
 const codexCredentials = new CodexChatGptCredentials(dataDir);
 const knowledge = new KnowledgeStore(dataDir);
@@ -104,6 +105,14 @@ let activeSettings!: OrchestrationSettings;
         "docker",
         new DockerExecutionBackend(owner, workspaceRoot, workerDocker, {
           allowNetworkEgress: settings.execution.enabled && settings.execution.allowNetworkEgress,
+          // Blueprints change only at restart, like backends: images are built at startup.
+          blueprint: (name) => {
+            const blueprint = settings.execution.blueprints?.[name];
+            const image = blueprintImages.get(name);
+            return blueprint && image
+              ? { image, env: blueprint.env, cache: blueprint.cache }
+              : undefined;
+          },
         }),
       ],
     ]);
@@ -395,6 +404,16 @@ let activeSettings!: OrchestrationSettings;
   );
 }
 const work = new UnifiedWorkService(environmentRepository, configuration, scheduler);
+if (activeSettings.execution.enabled) {
+  const docker =
+    workerDocker ?? ((args: string[], signal: AbortSignal) => run("docker", args, { signal }));
+  for (const [name, tag] of await prepareBlueprintImages(
+    activeSettings.execution.blueprints ?? {},
+    configuration.peek().environments,
+    docker,
+  ))
+    blueprintImages.set(name, tag);
+}
 if (activeSettings.execution.enabled)
   await prepareExecutionImages(
     configuration.peek().environments,

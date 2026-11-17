@@ -130,6 +130,22 @@ export type GitHubPermissionSet = Partial<
     "read" | "write"
   >
 >;
+/**
+ * Administrator-defined toolchain for docker environments (the Devin "blueprint" idea, as a derived
+ * image). An environment selects one with `configuration.blueprint`.
+ */
+export interface EnvironmentBlueprint {
+  /** Image to start from; may be any toolchain image (Python, Go, Java, ...). */
+  base: string;
+  /** Shell commands run once at image build (as root, with network), never in a session. */
+  initialize: string[];
+  /** Non-secret environment variables for every command in the environment. */
+  env: Record<string, string>;
+  /** Mount a persistent package-cache volume at /cache shared by this blueprint's Works. */
+  cache: boolean;
+  /** Rebuild the image when older than this many hours (default 168). */
+  maxAgeHours?: number;
+}
 export interface ExecutionConfig {
   maxConcurrent: number;
   leaseMs: number;
@@ -153,6 +169,7 @@ export interface ExecutionConfig {
   playbooks?: Playbook[];
   /** Agent token permissions (default contents+pull_requests write), with per-repository overrides. */
   github?: { permissions: GitHubPermissionSet; repositories?: Record<string, GitHubPermissionSet> };
+  blueprints?: Record<string, EnvironmentBlueprint>;
   channels?: { github?: ChannelConfig; slack?: ChannelConfig };
 }
 export const defaultExecutionConfig: Readonly<ExecutionConfig> = {

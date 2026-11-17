@@ -1,4 +1,7 @@
-import { resolve } from "node:path";
+import { createHash } from "node:crypto";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 
 type Command = (args: string[], signal: AbortSignal) => Promise<{ exitCode: number | null }>;
 interface EnvironmentLike {
@@ -37,4 +40,79 @@ export async function prepareExecutionImages(
     );
     if (built.exitCode !== 0) throw new Error("Configured execution image build failed");
   }
+}
+
+interface BlueprintLike {
+  base: string;
+  initialize: readonly string[];
+  maxAgeHours?: number;
+}
+type CommandWithOutput = (
+  args: string[],
+  signal: AbortSignal,
+) => Promise<{ exitCode: number | null; output?: string }>;
+
+/** Derived image: base toolchain, a shared cache directory, then the administrator's setup steps. */
+export function blueprintDockerfile(blueprint: BlueprintLike): string {
+  return [
+    `FROM ${blueprint.base}`,
+    "USER root",
+    "RUN mkdir -p /cache && chmod 1777 /cache",
+    ...blueprint.initialize.map((step) => `RUN ${JSON.stringify(["sh", "-c", step])}`),
+    "",
+  ].join("\n");
+}
+
+/** Content-addressed: a changed base or step yields a new tag, so stale images are never reused. */
+export function blueprintTag(blueprint: BlueprintLike): string {
+  const hash = createHash("sha256")
+    .update(blueprintDockerfile(blueprint))
+    .digest("hex")
+    .slice(0, 12);
+  return `overlord-blueprint:${hash}`;
+}
+
+/**
+ * Builds the images for blueprints referenced by docker environments (missing, or older than
+ * maxAgeHours so package versions do not rot). Returns blueprint name → image tag.
+ */
+export async function prepareBlueprintImages(
+  blueprints: Readonly<Record<string, BlueprintLike>>,
+  environments: readonly EnvironmentLike[],
+  command: CommandWithOutput,
+  now = Date.now(),
+): Promise<Map<string, string>> {
+  const images = new Map<string, string>();
+  const used = new Set(
+    environments
+      .filter((entry) => entry.backend === "docker" && entry.configuration.blueprint)
+      .map((entry) => String(entry.configuration.blueprint)),
+  );
+  for (const name of used) {
+    const blueprint = blueprints[name];
+    if (!blueprint) throw new Error(`Environment references unknown blueprint "${name}"`);
+    const tag = blueprintTag(blueprint);
+    const inspected = await command(
+      ["image", "inspect", "--format", "{{.Created}}", tag],
+      AbortSignal.timeout(15000),
+    );
+    const created = inspected.exitCode === 0 ? Date.parse((inspected.output ?? "").trim()) : NaN;
+    const maxAge = (blueprint.maxAgeHours ?? 168) * 3_600_000;
+    if (!Number.isFinite(created) || now - created > maxAge) {
+      console.log("Building blueprint image", name, tag);
+      const directory = await mkdtemp(join(tmpdir(), "overlord-blueprint-"));
+      try {
+        await writeFile(join(directory, "Dockerfile"), blueprintDockerfile(blueprint));
+        const built = await command(
+          ["build", ...(Number.isFinite(created) ? ["--pull"] : []), "-t", tag, directory],
+          AbortSignal.timeout(3_600_000),
+        );
+        if (built.exitCode !== 0) throw new Error(`Blueprint "${name}" image build failed`);
+      } finally {
+        await rm(directory, { recursive: true, force: true });
+      }
+    }
+    images.set(name, tag);
+  }
+  return images;
 }

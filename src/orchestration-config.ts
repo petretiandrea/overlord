@@ -181,6 +181,24 @@ export const orchestrationConfigSchema = z
               .optional(),
           })
           .default({ permissions: { contents: "write", pull_requests: "write" } }),
+        blueprints: z
+          .record(
+            z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/),
+            z.strictObject({
+              base: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._/:@-]*$/),
+              initialize: z.array(z.string().trim().min(1).max(4000)).max(40).default([]),
+              env: z
+                .record(z.string().regex(/^[A-Z_][A-Z0-9_]{0,63}$/), z.string().max(2000))
+                .default({}),
+              cache: z.boolean().default(false),
+              maxAgeHours: z
+                .number()
+                .positive()
+                .max(24 * 90)
+                .optional(),
+            }),
+          )
+          .default({}),
         channels: z
           .strictObject({
             github: channel.optional(),
@@ -228,6 +246,7 @@ export const orchestrationConfigSchema = z
         maxFollowUps: 3,
         playbooks: [],
         github: { permissions: { contents: "write", pull_requests: "write" } as const },
+        blueprints: {},
         channels: {},
         enabled: false,
       })),
