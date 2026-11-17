@@ -48,6 +48,16 @@ export interface ExecutionBackend {
   listManaged(signal: AbortSignal): Promise<EnvironmentInstance[]>;
 }
 
+/** Administrator-authored procedure the agent loads on demand (never repository content). */
+export interface AgentSkill {
+  id: string;
+  /** One line telling the agent when to use it; this is all that sits in the prompt. */
+  description: string;
+  body: string;
+  /** The first request matched this skill's pattern. */
+  relevant?: boolean;
+}
+
 export interface AgentRunRequest {
   executionId: string;
   work: Work;
@@ -56,6 +66,7 @@ export interface AgentRunRequest {
   workspace: WorkspaceInstance;
   context: string;
   instructions?: string;
+  skills?: AgentSkill[];
 }
 
 export interface AgentRunResult {

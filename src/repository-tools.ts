@@ -51,6 +51,7 @@ export function repositoryTools(
       ...(github?.available()
         ? { githubCredentialsUrl: url() + "/execution-github-credentials" }
         : {}),
+      toolNames: work ? (actions?.list(work).map((tool) => tool.name) ?? []) : [],
       token,
       release: () => {
         controller.abort();

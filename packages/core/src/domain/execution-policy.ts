@@ -109,6 +109,8 @@ export interface Playbook {
   id: string;
   /** Case-insensitive regular expression tested against the Work's first request. */
   match: string;
+  /** When to use it (shown to the agent); defaults to the pattern. */
+  description?: string;
   instructions: string;
 }
 /** Where a Work started from an external channel runs. Empty allowedUsers denies everyone. */

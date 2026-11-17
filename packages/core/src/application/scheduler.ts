@@ -31,6 +31,7 @@ import type {
   AgentRuntime,
   AgentRunRequest,
   AgentRunResult,
+  AgentSkill,
   ExternalActionPublisher,
 } from "./execution-ports.js";
 import type { EnvironmentService } from "./environments.js";
@@ -68,6 +69,8 @@ export interface ExecutionRepository {
 }
 export interface AgentInstructions {
   load(work: Work, signal: AbortSignal): Promise<string>;
+  /** Optional administrator skills for this Work. */
+  skills?(work: Work, signal: AbortSignal): Promise<AgentSkill[]>;
 }
 export interface SchedulerPolicies {
   retry: RetryPolicy;
@@ -522,6 +525,10 @@ export class ExecutionScheduler {
         workspace: prepared.workspace,
         context: "",
         instructions: session.instructionsSnapshot ?? "",
+        skills: await this.bounded(
+          this.instructions.skills?.(work, signal) ?? Promise.resolve([]),
+          signal,
+        ),
       };
       const capabilities = runtime.capabilities();
       const eligible = Boolean(

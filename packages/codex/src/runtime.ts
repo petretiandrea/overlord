@@ -2,6 +2,10 @@ import {
   browserMcpServer,
   githubAccessScript,
   trustedAgentContext,
+  workProgressContext,
+  skillFiles,
+  skillIndex,
+  installSkillsScript,
   type AgentRunRequest,
   type AgentRunResult,
   type AgentRuntime,
@@ -18,6 +22,7 @@ export interface CodexRuntimeCredentials {
     url: string;
     linearUrl?: string;
     githubCredentialsUrl?: string;
+    toolNames?: readonly string[];
     token: string;
     release(): void;
   };
@@ -202,6 +207,21 @@ export class CodexRuntime implements AgentRuntime {
             true,
           );
       }
+      if (request.skills?.length) {
+        const installedSkills = await this.execute(
+          request,
+          {
+            executable: "node",
+            args: ["-e", installSkillsScript],
+            cwd: "/workspace",
+            environment,
+            input: JSON.stringify({ dir: home + "/skills", files: skillFiles(request.skills) }),
+          },
+          signal,
+        );
+        if (installedSkills.exitCode !== 0)
+          throw new ExecutionFailure("infrastructure", "Skill installation failed", true);
+      }
       stage = "CLI availability check";
       const version = await this.execute(
         request,
@@ -247,7 +267,9 @@ export class CodexRuntime implements AgentRuntime {
         (settings.effort && !["low", "medium", "high", "xhigh"].includes(settings.effort))
       )
         throw new ExecutionFailure("policy_denied", "Invalid Codex model/effort setting");
-      const trustedContext = trustedAgentContext(request, credentials.tools);
+      const trustedContext =
+        trustedAgentContext(request, credentials.tools) +
+        skillIndex(request.skills, home + "/skills");
       const args = [
         "exec",
         "--json",
@@ -388,7 +410,7 @@ export class CodexRuntime implements AgentRuntime {
           args,
           cwd: "/workspace",
           environment,
-          input: request.context,
+          input: workProgressContext(request) + request.context,
           onLine: line,
         },
         signal,

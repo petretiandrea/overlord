@@ -2,6 +2,8 @@ import {
   browserMcpServer,
   githubAccessScript,
   trustedAgentContext,
+  workProgressContext,
+  skillFiles,
   type AgentRunRequest,
   type AgentRunResult,
   type AgentRuntime,
@@ -23,6 +25,7 @@ export interface ClaudeRuntimeCredentials {
     url: string;
     linearUrl?: string;
     githubCredentialsUrl?: string;
+    toolNames?: readonly string[];
     token: string;
     release(): void;
   };
@@ -44,6 +47,7 @@ process.stdin.on('end',()=>{
   const p=JSON.parse(d);
   for(const dir of [p.home,process.env.HOME])fs.mkdirSync(dir,{recursive:true,mode:448});
   fs.writeFileSync(p.home+'/overlord-mcp.json',JSON.stringify({mcpServers:p.mcp}),{mode:384});
+  for(const f of p.skills||[]){const t=p.home+'/skills/'+f.path;fs.mkdirSync(t.slice(0,t.lastIndexOf('/')),{recursive:true,mode:448});fs.writeFileSync(t,f.content,{mode:384});}
   if(p.script){
     fs.mkdirSync(p.home+'/bin',{recursive:true,mode:448});
     fs.writeFileSync(p.home+'/github-access.cjs',p.script,{mode:384});
@@ -222,6 +226,7 @@ export class ClaudeCodeRuntime implements AgentRuntime {
             home,
             mcp,
             script: credentials.tools?.githubCredentialsUrl ? githubAccessScript : null,
+            skills: skillFiles(request.skills),
           }),
         },
         signal,
@@ -279,6 +284,12 @@ export class ClaudeCodeRuntime implements AgentRuntime {
         "--verbose",
         "--permission-mode",
         "bypassPermissions",
+        // Trust boundary: only our private config dir counts. Repository CLAUDE.md, rules, skills,
+        // settings and .mcp.json are untrusted and must not become instructions or tools
+        // (verified with a capture proxy: without this they reach the model when cwd holds them).
+        "--setting-sources",
+        "user",
+        "--strict-mcp-config",
         "--append-system-prompt",
         trustedAgentContext(request, credentials.tools) + (request.instructions ?? ""),
       ];
@@ -391,7 +402,7 @@ export class ClaudeCodeRuntime implements AgentRuntime {
           args,
           cwd: "/workspace",
           environment,
-          input: request.context,
+          input: workProgressContext(request) + request.context,
           onLine: line,
         },
         signal,

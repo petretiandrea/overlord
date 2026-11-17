@@ -107,7 +107,8 @@ test("Claude Code runtime runs a turn, reports activity, stores handle and redac
   );
   assert.equal(result.output, "All done [REDACTED]");
   assert.deepEqual(result.handle, { namespace: "claude", value: sessionValue });
-  assert.equal(seen.input, "do the task");
+  assert.ok(seen.input!.startsWith("Persisted work progress"));
+  assert.ok(seen.input!.endsWith("\n\ndo the task"));
   assert.ok(seen.args!.includes("--permission-mode"));
   assert.equal(seen.args![seen.args!.indexOf("--model") + 1], "sonnet");
   assert.ok(!seen.args!.includes("--resume"));
@@ -196,13 +197,24 @@ test("Claude Code runtime writes MCP config privately and never puts tool tokens
       },
     }),
   );
-  await rt.start(request(), signal());
+  await rt.start(
+    {
+      ...request(),
+      skills: [{ id: "bugfix", description: "Fix bugs", body: "Test first", relevant: true }],
+    },
+    signal(),
+  );
   const prepare = commands.find((entry) => entry.executable === "node")!;
   const payload = JSON.parse(prepare.input!);
+  assert.equal(payload.skills[0].path, "bugfix/SKILL.md");
+  assert.match(payload.skills[0].content, /RELEVANT TO THIS REQUEST/);
   assert.deepEqual(Object.keys(payload.mcp), ["overlord_repositories", "linear"]);
   assert.equal(payload.mcp.linear.headers.Authorization, "Bearer tool-grant-token");
   const claude = commands.find((entry) => entry.args[0] === "-p")!;
   assert.ok(claude.args.includes("--mcp-config"));
+  const sources = claude.args.indexOf("--setting-sources");
+  assert.equal(claude.args[sources + 1], "user", "repository settings/CLAUDE.md are not loaded");
+  assert.ok(claude.args.includes("--strict-mcp-config"), "repository .mcp.json is ignored");
   assert.ok(!claude.args.join(" ").includes("tool-grant-token"));
   assert.equal(released, true);
 });

@@ -203,6 +203,7 @@ export const orchestrationConfigSchema = z
                     return false;
                   }
                 }, "Espressione regolare non valida"),
+              description: z.string().trim().min(1).max(300).optional(),
               instructions: z.string().trim().min(1).max(8000),
             }),
           )

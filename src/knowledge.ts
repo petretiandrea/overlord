@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import express from "express";
-import type { AgentInstructions } from "@overlord/core/application";
+import type { AgentInstructions, AgentSkill } from "@overlord/core/application";
 import type { ExecutionConfig, Playbook, Work } from "@overlord/core/domain";
 import type { SqliteExecutionRepository } from "@overlord/core/adapters/sqlite-executions";
 import type { HttpExtension } from "./server.js";
@@ -103,13 +103,16 @@ export class KnowledgeInstructions implements AgentInstructions {
     private readonly repository: SqliteExecutionRepository,
     private readonly config: () => ExecutionConfig,
   ) {}
+  async skills(work: Work, signal: AbortSignal): Promise<AgentSkill[]> {
+    signal.throwIfAborted();
+    const first = this.repository.listInputs(work.id)[0]?.input ?? "";
+    return playbookSkills(work, first, this.config().playbooks ?? []);
+  }
   async load(work: Work, signal: AbortSignal): Promise<string> {
     const instructions = await this.base.load(work, signal);
     const first = this.repository.listInputs(work.id)[0]?.input ?? "";
     const found = knowledgeFor(work, first, this.store.list(), this.config().playbooks ?? []);
     const parts = [instructions];
-    for (const playbook of found.playbooks)
-      parts.push(`## Playbook "${playbook.id}" (amministratore)\n${playbook.instructions}`);
     const admin = found.notes.filter((note) => note.source === "admin");
     const learned = found.notes.filter((note) => note.source === "agent");
     if (admin.length)
@@ -128,6 +131,23 @@ export class KnowledgeInstructions implements AgentInstructions {
       );
     return parts.join("\n\n");
   }
+}
+
+/** Administrator playbooks as on-demand skills; the matching ones are flagged as relevant. */
+export function playbookSkills(
+  work: Work,
+  firstInput: string,
+  playbooks: readonly Playbook[],
+): AgentSkill[] {
+  const relevant = new Set(
+    knowledgeFor(work, firstInput, [], playbooks).playbooks.map((p) => p.id),
+  );
+  return playbooks.map((playbook) => ({
+    id: playbook.id,
+    description: playbook.description ?? "Use when the request matches: " + playbook.match,
+    body: playbook.instructions,
+    relevant: relevant.has(playbook.id),
+  }));
 }
 
 export function knowledgeHttp(store: KnowledgeStore): HttpExtension {

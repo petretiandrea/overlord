@@ -236,7 +236,8 @@ function harness(kind: "fake" | "codex", text = "done") {
     assert.equal(command.environment.GH_TOKEN, undefined);
     if (command.args[0] === "--version") return { exitCode: 0, output: "codex fixture" };
     if (command.args[0] === "login") return { exitCode: 0, output: "Logged in using ChatGPT" };
-    assert.equal(command.input, run.context);
+    assert.ok(command.input!.startsWith("Persisted work progress"));
+    assert.ok(command.input!.endsWith(run.context));
     assert.equal(command.args.at(-1), "-");
     if (run.context === "WAIT") return wait(signal);
     hasSession = true;

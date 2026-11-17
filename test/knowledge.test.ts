@@ -92,7 +92,25 @@ test("notes, agent memory and playbooks reach later Works as trusted-vs-unverifi
       () => f.settings.execution,
     ).load(f.repository.getWork(work.id)!, AbortSignal.timeout(1000));
     assert.match(instructions, /^BASE/);
-    assert.match(instructions, /Playbook "bugfix"[\s\S]*failing test first/);
+    // Playbooks are no longer pasted into the prompt: they are on-demand skills.
+    assert.doesNotMatch(instructions, /failing test first/);
+    const loader = new KnowledgeInstructions(
+      { load: async () => "BASE" },
+      store,
+      f.repository,
+      () => f.settings.execution,
+    );
+    const skills = await loader.skills(f.repository.getWork(work.id)!, AbortSignal.timeout(1000));
+    assert.deepEqual(
+      skills.map((s) => [s.id, s.relevant]),
+      [["bugfix", true]],
+    );
+    assert.match(skills[0].body, /failing test first/);
+    const unrelated = await loader.skills(
+      f.repository.getWork(first.id)!,
+      AbortSignal.timeout(1000),
+    );
+    assert.equal(unrelated[0].relevant, false, "listed, but not flagged for an unrelated request");
     assert.match(instructions, /amministratore\)\n- \[acme\/backend\] Use pnpm/);
     assert.match(instructions, /non verificati[\s\S]*docker compose up db/);
 
