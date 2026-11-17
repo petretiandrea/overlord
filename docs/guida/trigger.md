@@ -4,6 +4,7 @@
 Repository non appartiene all'agente.
 
 **Regole** è unico punto per avvio automatico Linear:
+
 1. Collega organizzazione in Integrazioni.
 2. Collega GitHub App se agente deve lavorare su codice. Repository mostra catalogo accessibile, senza registrazione obbligatoria.
 3. In Regole crea collegamento ingresso → evento → agente → file → ambiente.

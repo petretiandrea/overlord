@@ -2,9 +2,11 @@ import { createHash } from "node:crypto";
 import { isAbsolute, posix, relative, resolve } from "node:path";
 import { realpath, stat } from "node:fs/promises";
 import { run } from "@overlord/core";
+import { blueprintCreateArguments, blueprintDockerfile, blueprintTag } from "./blueprint.js";
 import {
   EnvironmentError,
   type EnvironmentInstance,
+  type EnvironmentBlueprint,
   type EnvironmentDefinition,
   type WorkspaceInstance,
 } from "@overlord/core/domain";
@@ -20,38 +22,6 @@ export interface DockerBackendOptions {
   allowNetworkEgress?: boolean;
   backendKey?: string;
   mountResolver?: (workspace: WorkspaceInstance, signal: AbortSignal) => Promise<string>;
-  /** Resolves a blueprint name to its built image; unknown or unbuilt names are refused. */
-  blueprint?: (
-    name: string,
-  ) => { image: string; env: Record<string, string>; cache: boolean } | undefined;
-}
-
-/** Package-manager caches pointed at the shared /cache volume. */
-const cacheEnvironment = {
-  NPM_CONFIG_CACHE: "/cache/npm",
-  npm_config_store_dir: "/cache/pnpm",
-  YARN_CACHE_FOLDER: "/cache/yarn",
-  PIP_CACHE_DIR: "/cache/pip",
-  UV_CACHE_DIR: "/cache/uv",
-  GOMODCACHE: "/cache/go-mod",
-  GOCACHE: "/cache/go-build",
-  CARGO_HOME: "/cache/cargo",
-  GRADLE_USER_HOME: "/cache/gradle",
-  MAVEN_OPTS: "-Dmaven.repo.local=/cache/maven",
-};
-/** Extra `docker create` arguments for a blueprint: its env and the shared cache volume. */
-export function blueprintCreateArguments(
-  owner: string,
-  name: string,
-  blueprint: { env: Record<string, string>; cache: boolean },
-): string[] {
-  const env = { ...(blueprint.cache ? cacheEnvironment : {}), ...blueprint.env };
-  const args = Object.entries(env).flatMap(([key, value]) => ["--env", `${key}=${value}`]);
-  if (blueprint.cache) {
-    const volume = `overlord-cache-${createHash("sha256").update(`${owner}:${name}`).digest("hex").slice(0, 16)}`;
-    args.push("--mount", `type=volume,src=${volume},dst=/cache`);
-  }
-  return args;
 }
 interface InspectedContainer {
   Id: string;
@@ -77,6 +47,48 @@ export class DockerExecutionBackend implements ExecutionBackend {
     if (!owner || /[\r\n\0]/.test(owner))
       throw new EnvironmentError("policy_denied", "Backend owner required");
   }
+  private readonly builds = new Map<string, Promise<void>>();
+  /**
+   * Makes sure the blueprint's derived image exists (and, with `refresh`, is younger than
+   * maxAgeHours). Builds are single-flight and outlive the caller's signal, so a slow first build
+   * is not lost when one allocation times out: the next attempt finds it ready.
+   */
+  async prepareImage(
+    blueprint: EnvironmentBlueprint,
+    signal: AbortSignal,
+    options: { refresh?: boolean; now?: number } = {},
+  ): Promise<void> {
+    const tag = blueprintTag(blueprint);
+    let build = this.builds.get(tag);
+    if (!build) {
+      build = (async () => {
+        const inspected = await this.command(
+          ["image", "inspect", "--format", "{{.Created}}", tag],
+          AbortSignal.timeout(30000),
+        );
+        const created = inspected.exitCode === 0 ? Date.parse(inspected.output.trim()) : NaN;
+        const age = (options.now ?? Date.now()) - created;
+        if (
+          Number.isFinite(created) &&
+          !(options.refresh && age > (blueprint.maxAgeHours ?? 168) * 3_600_000)
+        )
+          return;
+        // Dockerfile on stdin: no build context, so it also works against a remote docker socket.
+        const built = await this.command(
+          ["build", ...(Number.isFinite(created) ? ["--pull"] : []), "-t", tag, "-"],
+          AbortSignal.timeout(3_600_000),
+          blueprintDockerfile(blueprint),
+        );
+        if (built.exitCode !== 0)
+          throw new EnvironmentError("infrastructure", `Environment image build failed (${tag})`);
+      })().finally(() => this.builds.delete(tag));
+      this.builds.set(tag, build);
+    }
+    const aborted = new Promise<never>((_, reject) =>
+      signal.addEventListener("abort", () => reject(signal.reason), { once: true }),
+    );
+    await Promise.race([build, aborted]);
+  }
   capabilities() {
     return { exec: true, persistentVolume: true, cancellation: true, browser: true };
   }
@@ -99,6 +111,7 @@ export class DockerExecutionBackend implements ExecutionBackend {
         "Valid unexpired environment identity and scope required",
       );
     const options = this.options(spec.definition);
+    await this.prepareImage(spec.definition.blueprint!, signal);
     const workspace = this.optionsPolicy.mountResolver
       ? await this.optionsPolicy.mountResolver(spec.workspace, signal)
       : await this.validateWorkspace(spec.workspace.location);
@@ -141,9 +154,7 @@ export class DockerExecutionBackend implements ExecutionBackend {
           options.memory,
           "--user",
           options.user,
-          ...(options.blueprint
-            ? blueprintCreateArguments(this.owner, options.blueprint.name, options.blueprint)
-            : []),
+          ...blueprintCreateArguments(this.owner, options.blueprint),
           "--mount",
           `type=bind,src=${workspace},dst=/workspace`,
           "--workdir",
@@ -256,29 +267,17 @@ export class DockerExecutionBackend implements ExecutionBackend {
     if (definition.backend !== (this.optionsPolicy.backendKey ?? "docker"))
       throw new EnvironmentError("unsupported_capability", "Environment backend is not Docker");
     const config = definition.configuration;
-    if (
-      Object.keys(config).some(
-        (key) => !["image", "blueprint", "cpus", "memory", "user"].includes(key),
-      )
-    )
+    if (Object.keys(config).some((key) => key !== "user"))
       throw new EnvironmentError(
         "unsupported_capability",
-        "Unsupported Docker environment configuration",
+        "Docker environments are defined by their blueprint; configuration accepts only user",
       );
-    const blueprintName = config.blueprint;
-    if (blueprintName && config.image)
-      throw new EnvironmentError("policy_denied", "Use either image or blueprint, not both");
-    const blueprint = blueprintName ? this.optionsPolicy.blueprint?.(blueprintName) : undefined;
-    if (blueprintName && !blueprint)
-      throw new EnvironmentError(
-        "policy_denied",
-        `Blueprint ${blueprintName} is not defined or its image is not built (restart after changing blueprints)`,
-      );
-    const image = blueprint?.image ?? config.image;
-    if (!image || !/^[A-Za-z0-9][A-Za-z0-9._/:@-]*$/.test(image))
-      throw new EnvironmentError("policy_denied", "Valid Docker image required");
-    const cpus = config.cpus ?? "2";
-    const memory = config.memory ?? "4g";
+    const blueprint = definition.blueprint;
+    if (!blueprint)
+      throw new EnvironmentError("policy_denied", "Docker environment requires a blueprint");
+    const image = blueprintTag(blueprint);
+    const cpus = blueprint.cpus ?? "2";
+    const memory = blueprint.memory ?? "4g";
     const uid = process.getuid?.();
     const gid = process.getgid?.();
     const user = config.user ?? (uid && gid !== undefined ? `${uid}:${gid}` : "1000:1000");
@@ -301,7 +300,12 @@ export class DockerExecutionBackend implements ExecutionBackend {
       memory,
       user,
       network: definition.network === "egress" ? "bridge" : "none",
-      ...(blueprint && blueprintName ? { blueprint: { name: blueprintName, ...blueprint } } : {}),
+      blueprint: {
+        base: blueprint.base,
+        initialize: blueprint.initialize,
+        env: blueprint.env,
+        cache: blueprint.cache,
+      },
     };
   }
   private async validateWorkspace(location: string) {

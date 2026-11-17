@@ -42,12 +42,38 @@ export interface WorkspaceDefinition {
   provider?: string;
 }
 
+/**
+ * The one way to describe a docker environment: toolchain image, commands and limits together
+ * (blueprint -> derived image, like a Dockerfile plus what to do inside it).
+ */
+export interface EnvironmentBlueprint {
+  /** Image to start from (any toolchain). Must provide git, gh, node and the agent CLI. */
+  base: string;
+  /** Shell commands run once at image build (root, with network). Never in a session. */
+  initialize: string[];
+  /** Run once per checkout, inside it, right after checkout_repository. */
+  setup: string[];
+  /** Authoritative checks run by Overlord (run_verification). */
+  verify: string[];
+  /** Timeout of each setup/verify command. */
+  timeoutMs: number;
+  /** Non-secret environment variables for every command in the environment. */
+  env: Record<string, string>;
+  /** Persistent package cache at /cache shared by environments with the same blueprint. */
+  cache: boolean;
+  cpus?: string;
+  memory?: string;
+  /** Rebuild the image when older than this many hours (default 168). */
+  maxAgeHours?: number;
+}
 export interface EnvironmentDefinition {
   id: string;
   version: number;
   backend: string;
   capabilities: readonly string[];
+  /** Backend specific knobs; docker accepts only `user`. Toolchain lives in `blueprint`. */
   configuration: Readonly<Record<string, string>>;
+  blueprint?: EnvironmentBlueprint;
   network?: "isolated" | "egress";
 }
 

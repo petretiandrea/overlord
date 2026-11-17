@@ -5,7 +5,8 @@ import {
   EnvironmentError,
   type ExecutionConfig,
   type RepositoryCheckout,
-  type RepositoryRecipe,
+  type EnvironmentBlueprint,
+  type Work,
   type WorkVerification,
 } from "@overlord/core/domain";
 
@@ -19,26 +20,25 @@ const tail = (value: string, max = 1500) => (value.length > max ? "…" + value.
 const sha = (value: string) => createHash("sha256").update(value).digest("hex");
 
 /**
- * Per-repository recipes: one-time setup and authoritative verification run by Overlord itself
- * (not agent-reported). Commands come from administrator configuration only, never from the model.
+ * Setup and authoritative verification run by Overlord itself (not agent-reported). Commands come
+ * from the environment's blueprint (administrator configuration), never from the model.
  */
-export class RepositoryRecipes {
+export class EnvironmentChecks {
   constructor(
     private readonly repository: SqliteExecutionRepository,
     private readonly resources: EnvironmentService,
     private readonly config: () => ExecutionConfig,
   ) {}
 
-  recipe(fullName: string): RepositoryRecipe | null {
-    const all = this.config().repositories ?? {};
-    return all[fullName] ?? all["*"] ?? null;
+  private blueprint(workId: string): EnvironmentBlueprint | null {
+    return this.repository.getWork(workId)?.route.environment.blueprint ?? null;
   }
-  /** True when any recipe can verify something, so the tool is worth exposing. */
-  hasVerification(): boolean {
-    return Object.values(this.config().repositories ?? {}).some((entry) => entry.verify.length > 0);
+  /** True when the Work's environment can verify something, so the tool is worth exposing. */
+  hasVerification(work: Work): boolean {
+    return (work.route.environment.blueprint?.verify.length ?? 0) > 0;
   }
-  requiresVerification(checkout: RepositoryCheckout): boolean {
-    return !!this.config().requireVerification && !!this.recipe(checkout.fullName)?.verify.length;
+  private requiresVerification(workId: string): boolean {
+    return !!this.config().requireVerification && !!this.blueprint(workId)?.verify.length;
   }
 
   private checkout(workId: string, checkoutId: string): RepositoryCheckout {
@@ -81,14 +81,14 @@ export class RepositoryRecipes {
     }
   }
 
-  /** Runs setup commands once per checkout and recipe revision; never throws for command failures. */
+  /** Runs setup commands once per checkout and command revision; never throws for command failures. */
   async setup(
     executionId: string,
     checkout: RepositoryCheckout,
     signal: AbortSignal,
   ): Promise<{ status: "skipped" | "done" | "failed"; outcomes: CommandOutcome[] }> {
     const workId = this.repository.getExecution(executionId)!.workId;
-    const recipe = this.recipe(checkout.fullName);
+    const recipe = this.blueprint(workId);
     if (!recipe?.setup.length) return { status: "skipped", outcomes: [] };
     const directory = "/workspace/" + checkout.directory;
     const marker = `/workspace/.overlord/setup-${checkout.id}-${sha(recipe.setup.join("\n")).slice(0, 12)}`;
@@ -157,11 +157,11 @@ export class RepositoryRecipes {
     if (!execution) throw new EnvironmentError("not_found", "Execution not found");
     const workId = execution.workId;
     const checkout = this.checkout(workId, checkoutId);
-    const recipe = this.recipe(checkout.fullName);
+    const recipe = this.blueprint(workId);
     if (!recipe?.verify.length)
       throw new EnvironmentError(
         "policy_denied",
-        "Nessuna verifica configurata per " + checkout.fullName,
+        "Nessuna verifica configurata nel blueprint dell'ambiente",
       );
     const directory = "/workspace/" + checkout.directory;
     const before = await this.state(workId, executionId, checkout, signal);
@@ -213,10 +213,10 @@ export class RepositoryRecipes {
 
   /** Throws unless Overlord-run verification passed on the current, committed HEAD. */
   async assertVerified(executionId: string, checkout: RepositoryCheckout, signal: AbortSignal) {
-    if (!this.requiresVerification(checkout)) return;
     const execution = this.repository.getExecution(executionId)!;
     const work = this.repository.getWork(execution.workId)!;
-    const recipe = this.recipe(checkout.fullName)!;
+    if (!this.requiresVerification(work.id)) return;
+    const recipe = this.blueprint(work.id)!;
     const state = await this.state(work.id, executionId, checkout, signal);
     const fail = (reason: string) => {
       throw new EnvironmentError(

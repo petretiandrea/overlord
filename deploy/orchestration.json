@@ -31,9 +31,13 @@
       "version": 1,
       "backend": "docker",
       "capabilities": ["exec"],
-      "configuration": {
-        "image": "overlord-default:codex-node24",
-        "user": "1000:1000"
+      "configuration": { "user": "1000:1000" },
+      "blueprint": {
+        "base": "overlord-default:codex-node24",
+        "initialize": [],
+        "setup": [],
+        "verify": [],
+        "cache": true
       },
       "network": "egress"
     }

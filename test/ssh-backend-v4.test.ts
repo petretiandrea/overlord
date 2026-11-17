@@ -145,7 +145,16 @@ test(
           version: 1,
           backend: "ssh-test",
           capabilities: ["exec"],
-          configuration: { image: "node:22" },
+          configuration: {},
+          blueprint: {
+            base: "node:22",
+            initialize: [],
+            setup: [],
+            verify: [],
+            timeoutMs: 600000,
+            env: {},
+            cache: false,
+          },
         },
         scope: {
           kind: "persistent" as const,

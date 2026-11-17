@@ -19,6 +19,28 @@ const permissionSet = z.strictObject({
   statuses: z.enum(["read", "write"]).optional(),
   actions: z.enum(["read", "write"]).optional(),
 });
+const blueprintSchema = z.strictObject({
+  base: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._/:@-]*$/),
+  initialize: z.array(z.string().trim().min(1).max(4000)).max(40).default([]),
+  setup: z.array(z.string().trim().min(1).max(2000)).max(20).default([]),
+  verify: z.array(z.string().trim().min(1).max(2000)).max(20).default([]),
+  timeoutMs: z.number().int().min(1000).max(3600000).default(600000),
+  env: z.record(z.string().regex(/^[A-Z_][A-Z0-9_]{0,63}$/), z.string().max(2000)).default({}),
+  cache: z.boolean().default(false),
+  cpus: z
+    .string()
+    .regex(/^\d+(\.\d+)?$/)
+    .optional(),
+  memory: z
+    .string()
+    .regex(/^[1-9]\d*[mgMG]$/)
+    .optional(),
+  maxAgeHours: z
+    .number()
+    .positive()
+    .max(24 * 90)
+    .optional(),
+});
 const version = z.number().int().positive();
 const strings = z.record(z.string().min(1), z.string());
 const policySchema = z.strictObject({
@@ -78,6 +100,7 @@ export const orchestrationConfigSchema = z
         backend: id,
         capabilities: z.array(id),
         configuration: strings,
+        blueprint: blueprintSchema.optional(),
         network: z.enum(["isolated", "egress"]).optional(),
       }),
     ),
@@ -160,16 +183,6 @@ export const orchestrationConfigSchema = z
         allowNetworkEgress: z.boolean().default(false),
         allowedActions: z.array(id).default([]),
         allowedCredentials: z.array(id).default([]),
-        repositories: z
-          .record(
-            z.string().regex(/^(\*|[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)$/),
-            z.strictObject({
-              setup: z.array(z.string().trim().min(1).max(2000)).max(20).default([]),
-              verify: z.array(z.string().trim().min(1).max(2000)).max(20).default([]),
-              timeoutMs: z.number().int().min(1000).max(3600000).default(600000),
-            }),
-          )
-          .default({}),
         requireVerification: z.boolean().default(false),
         requirePlanApproval: z.boolean().default(false),
         maxFollowUps: z.number().int().min(0).max(20).default(3),
@@ -181,24 +194,6 @@ export const orchestrationConfigSchema = z
               .optional(),
           })
           .default({ permissions: { contents: "write", pull_requests: "write" } }),
-        blueprints: z
-          .record(
-            z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/),
-            z.strictObject({
-              base: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._/:@-]*$/),
-              initialize: z.array(z.string().trim().min(1).max(4000)).max(40).default([]),
-              env: z
-                .record(z.string().regex(/^[A-Z_][A-Z0-9_]{0,63}$/), z.string().max(2000))
-                .default({}),
-              cache: z.boolean().default(false),
-              maxAgeHours: z
-                .number()
-                .positive()
-                .max(24 * 90)
-                .optional(),
-            }),
-          )
-          .default({}),
         channels: z
           .strictObject({
             github: channel.optional(),
@@ -240,13 +235,11 @@ export const orchestrationConfigSchema = z
         ...structuredClone(defaultExecutionConfig),
         allowedActions: [],
         allowedCredentials: [],
-        repositories: {},
         requireVerification: false,
         requirePlanApproval: false,
         maxFollowUps: 3,
         playbooks: [],
         github: { permissions: { contents: "write", pull_requests: "write" } as const },
-        blueprints: {},
         channels: {},
         enabled: false,
       })),

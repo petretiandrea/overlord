@@ -62,7 +62,7 @@ Obiettivo: agente che riceve task da Linear/UI/GitHub, lavora in sandbox prepara
 
 ### T07 Verifica autonoma (test/lint/build)
 
-- [x] Comandi di verifica per repository in config (`execution.repositories`, doc in `docs/guida/controlli-e-ricette.md`)
+- [x] Comandi di verifica nel blueprint dell'ambiente (`environments[].blueprint.verify`, doc in `docs/guida/controlli.md`; sostituisce le ricette per repository)
 - [x] Tool `run_verification`: Overlord esegue i comandi e registra esito + SHA sul Work (`source: "overlord"`), non auto-dichiarato
 - [x] `requireVerification`: PR gestita e push gestito negati senza verifica passata sull'ultimo commit, albero pulito
 - [ ] Ciclo di retry automatico guidato da Overlord: oggi l'agente itera da solo chiamando il tool

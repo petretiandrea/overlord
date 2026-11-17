@@ -3,7 +3,7 @@ import type { EnvironmentService, ExecutionScheduler } from "@overlord/core/appl
 import type { SqliteExecutionRepository } from "@overlord/core/adapters/sqlite-executions";
 import { ExecutionFailure, type RepositoryCheckout, type Work } from "@overlord/core/domain";
 import type { LinearClient } from "@overlord/linear";
-import type { RepositoryRecipes } from "./recipes.js";
+import type { EnvironmentChecks } from "./checks.js";
 import type { PlanApproval } from "./approval.js";
 import type { KnowledgeStore } from "./knowledge.js";
 
@@ -106,7 +106,7 @@ export class WorkTools {
     private readonly resources: EnvironmentService,
     private readonly scheduler: () => ExecutionScheduler,
     private readonly linear: (work: Work) => Promise<IssueClient>,
-    private readonly recipes?: RepositoryRecipes,
+    private readonly checks?: EnvironmentChecks,
     private readonly approval?: PlanApproval,
     private readonly knowledge?: KnowledgeStore,
     private readonly publication?: (
@@ -118,7 +118,7 @@ export class WorkTools {
   list(_work: Work): ExecutionTool[] {
     return [
       ...progressTools,
-      ...(this.recipes?.hasVerification() ? [verificationTool] : []),
+      ...(this.checks?.hasVerification(_work) ? [verificationTool] : []),
       ...(this.approval?.required() ? [approvalTool] : []),
       ...(this.knowledge ? [noteTool] : []),
       pullRequestTool,
@@ -279,7 +279,7 @@ export class WorkTools {
       });
     }
     if (name === "run_verification")
-      return this.recipes!.verify(executionId, field("checkoutId", true, 128)!, signal);
+      return this.checks!.verify(executionId, field("checkoutId", true, 128)!, signal);
     if (name === "create_pull_request") {
       const checkoutId = field("checkoutId", true, 128)!;
       const found = this.resources
@@ -296,7 +296,7 @@ export class WorkTools {
         throw new Error(
           "Checkout must contain published changes: commit, then git push the assigned branch",
         );
-      await this.recipes?.assertVerified(executionId, checkout, signal);
+      await this.checks?.assertVerified(executionId, checkout, signal);
       const title = field("title", true, 256)!,
         body = field("body", true, 30000)!;
       const issue = this.isLinearIssue(work)

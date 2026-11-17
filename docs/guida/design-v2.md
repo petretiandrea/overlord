@@ -32,7 +32,6 @@ Follow-up mantiene snapshot iniziale. Modificare regola o agente vale per nuovi 
 - **Regole → Ambienti**: definizioni per nuovi lavori, compute attivo, arresto e riconciliazione.
 - **Integrazioni**: login Codex, GitHub App, app e installazioni Linear.
 
-
 ## Routing
 
 Binding appartiene a ingresso configurato. Match può limitare progetto, team e attributo trigger:
@@ -61,6 +60,7 @@ Agente e workspace non hanno vincolo uno-a-uno con repository.
 Archivio/ripristino conserva anche modifiche non committate; controlli rifiutano symlink e identità incongruenti.
 
 Lifecycle ambiente:
+
 - `per_execution`: nuovo compute per turno, file conservati.
 - `per_work`: riuso entro timeout e durata massima.
 - `persistent`: riserva esplicita per Work e responsabile, massimo 30 giorni.
@@ -77,23 +77,23 @@ execution.db conserva stato core; state.db conserva OAuth e inbox Linear.
 
 Tutte richiedono Bearer token.
 
-| Endpoint | Uso |
-| --- | --- |
-| GET /engine/status | Motore, stato esecuzioni e conteggi |
-| GET, POST /work | Elenco e avvio manuale |
-| GET /work/:id | Input, sessione, esecuzioni, outbox, risorse |
-| POST /work/:id/turns | Input successivo |
-| POST /orchestration/works/:id/retry | Nuovo tentativo |
-| POST /orchestration/works/:id/close | Chiusura |
-| POST /orchestration/works/:id/cancel | Cancellazione durevole |
-| GET /orchestration/configuration | Cataloghi e revisione |
-| PUT, DELETE /orchestration/bindings/:id | Uniche regole operative |
-| PUT, DELETE /definitions/workspaces/:id | Definizioni storage |
-| GET /repositories | Catalogo GitHub App |
-| GET /work/:id/repositories | Checkout del Work |
-| PUT, DELETE /definitions/environments/:id | Definizioni ambiente |
-| GET /routing/unassigned | Ingressi senza regola e senza Work |
-| POST /routing/events/:id/retry | Rielaborazione amministrativa |
+| Endpoint                                  | Uso                                          |
+| ----------------------------------------- | -------------------------------------------- |
+| GET /engine/status                        | Motore, stato esecuzioni e conteggi          |
+| GET, POST /work                           | Elenco e avvio manuale                       |
+| GET /work/:id                             | Input, sessione, esecuzioni, outbox, risorse |
+| POST /work/:id/turns                      | Input successivo                             |
+| POST /orchestration/works/:id/retry       | Nuovo tentativo                              |
+| POST /orchestration/works/:id/close       | Chiusura                                     |
+| POST /orchestration/works/:id/cancel      | Cancellazione durevole                       |
+| GET /orchestration/configuration          | Cataloghi e revisione                        |
+| PUT, DELETE /orchestration/bindings/:id   | Uniche regole operative                      |
+| PUT, DELETE /definitions/workspaces/:id   | Definizioni storage                          |
+| GET /repositories                         | Catalogo GitHub App                          |
+| GET /work/:id/repositories                | Checkout del Work                            |
+| PUT, DELETE /definitions/environments/:id | Definizioni ambiente                         |
+| GET /routing/unassigned                   | Ingressi senza regola e senza Work           |
+| POST /routing/events/:id/retry            | Rielaborazione amministrativa                |
 
 Avvio manuale richiede `prompt`, `agentId`, `environmentId`.
 `workspaceId` facoltativo: se omesso, viene selezionato primo storage compatibile col backend.

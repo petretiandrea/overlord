@@ -1,65 +1,84 @@
-# Ambienti e blueprint
+# Ambienti
 
-Un **blueprint** è la toolchain di un ambiente docker, definita dall'amministratore in
-`execution.blueprints` e scelta da un ambiente con `configuration.blueprint`. Overlord lo traduce in
-un'immagine derivata (come un Dockerfile: blueprint → build → immagine) e ogni esecuzione parte da
-quella immagine.
+Un ambiente docker si definisce in **un solo modo**: il suo `blueprint`, dentro la voce
+`environments` di `orchestration.json` (o dalla console, pagina Regole → Ambienti). Il blueprint riunisce
+toolchain, setup, verifica e limiti. Non esistono più immagini indicate a mano né ricette per repository.
 
 ```json
-"execution": {
-  "blueprints": {
-    "python": {
+"environments": [
+  {
+    "id": "py",
+    "backend": "docker",
+    "capabilities": ["exec"],
+    "network": "egress",
+    "configuration": { "user": "1000:1000" },
+    "blueprint": {
       "base": "python:3.13-bookworm",
-      "initialize": ["apt-get update && apt-get install -y git gh", "pip install uv"],
+      "initialize": ["apt-get update && apt-get install -y git gh nodejs npm", "pip install uv"],
+      "setup": ["uv sync"],
+      "verify": ["uv run ruff check .", "uv run pytest"],
       "env": { "PYTHONUNBUFFERED": "1" },
       "cache": true,
-      "maxAgeHours": 168
+      "cpus": "2",
+      "memory": "4g"
     }
   }
-},
-"environments": [
-  { "id": "py", "backend": "docker", "capabilities": ["exec"],
-    "configuration": { "blueprint": "python" } }
 ]
 ```
 
-- **`base`**: qualsiasi immagine (Python, Go, Java...). Deve contenere ciò che serve all'agente scelto:
-  `git`, `gh`, `node` e la CLI dell'agente (`codex` o `claude`). Parti da `overlord-default:codex-node24`
-  se usi Node, altrimenti aggiungi questi pezzi in `initialize`.
-- **`initialize`**: comandi di shell eseguiti **una volta in build**, come root e con rete. Mai in
-  sessione. Vengono solo dalla configurazione amministrativa, mai da un repository.
-- **`env`**: variabili non segrete, presenti in ogni comando dell'ambiente.
-- **`cache: true`**: volume persistente su `/cache`, condiviso tra i lavori dello stesso blueprint, con
-  `npm`, `pnpm`, `yarn`, `pip`, `uv`, `go`, `cargo`, `gradle`, `maven` già puntati lì. Riduce l'avvio a
-  freddo. **Rischio**: una cache condivisa può essere avvelenata da un repository ostile e usata da un
-  altro; usa blueprint (e quindi cache) separati per repository di fiducia diversa.
-- **Tag e rinnovo**: l'immagine si chiama `overlord-blueprint:<hash>` del Dockerfile generato, quindi
-  cambiare `base` o `initialize` ne crea una nuova. Si ricostruisce se manca o è più vecchia di
-  `maxAgeHours` (default 168, con `--pull`). Le build avvengono **all'avvio**: cambiare un blueprint
-  richiede riavvio, come per i backend.
-- Non si può usare insieme a `image`. Solo backend docker locale (non SSH).
+| Campo            | Quando agisce      | Significato                                                                                                                                                             |
+| ---------------- | ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `base`           | build              | Immagine di partenza, qualsiasi toolchain. Deve avere `git`, `gh`, `node` e la CLI dell'agente. Il seed usa `overlord-default:codex-node24` (preparata da Compose).     |
+| `initialize`     | build, una volta   | Comandi di shell come root con rete (runtime, pacchetti di sistema). Mai in sessione.                                                                                   |
+| `setup`          | per checkout       | Eseguito una volta per checkout e revisione dei comandi, subito dopo `checkout_repository`. L'esito è nella risposta; non blocca l'agente.                              |
+| `verify`         | `run_verification` | Eseguita da Overlord, risultato e SHA registrati sul Work. Con `execution.requireVerification` le PR sono negate finché tutti i comandi non passano sull'ultimo commit. |
+| `env`            | ogni comando       | Variabili non segrete.                                                                                                                                                  |
+| `cache`          | ogni comando       | Volume persistente su `/cache` con npm, pnpm, yarn, pip, uv, go, cargo, gradle e maven già puntati lì.                                                                  |
+| `timeoutMs`      | setup/verify       | Timeout per comando (default 600000).                                                                                                                                   |
+| `cpus`, `memory` | runtime            | Limiti del container (default 2 e 4g).                                                                                                                                  |
+| `maxAgeHours`    | avvio              | Ricostruisce l'immagine se più vecchia (default 168).                                                                                                                   |
+
+Il browser non è un'immagine a parte: un ambiente con `capabilities: ["exec", "browser"]` deve
+installarlo nel proprio `initialize`, per esempio
+`npm install -g @playwright/mcp && npx --yes playwright install --with-deps chromium` con
+`PLAYWRIGHT_BROWSERS_PATH=/opt/playwright` in `env`. Senza `playwright-mcp` l'esecuzione fallisce con
+`unsupported_capability`.
+
+## Come diventa un'immagine
+
+- L'immagine è **derivata e content-addressed**: `overlord-blueprint:<hash>` del Dockerfile generato da
+  `base` e `initialize`. Cambiare solo `setup`, `verify`, `env` o `cache` non ricostruisce nulla.
+- All'avvio Overlord prepara le immagini di tutti gli ambienti (e rifà quelle più vecchie di
+  `maxAgeHours`). Se aggiungi o modifichi un ambiente a caldo, la prima esecuzione la costruisce: la
+  build è condivisa e continua anche se quell'allocazione va in timeout, quindi il tentativo
+  successivo la trova pronta.
+- Funziona anche sui backend SSH con docker remoto: il Dockerfile viaggia su stdin, senza contesto.
+
+## Un ambiente, una toolchain
+
+`setup` e `verify` valgono per **ogni** repository del lavoro. Repository con comandi diversi vanno su
+ambienti diversi (e regole diverse). Non c'è un livello organizzazione/repository come in Devin.
+
+## Cache condivisa: rischio
+
+Il volume `/cache` è condiviso tra i lavori che usano la stessa immagine. Una cache avvelenata da un
+repository ostile può essere letta da un altro. Usa blueprint (e quindi cache) distinti per
+repository con fiducia diversa, oppure `cache: false`.
 
 ## Confronto con Devin
 
 | Devin                                        | Overlord                                                                            |
 | -------------------------------------------- | ----------------------------------------------------------------------------------- |
-| Blueprint YAML, build, snapshot              | `execution.blueprints`, build, immagine `overlord-blueprint:<hash>`                 |
-| `initialize` (solo build)                    | `initialize`                                                                        |
-| `maintenance` (dipendenze)                   | ricetta `setup` per repository (`execution.repositories`)                           |
-| `knowledge` (comandi di riferimento)         | note per repository e playbook/skill; `verify` è **eseguito** da Overlord           |
-| Livelli enterprise/organizzazione/repository | un livello: il blueprint scelto dall'ambiente                                       |
+| Blueprint, build, snapshot                   | `blueprint`, build, immagine `overlord-blueprint:<hash>`                            |
+| `initialize`                                 | `initialize`                                                                        |
+| `maintenance`                                | `setup`                                                                             |
+| `knowledge` (riferimenti, non eseguiti)      | note per repository e playbook/skill; `verify` è invece **eseguito** da Overlord    |
+| Livelli enterprise/organizzazione/repository | un livello: l'ambiente                                                              |
 | Snapshot con repository e dipendenze dentro  | non fatto: i repository si clonano a ogni lavoro, la cache accorcia l'installazione |
-| Segreti cifrati nel blueprint                | non fatto (vedi sotto)                                                              |
+| Segreti cifrati                              | non fatto                                                                           |
 
 ## Non fatto
 
-- **Snapshot con repository e dipendenze già dentro.** Servirebbe clonare in build con un token in sola
-  lettura. Oggi la cache di pacchetti copre buona parte del beneficio.
-- **Servizi di appoggio** (database, code) come sidecar per Work.
-- **Docker dentro l'ambiente** (`docker compose` nei test): il container ha rootfs in sola lettura e
-  nessuna capability. Richiede un isolamento diverso (VM o runtime dedicato).
-- **Segreti di progetto** per i test: iniettarli nell'agente aumenta il rischio di esfiltrazione.
-  Andrebbero limitati ai comandi di verifica eseguiti da Overlord.
-- **Blueprint dentro il repository** (`.overlord/blueprint.yaml`): è contenuto non fidato, servirebbe
-  un'approvazione esplicita.
-- **Più livelli** (organizzazione + repository) e build differenziali.
+Snapshot con repository già dentro, servizi di appoggio (database, code), Docker dentro l'ambiente,
+segreti di progetto, blueprint dentro il repository (contenuto non fidato: servirebbe approvazione),
+più livelli e build differenziali.

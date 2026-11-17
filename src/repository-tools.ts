@@ -3,7 +3,7 @@ import express from "express";
 import type { WorkRepositories } from "@overlord/core/application";
 import type { SqliteExecutionRepository } from "@overlord/core/adapters/sqlite-executions";
 import type { WorkTools } from "./work-tools.js";
-import type { RepositoryRecipes } from "./recipes.js";
+import type { EnvironmentChecks } from "./checks.js";
 import type { PlanApproval } from "./approval.js";
 import { relayLinearMcp, type LinearMcpBridge } from "./linear-mcp.js";
 
@@ -20,7 +20,7 @@ export function repositoryTools(
       repository: string,
     ): Promise<{ token: string; expiresAt: number; revoke?: () => Promise<void> } | null>;
   },
-  recipes?: RepositoryRecipes,
+  checks?: EnvironmentChecks,
   approval?: PlanApproval,
 ) {
   const tokens = new Map<
@@ -280,8 +280,8 @@ export function repositoryTools(
             signal,
           );
           result = { ...checkout, path: "/workspace/" + checkout.directory };
-          if (recipes) {
-            const setup = await recipes.setup(executionId, checkout, signal);
+          if (checks) {
+            const setup = await checks.setup(executionId, checkout, signal);
             if (setup.status !== "skipped")
               result = { ...checkout, path: "/workspace/" + checkout.directory, setup };
           }

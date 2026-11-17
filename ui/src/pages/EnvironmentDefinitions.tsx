@@ -1,7 +1,21 @@
 import { useEffect, useState } from "react";
-import type { EnvironmentDefinition, OrchestrationConfig } from "@overlord/core/domain";
+import type {
+  EnvironmentBlueprint,
+  EnvironmentDefinition,
+  OrchestrationConfig,
+} from "@overlord/core/domain";
 import { api } from "../api";
 import { Notice, Panel } from "../components";
+const blankBlueprint = (): EnvironmentBlueprint => ({
+  base: "overlord-default:codex-node24",
+  initialize: [],
+  setup: [],
+  verify: [],
+  timeoutMs: 600000,
+  env: {},
+  cache: true,
+});
+const lines = (value: string) => value.split("\n").filter((line) => line.trim());
 export function EnvironmentDefinitions() {
   const [config, setConfig] = useState<OrchestrationConfig & { revision: number }>();
   const [form, setForm] = useState<EnvironmentDefinition>({
@@ -9,7 +23,8 @@ export function EnvironmentDefinitions() {
     version: 1,
     backend: "docker",
     capabilities: ["exec"],
-    configuration: { image: "overlord-default:codex-node24", user: "1000:1000" },
+    configuration: { user: "1000:1000" },
+    blueprint: blankBlueprint(),
     network: "egress",
   });
   const [editing, setEditing] = useState(false);
@@ -27,11 +42,14 @@ export function EnvironmentDefinitions() {
   useEffect(() => {
     void refresh().catch((e) => setError(String(e)));
   }, []);
+  const blueprint = form.blueprint ?? blankBlueprint();
+  const setBlueprint = (change: Partial<EnvironmentBlueprint>) =>
+    setForm({ ...form, blueprint: { ...blueprint, ...change } });
   return (
     <Panel title="Ambienti disponibili per nuovi lavori">
       <p>
-        Ambiente definisce immagine e backend. Durata e riuso si configurano nella regola. Backend
-        SSH devono essere registrati da amministratore.
+        Ambiente definisce toolchain (immagine), setup e verifica insieme. Durata e riuso si
+        configurano nella regola. Backend SSH devono essere registrati da amministratore.
       </p>
       {error && <Notice tone="error">{error}</Notice>}
       <div className="actions-row">
@@ -56,7 +74,8 @@ export function EnvironmentDefinitions() {
               version: 1,
               backend: "docker",
               capabilities: ["exec"],
-              configuration: { image: "overlord-default:codex-node24", user: "1000:1000" },
+              configuration: { user: "1000:1000" },
+              blueprint: blankBlueprint(),
               network: "egress",
             });
           }}
@@ -89,19 +108,45 @@ export function EnvironmentDefinitions() {
           />
         </label>
         <label>
-          Immagine container
+          Immagine di base
           <input
             required
-            value={form.configuration.image ?? ""}
-            onChange={(e) =>
-              setForm({ ...form, configuration: { ...form.configuration, image: e.target.value } })
-            }
+            value={blueprint.base}
+            onChange={(e) => setBlueprint({ base: e.target.value })}
           />
         </label>
         <p className="helper">
-          Immagine deve includere Codex e strumenti necessari. Predefinita viene preparata da
-          Compose. Utente resta non-root.
+          Deve contenere git, gh, node e la CLI dell'agente. Predefinita: preparata da Compose.
         </p>
+        <label>
+          Installazione (una riga per comando, eseguita solo in build)
+          <textarea
+            value={blueprint.initialize.join("\n")}
+            onChange={(e) => setBlueprint({ initialize: lines(e.target.value) })}
+          />
+        </label>
+        <label>
+          Setup per repository (una volta per checkout)
+          <textarea
+            value={blueprint.setup.join("\n")}
+            onChange={(e) => setBlueprint({ setup: lines(e.target.value) })}
+          />
+        </label>
+        <label>
+          Verifica (eseguita da Overlord, es. test e lint)
+          <textarea
+            value={blueprint.verify.join("\n")}
+            onChange={(e) => setBlueprint({ verify: lines(e.target.value) })}
+          />
+        </label>
+        <label>
+          <input
+            type="checkbox"
+            checked={blueprint.cache}
+            onChange={(e) => setBlueprint({ cache: e.target.checked })}
+          />{" "}
+          Cache pacchetti condivisa
+        </label>
         <button className="button button-primary" disabled={busy || !config}>
           Salva ambiente
         </button>

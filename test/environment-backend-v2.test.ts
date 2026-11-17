@@ -10,6 +10,16 @@ import type { EnvironmentSpec, ExecutionBackend } from "@overlord/core/applicati
 import { FakeBackend } from "./fixtures/environments.js";
 import { run } from "@overlord/core";
 
+const nodeBlueprint = {
+  base: "node:22",
+  initialize: [],
+  setup: [],
+  verify: [],
+  timeoutMs: 600000,
+  env: {},
+  cache: false,
+};
+
 function spec(backend: string, location: string): EnvironmentSpec {
   return {
     instanceId: randomUUID(),
@@ -18,7 +28,8 @@ function spec(backend: string, location: string): EnvironmentSpec {
       version: 1,
       backend,
       capabilities: ["exec"],
-      configuration: { image: "node:22" },
+      configuration: {},
+      blueprint: nodeBlueprint,
     },
     scope: { kind: "work", key: "work-1", tenantId: "tenant" },
     fingerprint: "spec-v1",
@@ -176,13 +187,13 @@ test("Docker configuration rejects unsupported privileges/mounts before provider
   });
   const request = spec("docker", "unused");
   for (const configuration of [
-    { image: "node:22", privileged: "true" },
-    { image: "--privileged" },
-    { image: "node:22", user: "0:0" },
+    { configuration: { privileged: "true" } },
+    { configuration: { image: "node:22" } },
+    { configuration: { user: "0:0" } },
   ]) {
     await assert.rejects(
       backend.provision(
-        { ...request, definition: { ...request.definition, configuration } },
+        { ...request, definition: { ...request.definition, ...configuration } },
         AbortSignal.timeout(5000),
       ),
       (error: unknown) =>

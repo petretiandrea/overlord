@@ -3,7 +3,7 @@ import test from "node:test";
 import type { EnvironmentService } from "@overlord/core/application";
 import type { ExecutionConfig, RepositoryCheckout } from "@overlord/core/domain";
 import { defaultExecutionConfig } from "@overlord/core/domain";
-import { RepositoryRecipes } from "../src/recipes.js";
+import { EnvironmentChecks } from "../src/checks.js";
 import { WorkTools } from "../src/work-tools.js";
 import { fixture } from "./fixtures/engine.js";
 
@@ -19,6 +19,28 @@ const checkout: RepositoryCheckout = {
   publishedHead: "b".repeat(40),
 };
 
+/** The one place checks come from: the blueprint of the Work's environment. */
+function withBlueprint(
+  f: Awaited<ReturnType<typeof fixture>>,
+  workId: string,
+  commands: { setup?: string[]; verify?: string[] },
+) {
+  const work = f.repository.getWork(workId)!;
+  work.route.environment = {
+    ...work.route.environment,
+    blueprint: {
+      base: "node:22",
+      initialize: [],
+      setup: commands.setup ?? [],
+      verify: commands.verify ?? [],
+      timeoutMs: 5000,
+      env: {},
+      cache: false,
+    },
+  };
+  f.repository.saveWorkState(work);
+}
+
 async function setup(overrides: Partial<ExecutionConfig> = {}) {
   const f = await fixture();
   const work = await f.service.create({
@@ -28,6 +50,7 @@ async function setup(overrides: Partial<ExecutionConfig> = {}) {
     environmentId: "docker",
     idempotencyKey: "verify-1",
   });
+  withBlueprint(f, work.id, { setup: ["npm ci"], verify: ["npm test", "npm run lint"] });
   await f.scheduler.tick();
   await f.scheduler.drain();
   const execution = f.repository.listExecutions(work.id).at(-1)!;
@@ -60,57 +83,50 @@ async function setup(overrides: Partial<ExecutionConfig> = {}) {
   };
   const config: ExecutionConfig = {
     ...defaultExecutionConfig,
-    repositories: {
-      "acme/backend": { setup: ["npm ci"], verify: ["npm test", "npm run lint"], timeoutMs: 5000 },
-    },
     requireVerification: true,
     ...overrides,
   };
-  const recipes = new RepositoryRecipes(
+  const checks = new EnvironmentChecks(
     f.repository,
     resources as unknown as EnvironmentService,
     () => config,
   );
-  return { f, work, execution, state, recipes };
+  return { f, work, execution, state, checks };
 }
 const signal = () => AbortSignal.timeout(5000);
 
-test("setup runs once per checkout and recipe revision, and reports failures without throwing", async () => {
-  const { f, execution, state, recipes } = await setup();
+test("setup runs once per checkout and setup revision, and reports failures without throwing", async () => {
+  const { f, execution, state, checks } = await setup();
   try {
-    const first = await recipes.setup(execution.id, checkout, signal());
+    const first = await checks.setup(execution.id, checkout, signal());
     assert.equal(first.status, "done");
     assert.deepEqual(
       first.outcomes.map((o) => o.command),
       ["npm ci"],
     );
-    const again = await recipes.setup(execution.id, checkout, signal());
+    const again = await checks.setup(execution.id, checkout, signal());
     assert.equal(again.status, "skipped");
     assert.equal(state.calls.filter((c) => c === "npm ci").length, 1);
     state.calls.length = 0;
     state.results.set("npm ci", 1);
-    // Different recipe revision → marker changes → runs again and fails visibly.
-    const changed = new RepositoryRecipes(
+    // Different setup commands → marker changes → runs again and fails visibly.
+    withBlueprint(f, execution.workId, { setup: ["npm ci --prefer-offline"], verify: [] });
+    const changed = new EnvironmentChecks(
       f.repository,
       {
         workspace: () => ({ repositories: [checkout] }),
-        execute: async (_w: string, _e: string, c: { args: readonly string[] }) => ({
-          exitCode: c.args[1].startsWith("test -f") ? 1 : 1,
-          output: "npm ERR!",
-        }),
+        execute: async () => ({ exitCode: 1, output: "npm ERR!" }),
       } as unknown as EnvironmentService,
-      () => ({
-        ...defaultExecutionConfig,
-        repositories: { "*": { setup: ["npm ci"], verify: [], timeoutMs: 5000 } },
-      }),
+      () => defaultExecutionConfig,
     );
     const failed = await changed.setup(execution.id, checkout, signal());
     assert.equal(failed.status, "failed");
     assert.match(failed.outcomes[0].summary, /npm ERR/);
-    // No recipe → nothing happens.
+    // No setup configured → nothing happens.
+    withBlueprint(f, execution.workId, { setup: [], verify: [] });
     assert.equal(
       (
-        await new RepositoryRecipes(
+        await new EnvironmentChecks(
           f.repository,
           {} as EnvironmentService,
           () => defaultExecutionConfig,
@@ -124,21 +140,18 @@ test("setup runs once per checkout and recipe revision, and reports failures wit
 });
 
 test("run_verification records authoritative results and gates PRs on the current commit", async () => {
-  const { f, work, execution, state, recipes } = await setup();
+  const { f, work, execution, state, checks } = await setup();
   try {
     // Nothing verified yet → denied.
-    await assert.rejects(recipes.assertVerified(execution.id, checkout, signal()), /non eseguita/);
+    await assert.rejects(checks.assertVerified(execution.id, checkout, signal()), /non eseguita/);
     // Dirty tree is denied even if verification ran.
-    const passed = await recipes.verify(execution.id, "c1", signal());
+    const passed = await checks.verify(execution.id, "c1", signal());
     assert.equal(passed.passed, true);
     assert.equal(passed.head, state.head);
     state.dirty = " M file.ts\n";
-    await assert.rejects(
-      recipes.assertVerified(execution.id, checkout, signal()),
-      /non committate/,
-    );
+    await assert.rejects(checks.assertVerified(execution.id, checkout, signal()), /non committate/);
     state.dirty = "";
-    await recipes.assertVerified(execution.id, checkout, signal());
+    await checks.assertVerified(execution.id, checkout, signal());
     const stored = f.repository.getWork(work.id)!.verifications!;
     assert.deepEqual(
       stored.map((v) => [v.source, v.command, v.status, v.head === state.head]),
@@ -149,12 +162,12 @@ test("run_verification records authoritative results and gates PRs on the curren
     );
     // New commit invalidates earlier results.
     state.head = "2".repeat(40);
-    await assert.rejects(recipes.assertVerified(execution.id, checkout, signal()), /ultimo commit/);
+    await assert.rejects(checks.assertVerified(execution.id, checkout, signal()), /ultimo commit/);
     // A failing check blocks, even if everything else passed.
     state.results.set("npm run lint", 1);
-    const failed = await recipes.verify(execution.id, "c1", signal());
+    const failed = await checks.verify(execution.id, "c1", signal());
     assert.equal(failed.passed, false);
-    await assert.rejects(recipes.assertVerified(execution.id, checkout, signal()), /fallita/);
+    await assert.rejects(checks.assertVerified(execution.id, checkout, signal()), /fallita/);
     // Agent-reported verification can never satisfy the gate.
     state.results.clear();
     const fresh = f.repository.getWork(work.id)!;
@@ -172,18 +185,18 @@ test("run_verification records authoritative results and gates PRs on the curren
       },
     ];
     f.repository.saveWorkState(fresh);
-    await assert.rejects(recipes.assertVerified(execution.id, checkout, signal()), /non eseguita/);
+    await assert.rejects(checks.assertVerified(execution.id, checkout, signal()), /non eseguita/);
   } finally {
     await f.close();
   }
 });
 
-test("verification gate is off without requireVerification or recipes; tool is exposed only when configured", async () => {
-  const { f, work, execution, recipes } = await setup({ requireVerification: false });
+test("verification gate is off without requireVerification or checks; tool is exposed only when configured", async () => {
+  const { f, work, execution, checks } = await setup({ requireVerification: false });
   try {
-    await recipes.assertVerified(execution.id, checkout, signal());
-    assert.equal(recipes.requiresVerification(checkout), false);
-    const tools = (r?: RepositoryRecipes) =>
+    await checks.assertVerified(execution.id, checkout, signal());
+    assert.equal(checks.requiresVerification(checkout), false);
+    const tools = (r?: EnvironmentChecks) =>
       new WorkTools(
         f.repository,
         {} as EnvironmentService,
@@ -195,15 +208,12 @@ test("verification gate is off without requireVerification or recipes; tool is e
       )
         .list(f.repository.getWork(work.id)!)
         .map((t) => t.name);
-    assert.ok(tools(recipes).includes("run_verification"));
+    assert.ok(tools(checks).includes("run_verification"));
     assert.ok(!tools().includes("run_verification"));
-    const empty = new RepositoryRecipes(
-      f.repository,
-      {} as EnvironmentService,
-      () => defaultExecutionConfig,
-    );
-    assert.ok(!tools(empty).includes("run_verification"));
-    await assert.rejects(recipes.verify(execution.id, "missing", signal()), /Checkout non pronto/);
+    // An environment whose blueprint has no verify commands exposes no tool.
+    withBlueprint(f, work.id, { setup: [], verify: [] });
+    assert.ok(!tools(checks).includes("run_verification"));
+    await assert.rejects(checks.verify(execution.id, "missing", signal()), /Checkout non pronto/);
   } finally {
     await f.close();
   }

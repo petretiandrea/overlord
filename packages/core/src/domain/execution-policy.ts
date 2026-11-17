@@ -97,13 +97,6 @@ export interface OutboxRecord {
   error: string | null;
   receipt?: { externalId: string; url?: string };
 }
-export interface RepositoryRecipe {
-  /** Run once per checkout (and again when the commands change), inside the checkout. */
-  setup: readonly string[];
-  /** Authoritative checks run by Overlord via run_verification. */
-  verify: readonly string[];
-  timeoutMs: number;
-}
 /** Administrator playbook: instructions injected when the first request matches the pattern. */
 export interface Playbook {
   id: string;
@@ -130,22 +123,6 @@ export type GitHubPermissionSet = Partial<
     "read" | "write"
   >
 >;
-/**
- * Administrator-defined toolchain for docker environments (the Devin "blueprint" idea, as a derived
- * image). An environment selects one with `configuration.blueprint`.
- */
-export interface EnvironmentBlueprint {
-  /** Image to start from; may be any toolchain image (Python, Go, Java, ...). */
-  base: string;
-  /** Shell commands run once at image build (as root, with network), never in a session. */
-  initialize: string[];
-  /** Non-secret environment variables for every command in the environment. */
-  env: Record<string, string>;
-  /** Mount a persistent package-cache volume at /cache shared by this blueprint's Works. */
-  cache: boolean;
-  /** Rebuild the image when older than this many hours (default 168). */
-  maxAgeHours?: number;
-}
 export interface ExecutionConfig {
   maxConcurrent: number;
   leaseMs: number;
@@ -156,9 +133,7 @@ export interface ExecutionConfig {
   allowNetworkEgress: boolean;
   allowedActions: readonly string[];
   allowedCredentials: readonly string[];
-  /** Recipes keyed by owner/name; "*" applies to every repository without its own entry. */
-  repositories?: Readonly<Record<string, RepositoryRecipe>>;
-  /** When true, PRs/managed pushes need Overlord-run verification passing on the current HEAD. */
+  /** When true, PRs need Overlord-run verification passing on the current HEAD. */
   requireVerification?: boolean;
   /** When true, publication stays blocked until a human approves the proposed plan. */
   requirePlanApproval?: boolean;
@@ -169,7 +144,6 @@ export interface ExecutionConfig {
   playbooks?: Playbook[];
   /** Agent token permissions (default contents+pull_requests write), with per-repository overrides. */
   github?: { permissions: GitHubPermissionSet; repositories?: Record<string, GitHubPermissionSet> };
-  blueprints?: Record<string, EnvironmentBlueprint>;
   channels?: { github?: ChannelConfig; slack?: ChannelConfig };
 }
 export const defaultExecutionConfig: Readonly<ExecutionConfig> = {

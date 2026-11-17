@@ -24,7 +24,7 @@ import { createLinearIntake } from "./unified-linear.js";
 import { KnowledgeInstructions, KnowledgeStore, knowledgeHttp } from "./knowledge.js";
 import { GitHubIssueIntake, slackHttp } from "./channels.js";
 import { githubWebhookHttp, PullRequestFollower } from "./pr-follow.js";
-import { prepareBlueprintImages, prepareExecutionImages } from "./images.js";
+import { prepareExecutionImages } from "./images.js";
 import { routingHttp } from "./routing-http.js";
 import { WorkspaceRegistry } from "@overlord/core/adapters/workspace-registry";
 import { SshTransport, SshWorkspaces } from "@overlord/ssh";
@@ -34,7 +34,7 @@ import { SharedAgentCatalog } from "@overlord/core/adapters/shared-agents";
 import { GitCheckouts } from "@overlord/core/adapters/git-checkouts";
 import { repositoryTools } from "./repository-tools.js";
 import { WorkTools } from "./work-tools.js";
-import { RepositoryRecipes } from "./recipes.js";
+import { EnvironmentChecks } from "./checks.js";
 import { PlanApproval } from "./approval.js";
 import { AgentStore, run } from "@overlord/core";
 import { createOverlordServer } from "./server.js";
@@ -65,7 +65,7 @@ const dataDir = resolve(process.env.OVERLORD_DATA_DIR ?? ".overlord");
 
 await mkdir(dataDir, { recursive: true, mode: 0o700 });
 const workerDocker = await verifyRuntimeWorker(dataDir);
-const blueprintImages = new Map<string, string>();
+const dockerBackends = new Map<string, DockerExecutionBackend>();
 
 const codexCredentials = new CodexChatGptCredentials(dataDir);
 const knowledge = new KnowledgeStore(dataDir);
@@ -105,14 +105,6 @@ let activeSettings!: OrchestrationSettings;
         "docker",
         new DockerExecutionBackend(owner, workspaceRoot, workerDocker, {
           allowNetworkEgress: settings.execution.enabled && settings.execution.allowNetworkEgress,
-          // Blueprints change only at restart, like backends: images are built at startup.
-          blueprint: (name) => {
-            const blueprint = settings.execution.blueprints?.[name];
-            const image = blueprintImages.get(name);
-            return blueprint && image
-              ? { image, env: blueprint.env, cache: blueprint.cache }
-              : undefined;
-          },
         }),
       ],
     ]);
@@ -163,6 +155,8 @@ let activeSettings!: OrchestrationSettings;
         ),
       );
     }
+    for (const [key, backend] of backends)
+      if (backend instanceof DockerExecutionBackend) dockerBackends.set(key, backend);
     resources = new EnvironmentService(
       environmentRepository,
       backends,
@@ -195,7 +189,7 @@ let activeSettings!: OrchestrationSettings;
       checkouts,
       (value) => createHash("sha256").update(value).digest("hex"),
     );
-    const recipes = new RepositoryRecipes(executions, resources, () => activeSettings.execution);
+    const checks = new EnvironmentChecks(executions, resources, () => activeSettings.execution);
     const approval = new PlanApproval(() => activeSettings.execution);
     tools = repositoryTools(
       executions,
@@ -219,7 +213,7 @@ let activeSettings!: OrchestrationSettings;
             throw new ExecutionFailure("policy_denied", "Linear issue context required");
           return linear.executionClient(work.integrationId.slice("linear:".length));
         },
-        recipes,
+        checks,
         approval,
         knowledge,
         (executionId, checkoutId, signal) =>
@@ -263,7 +257,7 @@ let activeSettings!: OrchestrationSettings;
           });
         },
       },
-      recipes,
+      checks,
       approval,
     );
     if (executions) {
@@ -405,20 +399,20 @@ let activeSettings!: OrchestrationSettings;
 }
 const work = new UnifiedWorkService(environmentRepository, configuration, scheduler);
 if (activeSettings.execution.enabled) {
-  const docker =
-    workerDocker ?? ((args: string[], signal: AbortSignal) => run("docker", args, { signal }));
-  for (const [name, tag] of await prepareBlueprintImages(
-    activeSettings.execution.blueprints ?? {},
-    configuration.peek().environments,
-    docker,
-  ))
-    blueprintImages.set(name, tag);
-}
-if (activeSettings.execution.enabled)
+  const environments = configuration.peek().environments;
   await prepareExecutionImages(
-    configuration.peek().environments,
+    environments,
     workerDocker ?? ((args: string[], signal: AbortSignal) => run("docker", args, { signal })),
   );
+  // Prebuild (and refresh stale) environment images so the first Work does not wait for a build.
+  for (const environment of environments) {
+    const backend = dockerBackends.get(environment.backend);
+    if (backend && environment.blueprint)
+      await backend.prepareImage(environment.blueprint, AbortSignal.timeout(3_600_000), {
+        refresh: true,
+      });
+  }
+}
 const intake = createLinearIntake(work, linearStore, publishers);
 const linear = await createManagedLinearIntegration(join(dataDir, "state.db"), dataDir, intake);
 for (const organizationId of linearStore.installedOrganizations()) {

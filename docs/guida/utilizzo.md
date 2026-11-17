@@ -5,6 +5,7 @@ Avvia servizi con [Compose](../compose.md). Apri http://127.0.0.1:3000/ e inseri
 ## Avvio manuale
 
 In Agenti configura istruzioni e modello. In Lavori descrivi richiesta e scegli:
+
 - Agente: istruzioni e modello riutilizzabili.
 - Spazio file: storage persistente, indipendente dai repository. Configurazione disponibile in Workspace.
 - Repository di riferimento: facoltativi, anche più di uno. Agente cerca nel catalogo GitHub App e aggiunge checkout durante lavoro.

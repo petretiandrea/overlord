@@ -34,7 +34,7 @@ process.stdin.on('end', () => {
   const directory = path.join(process.env.CODEX_HOME, 'sessions'); fs.mkdirSync(directory, {recursive: true});
   fs.writeFileSync(path.join(directory, 'fixture-thread.jsonl'), 'session');
   console.log(JSON.stringify({type:'thread.started',thread_id:'fixture-thread'}));
-  if (input === 'WAIT') { setTimeout(() => {}, 60000); return; }
+  if (input.endsWith('WAIT')) { setTimeout(() => {}, 60000); return; }
   console.log(JSON.stringify({type:'item.completed',item:{type:'agent_message',text:args.includes('resume') ? 'resumed' : 'started'}}));
   console.log(JSON.stringify({type:'turn.completed'}));
 });
@@ -67,7 +67,16 @@ process.stdin.on('end', () => {
             version: 1,
             backend: "docker",
             capabilities: ["exec"],
-            configuration: { image },
+            configuration: {},
+            blueprint: {
+              base: image,
+              initialize: [],
+              setup: [],
+              verify: [],
+              timeoutMs: 600000,
+              env: {},
+              cache: false,
+            },
           },
           scope: { kind: "work", key: work.id, tenantId: work.integrationId },
           fingerprint: "fixture",
@@ -88,7 +97,8 @@ process.stdin.on('end', () => {
               ...command,
               onLine: (line) => {
                 command.onLine?.(line);
-                if (command.input === "WAIT" && line.includes("thread.started")) waitStarted();
+                if (command.input?.endsWith("WAIT") && line.includes("thread.started"))
+                  waitStarted();
               },
             },
             signal,

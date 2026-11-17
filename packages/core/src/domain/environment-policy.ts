@@ -257,6 +257,7 @@ export function allocationFingerprintInput(
       configuration: Object.entries(environment.configuration).sort(([a], [b]) =>
         a.localeCompare(b),
       ),
+      blueprint: environment.blueprint ?? null,
     },
     workspace: { ...work.route.workspace, instanceId: workspaceId, location },
     runtime: work.route.agent.runtime,
