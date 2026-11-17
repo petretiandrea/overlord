@@ -109,7 +109,7 @@ Outbox OAuth usa ledger: scrittura incerta non viene duplicata automaticamente.
 ## GitHub App e strumenti repository
 
 Runtime riceve endpoint MCP `/execution-tools` con token temporaneo limitato a esecuzione attiva.
-Strumenti: `list_repositories`, `list_checkouts`, `checkout_repository`, `push_repository`.
+Strumenti: `list_repositories`, `list_checkouts`, `checkout_repository`; la pubblicazione è `git push` nativo, verificato da `create_pull_request`.
 Agente riceve inoltre `create_pull_request`. Per Work Linear, server MCP ufficiale `linear`
 viene collegato automaticamente attraverso proxy `/execution-linear`, con token temporaneo
 revocato a fine esecuzione. Overlord autentica richieste verso `https://mcp.linear.app/mcp`

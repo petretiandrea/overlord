@@ -12,7 +12,7 @@ export interface CheckoutOperations {
     checkout: RepositoryCheckout,
     signal: AbortSignal,
   ): Promise<{ initialHead: string }>;
-  push(
+  published(
     executionId: string,
     checkout: RepositoryCheckout,
     signal: AbortSignal,
@@ -124,7 +124,8 @@ export class WorkRepositories {
     );
     return result;
   }
-  async push(executionId: string, id: string, signal: AbortSignal) {
+  /** Records the published head after verifying the agent's native push; no managed push exists. */
+  async confirmPublished(executionId: string, id: string, signal: AbortSignal) {
     const work = this.work(executionId);
     let result!: RepositoryCheckout;
     await this.resources.updateWorkspace(work.id, signal, async (workspace, operationSignal) => {
@@ -132,7 +133,7 @@ export class WorkRepositories {
       const checkout = workspace.repositories?.find((entry) => entry.id === id);
       if (!checkout || checkout.status !== "ready")
         throw new EnvironmentError("not_found", "Checkout non pronto");
-      const pushed = await this.operations.push(executionId, checkout, operationSignal);
+      const pushed = await this.operations.published(executionId, checkout, operationSignal);
       this.work(executionId);
       checkout.publishedHead = pushed.head;
       result = structuredClone(checkout);

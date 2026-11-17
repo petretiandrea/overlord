@@ -204,7 +204,12 @@ test("GitHub manifest callback configures App without exposing PEM to browser", 
       manifest: { redirect_url: string; default_permissions: Record<string, string> };
     };
     assert.equal(action, "https://github.com/settings/apps/new");
-    assert.deepEqual(manifest.default_permissions, { contents: "write", pull_requests: "write" });
+    assert.deepEqual(manifest.default_permissions, {
+      contents: "write",
+      pull_requests: "write",
+      issues: "write",
+      checks: "read",
+    });
     assert.equal(manifest.redirect_url.startsWith(`${base}/github/app/callback/`), true);
     const callback = await fetch(`${manifest.redirect_url}?code=one-time-code`);
     assert.equal(callback.status, 200);
@@ -214,6 +219,56 @@ test("GitHub manifest callback configures App without exposing PEM to browser", 
   } finally {
     await app.close();
     store.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("agent leases are narrowed to requested permissions, never cached, and revocable", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "overlord-lease-"));
+  const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const pem = privateKey.export({ type: "pkcs8", format: "pem" }).toString();
+  const bodies: string[] = [];
+  const revoked: string[] = [];
+  let issued = 0;
+  const request = (async (url: string | URL | Request, init?: RequestInit) => {
+    const path = new URL(String(url)).pathname;
+    const bearer = String(new Headers(init?.headers).get("authorization")).replace("Bearer ", "");
+    if (path === "/app") return Response.json({ slug: "overlord-test" });
+    if (path === "/repos/acme/project/installation") return Response.json({ id: 7 });
+    if (path === "/users/overlord-test%5Bbot%5D")
+      return Response.json({ id: 1, login: "overlord-test[bot]", type: "Bot" });
+    if (path === "/installation/token" && init?.method === "DELETE") {
+      revoked.push(bearer);
+      return new Response(null, { status: 204 });
+    }
+    if (path === "/app/installations/7/access_tokens") {
+      bodies.push(String(init?.body));
+      return Response.json({
+        token: "token-" + ++issued,
+        expires_at: new Date(Date.now() + 3_600_000).toISOString(),
+      });
+    }
+    return Response.json({}, { status: 404 });
+  }) as typeof fetch;
+  try {
+    const auth = new GitHubAppAuth(dir, request);
+    await auth.configure({ appId: "123", privateKey: pem });
+    bodies.length = 0;
+    const repo = "https://github.com/acme/project.git";
+    const read = { contents: "read" } as const;
+    const a = await auth.lease(repo, { permissions: read });
+    const b = await auth.lease(repo, { permissions: read });
+    assert.equal(a!.token, b!.token, "operation tokens may be shared");
+    assert.deepEqual(JSON.parse(bodies[0]), { repositories: ["project"], permissions: read });
+    const write = { contents: "write", issues: "write" } as const;
+    const first = await auth.lease(repo, { permissions: write, fresh: true });
+    const second = await auth.lease(repo, { permissions: write, fresh: true });
+    assert.notEqual(first!.token, second!.token, "agent tokens are never shared");
+    assert.deepEqual(JSON.parse(bodies.at(-1)!).permissions, write);
+    await first!.revoke!();
+    assert.deepEqual(revoked, [first!.token]);
+    assert.equal(a!.revoke, undefined);
+  } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });

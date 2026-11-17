@@ -42,7 +42,7 @@ process.stdin.on('end',async()=>{try{
    let originalBase;try{originalBase=await git([...args,'rev-parse','--verify','refs/heads/'+c.ref]);}catch{}
    if(originalBase!==initialHead){console.error('Existing checkout base differs; files preserved');process.exitCode=6;return;}
  }
- if(p.op==='push'){
+ if(p.op==='published'){
    if(!p.allowLocal&&!p.token)throw Error('credential');
    if(await git([...args,'status','--porcelain']))throw Error('Commit modifiche prima del push');
    const head=await git([...args,'rev-parse','HEAD']);
@@ -53,8 +53,8 @@ process.stdin.on('end',async()=>{try{
    const commits=await git([...args,'log','--format=%an%x09%ae%x09%cn%x09%ce',head,'^'+initialHead,'^'+upstreamHead]);
    const expected=[identity.name,identity.email,identity.name,identity.email].join('\t');
    if(commits&&commits.split('\n').some(line=>line.replace(/\r$/,'')!==expected)){console.error('Push rejected: every new commit must use GitHub App bot as author and committer');process.exitCode=3;return;}
-   try{await git([...args,'push','--',c.repository,head+':refs/heads/'+c.branch]);}
-   catch(error){if(/non-fast-forward|fetch first/.test(String(error.stderr||''))){console.error('Push rejected: remote branch diverged; publish to a new branch without force-push');process.exitCode=4;return;}throw error;}
+   const remoteHead=(await git([...args,'ls-remote','--',c.repository,'refs/heads/'+c.branch])).split(/\s/)[0];
+   if(remoteHead!==head){console.error('Branch not published');process.exitCode=4;return;}
    console.log(JSON.stringify({head}));
  }else console.log(JSON.stringify({initialHead}));
  }catch{console.error('Checkout/push failed: verify selected repository, branch, committed files and access');process.exitCode=2;}});
@@ -74,8 +74,9 @@ export class GitCheckouts implements CheckoutOperations {
   checkout(executionId: string, checkout: RepositoryCheckout, signal: AbortSignal) {
     return this.invoke<{ initialHead: string }>("checkout", executionId, checkout, signal);
   }
-  push(executionId: string, checkout: RepositoryCheckout, signal: AbortSignal) {
-    return this.invoke<{ head: string }>("push", executionId, checkout, signal);
+  /** Confirms the native-pushed branch equals local HEAD and every new commit is by the App bot. */
+  published(executionId: string, checkout: RepositoryCheckout, signal: AbortSignal) {
+    return this.invoke<{ head: string }>("published", executionId, checkout, signal);
   }
   private async invoke<T>(
     op: string,
@@ -107,12 +108,12 @@ export class GitCheckouts implements CheckoutOperations {
     if (result.exitCode === 3)
       throw new EnvironmentError(
         "policy_denied",
-        "Push rifiutato: autore e committer di ogni nuovo commit devono essere bot della GitHub App",
+        "Pubblicazione rifiutata: autore e committer di ogni nuovo commit devono essere bot della GitHub App",
       );
     if (result.exitCode === 4)
       throw new EnvironmentError(
         "conflict",
-        "Push rifiutato: branch remota divergente (non-fast-forward). Pubblica su nuova branch con Git nativo; non usare force-push senza autorizzazione.",
+        "Branch non pubblicata: il commit corrente non coincide con la branch remota. Esegui git push origin HEAD:refs/heads/<branch assegnata> senza force-push e riprova.",
       );
     if (result.exitCode === 5)
       throw new EnvironmentError(

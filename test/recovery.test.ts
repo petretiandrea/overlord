@@ -126,10 +126,10 @@ test("recovery: diverged push is rejected without losing commits, which publish 
     await f.git(f.source, ["commit", "--allow-empty", "-m", "independent"]);
     const remoteTip = await f.git(f.source, ["rev-parse", "HEAD"]);
     await f.git(f.source, ["update-ref", "refs/heads/" + ready.branch, remoteTip]);
-    await assert.rejects(
-      f.adapter.push("e", ready, f.signal),
-      /branch remota divergente \(non-fast-forward\)/,
-    );
+    // The agent's native push is rejected by the remote (non-fast-forward)...
+    await assert.rejects(f.git(f.folder, ["push", "origin", "HEAD:refs/heads/" + ready.branch]));
+    // ...and Overlord refuses to treat the diverged branch as published.
+    await assert.rejects(f.adapter.published("e", ready, f.signal), /Branch non pubblicata/);
     // Nothing lost locally, nothing forced remotely.
     assert.equal(await f.git(f.folder, ["rev-parse", "HEAD"]), local);
     assert.equal(await f.git(f.source, ["rev-parse", ready.branch]), remoteTip);

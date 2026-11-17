@@ -45,6 +45,7 @@ import {
   createGitHubAuthIntegration,
   GitHubAppAuth,
   GitHubAppApiError,
+  type GitHubPermissions,
   GitHubPullRequestPublisher,
 } from "@overlord/github";
 import {
@@ -174,7 +175,8 @@ let activeSettings!: OrchestrationSettings;
       },
       async (repository) => {
         new ScopedCredentials().authorize("repository.write", settings.execution);
-        return githubAuth.lease(repository);
+        // Clone and publication checks only read the repository.
+        return githubAuth.lease(repository, { permissions: { contents: "read" } });
       },
     );
     const repositories = new WorkRepositories(
@@ -211,6 +213,8 @@ let activeSettings!: OrchestrationSettings;
         recipes,
         approval,
         knowledge,
+        (executionId, checkoutId, signal) =>
+          repositories.confirmPublished(executionId, checkoutId, signal),
       ),
       {
         available: (work) =>
@@ -234,7 +238,21 @@ let activeSettings!: OrchestrationSettings;
           activeSettings.execution.allowedCredentials.includes("github.write") &&
           activeSettings.execution.allowedCredentials.includes("repository.write") &&
           activeSettings.execution.allowedActions.includes("github.cli"),
-        issue: (repository) => githubAuth.lease(repository),
+        issue: (repository) => {
+          const github = activeSettings.execution.github;
+          const name = repository.replace(/^https:\/\/github.com\//, "").replace(/\.git$/, "");
+          const override = Object.entries(github?.repositories ?? {}).find(
+            ([key]) => key.toLowerCase() === name.toLowerCase(),
+          )?.[1];
+          return githubAuth.lease(repository, {
+            permissions: (override ??
+              github?.permissions ?? {
+                contents: "write",
+                pull_requests: "write",
+              }) as GitHubPermissions,
+            fresh: true,
+          });
+        },
       },
       recipes,
       approval,
@@ -304,7 +322,9 @@ let activeSettings!: OrchestrationSettings;
         "github",
         new GitHubPullRequestPublisher(async (repository) => {
           credentials.authorize("github.write", settings.execution);
-          const lease = await githubAuth.lease(repository);
+          const lease = await githubAuth.lease(repository, {
+            permissions: { pull_requests: "write", contents: "read" },
+          });
           if (!lease)
             throw new ExecutionFailure(
               "policy_denied",

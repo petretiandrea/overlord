@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { EnvironmentService, ExecutionScheduler } from "@overlord/core/application";
 import type { SqliteExecutionRepository } from "@overlord/core/adapters/sqlite-executions";
-import { ExecutionFailure, type Work } from "@overlord/core/domain";
+import { ExecutionFailure, type RepositoryCheckout, type Work } from "@overlord/core/domain";
 import type { LinearClient } from "@overlord/linear";
 import type { RepositoryRecipes } from "./recipes.js";
 import type { PlanApproval } from "./approval.js";
@@ -72,7 +72,7 @@ const progressTools: ExecutionTool[] = [
 const pullRequestTool: ExecutionTool = {
   name: "create_pull_request",
   description:
-    "Create or find PR for an attached, published checkout. Returns actual GitHub URL immediately. For Linear Work, also attaches PR to issue. Commit and push_repository first.",
+    "Create or find PR for an attached, published checkout. Returns actual GitHub URL immediately. For Linear Work, also attaches PR to issue. Commit and git push the assigned branch first; Overlord verifies the push and that commits are by the App bot.",
   inputSchema: schema({ checkoutId: string, title: string, body: string }, [
     "checkoutId",
     "title",
@@ -109,6 +109,11 @@ export class WorkTools {
     private readonly recipes?: RepositoryRecipes,
     private readonly approval?: PlanApproval,
     private readonly knowledge?: KnowledgeStore,
+    private readonly publication?: (
+      executionId: string,
+      checkoutId: string,
+      signal: AbortSignal,
+    ) => Promise<RepositoryCheckout>,
   ) {}
   list(_work: Work): ExecutionTool[] {
     return [
@@ -277,18 +282,20 @@ export class WorkTools {
       return this.recipes!.verify(executionId, field("checkoutId", true, 128)!, signal);
     if (name === "create_pull_request") {
       const checkoutId = field("checkoutId", true, 128)!;
-      const checkout = this.resources
+      const found = this.resources
         .workspace(work.id)
         ?.repositories?.find((item) => item.id === checkoutId);
-      if (
-        !checkout ||
-        checkout.status !== "ready" ||
-        !checkout.publishedHead ||
-        checkout.publishedHead === checkout.initialHead
-      )
-        throw new Error("Checkout must contain published changes; call push_repository first");
+      if (!found || found.status !== "ready") throw new Error("Checkout non pronto");
+      let checkout: RepositoryCheckout = found;
       const blocked = this.approval?.blocked(work);
       if (blocked) throw new Error(blocked);
+      // The agent pushes natively; Overlord only confirms the remote branch equals HEAD
+      // and that every new commit is authored and committed by the App bot.
+      if (this.publication) checkout = await this.publication(executionId, checkoutId, signal);
+      if (!checkout.publishedHead || checkout.publishedHead === checkout.initialHead)
+        throw new Error(
+          "Checkout must contain published changes: commit, then git push the assigned branch",
+        );
       await this.recipes?.assertVerified(executionId, checkout, signal);
       const title = field("title", true, 256)!,
         body = field("body", true, 30000)!;

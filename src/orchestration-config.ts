@@ -11,6 +11,14 @@ const channel = z.strictObject({
   allowedUsers: z.array(z.string().trim().min(1)).max(100).default([]),
   allowedRepositories: z.array(z.string().trim().min(1)).max(100).optional(),
 });
+const permissionSet = z.strictObject({
+  contents: z.enum(["read", "write"]).optional(),
+  pull_requests: z.enum(["read", "write"]).optional(),
+  issues: z.enum(["read", "write"]).optional(),
+  checks: z.enum(["read", "write"]).optional(),
+  statuses: z.enum(["read", "write"]).optional(),
+  actions: z.enum(["read", "write"]).optional(),
+});
 const version = z.number().int().positive();
 const strings = z.record(z.string().min(1), z.string());
 const policySchema = z.strictObject({
@@ -165,6 +173,14 @@ export const orchestrationConfigSchema = z
         requireVerification: z.boolean().default(false),
         requirePlanApproval: z.boolean().default(false),
         maxFollowUps: z.number().int().min(0).max(20).default(3),
+        github: z
+          .strictObject({
+            permissions: permissionSet.default({ contents: "write", pull_requests: "write" }),
+            repositories: z
+              .record(z.string().regex(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/), permissionSet)
+              .optional(),
+          })
+          .default({ permissions: { contents: "write", pull_requests: "write" } }),
         channels: z
           .strictObject({
             github: channel.optional(),
@@ -210,6 +226,7 @@ export const orchestrationConfigSchema = z
         requirePlanApproval: false,
         maxFollowUps: 3,
         playbooks: [],
+        github: { permissions: { contents: "write", pull_requests: "write" } as const },
         channels: {},
         enabled: false,
       })),

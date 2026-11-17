@@ -18,8 +18,11 @@ interface InstallationToken {
   expiresAt: number;
 }
 
+export type GitHubPermissions = Readonly<Record<string, "read" | "write">>;
 interface RepositoryLease extends InstallationToken {
   gitIdentity: { name: string; email: string };
+  /** Present for fresh leases: invalidates the token at GitHub. */
+  revoke?: () => Promise<void>;
 }
 
 export class GitHubAppApiError extends Error {
@@ -246,7 +249,14 @@ export class GitHubAppAuth {
     return env;
   }
 
-  async lease(repository: string): Promise<RepositoryLease | null> {
+  /**
+   * Repository-scoped token. `permissions` narrows it below the App's grant; `fresh` skips the
+   * shared cache and returns `revoke` so the caller can invalidate it when done.
+   */
+  async lease(
+    repository: string,
+    options: { permissions?: GitHubPermissions; fresh?: boolean } = {},
+  ): Promise<RepositoryLease | null> {
     if (!this.settings) return null;
     let owner: string;
     let name: string;
@@ -271,8 +281,18 @@ export class GitHubAppAuth {
       installationId = installation.id;
       this.installationIds.set(key, installationId);
     }
-    const token = await this.installationToken(installationId, this.settings, name);
-    return { ...token, gitIdentity: (await this.gitIdentity(token.token))! };
+    const token = await this.installationToken(
+      installationId,
+      this.settings,
+      name,
+      options.permissions,
+      options.fresh,
+    );
+    return {
+      ...token,
+      gitIdentity: (await this.gitIdentity(token.token))!,
+      ...(options.fresh ? { revoke: () => this.revoke(token.token) } : {}),
+    };
   }
 
   /** Bot display identity only. Lookup is authenticated; installation tokens never enter agent environment. */
@@ -333,23 +353,47 @@ export class GitHubAppAuth {
     id: number,
     settings: GitHubAppSettings,
     repository?: string,
+    permissions?: GitHubPermissions,
+    fresh = false,
   ): Promise<InstallationToken> {
-    const cacheKey = `${id}:${repository?.toLowerCase() ?? "*"}`;
-    const cached = this.tokens.get(cacheKey);
+    const cacheKey = `${id}:${repository?.toLowerCase() ?? "*"}:${JSON.stringify(permissions ?? null)}`;
+    const cached = fresh ? undefined : this.tokens.get(cacheKey);
     if (cached && cached.expiresAt > Date.now() + 5 * 60_000) return cached;
     const result = await this.api<{ token: string; expires_at: string }>(
       `/app/installations/${id}/access_tokens`,
       settings,
       "POST",
       undefined,
-      repository ? { repositories: [repository] } : undefined,
+      repository || permissions
+        ? {
+            ...(repository ? { repositories: [repository] } : {}),
+            ...(permissions ? { permissions } : {}),
+          }
+        : undefined,
     );
     const expiresAt = Date.parse(result.expires_at);
     if (!result.token || !Number.isFinite(expiresAt) || expiresAt <= Date.now())
       throw new Error("Invalid GitHub installation token response");
     const token = { token: result.token, expiresAt };
-    this.tokens.set(cacheKey, token);
+    if (!fresh) this.tokens.set(cacheKey, token);
     return token;
+  }
+
+  /** Best effort: an expired or already revoked token is not an error. */
+  async revoke(token: string): Promise<void> {
+    try {
+      await this.request(`${this.apiBase}/installation/token`, {
+        method: "DELETE",
+        headers: {
+          authorization: `Bearer ${token}`,
+          accept: "application/vnd.github+json",
+          "x-github-api-version": "2022-11-28",
+        },
+        signal: AbortSignal.timeout(10_000),
+      });
+    } catch {
+      // Token still expires on its own within the hour.
+    }
   }
 
   private async api<T>(

@@ -26,10 +26,11 @@ vale per i lavori successivi; permessi e backend richiedono riavvio.
 - **Verifica**: tool `run_verification {checkoutId}`. Overlord esegue i comandi nel checkout e
   registra sul Work risultato, esito e SHA del commit (`source: "overlord"`). Non è
   auto-dichiarata dall'agente.
-- **`requireVerification`**: `push_repository` e `create_pull_request` sono negati finché ogni
+- **`requireVerification`**: `create_pull_request` è negata finché ogni
   comando di verifica non è passato sull'**ultimo commit** e l'albero è pulito.
 - Limite: `git push` e `gh pr create` nativi non passano dal gate (usano token App già emessi).
-  Per bloccarli serve anche `requirePlanApproval`, che nega i token.
+  Per bloccarli serve `requirePlanApproval` (nega i token) e, soprattutto, una protezione del branch
+  su GitHub (ruleset con check obbligatori, App senza bypass).
 - I comandi vengono solo dalla configurazione amministrativa, mai dal modello.
 
 ## Approvazione del piano

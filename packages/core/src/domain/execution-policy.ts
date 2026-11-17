@@ -121,6 +121,13 @@ export interface ChannelConfig {
   allowedUsers: string[];
   allowedRepositories?: string[];
 }
+/** GitHub App permission names an administrator may grant to agent tokens. */
+export type GitHubPermissionSet = Partial<
+  Record<
+    "contents" | "pull_requests" | "issues" | "checks" | "statuses" | "actions",
+    "read" | "write"
+  >
+>;
 export interface ExecutionConfig {
   maxConcurrent: number;
   leaseMs: number;
@@ -142,6 +149,8 @@ export interface ExecutionConfig {
   /** Per-Work limits; when exceeded the next execution is denied and the Work needs attention. */
   budget?: WorkBudget;
   playbooks?: Playbook[];
+  /** Agent token permissions (default contents+pull_requests write), with per-repository overrides. */
+  github?: { permissions: GitHubPermissionSet; repositories?: Record<string, GitHubPermissionSet> };
   channels?: { github?: ChannelConfig; slack?: ChannelConfig };
 }
 export const defaultExecutionConfig: Readonly<ExecutionConfig> = {

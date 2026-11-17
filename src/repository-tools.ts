@@ -16,20 +16,33 @@ export function repositoryTools(
   linear?: LinearMcpBridge,
   github?: {
     available(): boolean;
-    issue(repository: string): Promise<{ token: string; expiresAt: number } | null>;
+    issue(
+      repository: string,
+    ): Promise<{ token: string; expiresAt: number; revoke?: () => Promise<void> } | null>;
   },
   recipes?: RepositoryRecipes,
   approval?: PlanApproval,
 ) {
   const tokens = new Map<
     string,
-    { executionId: string; controller: AbortController; linearSession: { id?: string } }
+    {
+      executionId: string;
+      controller: AbortController;
+      linearSession: { id?: string };
+      revokers: (() => Promise<void>)[];
+    }
   >();
   const issue = (executionId: string) => {
     const endpoint = url() + "/execution-tools";
     const token = randomBytes(32).toString("hex");
     const controller = new AbortController();
-    tokens.set(token, { executionId, controller, linearSession: {} });
+    const grant: {
+      executionId: string;
+      controller: AbortController;
+      linearSession: { id?: string };
+      revokers: (() => Promise<void>)[];
+    } = { executionId, controller, linearSession: {}, revokers: [] };
+    tokens.set(token, grant);
     const execution = repository.getExecution(executionId);
     const work = execution && repository.getWork(execution.workId);
     return {
@@ -42,6 +55,8 @@ export function repositoryTools(
       release: () => {
         controller.abort();
         tokens.delete(token);
+        // Agent-held GitHub tokens die with the execution instead of lingering for an hour.
+        for (const revoke of grant.revokers.splice(0)) void revoke();
       },
     };
   };
@@ -71,17 +86,6 @@ export function repositoryTools(
         type: "object",
         properties: { repository: { type: "string" }, ref: { type: "string" } },
         required: ["repository"],
-        additionalProperties: false,
-      },
-    },
-    {
-      name: "push_repository",
-      description:
-        "Push committed changes in an attached checkout using repository-scoped credentials. Commit with git first, then call create_pull_request when requested.",
-      inputSchema: {
-        type: "object",
-        properties: { checkoutId: { type: "string" } },
-        required: ["checkoutId"],
         additionalProperties: false,
       },
     },
@@ -138,6 +142,7 @@ export function repositoryTools(
           !github.available()
         )
           throw Error("unavailable");
+        if (lease.revoke) grant.revokers.push(lease.revoke);
         res.json({ token: lease.token, expiresAt: lease.expiresAt });
       } catch {
         res.status(502).json({ error: "Repository-scoped GitHub App credential unavailable" });
@@ -281,19 +286,6 @@ export function repositoryTools(
           }
           break;
         }
-        case "push_repository":
-          {
-            const blocked = approval?.blocked(repository.getWork(execution.workId)!);
-            if (blocked) throw new Error(blocked);
-          }
-          if (recipes) {
-            const target = repositories
-              .list(execution.workId)
-              .find((entry) => entry.id === field("checkoutId")!);
-            if (target) await recipes.assertVerified(executionId, target, signal);
-          }
-          result = await repositories.push(executionId, field("checkoutId")!, signal);
-          break;
         default:
           if (!actions || !body.params?.name) throw new Error("Unknown tool");
           result = await actions.call(executionId, body.params.name, args, signal);

@@ -49,7 +49,7 @@ test("scoped MCP attaches multiple repositories and creates separate authorized 
         if (checkout.ref === "feature/not-created-yet") throw Error("Base ref does not exist");
         return { initialHead: "a".repeat(40) };
       },
-      async push() {
+      async published() {
         return { head: "b".repeat(40) };
       },
     },
@@ -70,6 +70,10 @@ test("scoped MCP attaches multiple repositories and creates separate authorized 
       async () => {
         throw Error("No Linear tools for this integration");
       },
+      undefined,
+      undefined,
+      undefined,
+      (e, c, g) => service.confirmPublished(e, c, g),
     ),
     undefined,
     {
@@ -155,7 +159,6 @@ test("scoped MCP attaches multiple repositories and creates separate authorized 
     assert.equal((await credential("other/backend")).status, 403);
     assert.equal(checkouts.length, 2);
     for (const entry of checkouts) {
-      await invoke("push_repository", { checkoutId: entry.id });
       assert.notEqual(
         (
           await invoke("create_pull_request", {
@@ -256,6 +259,7 @@ test("official Linear MCP works alongside durable plan and linked PR tools", asy
     randomUUID,
     (value) => createHash("sha256").update(value).digest("hex"),
   );
+  let pushedNatively = false;
   const service = new WorkRepositories(
     repository,
     resources,
@@ -274,7 +278,8 @@ test("official Linear MCP works alongside durable plan and linked PR tools", asy
       async checkout() {
         return { initialHead: "a".repeat(40) };
       },
-      async push() {
+      async published() {
+        if (!pushedNatively) throw Error("Branch non pubblicata");
         return { head: "b".repeat(40) };
       },
     },
@@ -357,6 +362,10 @@ test("official Linear MCP works alongside durable plan and linked PR tools", asy
         return [{ id: "doing", name: "In progress", type: "started" }];
       },
     }),
+    undefined,
+    undefined,
+    undefined,
+    (e, c, g) => service.confirmPublished(e, c, g),
   );
   const app = express(),
     server = createServer(app);
@@ -521,7 +530,7 @@ test("official Linear MCP works alongside durable plan and linked PR tools", asy
         body: "Verified changes",
       };
       assert.equal((await invoke("create_pull_request", pr)).isError, true);
-      await call("push_repository", { checkoutId: checkout.id });
+      pushedNatively = true;
       const receipt = await call("create_pull_request", pr);
       assert.equal(receipt.url, "https://github.com/acme/backend/pull/1");
       assert.equal(receipt.linkedToLinear, true);

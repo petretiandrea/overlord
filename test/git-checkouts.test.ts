@@ -88,7 +88,8 @@ test("multiple checkouts preserve files; only GitHub App author AND committer ca
         await git(folder, ["log", "-1", "--format=%an|%ae|%cn|%ce"]),
         [identity.name, identity.email, identity.name, identity.email].join("|"),
       );
-      const published = await adapter.push("execution", checkout, signal);
+      await git(folder, ["push", "origin", "HEAD:refs/heads/" + checkout.branch]);
+      const published = await adapter.published("execution", checkout, signal);
       assert.equal(await git(source, ["rev-parse", checkout.branch]), published.head);
     }
     const checkout = checkouts[0],
@@ -101,7 +102,8 @@ test("multiple checkouts preserve files; only GitHub App author AND committer ca
     });
     await git(folder, ["fetch", "origin", "main"]);
     await git(folder, ["merge", "--no-edit", "FETCH_HEAD"]);
-    const merged = await adapter.push("execution", checkout, signal);
+    await git(folder, ["push", "origin", "HEAD:refs/heads/" + checkout.branch]);
+    const merged = await adapter.published("execution", checkout, signal);
     assert.equal(await git(checkout.repository, ["rev-parse", checkout.branch]), merged.head);
     const published = await git(folder, ["rev-parse", "HEAD"]);
     for (const overrides of [
@@ -111,17 +113,14 @@ test("multiple checkouts preserve files; only GitHub App author AND committer ca
       { GIT_COMMITTER_EMAIL: "human@example.com" },
     ]) {
       await git(folder, ["commit", "--allow-empty", "-m", "wrong identity"], overrides);
-      await assert.rejects(adapter.push("execution", checkout, signal), /autore e committer/);
+      await assert.rejects(adapter.published("execution", checkout, signal), /autore e committer/);
       assert.equal(await git(checkout.repository, ["rev-parse", checkout.branch]), published);
       await git(folder, ["reset", "--hard", published]);
     }
     await git(checkout.repository, ["commit", "--allow-empty", "-m", "independent remote change"]);
     const remoteTip = await git(checkout.repository, ["rev-parse", "HEAD"]);
     await git(checkout.repository, ["update-ref", "refs/heads/" + checkout.branch, remoteTip]);
-    await assert.rejects(
-      adapter.push("execution", checkout, signal),
-      /branch remota divergente \(non-fast-forward\)/,
-    );
+    await assert.rejects(adapter.published("execution", checkout, signal), /Branch non pubblicata/);
     assert.equal(await git(checkout.repository, ["rev-parse", checkout.branch]), remoteTip);
     await writeFile(join(folder, "dirty.txt"), "preserve\n");
     const attached = { ...workspace, repositories: checkouts };

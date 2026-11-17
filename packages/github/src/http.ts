@@ -40,7 +40,12 @@ export function createGitHubAuthIntegration(
       redirect_url: callback.href,
       hook_attributes: { url: "https://example.com/overlord-webhook", active: false },
       public: false,
-      default_permissions: { contents: "write", pull_requests: "write" },
+      default_permissions: {
+        contents: "write",
+        pull_requests: "write",
+        issues: "write",
+        checks: "read",
+      },
       default_events: [],
     };
     const action = owner
