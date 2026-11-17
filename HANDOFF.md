@@ -6,12 +6,12 @@ Documento operativo per continuare lavoro sul progetto; non è guida utente.
 ## Leggere prima di agire
 
 1. Leggi questo documento e istruzioni `AGENTS.md` fornite nella sessione.
-2. Controlla `git status --short`: working tree contiene implementazione estesa, cancellazioni intenzionali e file non tracciati. Non fare reset, clean o ripristino massivo.
-3. Leggi [design originale](overloard-design-v2.md) e [stato implementato](docs/guida/design-v2.md).
+2. Controlla `git status --short`. Il lavoro è committato su `main` (nessun PR: si pusha direttamente). Non fare reset, clean o ripristino massivo.
+3. Leggi [design originale](overlord-design-v2.md) e [stato implementato](docs/guida/design-v2.md).
 4. Verifica stato Compose prima di modificare servizi o avviare nuovi turni.
 5. Segui nuova richiesta utente. Le funzionalità descritte qui sono già implementate; non ripartire dal vecchio design né ripetere recuperi di pubblicazione.
 
-Branch locale osservata: `main`; ultimo commit osservato: `908dd51` (`Unify agent workspace runtime and recoverable runs`). Gran parte delle modifiche successive è nella working tree, non in un commit finale. Non presumere che checkout pulito dello stesso commit contenga quanto descritto qui.
+**Fonti dello stato corrente** (questo file non lo duplica): [roadmap e avanzamento](docs/roadmap-tasks.md), [stato implementato](docs/guida/design-v2.md), [API](docs/api.md), [decisioni](docs/adr/README.md). Le sezioni sotto sono preferenze, vincoli operativi e cronologia: in caso di conflitto vincono quei documenti e il codice.
 
 ## Preferenze e decisioni dell'utente
 

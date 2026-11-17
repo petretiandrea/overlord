@@ -1,6 +1,6 @@
 # Overlord
 
-Motore v2 per lavori manuali e Linear, basato su [design](overloard-design-v2.md).
+Motore v2 per lavori manuali e Linear, basato su [design](overlord-design-v2.md).
 Core esagonale TypeScript, SQLite, scheduler durevole, Codex e ambienti Docker/SSH.
 
 ## Avvio

@@ -140,24 +140,29 @@ Obiettivo: agente che riceve task da Linear/UI/GitHub, lavora in sandbox prepara
 
 ### T16 Spezzare file grandi
 
-- [ ] `scheduler.ts` (~979 righe), `environments.ts` (~856), `main.ts` (~416)
+- [x] `scheduler.ts` 1007 → ~800 righe: consegna outbox estratta in `outbox.ts`
+- [x] `environments.ts`: porte/tipi estratti in `environment-ports.ts`; `main.ts`: preparazione immagini in `images.ts`
+- [ ] `ExecutionScheduler.execute` (~360 righe) e la logica di riconciliazione di `EnvironmentService` restano da spezzare
+- Verifica: stessa suite (nessun cambio di comportamento)
 
 ### T17 Isolamento e sicurezza
 
-- [ ] Limiti rete/filesystem/risorse (cgroup) per repository non fidati
-- [ ] Hardening Windows (ACL), egress controllato
+- [x] Verificato e documentato lo stato reale in `docs/guida/sicurezza.md` (il backend Docker ha già rootfs in sola lettura, cap-drop, pids/cpu/memoria, rete `none`)
+- [ ] Egress con allowlist, limiti disco/I/O, modalità per repository non fidati: non fatti
+- [ ] Hardening ACL Windows: non fatto
 
 ### T18 Documentazione
 
-- [ ] Una sola fonte stato corrente (`HANDOFF.md` ↔ `docs/guida/design-v2.md`)
-- [ ] Rinominare `overloard-design-v2.md` (refuso)
-- [ ] ADR brevi per decisioni chiave
+- [x] `HANDOFF.md` rimanda a roadmap/design/API/ADR come fonti dello stato; rimossi i riferimenti alla working tree
+- [x] Rinominato in `overlord-design-v2.md` (link aggiornati)
+- [x] ADR brevi in `docs/adr/` (motore unico, outbox, runtime, segreti, controlli di pubblicazione)
+- [ ] `HANDOFF.md` contiene ancora cronologia datata che andrebbe potata
 
 ### T19 Test su provider reali
 
-- [ ] Workspace Linear di test dedicato
-- [ ] Test contrattuali sugli adapter
-- [ ] Ridurre le 5 integrazioni saltate
+- [x] Suite contrattuale dei publisher (GitHub PR, Linear commento) con remoto finto: retry idempotente, `verify` mai "absent" se il remoto non è leggibile
+- [x] Test Docker reali (6, backend e Codex-fixture) eseguiti in locale e aggiunti come job `docker` della CI; restano saltati per default fuori dalla CI
+- [ ] Nessun workspace Linear/GitHub di test: niente test contro provider reali; restano saltati i test SSH e Compose (richiedono infrastruttura)
 
 ---
 
@@ -182,3 +187,4 @@ Obiettivo: agente che riceve task da Linear/UI/GitHub, lavora in sandbox prepara
 | 2026-11-17 | T06     | ClaudeCodeRuntime + selezione agente + immagine. 130 test, 125 pass. Non provato su Claude reale                                                                                           |
 | 2026-11-17 | T07-T10 | Ricette/verifica/gate, approvazione piano, browser MCP. 135 test, 130 pass. Nulla provato dal vivo; vedi punti aperti per task                                                             |
 | 2026-11-17 | T11-T15 | SSE/diff, follow PR via webhook, costi e budget, note/playbook/memoria, canali GitHub issue e Slack, `docs/api.md`. 141 test, 136 pass. Nulla provato su provider reali; vedi punti aperti |
+| 2026-11-17 | T16-T19 | Estrazioni (outbox, ports, images), doc sicurezza, ADR, rename, contratti publisher, job CI Docker. Test reali provider non fatti                                                          |

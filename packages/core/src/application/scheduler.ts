@@ -34,6 +34,7 @@ import type {
   ExternalActionPublisher,
 } from "./execution-ports.js";
 import type { EnvironmentService } from "./environments.js";
+import { OutboxDelivery, bounded } from "./outbox.js";
 
 export interface ExecutionRepository {
   transaction<T>(operation: () => T): T;
@@ -89,6 +90,7 @@ export class ExecutionScheduler {
   private readonly finalizing = new Set<string>();
   private lastError: string | null = null;
   readonly config: ExecutionConfig;
+  private readonly outboxDelivery: OutboxDelivery;
   constructor(
     private readonly repository: ExecutionRepository,
     private readonly resources: EnvironmentService,
@@ -109,6 +111,17 @@ export class ExecutionScheduler {
     },
   ) {
     this.config = structuredClone(config);
+    this.outboxDelivery = new OutboxDelivery({
+      repository: this.repository,
+      resources: this.resources,
+      publishers: this.publishers,
+      policies: this.policies,
+      config: this.config,
+      clock: this.clock,
+      newId: this.newId,
+      shutdown: this.shutdown.signal,
+      launch: (job) => this.launch(job),
+    });
   }
 
   status() {
@@ -121,7 +134,7 @@ export class ExecutionScheduler {
     return this.repository.listOutbox(workId);
   }
   /** Agent-requested actions share approval, publishers and durable receipts with automatic delivery. */
-  async performAction(
+  performAction(
     executionId: string,
     request: Pick<
       ExternalAction,
@@ -129,79 +142,7 @@ export class ExecutionScheduler {
     >,
     signal: AbortSignal,
   ) {
-    signal.throwIfAborted();
-    const owner = this.newId();
-    const record = this.repository.transaction(() => {
-      const execution = this.repository.getExecution(executionId);
-      if (
-        !execution ||
-        execution.status !== "running" ||
-        execution.cancelRequested ||
-        !execution.lease ||
-        Date.parse(execution.lease.expiresAt) <= this.clock()
-      )
-        throw new ExecutionFailure("policy_denied", "Active execution required for tools");
-      const work = this.repository.getWork(execution.workId);
-      if (!work || work.status !== "in_progress")
-        throw new ExecutionFailure("policy_denied", "Active Work required for tools");
-      const action: ExternalAction = {
-        ...structuredClone(request),
-        id: this.newId(),
-        workId: work.id,
-        executionId,
-      };
-      this.policies.approval.authorize(
-        action,
-        work,
-        this.config,
-        this.resources.workspace(work.id),
-      );
-      if (!this.publishers.get(action.integrationId)?.supports(action.kind))
-        throw new ExecutionFailure("unsupported_capability", "Tool action publisher unavailable");
-      const existing = this.repository
-        .listOutbox(work.id)
-        .find((item) => item.action.idempotencyKey === action.idempotencyKey);
-      if (existing) {
-        if (
-          JSON.stringify([
-            existing.action.kind,
-            existing.action.integrationId,
-            existing.action.target,
-            existing.action.attributes,
-          ]) !==
-          JSON.stringify([action.kind, action.integrationId, action.target, action.attributes])
-        )
-          throw new ExecutionFailure(
-            "policy_denied",
-            "Tool idempotency key already used for different action",
-          );
-        return existing;
-      }
-      const next: OutboxRecord = {
-        action,
-        status: "sending",
-        attempt: 1,
-        availableAt: this.clock(),
-        lease: { owner, expiresAt: new Date(this.clock() + this.config.leaseMs).toISOString() },
-        error: null,
-      };
-      this.repository.saveOutbox(next);
-      return next;
-    });
-    if (record.status === "sending" && record.lease?.owner === owner) {
-      const task = this.deliver(record, owner, signal);
-      this.launch(task);
-      await task;
-    }
-    const result = this.repository
-      .listOutbox(record.action.workId)
-      .find((item) => item.action.id === record.action.id)!;
-    if (result.status !== "succeeded")
-      throw new ExecutionFailure(
-        "task",
-        `Tool action ${result.action.id}: ${result.status}; ${result.error ?? "delivery in progress"}`,
-      );
-    return { actionId: result.action.id, ...result.receipt };
+    return this.outboxDelivery.perform(executionId, request, signal);
   }
   cancelWork(workId: string) {
     this.repository.requestWorkStop(workId, "canceled");
@@ -321,7 +262,7 @@ export class ExecutionScheduler {
     this.pumping = true;
     try {
       this.enqueueInputs();
-      this.recoverOutbox();
+      this.outboxDelivery.recover();
       while (this.jobs.size < this.config.maxConcurrent) {
         const owner = this.newId();
         const expired = this.draining
@@ -357,7 +298,7 @@ export class ExecutionScheduler {
           this.clock() + this.config.leaseMs,
         );
         if (action) {
-          this.launch(this.deliver(action, owner));
+          this.launch(this.outboxDelivery.deliver(action, owner));
           continue;
         }
         break;
@@ -805,67 +746,9 @@ export class ExecutionScheduler {
     execution: ScheduledExecution,
     workspace: WorkspaceInstance | null,
   ): void {
-    try {
-      for (const action of this.policies.postExecution.plan(
-        work,
-        execution,
-        workspace,
-        this.newId,
-      )) {
-        if (
-          this.repository
-            .listOutbox(work.id)
-            .some((item) => item.action.idempotencyKey === action.idempotencyKey)
-        )
-          continue;
-        const record: OutboxRecord = {
-          action,
-          status: "pending",
-          attempt: 0,
-          availableAt: this.clock(),
-          lease: null,
-          error: null,
-        };
-        try {
-          this.policies.approval.authorize(action, work, this.config, workspace);
-          if (!this.publishers.get(action.integrationId)?.supports(action.kind))
-            throw new ExecutionFailure(
-              "unsupported_capability",
-              "No compatible outbound publisher registered",
-            );
-        } catch {
-          record.status = "failed";
-          record.error = "External action denied or unsupported; explicit review required";
-          work.status = "needs_attention";
-        }
-        this.repository.saveOutbox(record);
-      }
-    } catch {
-      work.status = "needs_attention";
-      execution.decision = `${execution.decision}; post-execution policy requires review`;
-    }
+    this.outboxDelivery.enqueue(work, execution, workspace);
   }
 
-  private recoverOutbox(): void {
-    this.repository.transaction(() => {
-      for (const record of this.repository.listOutbox()) {
-        if (
-          record.status !== "sending" ||
-          !record.lease ||
-          Date.parse(record.lease.expiresAt) > this.clock()
-        )
-          continue;
-        const safe =
-          this.publishers.get(record.action.integrationId)?.deliveryGuarantee === "idempotent";
-        record.status = safe ? "pending" : "needs_attention";
-        record.lease = null;
-        record.error = safe
-          ? "Interrupted idempotent delivery; retry pending"
-          : "Delivery outcome uncertain; automatic resend denied";
-        this.repository.saveOutbox(record);
-      }
-    });
-  }
   private async finalizeClosedWork(workId: string): Promise<void> {
     try {
       await this.resources.finalizeWork(
@@ -885,79 +768,6 @@ export class ExecutionScheduler {
       this.finalizing.delete(workId);
     }
   }
-  private async deliver(
-    record: OutboxRecord,
-    owner: string,
-    callerSignal?: AbortSignal,
-  ): Promise<void> {
-    const controller = new AbortController();
-    const signal = AbortSignal.any([
-      controller.signal,
-      this.shutdown.signal,
-      AbortSignal.timeout(30000),
-      ...(callerSignal ? [callerSignal] : []),
-    ]);
-    const heartbeat = setInterval(
-      () => {
-        try {
-          if (
-            !this.repository.renewOutbox(
-              record.action.id,
-              owner,
-              this.clock(),
-              this.clock() + this.config.leaseMs,
-            )
-          )
-            controller.abort();
-        } catch {
-          controller.abort();
-        }
-      },
-      Math.max(100, Math.floor(this.config.leaseMs / 3)),
-    );
-    const publisher = this.publishers.get(record.action.integrationId);
-    try {
-      const work = this.repository.getWork(record.action.workId)!;
-      this.policies.approval.authorize(
-        record.action,
-        work,
-        this.config,
-        this.resources.workspace(work.id),
-      );
-      if (!publisher?.supports(record.action.kind))
-        throw new ExecutionFailure("unsupported_capability", "Outbound action unsupported");
-      const receipt = await this.bounded(publisher.publish(record.action, signal), signal);
-      this.repository.withOutboxClaim(record.action.id, owner, this.clock(), () => {
-        record.status = "succeeded";
-        record.receipt = receipt ?? undefined;
-        record.lease = null;
-        record.error = null;
-        this.repository.saveOutbox(record);
-      });
-    } catch (error) {
-      this.repository.withOutboxClaim(record.action.id, owner, this.clock(), () => {
-        const retryable =
-          publisher?.deliveryGuarantee === "idempotent" &&
-          record.attempt < this.config.maxAttempts &&
-          !(
-            error instanceof ExecutionFailure &&
-            ["policy_denied", "unsupported_capability"].includes(error.failureClass)
-          );
-        record.status = retryable
-          ? "pending"
-          : publisher?.deliveryGuarantee === "guarded"
-            ? "needs_attention"
-            : "failed";
-        record.availableAt =
-          this.clock() + Math.min(60000, this.config.retryBaseMs * 2 ** record.attempt);
-        record.lease = null;
-        record.error = "Outbound action delivery failed; inspect delivery state";
-        this.repository.saveOutbox(record);
-      });
-    } finally {
-      clearInterval(heartbeat);
-    }
-  }
 
   private launch(job: Promise<void>): void {
     this.jobs.add(job);
@@ -968,24 +778,7 @@ export class ExecutionScheduler {
       .finally(() => this.jobs.delete(job));
   }
   private bounded<T>(operation: Promise<T>, signal: AbortSignal): Promise<T> {
-    return new Promise<T>((resolve, reject) => {
-      const abort = () => {
-        signal.removeEventListener("abort", abort);
-        reject(signal.reason);
-      };
-      signal.addEventListener("abort", abort, { once: true });
-      operation.then(
-        (value) => {
-          signal.removeEventListener("abort", abort);
-          resolve(value);
-        },
-        (error) => {
-          signal.removeEventListener("abort", abort);
-          reject(error);
-        },
-      );
-      if (signal.aborted) abort();
-    });
+    return bounded(operation, signal);
   }
   /** Stops claiming new executions; running jobs and outbox deliveries continue. */
   setDraining(value: boolean): void {

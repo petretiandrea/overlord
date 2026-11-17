@@ -32,3 +32,19 @@ jobs:
       - run: node --import tsx --test --test-reporter=spec test/compose-runtime-v4.test.ts
         env:
           OVERLORD_V4_COMPOSE_TEST: "1"
+
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: node --import tsx --test --test-reporter=spec test/environment-backend-v2.test.ts test/execution-docker-v3.test.ts
+        env:
+          OVERLORD_V2_DOCKER_TEST: "1"
+          OVERLORD_V3_DOCKER_TEST: "1"

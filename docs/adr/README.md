@@ -1,0 +1,9 @@
+# Decisioni architetturali (ADR)
+
+Una pagina breve per decisione: contesto, scelta, conseguenze. Nuove decisioni: nuovo file numerato.
+
+- [0001 Motore unico ed esagonale](0001-motore-unico.md)
+- [0002 Consegna esterna: outbox, idempotenza, riconciliazione](0002-outbox-e-riconciliazione.md)
+- [0003 Runtime agente come porta](0003-runtime-agente.md)
+- [0004 Segreti mai nei prompt né in argv](0004-segreti.md)
+- [0005 Controlli di pubblicazione: verifica e approvazione](0005-controlli-pubblicazione.md)

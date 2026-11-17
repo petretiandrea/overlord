@@ -1,6 +1,6 @@
 # Motore unico v2
 
-Riferimento: [overloard-design-v2.md](../../overloard-design-v2.md).
+Riferimento: [overlord-design-v2.md](../../overlord-design-v2.md).
 Avvii manuali e Linear attraversano stesso core, database, scheduler e adapter Codex.
 
 ## Flusso

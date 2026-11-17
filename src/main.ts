@@ -24,6 +24,7 @@ import { createLinearIntake } from "./unified-linear.js";
 import { KnowledgeInstructions, KnowledgeStore, knowledgeHttp } from "./knowledge.js";
 import { GitHubIssueIntake, slackHttp } from "./channels.js";
 import { githubWebhookHttp, PullRequestFollower } from "./pr-follow.js";
+import { prepareExecutionImages } from "./images.js";
 import { routingHttp } from "./routing-http.js";
 import { WorkspaceRegistry } from "@overlord/core/adapters/workspace-registry";
 import { SshTransport, SshWorkspaces } from "@overlord/ssh";
@@ -374,39 +375,11 @@ let activeSettings!: OrchestrationSettings;
   );
 }
 const work = new UnifiedWorkService(environmentRepository, configuration, scheduler);
-if (activeSettings.execution.enabled) {
-  const command =
-    workerDocker ?? ((args: string[], signal: AbortSignal) => run("docker", args, { signal }));
-  const configured = (tag: string) =>
-    configuration
-      .peek()
-      .environments.some(
-        (entry) => entry.backend === "docker" && entry.configuration.image === tag,
-      );
-  // The browser image extends the default one, so configuring it also needs the base.
-  const images = [
-    { tag: "overlord-default:codex-node24", directory: "default" },
-    { tag: "overlord-default:browser-node24", directory: "browser" },
-  ];
-  for (const image of images) {
-    const needed =
-      configured(image.tag) || (image.directory === "default" && configured(images[1].tag));
-    if (!needed) continue;
-    if ((await command(["image", "inspect", image.tag], AbortSignal.timeout(15000))).exitCode === 0)
-      continue;
-    console.log("Preparing configured execution image", image.tag);
-    const built = await command(
-      [
-        "build",
-        "-t",
-        image.tag,
-        resolve(import.meta.dirname, "../packages/codex", image.directory),
-      ],
-      AbortSignal.timeout(1800000),
-    );
-    if (built.exitCode !== 0) throw new Error("Configured execution image build failed");
-  }
-}
+if (activeSettings.execution.enabled)
+  await prepareExecutionImages(
+    configuration.peek().environments,
+    workerDocker ?? ((args: string[], signal: AbortSignal) => run("docker", args, { signal })),
+  );
 const intake = createLinearIntake(work, linearStore, publishers);
 const linear = await createManagedLinearIntegration(join(dataDir, "state.db"), dataDir, intake);
 for (const organizationId of linearStore.installedOrganizations()) {
