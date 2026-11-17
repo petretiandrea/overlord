@@ -1,0 +1,239 @@
+import { useEffect, useState } from "react";
+import { api, type AgentDefinition } from "../api";
+import { Badge, Notice, PageHeader, Panel } from "../components";
+
+type Model = { id: string; efforts: string[]; isDefault: boolean };
+
+export function AgentsPage() {
+  const [agents, setAgents] = useState<AgentDefinition[]>([]);
+  const [models, setModels] = useState<Model[]>([]);
+  const [selected, setSelected] = useState<string | null>("default");
+  const [name, setName] = useState("");
+  const [instructions, setInstructions] = useState("");
+  const [model, setModel] = useState("");
+  const [effort, setEffort] = useState("");
+  const [enabled, setEnabled] = useState(true);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  async function refresh() {
+    try {
+      const [nextAgents, nextModels] = await Promise.all([
+        api<AgentDefinition[]>("/agents"),
+        api<{ models: Model[] }>("/agent/models").catch(() => ({ models: [] })),
+      ]);
+      setAgents(nextAgents);
+      setModels(nextModels.models);
+      setSelected((current) =>
+        current === null || nextAgents.some((agent) => agent.id === current) ? current : "default",
+      );
+    } catch (reason) {
+      setError(String(reason));
+    }
+  }
+
+  useEffect(() => {
+    void refresh();
+  }, []);
+
+  useEffect(() => {
+    const agent = agents.find((entry) => entry.id === selected);
+    setName(agent?.name ?? "");
+    setInstructions(agent?.instructions ?? "");
+    setModel(agent?.agentSelection?.model ?? "");
+    setEffort(agent?.agentSelection?.effort ?? "");
+    setEnabled(agent?.enabled ?? true);
+  }, [selected, agents]);
+
+  async function saveAgent(event: React.FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setError("");
+    try {
+      const saved = await api<AgentDefinition>(selected ? `/agents/${selected}` : "/agents", {
+        method: selected ? "PUT" : "POST",
+        body: JSON.stringify({
+          name,
+          instructions,
+          enabled,
+          agentSelection:
+            model || effort
+              ? { provider: "codex", ...(model ? { model } : {}), ...(effort ? { effort } : {}) }
+              : null,
+        }),
+      });
+      await refresh();
+      setSelected(saved.id);
+    } catch (reason) {
+      setError(String(reason));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function deleteAgent() {
+    if (!selected || selected === "default") return;
+    setBusy(true);
+    setError("");
+    try {
+      await api(`/agents/${selected}`, { method: "DELETE" });
+      setSelected("default");
+      await refresh();
+    } catch (reason) {
+      setError(String(reason));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const agent = agents.find((entry) => entry.id === selected);
+  const efforts = model
+    ? (models.find((entry) => entry.id === model)?.efforts ?? [])
+    : [...new Set(models.flatMap((entry) => entry.efforts))];
+
+  return (
+    <>
+      <PageHeader
+        eyebrow="AGENTI"
+        title="Agenti"
+        description="Definisci istruzioni e modello. Scegli agente in Lavori oppure collega eventi Linear dalla pagina Regole."
+      />
+      {error && <Notice tone="error">{error}</Notice>}
+      <div className="activity-grid">
+        <Panel
+          title="Agenti disponibili"
+          action={
+            <button
+              className="button button-secondary"
+              onClick={() => {
+                setSelected(null);
+              }}
+            >
+              Nuovo agente
+            </button>
+          }
+        >
+          <div className="task-list">
+            {agents.map((entry) => (
+              <button
+                key={entry.id}
+                className={`task-row ${selected === entry.id ? "selected" : ""}`}
+                onClick={() => {
+                  setSelected(entry.id);
+                }}
+                aria-pressed={selected === entry.id}
+              >
+                <span className="task-row-top">
+                  <strong>{entry.name}</strong>
+                  <Badge value={entry.enabled ? "enabled" : "disabled"} />
+                </span>
+                <small>
+                  {entry.id === "default" ? "Predefinito" : "Personalizzato"} ·{" "}
+                  {entry.orchestrationBindingCount ?? 0} regole
+                </small>
+              </button>
+            ))}
+          </div>
+        </Panel>
+        <div className="stack">
+          <Panel title={agent ? `Configura ${agent.name}` : "Nuovo agente"}>
+            <p className="section-intro">
+              Agente condiviso da avvii manuali e Linear. Modifiche valgono per nuovi lavori; quelli
+              esistenti conservano impostazioni iniziali.
+            </p>
+            <form className="stack compact" onSubmit={saveAgent}>
+              <label>
+                Nome
+                <input
+                  value={name}
+                  onChange={(event) => setName(event.target.value)}
+                  required
+                  maxLength={100}
+                />
+              </label>
+              <label>
+                Istruzioni
+                <textarea
+                  value={instructions}
+                  onChange={(event) => setInstructions(event.target.value)}
+                  rows={5}
+                  maxLength={20000}
+                  placeholder="Ruolo e modo di lavorare"
+                />
+              </label>
+              <label>
+                Modello Codex
+                <select
+                  value={model}
+                  onChange={(event) => {
+                    setModel(event.target.value);
+                    setEffort("");
+                  }}
+                >
+                  <option value="">Default</option>
+                  {model && !models.some((entry) => entry.id === model) && (
+                    <option value={model}>{model} · configurato</option>
+                  )}
+                  {models.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.id}
+                      {item.isDefault ? " · default" : ""}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Effort
+                <select value={effort} onChange={(event) => setEffort(event.target.value)}>
+                  <option value="">Default</option>
+                  {effort && !efforts.includes(effort) && (
+                    <option value={effort}>{effort} · configurato</option>
+                  )}
+                  {efforts.map((item) => (
+                    <option key={item} value={item}>
+                      {item}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {selected !== "default" && (
+                <label className="checkbox-row">
+                  <input
+                    type="checkbox"
+                    checked={enabled}
+                    onChange={(event) => setEnabled(event.target.checked)}
+                  />{" "}
+                  Agente attivo
+                </label>
+              )}
+              <div className="actions-row">
+                <button className="button button-primary" disabled={busy || !name.trim()}>
+                  Salva agente
+                </button>
+                {agent && agent.id !== "default" && (
+                  <button
+                    type="button"
+                    className="button button-danger"
+                    disabled={busy}
+                    onClick={() => void deleteAgent()}
+                  >
+                    Elimina
+                  </button>
+                )}
+              </div>
+            </form>
+          </Panel>
+          <Panel title="Avvio automatico">
+            <p>Regole sceglie quando avviare questo agente e su quali file lavorare.</p>
+            <a
+              className="button"
+              href={`/app/orchestration?agent=${encodeURIComponent(selected ?? "")}`}
+            >
+              Apri regole di questo agente
+            </a>
+          </Panel>
+        </div>
+      </div>
+    </>
+  );
+}

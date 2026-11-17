@@ -1,286 +1,186 @@
 import { useEffect, useState } from "react";
-import { RotateCw } from "lucide-react";
-import { api, date, type AgentSession, type Runtime, type Task, type Workspace } from "../api";
+import type { WorkspaceInstance, WorkspaceDefinition } from "@overlord/core/domain";
+import { api } from "../api";
 import { Badge, Empty, Notice, PageHeader, Panel } from "../components";
-import { AgentActions, type ActionRecord } from "../AgentActions";
-
-type Detail = {
-  workspace: Workspace;
-  tasks: Task[];
-  runtime: Runtime | null;
-  agentSessions: AgentSession[];
-  repositories: {
-    repository: string;
-    checkoutPath: string;
-    branch: string | null;
-    role: "primary" | "attached";
-  }[];
-  events: { id: number; type: string; body: string; createdAt: string }[];
-  actions: ActionRecord[];
+type Row = {
+  workId: string;
+  workspace: WorkspaceInstance;
+  workStatus: string;
+  retention: { archive: boolean; reason: string };
 };
-
-type HookEvent = {
-  hook: "setup" | "teardown";
-  phase: string;
-  durationMs?: number;
-  exitCode?: number;
-  error?: string;
-};
-
-function parseHookEvent(body: string): HookEvent | null {
-  try {
-    const value: unknown = JSON.parse(body);
-    if (!value || typeof value !== "object") return null;
-    const event = value as Record<string, unknown>;
-    if ((event.hook !== "setup" && event.hook !== "teardown") || typeof event.phase !== "string")
-      return null;
-    return {
-      hook: event.hook,
-      phase: event.phase,
-      ...(typeof event.durationMs === "number" ? { durationMs: event.durationMs } : {}),
-      ...(typeof event.exitCode === "number" ? { exitCode: event.exitCode } : {}),
-      ...(typeof event.error === "string" ? { error: event.error } : {}),
-    };
-  } catch {
-    return null;
-  }
-}
-
 export function WorkspacesPage() {
-  const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
-  const [selected, setSelected] = useState<string | null>(null);
-  const [detail, setDetail] = useState<Detail | null>(null);
+  const [rows, setRows] = useState<Row[]>([]);
+  const [filter, setFilter] = useState("ready");
   const [error, setError] = useState("");
-
+  const [busy, setBusy] = useState(false);
+  const [catalog, setCatalog] = useState<{
+    revision: number;
+    workspaces: WorkspaceDefinition[];
+    sshBackends: { id: string }[];
+  }>();
+  const [definition, setDefinition] = useState<WorkspaceDefinition>({
+    id: "",
+    version: 1,
+    provider: "directory",
+    isolation: "per_work",
+  });
   async function refresh() {
+    setRows(await api<Row[]>("/workspaces"));
+    setCatalog(
+      (await api<{ configuration: NonNullable<typeof catalog> }>("/orchestration/configuration"))
+        .configuration,
+    );
+  }
+  useEffect(() => {
+    void refresh().catch((e) => setError(String(e)));
+  }, []);
+  async function archive(id: string) {
+    setBusy(true);
+    setError("");
     try {
-      const rows = await api<Workspace[]>("/workspaces");
-      setWorkspaces(rows);
-      setSelected((current) =>
-        current && rows.some((row) => row.id === current) ? current : (rows[0]?.id ?? null),
-      );
-    } catch (reason) {
-      setError(String(reason));
+      await api(`/orchestration/works/${encodeURIComponent(id)}/archive`, {
+        method: "POST",
+        body: "{}",
+      });
+      await refresh();
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(false);
     }
   }
-
-  useEffect(() => {
-    void refresh();
-    const timer = setInterval(() => void refresh(), 5000);
-    return () => clearInterval(timer);
-  }, []);
-  useEffect(() => {
-    if (!selected) {
-      setDetail(null);
-      return;
-    }
-    let active = true;
-    void api<Detail>(`/workspaces/${selected}`)
-      .then((value) => {
-        if (active) setDetail(value);
-      })
-      .catch((reason: unknown) => {
-        if (active) setError(String(reason));
-      });
-    return () => {
-      active = false;
-    };
-  }, [selected, workspaces]);
-
-  const ready = workspaces.filter((row) => row.status === "ready").length;
+  const visible = rows.filter(
+    (row) => filter === "all" || (row.workspace.state ?? "ready") === filter,
+  );
   return (
     <>
       <PageHeader
-        eyebrow="AMBIENTI"
+        eyebrow="LAVORO"
         title="Workspace"
-        description="Checkout e sessioni agente, con ambiente riutilizzato o sospeso durante l’inattività."
-        action={
-          <button className="button button-secondary" onClick={() => void refresh()}>
-            <RotateCw size={16} /> Aggiorna
-          </button>
-        }
+        description="File di ciascun lavoro. Ogni lavoro crea cartella propria: più workspace corrispondono a più lavori, non a più agenti."
       />
-      <div className="stat-grid">
-        <div className="stat-card">
-          <span>Workspace</span>
-          <strong>{workspaces.length}</strong>
-          <small>Totale registrati</small>
-        </div>
-        <div className="stat-card">
-          <span>Disponibili</span>
-          <strong>{ready}</strong>
-          <small>Worktree conservati</small>
-        </div>
-        <div className="stat-card">
-          <span>Archiviati</span>
-          <strong>{workspaces.filter((row) => row.status === "archived").length}</strong>
-          <small>Retention completata</small>
-        </div>
-      </div>
       {error && <Notice tone="error">{error}</Notice>}
-      <div className="activity-grid">
-        <Panel title="Workspace recenti">
-          {workspaces.length ? (
-            <div className="task-list">
-              {workspaces.map((workspace) => (
-                <button
-                  className={`task-row ${selected === workspace.id ? "selected" : ""}`}
-                  key={workspace.id}
-                  onClick={() => setSelected(workspace.id)}
-                  aria-pressed={selected === workspace.id}
-                >
-                  <span className="task-row-top">
-                    <strong>{workspace.projectId ?? "Sessione senza progetto"}</strong>
-                    <Badge value={workspace.status} />
-                  </span>
-                  <span className="task-summary">{workspace.affinityKey ?? workspace.id}</span>
-                  <small>{date(workspace.updatedAt)}</small>
-                </button>
+      <details>
+        <summary>Spazio file per nuovi lavori</summary>
+        <p className="helper">
+          Definisce dove conservare file, senza collegamenti obbligatori a repository. Ogni lavoro
+          riceve cartella isolata; agente può aggiungere zero, uno o più repository durante
+          esecuzione. Modifiche valgono per nuovi lavori.
+        </p>
+        <div className="actions-row">
+          {catalog?.workspaces.map((item) => (
+            <button className="button" key={item.id} onClick={() => setDefinition(item)}>
+              {item.id} · {item.provider === "directory" ? "Locale" : item.provider}
+            </button>
+          ))}
+          <button
+            className="button"
+            onClick={() =>
+              setDefinition({ id: "", version: 1, provider: "directory", isolation: "per_work" })
+            }
+          >
+            Nuovo spazio file
+          </button>
+        </div>
+        <form
+          className="form-grid"
+          onSubmit={(event) => {
+            event.preventDefault();
+            setBusy(true);
+            setError("");
+            void api(`/definitions/workspaces/${encodeURIComponent(definition.id)}`, {
+              method: "PUT",
+              body: JSON.stringify({ expectedRevision: catalog?.revision, definition }),
+            })
+              .then(refresh)
+              .catch((error) => setError(String(error)))
+              .finally(() => setBusy(false));
+          }}
+        >
+          <label>
+            Nome spazio file
+            <input
+              required
+              pattern="[A-Za-z0-9_.:-]+"
+              value={definition.id}
+              onChange={(event) => setDefinition({ ...definition, id: event.target.value })}
+            />
+          </label>
+          <label>
+            Dove conservare file
+            <select
+              value={definition.provider ?? "directory"}
+              onChange={(event) => setDefinition({ ...definition, provider: event.target.value })}
+            >
+              <option value="directory">Locale · volume Compose</option>
+              {catalog?.sshBackends.map((backend) => (
+                <option key={backend.id} value={backend.id}>
+                  SSH · {backend.id}
+                </option>
               ))}
-            </div>
-          ) : (
-            <Empty
-              title="Nessun workspace"
-              description="Verrà creato alla prima sessione o al primo task."
-            />
-          )}
-        </Panel>
-        <Panel title="Risorsa selezionata">
-          {detail && detail.workspace.id === selected ? (
-            <div className="stack">
-              <div className="detail-meta">
-                <span>
-                  Progetto <strong>{detail.workspace.projectId ?? "Nessuno"}</strong>
-                </span>
-                <span>
-                  Stato <strong>{detail.workspace.status}</strong>
-                </span>
-                <span>
-                  Ambiente{" "}
-                  <strong>
-                    {detail.runtime?.provider ?? "—"} · {detail.runtime?.status ?? "non avviato"}
-                  </strong>
-                </span>
+            </select>
+          </label>
+          <p className="helper">
+            Locale usa volume persistente Compose. SSH usa host registrato e richiede ambiente sullo
+            stesso backend. Nessun campo repository: selezione avviene durante lavoro.
+          </p>
+          <button className="button button-primary" disabled={busy || !catalog}>
+            Salva spazio file
+          </button>
+        </form>
+      </details>
+      <label>
+        Quali file mostrare
+        <select value={filter} onChange={(e) => setFilter(e.target.value)}>
+          <option value="ready">Disponibili</option>
+          <option value="archived">Archiviati</option>
+          <option value="all">Tutti</option>
+        </select>
+      </label>
+      <p className="helper">
+        Disponibili: file pronti per ripresa. Archiviati: file conservati e ripristinati
+        automaticamente alla prossima esecuzione. Tutti: entrambe categorie.
+      </p>
+      <Panel title="File dei lavori">
+        {!visible.length && (
+          <Empty
+            title="Nessun workspace"
+            description="File vengono creati alla prima esecuzione."
+          />
+        )}
+        {visible.map((row) => (
+          <article className="orchestration-card" key={row.workId}>
+            <strong>{row.workspace.definitionId}</strong>{" "}
+            <Badge value={row.workspace.state ?? "ready"} />
+            <p>
+              Lavoro {row.workId} · <Badge value={row.workStatus} />
+            </p>
+            <p>{row.workspace.repositories?.length ?? 0} repository collegati</p>
+            {row.workspace.repositories?.map((repo) => (
+              <div key={repo.id}>
+                <strong>{repo.fullName}</strong>
+                <p>{repo.branch}</p>
+                <code>{repo.directory}</code>
               </div>
-              <div className="info-block">
-                <span>ID</span>
-                <code>{detail.workspace.id}</code>
-              </div>
-              <div className="info-block">
-                <span>Affinità issue</span>
-                <code>{detail.workspace.affinityKey ?? "Nessuna"}</code>
-              </div>
-              <div className="info-block">
-                <span>Worktree</span>
-                <code>{detail.workspace.path ?? "Rimosso"}</code>
-              </div>
-              <h3>Repository</h3>
-              {detail.repositories.length ? (
-                detail.repositories.map((repository) => (
-                  <div className="related-row" key={repository.repository}>
-                    <div>
-                      <strong>{repository.repository}</strong>
-                      <small>
-                        {repository.role} · {repository.checkoutPath} ·{" "}
-                        {repository.branch ?? "HEAD detached"}
-                      </small>
-                    </div>
-                  </div>
-                ))
-              ) : (
-                <p>Nessun repository associato. La sessione può aggiungerne uno quando serve.</p>
-              )}
-              <h3>Sessioni agente</h3>
-              {detail.agentSessions.some((session) => session.status === "interrupted") ? (
-                <Notice tone="error">
-                  Sessione interrotta: controlla attività e workspace prima di inviare nuova
-                  istruzione.
-                </Notice>
-              ) : null}
-              {detail.agentSessions.length ? (
-                detail.agentSessions.map((agentSession) => (
-                  <div className="related-row" key={agentSession.id}>
-                    <strong>
-                      {agentSession.provider}
-                      {agentSession.conversationKey ? " · iniziata da conversazione" : ""}
-                    </strong>
-                    <Badge value={agentSession.status} />
-                  </div>
-                ))
-              ) : (
-                <p>Nessuna sessione registrata.</p>
-              )}
-              <h3>Task associati</h3>
-              {detail.tasks.length ? (
-                detail.tasks.map((task) => (
-                  <div className="related-row" key={task.id}>
-                    <div>
-                      <strong>{task.prompt}</strong>
-                      <small>{date(task.updatedAt)}</small>
-                    </div>
-                    <Badge value={task.status} />
-                  </div>
-                ))
-              ) : (
-                <Empty title="Nessun task" description="Questo workspace non ha ancora task." />
-              )}
-              <h3>Cronologia ambiente</h3>
-              {detail.events.some(
-                (event) => event.type !== "agent.action" && event.type !== "environment.hook",
-              ) ? (
-                detail.events
-                  .filter(
-                    (event) => event.type !== "agent.action" && event.type !== "environment.hook",
-                  )
-                  .map((event) => (
-                    <div className="related-row" key={event.id}>
-                      <span>
-                        {event.type} · {event.body}
-                      </span>
-                      <small>{date(event.createdAt)}</small>
-                    </div>
-                  ))
-              ) : (
-                <p>Nessun cambio ambiente registrato.</p>
-              )}
-              <h3>Hook ambiente</h3>
-              {detail.events.some((event) => event.type === "environment.hook") ? (
-                detail.events
-                  .filter((event) => event.type === "environment.hook")
-                  .map((event) => {
-                    const hook = parseHookEvent(event.body);
-                    return (
-                      <div className="related-row" key={event.id}>
-                        <div>
-                          <strong>
-                            {hook ? `${hook.hook} · ${hook.phase}` : "Evento hook non valido"}
-                          </strong>
-                          {hook && (
-                            <small>
-                              {hook.durationMs !== undefined ? `${hook.durationMs} ms` : "Durata —"}
-                              {hook.exitCode !== undefined ? ` · exit ${hook.exitCode}` : ""}
-                              {hook.error ? ` · ${hook.error}` : ""}
-                            </small>
-                          )}
-                        </div>
-                        <small>{date(event.createdAt)}</small>
-                      </div>
-                    );
-                  })
-              ) : (
-                <p>Nessun hook registrato.</p>
-              )}
-              <h3>Azioni agente</h3>
-              <AgentActions records={detail.actions} />
-            </div>
-          ) : (
-            <Empty
-              title="Seleziona un workspace"
-              description="Dettagli del worktree e task associati compariranno qui."
-            />
-          )}
-        </Panel>
-      </div>
+            ))}
+            <details>
+              <summary>Percorso file</summary>
+              <code>{row.workspace.artifactRef ?? row.workspace.location}</code>
+            </details>
+            <p className="helper">
+              Archiviazione disponibile dopo chiusura e scadenza conservazione, senza ambienti
+              attivi.
+            </p>
+            <button
+              className="button"
+              disabled={busy || !row.retention.archive}
+              onClick={() => void archive(row.workId)}
+            >
+              Archivia file
+            </button>
+          </article>
+        ))}
+      </Panel>
     </>
   );
 }

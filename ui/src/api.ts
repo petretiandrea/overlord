@@ -1,75 +1,13 @@
-export interface Project {
+export interface AgentDefinition {
   id: string;
-  repository: string;
-  baseBranch: string;
-  recipePath: string;
-  maxConcurrentRuns: number;
-}
-
-export interface Task {
-  id: string;
-  projectId: string;
-  workspaceId: string;
-  prompt: string;
-  status: "queued" | "running" | "completed" | "failed" | "cancelled";
-  workState?:
-    "queued" | "running" | "reconnecting" | "needs_attention" | "done" | "failed" | "cancelled";
-  workReason?: string | null;
-  sourceType: string;
+  name: string;
+  instructions: string;
+  agentSelection: { provider: string; model?: string; effort?: string } | null;
+  enabled: boolean;
+  orchestrationBindingCount?: number;
+  orchestrationWorkCount?: number;
   createdAt: string;
   updatedAt: string;
-  result: string | null;
-  error: string | null;
-}
-
-export interface Workspace {
-  id: string;
-  projectId: string;
-  affinityKey: string | null;
-  path: string | null;
-  status: "planned" | "ready" | "cleaning" | "archived";
-  createdAt: string;
-  updatedAt: string;
-}
-
-export interface TaskEvent {
-  id: number;
-  taskId: string;
-  runId: string | null;
-  type: string;
-  body: string;
-  createdAt: string;
-}
-
-export interface Runtime {
-  provider: string;
-  status: string;
-  resourceId: string | null;
-  error: string | null;
-}
-
-export interface AgentSession {
-  id: string;
-  parentId: string | null;
-  conversationKey: string | null;
-  provider: string;
-  runtimeProvider: string | null;
-  nativeId: string | null;
-  status: "idle" | "running" | "interrupted" | "closed";
-}
-
-export interface Skill {
-  name: string;
-  content: string;
-  managed: boolean;
-}
-
-export interface McpServer {
-  name: string;
-  type: string;
-  url?: string;
-  command?: string;
-  args?: string[];
 }
 
 export class ApiError extends Error {

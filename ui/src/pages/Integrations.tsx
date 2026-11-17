@@ -14,14 +14,6 @@ interface LinearConfig {
   clientId: string;
   hasClientSecret: boolean;
   hasWebhookSecret: boolean;
-  models: string[];
-  modelCatalog: {
-    id: string;
-    efforts: string[];
-    defaultEffort: string | null;
-    isDefault: boolean;
-  }[];
-  automaticModels: boolean;
 }
 
 export function IntegrationsPage() {
@@ -41,7 +33,6 @@ export function IntegrationsPage() {
   const [clientId, setClientId] = useState("");
   const [clientSecret, setClientSecret] = useState("");
   const [webhookSecret, setWebhookSecret] = useState("");
-  const [models, setModels] = useState("");
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -63,7 +54,6 @@ export function IntegrationsPage() {
         if (!previous) {
           setPublicUrl(config.publicUrl);
           setClientId(config.clientId);
-          setModels(config.models.join("\n"));
         }
         return config;
       });
@@ -358,10 +348,6 @@ export function IntegrationsPage() {
                     clientId,
                     clientSecret,
                     webhookSecret,
-                    models: models
-                      .split(/\r?\n/)
-                      .map((item) => item.trim())
-                      .filter(Boolean),
                   }),
                 });
                 setClientSecret("");
@@ -419,78 +405,10 @@ export function IntegrationsPage() {
               Connetti workspace <ExternalLink size={15} />
             </button>
           </div>
-          <details className="subsection">
-            <summary>Modelli e label Linear</summary>
-            <p className="helper">
-              Vuoto: Overlord scopre modelli da Codex. Default nelle label usa impostazioni della
-              recipe o del provider; scelta effettiva viene verificata nel runtime.
-            </p>
-            {linearConfig?.modelCatalog?.length ? (
-              <div className="task-list">
-                {linearConfig.modelCatalog.map((model) => (
-                  <div className="related-row" key={model.id}>
-                    <strong>
-                      {model.id}
-                      {model.isDefault ? " · default" : ""}
-                    </strong>
-                    <small>
-                      {model.efforts.length
-                        ? `Effort: ${model.efforts.join(", ")} · default ${model.defaultEffort ?? "provider"}`
-                        : "Effort da verificare nel runtime"}
-                    </small>
-                  </div>
-                ))}
-              </div>
-            ) : null}
-            <textarea
-              value={models}
-              onChange={(event) => setModels(event.target.value)}
-              rows={4}
-              placeholder="Un modello per riga"
-            />
-            <div className="actions-row">
-              <button
-                className="button button-secondary"
-                disabled={!linearConfig?.configured || busy}
-                onClick={() =>
-                  void perform(async () => {
-                    const result = await api<{ models: string[]; created: number }>(
-                      "/linear/models",
-                      {
-                        method: "PUT",
-                        body: JSON.stringify({
-                          models: models
-                            .split(/\r?\n/)
-                            .map((item) => item.trim())
-                            .filter(Boolean),
-                        }),
-                      },
-                    );
-                    setModels(result.models.join("\n"));
-                    setMessage(`Label sincronizzate: ${result.created}`);
-                  })
-                }
-              >
-                Salva e sincronizza
-              </button>
-              <button
-                className="text-button"
-                disabled={!linearConfig?.configured || busy}
-                onClick={() =>
-                  void perform(async () => {
-                    const result = await api<{ models: string[]; created: number }>(
-                      "/linear/models",
-                      { method: "PUT", body: JSON.stringify({ models: [] }) },
-                    );
-                    setModels(result.models.join("\n"));
-                    setMessage(`${result.models.length} modelli rilevati.`);
-                  })
-                }
-              >
-                Scopri da Codex
-              </button>
-            </div>
-          </details>
+          <p className="helper">
+            Modello e ragionamento si scelgono in <a href="/app/agents">Agenti</a>. Eventi e
+            assegnazioni si configurano solo in <a href="/app/orchestration">Regole</a>.
+          </p>
         </Panel>
       </div>
     </>

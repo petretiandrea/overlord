@@ -1,31 +1,29 @@
 import { useEffect, useState } from "react";
-import { Activity, Boxes, FolderGit2, KeyRound, Settings2, ShieldCheck } from "lucide-react";
+import { Activity, Boxes, FolderGit2, KeyRound, Settings2, ShieldCheck, Bot } from "lucide-react";
 import { api, ApiError } from "./api";
 import { ActivityPage } from "./pages/Activity";
 import { WorkspacesPage } from "./pages/Workspaces";
 import { ProjectsPage } from "./pages/Projects";
 import { IntegrationsPage } from "./pages/Integrations";
-import { AgentPage } from "./pages/Agent";
+import { AgentsPage } from "./pages/Agents";
+import { OrchestrationPage } from "./pages/Orchestration";
 
-type Page = "dashboard" | "workspaces" | "projects" | "integrations" | "agent";
+type Page = "dashboard" | "workspaces" | "projects" | "agents" | "integrations" | "orchestration";
 
 const navigation = [
-  { id: "dashboard", label: "Attività", icon: Activity },
+  { id: "dashboard", label: "Lavori", icon: Activity },
+  { id: "agents", label: "Agenti", icon: Bot },
   { id: "workspaces", label: "Workspace", icon: Boxes },
-  { id: "projects", label: "Progetti", icon: FolderGit2 },
+  { id: "projects", label: "Repository", icon: FolderGit2 },
   { id: "integrations", label: "Integrazioni", icon: KeyRound },
-  { id: "agent", label: "Agente", icon: Settings2 },
+  { id: "orchestration", label: "Regole", icon: Settings2 },
 ] as const;
 
 function pageFromPath(): Page {
   const path = location.pathname.startsWith("/app/")
     ? location.pathname.slice(5)
     : location.pathname.slice(1);
-  return path === "setup"
-    ? "integrations"
-    : navigation.some((item) => item.id === path)
-      ? (path as Page)
-      : "dashboard";
+  return navigation.some((item) => item.id === path) ? (path as Page) : "dashboard";
 }
 
 export function App() {
@@ -43,7 +41,7 @@ export function App() {
 
   useEffect(() => {
     if (!token) return;
-    void api("/projects")
+    void api("/engine/status")
       .then(() => {
         setConnected(true);
         setError("");
@@ -78,7 +76,7 @@ export function App() {
         </div>
         <form className="login-card" onSubmit={connect}>
           <p className="eyebrow">ACCESSO LOCALE</p>
-          <h1>Il controllo dei tuoi agenti, in un posto solo.</h1>
+          <h1>Accedi a Overlord</h1>
           <p>Inserisci il token amministrativo mostrato all’avvio di Overlord.</p>
           <label htmlFor="token">Token amministrativo</label>
           <input
@@ -113,21 +111,30 @@ export function App() {
             <ShieldCheck size={21} />
           </span>
           <span>
-            OVERLORD<small>CONTROL PLANE</small>
+            OVERLORD<small>AGENTI DI SVILUPPO</small>
           </span>
         </div>
-        <p className="nav-caption">OPERAZIONI</p>
         <nav aria-label="Navigazione principale">
           {navigation.map(({ id, label, icon: Icon }) => (
-            <button
-              key={id}
-              className={`nav-item ${page === id ? "active" : ""}`}
-              aria-current={page === id ? "page" : undefined}
-              onClick={() => navigate(id)}
-            >
-              <Icon size={19} strokeWidth={1.8} aria-hidden="true" />
-              {label}
-            </button>
+            <div key={id} className="nav-entry">
+              {(id === "dashboard" || id === "projects" || id === "orchestration") && (
+                <p className="nav-caption">
+                  {id === "dashboard"
+                    ? "LAVORO"
+                    : id === "projects"
+                      ? "CONFIGURAZIONE"
+                      : "AUTOMAZIONE"}
+                </p>
+              )}
+              <button
+                className={`nav-item ${page === id ? "active" : ""}`}
+                aria-current={page === id ? "page" : undefined}
+                onClick={() => navigate(id)}
+              >
+                <Icon size={19} strokeWidth={1.8} aria-hidden="true" />
+                {label}
+              </button>
+            </div>
           ))}
         </nav>
         <div className="sidebar-bottom">
@@ -146,17 +153,18 @@ export function App() {
       </aside>
       <div className="content-shell">
         <div className="topbar">
-          <span>Console locale</span>
+          <span>Console</span>
           <span className="topbar-separator">/</span>
           <strong>{navigation.find((item) => item.id === page)?.label}</strong>
-          <span className="topbar-right">Overlord · MVP</span>
+          <span className="topbar-right">Overlord</span>
         </div>
         <main id="main" className="main-content" key={page}>
           {page === "dashboard" && <ActivityPage />}
+          {page === "orchestration" && <OrchestrationPage />}
           {page === "workspaces" && <WorkspacesPage />}
+          {page === "agents" && <AgentsPage />}
           {page === "projects" && <ProjectsPage />}
           {page === "integrations" && <IntegrationsPage />}
-          {page === "agent" && <AgentPage />}
         </main>
       </div>
     </div>
