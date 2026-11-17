@@ -55,26 +55,31 @@ Obiettivo: agente che riceve task da Linear/UI/GitHub, lavora in sandbox prepara
 - Accettazione: stesso Work eseguibile con due runtime (da provare dal vivo)
 
 ### T07 Verifica autonoma (test/lint/build)
-- [ ] Comandi di verifica per repository in config
-- [ ] Fase obbligatoria con ciclo di retry limitato
-- [ ] Risultati allegati a PR/Work
-- Accettazione: PR aperta solo con verifica passata o motivo esplicito
+- [x] Comandi di verifica per repository in config (`execution.repositories`, doc in `docs/guida/controlli-e-ricette.md`)
+- [x] Tool `run_verification`: Overlord esegue i comandi e registra esito + SHA sul Work (`source: "overlord"`), non auto-dichiarato
+- [x] `requireVerification`: PR gestita e push gestito negati senza verifica passata sull'ultimo commit, albero pulito
+- [ ] Ciclo di retry automatico guidato da Overlord: oggi l'agente itera da solo chiamando il tool
+- [ ] `git push`/`gh pr create` nativi non passano dal gate (solo il blocco token di `requirePlanApproval` li ferma)
+- Accettazione: PR gestita solo con verifica passata (`test/recipes.test.ts`); mai provato dal vivo
 
 ### T08 Planning con approvazione
-- [ ] Modalità `plan → approva (Linear/UI) → esegui`
-- [ ] Stato `awaiting_approval`
-- Accettazione: agente non scrive prima dell'approvazione quando abilitato
+- [x] `execution.requirePlanApproval` + tool `request_plan_approval` + `POST /work/:id/approval` + pannello console
+- [x] Fino all'approvazione negati push/PR gestiti e token GitHub per Git/gh nativi; rifiuto con nota → nuovo turno
+- [ ] Approvazione da Linear (oggi solo console/API) e stato dedicato `awaiting_approval` (usa `approval.status`)
+- [ ] Non impedisce modifiche locali nel workspace isolato (governa la pubblicazione)
+- Accettazione: pubblicazione bloccata prima dell'approvazione (`test/plan-approval.test.ts`)
 
 ### T09 Ambienti preparati per repository
-- [ ] Ricetta per repo (setup, cache dipendenze)
-- [ ] Immagini derivate/snapshot
-- [ ] Default `per_work` per progetti grandi
-- Accettazione: avvio esecuzione molto più rapido, misurato
+- [x] Ricetta `setup` per repo, eseguita una volta per checkout/revisione comandi dopo `checkout_repository`
+- [ ] Immagini derivate/snapshot dopo il setup e default `per_work` per progetti grandi
+- [ ] Misura del tempo di avvio prima/dopo
+- Accettazione: non raggiunta (manca snapshot e misura)
 
 ### T10 Browser nell'ambiente
-- [ ] Playwright nell'immagine + MCP browser
-- [ ] Screenshot allegati a Work/PR
-- Accettazione: agente verifica una UI e allega evidenza
+- [x] Capability `browser` (backend docker), immagine `packages/codex/browser` con `@playwright/mcp` + Chromium, MCP `playwright` in Codex e Claude, errore esplicito se l'immagine non lo ha
+- [ ] Immagine mai costruita né provata dal vivo (non nel seed: peso e avvio)
+- [ ] Screenshot salvati in `/workspace/.overlord/screenshots` ma non allegati a Work/PR
+- Accettazione: non raggiunta (verificato solo cablaggio con test)
 
 ---
 
@@ -146,3 +151,4 @@ Obiettivo: agente che riceve task da Linear/UI/GitHub, lavora in sandbox prepara
 | 2026-11-17 | T04 | Test regressione BEAES-6/16, `diagnoseRecovery` + UI recupero. 124 test, 119 pass. UI non provata a mano |
 | 2026-11-17 | T05 | Reconciler + verify GitHub/Linear + endpoint/UI. 126 test, 121 pass. Mai provato su provider reali |
 | 2026-11-17 | T06 | ClaudeCodeRuntime + selezione agente + immagine. 130 test, 125 pass. Non provato su Claude reale |
+| 2026-11-17 | T07-T10 | Ricette/verifica/gate, approvazione piano, browser MCP. 135 test, 130 pass. Nulla provato dal vivo; vedi punti aperti per task |

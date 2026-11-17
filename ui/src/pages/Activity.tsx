@@ -385,6 +385,14 @@ export function ActivityPage() {
                   );
                 })
               }
+              onDecide={(decision, note) =>
+                run(async () => {
+                  await api(`/work/${encodeURIComponent(detail.work.id)}/approval`, {
+                    method: "POST",
+                    body: JSON.stringify({ decision, note }),
+                  });
+                })
+              }
               onRecover={(item) =>
                 run(async () => {
                   if (item.kind === "retry_work")

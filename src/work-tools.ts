@@ -3,6 +3,8 @@ import type { EnvironmentService, ExecutionScheduler } from "@overlord/core/appl
 import type { SqliteExecutionRepository } from "@overlord/core/adapters/sqlite-executions";
 import { ExecutionFailure, type Work } from "@overlord/core/domain";
 import type { LinearClient } from "@overlord/linear";
+import type { RepositoryRecipes } from "./recipes.js";
+import type { PlanApproval } from "./approval.js";
 
 export interface ExecutionTool {
   name: string;
@@ -76,6 +78,18 @@ const pullRequestTool: ExecutionTool = {
     "body",
   ]),
 };
+const approvalTool: ExecutionTool = {
+  name: "request_plan_approval",
+  description:
+    "Ask the user to approve your plan before publishing. Call update_work_plan first, then this tool, then END YOUR TURN and wait: publication (push, PR, GitHub credentials) stays blocked until a human approves. A rejection returns with their note in the next turn.",
+  inputSchema: schema({ summary: string }, ["summary"]),
+};
+const verificationTool: ExecutionTool = {
+  name: "run_verification",
+  description:
+    "Run the administrator-configured checks (tests, lint, build) for an attached checkout. Overlord executes them and records authoritative results with the commit SHA; this is not self-reported. Commit first. When verification is required, PRs are denied unless every check passed on the current commit.",
+  inputSchema: schema({ checkoutId: string }, ["checkoutId"]),
+};
 type IssueClient = Pick<LinearClient, "getIssue">;
 
 /** Context comes from execution grant, never an issue ID or provider token supplied by model. */
@@ -85,9 +99,16 @@ export class WorkTools {
     private readonly resources: EnvironmentService,
     private readonly scheduler: () => ExecutionScheduler,
     private readonly linear: (work: Work) => Promise<IssueClient>,
+    private readonly recipes?: RepositoryRecipes,
+    private readonly approval?: PlanApproval,
   ) {}
   list(_work: Work): ExecutionTool[] {
-    return [...progressTools, pullRequestTool];
+    return [
+      ...progressTools,
+      ...(this.recipes?.hasVerification() ? [verificationTool] : []),
+      ...(this.approval?.required() ? [approvalTool] : []),
+      pullRequestTool,
+    ];
   }
   private isLinearIssue(work: Work) {
     return (
@@ -209,6 +230,29 @@ export class WorkTools {
         },
         signal,
       );
+    if (name === "request_plan_approval") {
+      const summary = field("summary", true, 4000)!;
+      return this.repository.transaction(() => {
+        signal.throwIfAborted();
+        const fresh = this.work(executionId);
+        if (!fresh.plan?.steps.length)
+          throw new Error("Define the plan with update_work_plan first");
+        if (fresh.approval?.status === "approved") return fresh.approval;
+        fresh.approval = {
+          status: "pending",
+          planRevision: fresh.plan.revision,
+          requestedAt: new Date().toISOString(),
+          note: summary,
+        };
+        this.repository.saveWorkState(fresh);
+        return {
+          ...fresh.approval,
+          instruction: "Approval requested. End your turn now and wait.",
+        };
+      });
+    }
+    if (name === "run_verification")
+      return this.recipes!.verify(executionId, field("checkoutId", true, 128)!, signal);
     if (name === "create_pull_request") {
       const checkoutId = field("checkoutId", true, 128)!;
       const checkout = this.resources
@@ -221,6 +265,9 @@ export class WorkTools {
         checkout.publishedHead === checkout.initialHead
       )
         throw new Error("Checkout must contain published changes; call push_repository first");
+      const blocked = this.approval?.blocked(work);
+      if (blocked) throw new Error(blocked);
+      await this.recipes?.assertVerified(executionId, checkout, signal);
       const title = field("title", true, 256)!,
         body = field("body", true, 30000)!;
       const issue = this.isLinearIssue(work)

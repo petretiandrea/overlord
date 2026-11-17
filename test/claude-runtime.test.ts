@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { randomUUID } from "node:crypto";
 import { ClaudeCodeRuntime } from "@overlord/claude";
+import { CodexRuntime } from "@overlord/codex";
 import type { AgentRunRequest } from "@overlord/core/application";
 import { IngestEvent } from "@overlord/core/application";
 import { ExecutionFailure, SessionUnavailable } from "@overlord/core/domain";
@@ -204,4 +205,68 @@ test("Claude Code runtime writes MCP config privately and never puts tool tokens
   assert.ok(claude.args.includes("--mcp-config"));
   assert.ok(!claude.args.join(" ").includes("tool-grant-token"));
   assert.equal(released, true);
+});
+
+test("browser capability adds the playwright MCP server in Claude Code and Codex, and fails closed without the image", async () => {
+  const withBrowser = () => {
+    const entry = request();
+    (entry.work.route.environment as { capabilities: string[] }).capabilities = ["exec", "browser"];
+    return entry;
+  };
+  // Claude Code: written to the private MCP config.
+  const commands: { executable: string; args: readonly string[]; input?: string }[] = [];
+  const claude = new ClaudeCodeRuntime(
+    async (_r, command) => {
+      commands.push(command);
+      if (command.executable === "claude" && command.args[0] === "-p") {
+        const out = JSON.stringify(happy.at(-1));
+        command.onLine?.(out);
+        return { exitCode: 0, output: out };
+      }
+      return { exitCode: 0, output: "" };
+    },
+    async () => ({ env: { ANTHROPIC_API_KEY: token } }),
+  );
+  await claude.start(withBrowser(), signal());
+  const payload = JSON.parse(commands.find((c) => c.executable === "node")!.input!);
+  assert.equal(payload.mcp.playwright.command, "playwright-mcp");
+  assert.ok(payload.mcp.playwright.args.includes("--headless"));
+  assert.ok(
+    commands
+      .find((c) => c.args[0] === "-p")!
+      .args.join(" ")
+      .includes("playwright MCP server"),
+  );
+  // Without the capability nothing is added.
+  commands.length = 0;
+  await claude.start(request(), signal());
+  assert.equal(
+    JSON.parse(commands.find((c) => c.executable === "node")!.input!).mcp.playwright,
+    undefined,
+  );
+  // Image without playwright-mcp → explicit unsupported_capability.
+  const bare = new ClaudeCodeRuntime(
+    async (_r, command) => ({
+      exitCode: command.args.join(" ").includes("command -v playwright-mcp") ? 1 : 0,
+      output: "",
+    }),
+    async () => ({ env: { ANTHROPIC_API_KEY: token } }),
+  );
+  await assert.rejects(bare.start(withBrowser(), signal()), /no playwright-mcp/);
+  // Codex wires the same server through --config.
+  const codexArgs: string[] = [];
+  const codex = new CodexRuntime(
+    async (_r, command) => {
+      if (command.executable === "codex" && command.args[0] === "exec") {
+        codexArgs.push(...command.args);
+        const out = '{"type":"turn.completed","summary":"ok"}';
+        command.onLine?.(out);
+        return { exitCode: 0, output: out };
+      }
+      return { exitCode: 0, output: command.args[0] === "login" ? "Logged in using ChatGPT" : "" };
+    },
+    async () => ({ authJson: '{"access_token":"codex-secret-token"}' }),
+  );
+  await codex.start(withBrowser(), signal());
+  assert.ok(codexArgs.includes('mcp_servers.playwright.command="playwright-mcp"'));
 });

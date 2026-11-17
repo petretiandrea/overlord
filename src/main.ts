@@ -30,6 +30,8 @@ import { SharedAgentCatalog } from "@overlord/core/adapters/shared-agents";
 import { GitCheckouts } from "@overlord/core/adapters/git-checkouts";
 import { repositoryTools } from "./repository-tools.js";
 import { WorkTools } from "./work-tools.js";
+import { RepositoryRecipes } from "./recipes.js";
+import { PlanApproval } from "./approval.js";
 import { AgentStore, run } from "@overlord/core";
 import { createOverlordServer } from "./server.js";
 import { DockerExecutionBackend } from "@overlord/docker";
@@ -177,6 +179,8 @@ let activeSettings!: OrchestrationSettings;
       checkouts,
       (value) => createHash("sha256").update(value).digest("hex"),
     );
+    const recipes = new RepositoryRecipes(executions, resources, () => activeSettings.execution);
+    const approval = new PlanApproval(() => activeSettings.execution);
     tools = repositoryTools(
       executions,
       repositories,
@@ -199,6 +203,8 @@ let activeSettings!: OrchestrationSettings;
             throw new ExecutionFailure("policy_denied", "Linear issue context required");
           return linear.executionClient(work.integrationId.slice("linear:".length));
         },
+        recipes,
+        approval,
       ),
       {
         available: (work) =>
@@ -224,6 +230,8 @@ let activeSettings!: OrchestrationSettings;
           activeSettings.execution.allowedActions.includes("github.cli"),
         issue: (repository) => githubAuth.lease(repository),
       },
+      recipes,
+      approval,
     );
     if (executions) {
       if (
@@ -356,36 +364,37 @@ let activeSettings!: OrchestrationSettings;
   );
 }
 const work = new UnifiedWorkService(environmentRepository, configuration, scheduler);
-if (
-  activeSettings.execution.enabled &&
-  configuration
-    .peek()
-    .environments.some(
-      (entry) =>
-        entry.backend === "docker" && entry.configuration.image === "overlord-default:codex-node24",
-    )
-) {
+if (activeSettings.execution.enabled) {
   const command =
     workerDocker ?? ((args: string[], signal: AbortSignal) => run("docker", args, { signal }));
-  if (
-    (
-      await command(
-        ["image", "inspect", "overlord-default:codex-node24"],
-        AbortSignal.timeout(15000),
-      )
-    ).exitCode !== 0
-  ) {
-    console.log("Preparing configured Codex execution image");
+  const configured = (tag: string) =>
+    configuration
+      .peek()
+      .environments.some(
+        (entry) => entry.backend === "docker" && entry.configuration.image === tag,
+      );
+  // The browser image extends the default one, so configuring it also needs the base.
+  const images = [
+    { tag: "overlord-default:codex-node24", directory: "default" },
+    { tag: "overlord-default:browser-node24", directory: "browser" },
+  ];
+  for (const image of images) {
+    const needed =
+      configured(image.tag) || (image.directory === "default" && configured(images[1].tag));
+    if (!needed) continue;
+    if ((await command(["image", "inspect", image.tag], AbortSignal.timeout(15000))).exitCode === 0)
+      continue;
+    console.log("Preparing configured execution image", image.tag);
     const built = await command(
       [
         "build",
         "-t",
-        "overlord-default:codex-node24",
-        resolve(import.meta.dirname, "../packages/codex/default"),
+        image.tag,
+        resolve(import.meta.dirname, "../packages/codex", image.directory),
       ],
-      AbortSignal.timeout(600000),
+      AbortSignal.timeout(1800000),
     );
-    if (built.exitCode !== 0) throw new Error("Configured Codex image build failed");
+    if (built.exitCode !== 0) throw new Error("Configured execution image build failed");
   }
 }
 const intake = createLinearIntake(work, linearStore, publishers);

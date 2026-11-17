@@ -163,6 +163,7 @@ export function WorkDetailView({
   onSend,
   onCommand,
   onRecover,
+  onDecide,
 }: {
   detail: WorkDetail;
   busy: boolean;
@@ -170,8 +171,10 @@ export function WorkDetailView({
   onSend: (text: string, key: string) => Promise<boolean>;
   onCommand: (command: string) => Promise<boolean>;
   onRecover: (item: RecoveryItem) => Promise<boolean>;
+  onDecide: (decision: "approve" | "reject", note: string) => Promise<boolean>;
 }) {
   const [reply, setReply] = useState("");
+  const [approvalNote, setApprovalNote] = useState("");
   const [messageKey, setMessageKey] = useState(() => crypto.randomUUID());
   const state = workState(detail),
     closed = ["completed", "canceled"].includes(detail.work.status);
@@ -218,6 +221,47 @@ export function WorkDetailView({
           <p>{state.description}</p>
         </div>
       </section>
+      {detail.work.approval?.status === "pending" && (
+        <Panel title="Approvazione piano richiesta">
+          <p className="helper">
+            L&apos;agente attende la tua decisione prima di pubblicare (push, PR).
+          </p>
+          {detail.work.approval.note && <Message text={detail.work.approval.note} />}
+          {!!detail.work.plan?.steps.length && (
+            <ol>
+              {detail.work.plan.steps.map((step, index) => (
+                <li key={index}>{step.title}</li>
+              ))}
+            </ol>
+          )}
+          <label htmlFor="approval-note">
+            Nota (facoltativa)
+            <textarea
+              id="approval-note"
+              rows={2}
+              maxLength={4000}
+              value={approvalNote}
+              onChange={(event) => setApprovalNote(event.target.value)}
+            />
+          </label>
+          <div className="actions-row">
+            <button
+              className="button button-primary"
+              disabled={busy || !enabled}
+              onClick={() => void onDecide("approve", approvalNote)}
+            >
+              Approva
+            </button>
+            <button
+              className="button"
+              disabled={busy || !enabled}
+              onClick={() => void onDecide("reject", approvalNote)}
+            >
+              Rifiuta
+            </button>
+          </div>
+        </Panel>
+      )}
       <div className="work-body">
         <div className="stack work-conversation">
           <Panel title="Conversazione">

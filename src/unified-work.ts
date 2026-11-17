@@ -310,6 +310,38 @@ export function unifiedWorkHttp(
       await reconciler.reconcile(String(request.params.id), AbortSignal.timeout(30000)),
     );
   });
+  router.post("/work/:id/approval", async (request, response) => {
+    const id = String(request.params.id);
+    const decision = request.body?.decision;
+    const note = typeof request.body?.note === "string" ? request.body.note.slice(0, 4000) : "";
+    if (decision !== "approve" && decision !== "reject")
+      throw new EnvironmentError("policy_denied", "decision deve essere approve o reject");
+    service.repository.transaction(() => {
+      const work = service.repository.getWork(id);
+      if (!work) throw new EnvironmentError("not_found", "Lavoro non trovato");
+      if (work.approval?.status !== "pending")
+        throw new EnvironmentError("conflict", "Nessuna approvazione in attesa");
+      work.approval = {
+        ...work.approval,
+        status: decision === "approve" ? "approved" : "rejected",
+        decidedAt: new Date().toISOString(),
+        note: note || work.approval.note,
+      };
+      service.repository.saveWorkState(work);
+    });
+    // A decision starts the next turn so the agent proceeds (or revises) without extra steps.
+    await service.followUp(
+      id,
+      decision === "approve"
+        ? "Piano approvato. Procedi con l'implementazione e la pubblicazione." +
+            (note ? " Nota: " + note : "")
+        : "Piano rifiutato." +
+            (note ? " Motivo: " + note : "") +
+            " Rivedi il piano e chiedi di nuovo approvazione.",
+      randomUUID(),
+    );
+    response.status(202).json({ decided: decision });
+  });
   router.post("/work/:id/turns", async (request, response) => {
     await service.followUp(
       String(request.params.id),

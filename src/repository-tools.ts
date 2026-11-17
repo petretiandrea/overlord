@@ -3,6 +3,8 @@ import express from "express";
 import type { WorkRepositories } from "@overlord/core/application";
 import type { SqliteExecutionRepository } from "@overlord/core/adapters/sqlite-executions";
 import type { WorkTools } from "./work-tools.js";
+import type { RepositoryRecipes } from "./recipes.js";
+import type { PlanApproval } from "./approval.js";
 import { relayLinearMcp, type LinearMcpBridge } from "./linear-mcp.js";
 
 /** Execution-scoped MCP endpoint. Administrative API token never enters compute. */
@@ -16,6 +18,8 @@ export function repositoryTools(
     available(): boolean;
     issue(repository: string): Promise<{ token: string; expiresAt: number } | null>;
   },
+  recipes?: RepositoryRecipes,
+  approval?: PlanApproval,
 ) {
   const tokens = new Map<
     string,
@@ -109,6 +113,10 @@ export function repositoryTools(
         repository
           .getWorkspaceInstance(work.id)
           ?.repositories?.find((item) => item.fullName.toLowerCase() === selection.toLowerCase());
+      if (work && approval?.blocked(work)) {
+        res.status(403).json({ error: approval.blocked(work) });
+        return;
+      }
       if (!github?.available() || !checkout) {
         res.status(403).json({
           error: "GitHub credentials require an attached repository and explicit permissions",
@@ -266,9 +274,24 @@ export function repositoryTools(
             signal,
           );
           result = { ...checkout, path: "/workspace/" + checkout.directory };
+          if (recipes) {
+            const setup = await recipes.setup(executionId, checkout, signal);
+            if (setup.status !== "skipped")
+              result = { ...checkout, path: "/workspace/" + checkout.directory, setup };
+          }
           break;
         }
         case "push_repository":
+          {
+            const blocked = approval?.blocked(repository.getWork(execution.workId)!);
+            if (blocked) throw new Error(blocked);
+          }
+          if (recipes) {
+            const target = repositories
+              .list(execution.workId)
+              .find((entry) => entry.id === field("checkoutId")!);
+            if (target) await recipes.assertVerified(executionId, target, signal);
+          }
           result = await repositories.push(executionId, field("checkoutId")!, signal);
           break;
         default:

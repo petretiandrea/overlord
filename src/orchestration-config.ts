@@ -144,11 +144,26 @@ export const orchestrationConfigSchema = z
         allowNetworkEgress: z.boolean().default(false),
         allowedActions: z.array(id).default([]),
         allowedCredentials: z.array(id).default([]),
+        repositories: z
+          .record(
+            z.string().regex(/^(\*|[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)$/),
+            z.strictObject({
+              setup: z.array(z.string().trim().min(1).max(2000)).max(20).default([]),
+              verify: z.array(z.string().trim().min(1).max(2000)).max(20).default([]),
+              timeoutMs: z.number().int().min(1000).max(3600000).default(600000),
+            }),
+          )
+          .default({}),
+        requireVerification: z.boolean().default(false),
+        requirePlanApproval: z.boolean().default(false),
       })
       .default(() => ({
         ...structuredClone(defaultExecutionConfig),
         allowedActions: [],
         allowedCredentials: [],
+        repositories: {},
+        requireVerification: false,
+        requirePlanApproval: false,
         enabled: false,
       })),
     outboundIntegrations: z

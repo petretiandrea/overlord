@@ -1,4 +1,5 @@
 import {
+  browserMcpServer,
   githubAccessScript,
   trustedAgentContext,
   type AgentRunRequest,
@@ -200,6 +201,8 @@ export class ClaudeCodeRuntime implements AgentRuntime {
 
       stage = "workspace preparation";
       const mcp: Record<string, unknown> = {};
+      const browserServer = browserMcpServer(request);
+      if (browserServer) mcp.playwright = { type: "stdio", ...browserServer };
       if (credentials.tools) {
         const headers = { Authorization: "Bearer " + credentials.tools.token };
         mcp.overlord_repositories = { type: "http", url: credentials.tools.url, headers };
@@ -240,6 +243,24 @@ export class ClaudeCodeRuntime implements AgentRuntime {
           "Environment image does not provide Claude Code CLI (rebuild the default execution image)",
         );
 
+      const browser = browserMcpServer(request);
+      if (browser) {
+        const present = await this.execute(
+          request,
+          {
+            executable: "sh",
+            args: ["-c", "command -v " + browser.command],
+            cwd: "/workspace",
+            environment,
+          },
+          signal,
+        );
+        if (present.exitCode !== 0)
+          throw new ExecutionFailure(
+            "unsupported_capability",
+            "Environment requests a browser but the image has no playwright-mcp (use the browser image)",
+          );
+      }
       const settings = request.work.route.agent.settings ?? {};
       if (Object.keys(settings).some((key) => key !== "model"))
         throw new ExecutionFailure(

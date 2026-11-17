@@ -56,6 +56,13 @@ export interface OutboxRecord {
   error: string | null;
   receipt?: { externalId: string; url?: string };
 }
+export interface RepositoryRecipe {
+  /** Run once per checkout (and again when the commands change), inside the checkout. */
+  setup: readonly string[];
+  /** Authoritative checks run by Overlord via run_verification. */
+  verify: readonly string[];
+  timeoutMs: number;
+}
 export interface ExecutionConfig {
   maxConcurrent: number;
   leaseMs: number;
@@ -66,6 +73,12 @@ export interface ExecutionConfig {
   allowNetworkEgress: boolean;
   allowedActions: readonly string[];
   allowedCredentials: readonly string[];
+  /** Recipes keyed by owner/name; "*" applies to every repository without its own entry. */
+  repositories?: Readonly<Record<string, RepositoryRecipe>>;
+  /** When true, PRs/managed pushes need Overlord-run verification passing on the current HEAD. */
+  requireVerification?: boolean;
+  /** When true, publication stays blocked until a human approves the proposed plan. */
+  requirePlanApproval?: boolean;
 }
 export const defaultExecutionConfig: Readonly<ExecutionConfig> = {
   maxConcurrent: 2,

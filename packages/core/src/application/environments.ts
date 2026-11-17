@@ -776,6 +776,7 @@ export class EnvironmentService {
     const supported: Record<string, boolean> = {
       exec: capabilities.exec,
       persistent_volume: capabilities.persistentVolume,
+      browser: capabilities.browser === true,
     };
     for (const capability of ["persistent_volume", ...work.route.environment.capabilities]) {
       if (supported[capability] !== true)

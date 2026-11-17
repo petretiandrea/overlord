@@ -124,6 +124,13 @@ export interface WorkPlan {
   explanation: string;
   steps: { title: string; status: "pending" | "in_progress" | "completed" }[];
 }
+export interface WorkApproval {
+  status: "pending" | "approved" | "rejected";
+  planRevision: number;
+  requestedAt: string;
+  decidedAt?: string;
+  note?: string;
+}
 export interface WorkVerification {
   id: string;
   executionId: string;
@@ -131,6 +138,10 @@ export interface WorkVerification {
   command: string;
   status: "passed" | "failed" | "not_run";
   summary: string;
+  /** Set when Overlord itself ran the command (authoritative), absent for agent-reported checks. */
+  source?: "overlord";
+  checkoutId?: string;
+  head?: string;
 }
 export interface Work {
   id: string;
@@ -143,6 +154,7 @@ export interface Work {
   closedAt?: string | null;
   plan?: WorkPlan;
   verifications?: WorkVerification[];
+  approval?: WorkApproval;
 }
 
 export interface WorkInput {

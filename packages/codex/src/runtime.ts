@@ -1,4 +1,5 @@
 import {
+  browserMcpServer,
   githubAccessScript,
   trustedAgentContext,
   type AgentRunRequest,
@@ -220,6 +221,24 @@ export class CodexRuntime implements AgentRuntime {
       );
       if (login.exitCode !== 0 || !/Logged in using ChatGPT/i.test(login.output))
         throw new ExecutionFailure("policy_denied", "Codex ChatGPT login unavailable");
+      const browser = browserMcpServer(request);
+      if (browser) {
+        const present = await this.execute(
+          request,
+          {
+            executable: "sh",
+            args: ["-c", "command -v " + browser.command],
+            cwd: "/workspace",
+            environment,
+          },
+          signal,
+        );
+        if (present.exitCode !== 0)
+          throw new ExecutionFailure(
+            "unsupported_capability",
+            "Environment requests a browser but the image has no playwright-mcp (use the browser image)",
+          );
+      }
       const settings = request.work.route.agent.settings ?? {};
       if (Object.keys(settings).some((key) => !["model", "effort"].includes(key)))
         throw new ExecutionFailure("unsupported_capability", "Unsupported Codex agent settings");
@@ -261,6 +280,13 @@ export class CodexRuntime implements AgentRuntime {
           'mcp_servers.linear.bearer_token_env_var="OVERLORD_REPOSITORY_TOOLS_TOKEN"',
           "--config",
           "mcp_servers.linear.required=true",
+        );
+      if (browser)
+        args.push(
+          "--config",
+          `mcp_servers.playwright.command=${JSON.stringify(browser.command)}`,
+          "--config",
+          `mcp_servers.playwright.args=${JSON.stringify(browser.args)}`,
         );
       if (settings.model) args.push("--model", settings.model);
       if (settings.effort)

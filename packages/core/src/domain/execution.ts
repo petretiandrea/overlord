@@ -1,4 +1,6 @@
 export interface BackendCapabilities {
+  /** Backend can run images that provide a headless browser (the runtime verifies the image). */
+  browser?: boolean;
   exec: boolean;
   persistentVolume: boolean;
   cancellation: boolean;
