@@ -1,0 +1,138 @@
+# Roadmap Overlord → livello Devin
+
+Aggiornato: 2026-11-17. Fonte di verità per priorità e avanzamento.
+Legenda: `[ ]` da fare · `[~]` in corso · `[x]` fatto · `[!]` bloccato.
+Regola: aggiornare questo file a ogni task toccato (stato + nota breve con evidenza).
+
+Obiettivo: agente che riceve task da Linear/UI/GitHub, lavora in sandbox preparata, verifica da solo, apre PR, reagisce a review/CI, con visibilità live e costi sotto controllo.
+
+---
+
+## P0 — Affidabilità e fiducia (blocca uso serio)
+
+### T01 Mettere in sicurezza la riscrittura non committata
+- [ ] Verificare `git status`, nessun segreto/log (`.tmp-*.log`, `.playwright-mcp/`) da committare
+- [ ] Aggiornare `.gitignore`
+- [ ] Commit a fasi logiche (core, adapters, runtime, linear/github, ui, docs, test)
+- [ ] Branch + PR, proteggere `main`
+- Accettazione: working tree pulito, `npm test`, `lint`, `typecheck`, `build` verdi su CI
+
+### T02 Smoke test end-to-end in CI
+- [ ] Runtime finto Codex + backend finto/Docker opzionale
+- [ ] Scenario: evento manuale → Work → esecuzione → output → consegna
+- [ ] Scenario: ripresa Work dopo `failed`/`needs_attention`
+- [ ] `/health` esteso: coda, lease, backend raggiungibile
+- Accettazione: job CI che fallisce se il flusso base si rompe
+
+### T03 Rilascio sicuro (drain + rollback)
+- [ ] Modalità drain: stop nuovi lavori, attesa esecuzioni attive
+- [ ] Script rilascio con verifica health e rollback a immagine precedente
+- [ ] Immagini versionate (tag per commit)
+- Accettazione: deploy senza intervento manuale e senza interrompere turni attivi
+
+### T04 Regressioni dai recuperi manuali
+- [ ] Test per BEAES-6 (push/branch recuperata), BEAES-16 (checkout fallito + clone manuale)
+- [ ] Azione console "recupera Work" (ritenta checkout/push/consegna)
+- Accettazione: i casi storici coperti da test; nessun recupero amministrativo manuale ripetibile
+
+### T05 Reconciler per esiti incerti
+- [ ] Confronto stato registrato vs reale (branch, SHA, PR, commenti Linear)
+- [ ] Uscita chiara da `needs_attention` con evidenza
+- [ ] Tracciare scritture dirette (`gh`, MCP Linear) nel Work
+- Accettazione: nessun Work bloccato senza azione proposta
+
+---
+
+## P1 — Capacità core
+
+### T06 Secondo AgentRuntime
+- [ ] Scegliere (Claude Code / OpenCode) e implementare dietro la porta esistente
+- [ ] Selezione per agente nel catalogo; test con provider finto
+- Accettazione: stesso Work eseguibile con due runtime
+
+### T07 Verifica autonoma (test/lint/build)
+- [ ] Comandi di verifica per repository in config
+- [ ] Fase obbligatoria con ciclo di retry limitato
+- [ ] Risultati allegati a PR/Work
+- Accettazione: PR aperta solo con verifica passata o motivo esplicito
+
+### T08 Planning con approvazione
+- [ ] Modalità `plan → approva (Linear/UI) → esegui`
+- [ ] Stato `awaiting_approval`
+- Accettazione: agente non scrive prima dell'approvazione quando abilitato
+
+### T09 Ambienti preparati per repository
+- [ ] Ricetta per repo (setup, cache dipendenze)
+- [ ] Immagini derivate/snapshot
+- [ ] Default `per_work` per progetti grandi
+- Accettazione: avvio esecuzione molto più rapido, misurato
+
+### T10 Browser nell'ambiente
+- [ ] Playwright nell'immagine + MCP browser
+- [ ] Screenshot allegati a Work/PR
+- Accettazione: agente verifica una UI e allega evidenza
+
+---
+
+## P2 — Esperienza e osservabilità
+
+### T11 Visibilità live
+- [ ] Stream eventi (SSE/WebSocket) nella pagina Work
+- [ ] Terminale e diff in sola lettura
+- [ ] Intervento utente a metà turno
+
+### T12 Seguire le PR
+- [ ] Webhook GitHub `pull_request_review`, `issue_comment`, `check_run`
+- [ ] Riapertura Work su review/CI rossa, con limite di iterazioni
+
+### T13 Costi e limiti
+- [ ] Token/tempo per esecuzione
+- [ ] Budget per Work/agente e arresto al superamento
+- [ ] Dashboard in console
+
+### T14 Knowledge e playbook
+- [ ] Note per repository
+- [ ] Playbook per tipo di task
+- [ ] Memoria cross-Work
+
+### T15 Nuovi canali di ingresso
+- [ ] Slack
+- [ ] GitHub issue/comment
+- [ ] API pubblica documentata
+
+---
+
+## P3 — Igiene tecnica
+
+### T16 Spezzare file grandi
+- [ ] `scheduler.ts` (~979 righe), `environments.ts` (~856), `main.ts` (~416)
+
+### T17 Isolamento e sicurezza
+- [ ] Limiti rete/filesystem/risorse (cgroup) per repository non fidati
+- [ ] Hardening Windows (ACL), egress controllato
+
+### T18 Documentazione
+- [ ] Una sola fonte stato corrente (`HANDOFF.md` ↔ `docs/guida/design-v2.md`)
+- [ ] Rinominare `overloard-design-v2.md` (refuso)
+- [ ] ADR brevi per decisioni chiave
+
+### T19 Test su provider reali
+- [ ] Workspace Linear di test dedicato
+- [ ] Test contrattuali sugli adapter
+- [ ] Ridurre le 5 integrazioni saltate
+
+---
+
+## Ordine di esecuzione
+
+1. T01, T02, T18
+2. T03, T04, T05
+3. T07, T09, T08
+4. T06, T10, T12, T11
+5. T13, T14, T15, T16, T17, T19
+
+## Registro avanzamento
+
+| Data | Task | Nota |
+| --- | --- | --- |
+| 2026-11-17 | — | Roadmap creata dall'analisi iniziale |

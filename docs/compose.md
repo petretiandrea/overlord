@@ -1,26 +1,22 @@
-# Avvio con Docker Compose
+# Docker Compose
 
-Compose avvia Overlord, un daemon Docker dedicato per workspace e agente, proxy dei tool agente e cloudflared. Overlord e daemon montano `overlord_data` nello stesso percorso `/overlord/data`: i bind mount dei repository, output e credenziali funzionano anche con Docker Desktop su Windows. `docker_data` conserva immagini e container tra riavvii. Non collegare due istanze Overlord allo stesso volume.
+Compose avvia controller Overlord, worker Docker TLS e tunnel Cloudflare.
+Volumi overlord_data, docker_data e docker_certs conservano configurazione, file,
+immagini e certificati. Non collegare più controller allo stesso volume.
 
-`overlord_data` è nuovo al primo avvio: configurazioni GitHub/Linear e progetti della precedente directory locale `.overlord` non vengono caricati automaticamente. Trasferire configurazioni e credenziali selettivamente; non copiare task, workspace o runtime con percorsi Windows nel container Linux. Dopo trasferimento, riavviare Overlord per ricaricare gli adapter.
+## Preparazione
 
-## Prerequisiti
+Docker Desktop con container Linux e Compose 2.24+. Copiare .env.example in .env:
 
-- Docker Desktop con container Linux e Compose.
-- Login Codex già presente sull'host (`~/.codex/auth.json`); eventuale login si esegue una volta con Codex CLI sull'host.
-- Tunnel Cloudflare creato nel pannello Zero Trust, con token del tunnel. Configurare Public Hostname verso `http://overlord:3000`. Cloudflared e Overlord condividono la rete Compose `runtime`.
-
-## Configurazione
-
-Copiare `.env.example` in `.env` e impostare:
-
-| Variabile | Valore |
+| Variabile | Uso |
 | --- | --- |
-| `OVERLORD_API_TOKEN` | Token amministrativo casuale usato da UI/API. |
-| `CLOUDFLARE_TUNNEL_TOKEN` | Token del tunnel Cloudflare. |
-| `CODEX_AUTH_FILE` | Percorso **assoluto** del file `auth.json` Codex sull'host. Su Windows usare `/` nel percorso e virgolette se contiene spazi, per esempio `"C:/Users/Andrea Petreti/.codex/auth.json"`. Può puntare anche a `.overlord/codex-home/auth.json` esistente. |
+| OVERLORD_API_TOKEN | Token amministrativo casuale per UI/API |
+| CODEX_AUTH_FILE | Percorso assoluto auth.json Codex host |
+| CLOUDFLARE_TUNNEL_TOKEN | Token tunnel Cloudflare |
+| OVERLORD_ORCHESTRATION_CONFIG | Seed iniziale, default deploy/orchestration.json |
 
-`auth.json` viene montato in sola lettura in Overlord e copiato nella home Codex privata nel volume dati. Credenziali e token restano fuori dall'immagine. Se Codex aggiorna il login nel volume, la copia persistente viene riutilizzata; per sostituirla con credenziali nuove dell'host, aggiornare la home Codex nel volume.
+Su Windows usare percorso con slash e virgolette se contiene spazi.
+Auth Codex è montato read-only e copiato nella home privata nel volume.
 
 ```sh
 docker compose config --quiet
@@ -28,10 +24,77 @@ docker compose up -d --build
 docker compose ps
 ```
 
-Console locale: `http://127.0.0.1:3000/`. URL pubblico: hostname configurato nel tunnel. Inserire URL pubblico nella configurazione Linear/GitHub. Cloudflared risolve `overlord` tramite DNS della rete Compose; dopo modifiche a `compose.yaml`, ricreare anche cloudflared con `docker compose up -d --force-recreate cloudflared`. Per vedere log: `docker compose logs -f overlord cloudflared`.
+Console: http://127.0.0.1:3000/. Inserire token amministrativo.
+Tunnel deve indirizzare hostname pubblico verso http://overlord:3000.
+Usare hostname HTTPS pubblico per callback Linear/GitHub.
 
-Overlord usa `DOCKER_HOST=tcp://docker:2376` con certificati client generati da Docker-in-Docker e conservati in `docker_certs`. Porta Docker non viene pubblicata sull'host. I container agente raggiungono tool MCP Overlord tramite `host.docker.internal`, mappato all'indirizzo di Overlord nel network runtime. Daemon Docker dedicato richiede `privileged` per Docker-in-Docker.
+## Configurazione iniziale
 
-Overlord ascolta i tool MCP sulle porte interne `3101` (runtime/GitHub) e `3102` (Linear). `agent-tools-proxy` condivide la rete del daemon Docker e inoltra queste porte a `overlord`; i container agente usano `host.docker.internal` mappato al gateway del daemon. Il proxy risolve `overlord` anche dopo ricreazione del servizio. I lease di Run conservano token e scadenza nel volume e consentono riaggancio finché il container agente rimane disponibile.
+Seed viene copiato solo al primo avvio in /overlord/data/orchestration.json.
+Catalogo Agenti vive in execution.db; configurazione JSON contiene agents: [].
+Unico profilo iniziale: Agente generale. Unica sorgente iniziale: cartella vuota.
+Nessun repository dimostrativo, regola o profilo viene importato.
 
-`docker compose down` ferma servizi e conserva volumi. `docker compose down -v` cancella database, login Codex persistente, checkout e immagini del daemon dedicato.
+Controller prepara immagine Codex predefinita nel worker se manca.
+Healthcheck concede fino a dieci minuti per preparazione iniziale.
+Nessuna chiamata AI parte senza lavoro.
+
+Configura agente in Agenti, connessioni in Integrazioni, storage in Workspace.
+Repository mostra catalogo GitHub App: nessuna registrazione obbligatoria.
+Ogni lavoro può aggiungere più checkout nel proprio workspace durante esecuzione.
+Dopo installazione OAuth Linear, ingresso organizzazione compare in Regole.
+Crea regola esplicita prima di delegare issue o menzionare bot.
+
+Endpoint strumenti repository viene risolto automaticamente sulla rete privata Compose.
+Per compute SSH esterno configura `OVERLORD_EXECUTION_TOOLS_URL` in `.env.orchestration`
+con URL HTTPS controller raggiungibile dal compute. Endpoint usa token temporanei per esecuzione,
+distinti da token API amministrativo. Autore e committer Git usano bot della GitHub App;
+push gestito rifiuta nuovi commit con identità diversa.
+
+Modifiche UI persistono senza restart. Permessi e registrazioni backend richiedono restart.
+Per pausa imposta execution.enabled: false nella configurazione attiva.
+
+```sh
+docker compose cp overlord:/overlord/data/orchestration.json ./orchestration.active.json
+# Modificare copia preservando revision e cataloghi correnti.
+docker compose cp ./orchestration.active.json overlord:/overlord/data/orchestration.json
+docker compose restart overlord
+```
+
+Secrets opzionali di adapter configurati possono essere definiti in .env.orchestration,
+file ignorato da Git. Dopo modifica variabili ricreare controller.
+
+## Storage e isolamento
+
+Core e agenti sono separati: compute monta solo workspace proprio.
+Database, home amministrativa e socket Docker non vengono montati nel compute.
+Worker usa TLS, porta daemon non pubblicata. Preflight verifica percorsi durevoli condivisi.
+Checkout e cartelle vengono assegnati a UID:GID non-root configurato.
+
+execution.db contiene catalogo agenti e stato core.
+state.db conserva credenziali OAuth e inbox Linear.
+Restart non importa dati da directory esterne o altri formati.
+
+## SSH
+
+Preparare directory con id_ed25519 e known_hosts verificato.
+Impostare OVERLORD_SSH_DIRECTORY in .env, registrare backend/provider workspace
+nella configurazione e usare sempre entrambi file Compose:
+
+```sh
+docker compose -f compose.yaml -f compose.ssh.yaml up -d --build
+```
+
+Chiave viene copiata in tmpfs privato 0600; nessuna porta SSH pubblicata.
+
+## Verifica
+
+```powershell
+$env:OVERLORD_V4_COMPOSE_TEST = "1"
+node --import tsx --test --test-reporter=spec test/compose-runtime-v4.test.ts
+```
+
+Fixture isolata verifica TLS, scrittura non-root, restart e archivio/ripristino file.
+Non usa AI o scritture provider.
+
+docker compose down conserva volumi. Aggiungere -v cancella dati e credenziali persistenti.

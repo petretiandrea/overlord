@@ -1,19 +1,16 @@
-# Confini dei package
+# Package boundaries
 
-| Package | Responsabilità | Dipendenze ammesse |
-| --- | --- | --- |
-| `core` | Contratti, coordinamento, recipe, workspace e persistenza | Nessun adapter di agente, runtime o sorgente |
-| `codex` | CLI Codex, autenticazione, modelli e adapter host in sola lettura | `core` |
-| `acp` | Protocollo ACP e sessioni agente | `core` |
-| `docker` | Creazione e ciclo di vita dei container, runtime base | `core` |
-| `github` | GitHub App, repository e credenziali Git | `core` |
-| `linear` | Webhook, sessioni Linear e tool Linear | `core` |
-| `src` | Composizione degli adapter e API HTTP | Package necessari |
+| Package | Responsabilità |
+| --- | --- |
+| core/domain | Entità, routing e policy pure |
+| core/application | Use case, porte, scheduler e lifecycle |
+| core/adapters | SQLite, catalogo agenti, workspace Git e cartelle |
+| codex | Login, catalogo modelli e AgentRuntime |
+| docker | ExecutionBackend |
+| ssh | Trasporto verificato e workspace remoto |
+| linear | OAuth, firma webhook, inbox e publisher |
+| github | Credenziali App e publisher PR |
+| src | Composizione, API e configurazione amministrativa |
 
-`DockerEnvironment` riceve dalla composizione immagine e Dockerfile predefiniti. Attualmente `codexProjectRuntime` fornisce il fallback; Docker non importa Codex. Allo stesso modo, Docker riceve credenziali, directory skill e metadati MCP tramite contratti. `HostReadOnlyEnvironment` è nel package Codex; `ExecutionEnvironments` nel core seleziona l'ambiente richiesto dalla recipe.
-
-`SessionCapabilityProvider` nel core assegna tool in base a sorgente, workspace, Task e Run. Composizione collega Linear; Docker e Codex ricevono lease senza conoscere payload Linear. Container base appartiene al workspace, mentre token MCP sono passati solo alla `docker exec` del Run. Output e credenziali temporanee sono montati dalla directory privata dello workspace.
-
-Skill globali: `OVERLORD_DATA_DIR/skills/`. La skill integrata `overlord-runtime-request` è in `packages/core/skills`. L'adapter Codex la installa nella directory globale e sincronizza le skill nella propria home per i turni base; Docker monta la directory globale nei container. Skill del repository restano nel repository.
-
-Limite attuale: `core` conosce ancora i tipi di agente `codex` e `acp` nello schema recipe; la UI MCP usa ancora il comando Codex. Il bootstrap GitHub nel runtime Docker usa convenzioni GitHub. Nuovi provider possono usare i contratti di esecuzione e sessione, ma richiedono registrazione esplicita in schema, UI e composizione.
+Dominio e application non importano SDK, filesystem, database o trasporti.
+Adapter implementano porte; root collega dipendenze.

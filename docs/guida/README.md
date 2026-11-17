@@ -1,21 +1,15 @@
 # Guida a Overlord
 
-Overlord riceve richieste di sviluppo, prepara un ambiente per il repository, esegue un agente e mostra risultati e avanzamento. Puoi avviare un task dalla console o delegare un issue da Linear. Nei commenti di un progetto Linear puoi menzionare Overlord per fare domande sul repository: se serve modificare codice, Overlord passa dalla conversazione a un task.
+Unico motore v2 per richieste manuali e Linear. Unico catalogo Agenti e unica pagina Regole.
 
-## Scegli il percorso
-
-| Obiettivo | Percorso |
+| Obiettivo | Guida |
 | --- | --- |
-| Installare e collegare servizi | [Primi passi](primi-passi.md) |
-| Creare task, usare Linear, seguire risultati | [Usare Overlord](utilizzo.md) |
-| Capire componenti, ambienti e sessioni | [Architettura](architettura.md) |
+| Avvio sempre via Compose | [Docker Compose](../compose.md) |
+| Avviare lavori e seguire risultati | [Utilizzo](utilizzo.md) |
+| Collegare Linear agli agenti | [Agenti e Regole](trigger.md) |
+| Comprendere componenti | [Architettura](architettura.md) |
+| API, Docker/SSH e retention | [Design v2](design-v2.md) |
 
-## Concetti essenziali
-
-- **Progetto**: repository Git, branch base e recipe associati a un ID Overlord.
-- **Task**: richiesta di lavoro; può contenere più esecuzioni successive.
-- **Run**: singola esecuzione dell'agente, iniziale o di follow-up.
-- **Workspace**: checkout Git conservato per il task e i follow-up. Task dello stesso issue Linear possono condividere workspace.
-- **Ambiente**: Dev Container che contiene dipendenze e strumenti del progetto. Una conversazione preliminare usa invece un computer Docker leggero con clone in sola lettura.
-
-Overlord è oggi orientato a Codex e Linear. Supporto ACP è disponibile come pilot per progetti abilitati; [README principale](../../README.md#ambienti-e-agenti-sperimentali) descrive configurazione avanzata.
+Work raccoglie richieste e risultati. Workspace conserva file di quel Work.
+Ambiente esegue agente; spegnerlo conserva file. Agente contiene istruzioni e modello;
+regola sceglie agente, file e ambiente per evento Linear.
