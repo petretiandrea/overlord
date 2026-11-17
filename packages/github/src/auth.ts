@@ -1,7 +1,6 @@
 import { createPrivateKey, createSign, randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { RepositoryCredentials } from "@overlord/core";
 
 export interface GitHubAppSettings {
   appId: string;
@@ -21,6 +20,17 @@ interface InstallationToken {
 
 interface RepositoryLease extends InstallationToken {
   gitIdentity: { name: string; email: string };
+}
+
+export class GitHubAppApiError extends Error {
+  constructor(
+    readonly status: number,
+    readonly endpoint: string,
+    readonly rateLimited: boolean,
+  ) {
+    super(`GitHub App API failed (${status}) at ${endpoint}`);
+    this.name = "GitHubAppApiError";
+  }
 }
 
 const askpass = `#!/bin/sh
@@ -63,7 +73,7 @@ function appJwt(settings: GitHubAppSettings): string {
 }
 
 /** Global GitHub App auth with repository-scoped installation tokens. */
-export class GitHubAppAuth implements RepositoryCredentials {
+export class GitHubAppAuth {
   private settings: GitHubAppSettings | null = null;
   private slug: string | null = null;
   private botIdentity: RepositoryLease["gitIdentity"] | null = null;
@@ -262,14 +272,39 @@ export class GitHubAppAuth implements RepositoryCredentials {
       this.installationIds.set(key, installationId);
     }
     const token = await this.installationToken(installationId, this.settings, name);
+    return { ...token, gitIdentity: (await this.gitIdentity(token.token))! };
+  }
+
+  /** Bot display identity only. Lookup is authenticated; installation tokens never enter agent environment. */
+  async gitIdentity(token?: string): Promise<RepositoryLease["gitIdentity"] | null> {
+    if (!this.settings) return null;
     this.slug ??= (await this.getApp(this.settings)).slug;
     if (!this.botIdentity) {
+      if (!token) {
+        for (let page = 1; !token; page++) {
+          const installations = await this.api<{ id: number; suspended_at?: string | null }[]>(
+            `/app/installations?per_page=100&page=${page}`,
+            this.settings,
+          );
+          if (!Array.isArray(installations))
+            throw new Error("Invalid GitHub App installation response");
+          const active = installations.find(
+            (installation) =>
+              Number.isSafeInteger(installation.id) &&
+              installation.id > 0 &&
+              !installation.suspended_at,
+          );
+          if (active) token = (await this.installationToken(active.id, this.settings)).token;
+          else if (installations.length < 100)
+            throw new Error("GitHub App has no active installation for bot identity");
+        }
+      }
       const login = `${this.slug}[bot]`;
       const bot = await this.api<{ id: number; login: string; type: string }>(
         `/users/${encodeURIComponent(login)}`,
         this.settings,
         "GET",
-        token.token,
+        token,
       );
       if (!Number.isSafeInteger(bot.id) || bot.id <= 0 || bot.login !== login || bot.type !== "Bot")
         throw new Error("Invalid GitHub App bot identity");
@@ -278,7 +313,7 @@ export class GitHubAppAuth implements RepositoryCredentials {
         email: `${bot.id}+${login}@users.noreply.github.com`,
       };
     }
-    return { ...token, gitIdentity: this.botIdentity };
+    return { ...this.botIdentity };
   }
 
   private validate(settings: GitHubAppSettings): void {
@@ -335,7 +370,13 @@ export class GitHubAppAuth implements RepositoryCredentials {
       ...(body ? { body: JSON.stringify(body) } : {}),
       signal: AbortSignal.timeout(10_000),
     });
-    if (!response.ok) throw new Error(`GitHub App API failed (${response.status}) at ${path}`);
+    if (!response.ok)
+      throw new GitHubAppApiError(
+        response.status,
+        path,
+        response.status === 429 ||
+          (response.status === 403 && response.headers.get("x-ratelimit-remaining") === "0"),
+      );
     return (await response.json()) as T;
   }
 }

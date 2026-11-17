@@ -4,7 +4,8 @@ import { GitHubAppAuth } from "./auth.js";
 
 export function createGitHubAuthIntegration(
   auth: GitHubAppAuth,
-  projects: () => { id: string; repository: string }[] = () => [],
+  projects: () =>
+    { id: string; repository: string }[] | Promise<{ id: string; repository: string }[]> = () => [],
 ) {
   const publicRouter = express.Router();
   const protectedRouter = express.Router();
@@ -81,7 +82,7 @@ export function createGitHubAuthIntegration(
   protectedRouter.get("/github/app/projects", async (_request, response) => {
     response.json(
       await Promise.all(
-        projects().map(async (project) => {
+        (await projects()).map(async (project) => {
           try {
             if (!auth.status().configured) throw new Error("GitHub App not configured");
             await auth.environment(project.repository);

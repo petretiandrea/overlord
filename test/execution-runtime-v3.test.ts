@@ -1,0 +1,369 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { randomUUID } from "node:crypto";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { run } from "@overlord/core";
+import { CodexRuntime } from "@overlord/codex";
+import type { RuntimeCommand } from "@overlord/codex";
+import type {
+  AgentRuntime as RuntimePort,
+  AgentRunRequest as RunRequest,
+} from "@overlord/core/application";
+import { IngestEvent } from "@overlord/core/application";
+import { EnvironmentError, ExecutionFailure } from "@overlord/core/domain";
+import type { RuntimeActivity } from "@overlord/core/domain";
+import { FakeRuntime } from "./fixtures/executions.js";
+import { config, event, MemoryIngestionRepository } from "./fixtures/orchestration.js";
+
+function request(): RunRequest {
+  const repository = new MemoryIngestionRepository();
+  new IngestEvent(repository, config(), randomUUID).execute(event());
+  const work = repository.works[0];
+  return {
+    executionId: randomUUID(),
+    work,
+    session: repository.sessions[0],
+    environment: {
+      id: "compute",
+      backend: "compute-x",
+      providerResourceId: "opaque",
+      definitionId: "go",
+      definitionVersion: 1,
+      fingerprint: "fingerprint",
+      scope: { kind: "work", key: work.id, tenantId: work.integrationId },
+      state: "busy",
+      createdAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + 60000).toISOString(),
+    },
+    workspace: {
+      id: "workspace",
+      workId: work.id,
+      definitionId: "alpha",
+      location: "opaque-workspace",
+      artifactRef: null,
+    },
+    context: "task",
+    instructions: "Trusted instructions",
+  };
+}
+
+function protocolRuntime(events: unknown[], exitCode = 0) {
+  return new CodexRuntime(
+    async (_run, command) => {
+      if (command.executable === "codex" && command.args[0] === "login")
+        return { exitCode: 0, output: "Logged in using ChatGPT" };
+      if (command.executable !== "codex" || command.args[0] !== "exec")
+        return { exitCode: 0, output: "" };
+      const output = events.map((event) => JSON.stringify(event)).join("\n");
+      output.split("\n").forEach((line) => command.onLine?.(line));
+      return { exitCode, output };
+    },
+    async () => ({ authJson: '{"access_token":"runtime-secret-token"}' }),
+  );
+}
+
+test("native GitHub runtime installs working helper files and scoped credential environment", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "overlord-gh-runtime-"));
+  const runtime = new CodexRuntime(
+    async (_request, command, signal) => {
+      if (command.executable === "node")
+        return run(process.execPath, command.args, {
+          input: JSON.stringify({ ...JSON.parse(command.input!), home: directory }),
+          signal,
+        });
+      if (command.executable === "codex" && command.args[0] === "exec") {
+        assert.equal(
+          command.environment.GIT_CONFIG_VALUE_2,
+          "!node /tmp/overlord-codex/github-access.cjs credential",
+        );
+        assert.equal(
+          command.environment.OVERLORD_GITHUB_CREDENTIALS_URL,
+          "http://overlord/execution-github-credentials",
+        );
+        assert.equal(command.environment.GH_TOKEN, undefined);
+        return { exitCode: 0, output: '{"type":"turn.completed","summary":"Done"}' };
+      }
+      return { exitCode: 0, output: command.args[0] === "login" ? "Logged in using ChatGPT" : "" };
+    },
+    async () => ({
+      authJson: "{}",
+      tools: {
+        url: "http://overlord/execution-tools",
+        githubCredentialsUrl: "http://overlord/execution-github-credentials",
+        token: "execution-fixture",
+        release() {},
+      },
+    }),
+  );
+  try {
+    await runtime.start(request(), AbortSignal.timeout(5000));
+    const wrapper = await readFile(join(directory, "bin", "gh"), "utf8");
+    assert.equal(wrapper, `#!/bin/sh\nexec node ${directory}/github-access.cjs "$@"\n`);
+    const helper = await readFile(join(directory, "github-access.cjs"), "utf8");
+    assert.doesNotMatch(helper, /execution-fixture/);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("Codex receives official Linear proxy configuration and only execution-scoped token", async () => {
+  let observed = false;
+  const runtime = new CodexRuntime(
+    async (_request, command) => {
+      if (command.executable !== "codex" || command.args[0] !== "exec")
+        return {
+          exitCode: 0,
+          output: command.args[0] === "login" ? "Logged in using ChatGPT" : "",
+        };
+      observed = true;
+      const args = command.args.join("\n");
+      assert.match(args, /mcp_servers.linear.url="http:\/\/overlord\/execution-linear"/);
+      assert.match(args, /mcp_servers.linear.required=true/);
+      assert.match(
+        args,
+        /mcp_servers.linear.bearer_token_env_var="OVERLORD_REPOSITORY_TOOLS_TOKEN"/,
+      );
+      assert.doesNotMatch(args, /execution-secret-token/);
+      assert.equal(command.environment.OVERLORD_REPOSITORY_TOOLS_TOKEN, "execution-secret-token");
+      return { exitCode: 0, output: '{"type":"turn.completed","summary":"Done"}' };
+    },
+    async () => ({
+      authJson: "{}",
+      tools: {
+        url: "http://overlord/execution-tools",
+        linearUrl: "http://overlord/execution-linear",
+        token: "execution-secret-token",
+        release() {},
+      },
+    }),
+  );
+  await runtime.start(request(), AbortSignal.timeout(5000));
+  assert.equal(observed, true);
+});
+
+test("Codex streams public progress, excludes reasoning/tool data and forwards no final response twice", async () => {
+  const runtime = protocolRuntime([
+    {
+      type: "item.completed",
+      item: { id: "private", type: "reasoning", text: "Private reasoning" },
+    },
+    {
+      type: "item.completed",
+      item: { id: "progress", type: "agent_message", text: "Checking runtime-secret-token" },
+    },
+    {
+      type: "item.started",
+      item: { id: "tool", type: "command_execution", command: "secret command" },
+    },
+    {
+      type: "item.completed",
+      item: { id: "tool", type: "command_execution", aggregated_output: "secret result" },
+    },
+    { type: "item.completed", item: { id: "final", type: "agent_message", text: "Done" } },
+    { type: "turn.completed" },
+  ]);
+  const activity: RuntimeActivity[] = [];
+  const result = await runtime.start(request(), AbortSignal.timeout(5000), (event) =>
+    activity.push(event),
+  );
+  assert.equal(result.output, "Done");
+  assert.deepEqual(
+    activity.filter((event) => event.kind === "message" && event.forward),
+    [{ kind: "message", id: "progress", text: "Checking [REDACTED]", forward: true }],
+  );
+  assert.equal(activity.filter((event) => event.kind === "message" && !event.forward).length, 2);
+  assert.doesNotMatch(
+    JSON.stringify(activity),
+    /Private reasoning|secret command|secret result|runtime-secret-token/,
+  );
+});
+
+for (const type of ["turn.failed", "error"])
+  test(`Codex preserves redacted ${type} protocol cause`, async () => {
+    const runtime = protocolRuntime(
+      [
+        type === "turn.failed"
+          ? { type, error: { message: "Quota runtime-secret-token" } }
+          : { type, message: "Quota runtime-secret-token" },
+      ],
+      1,
+    );
+    await assert.rejects(
+      runtime.start(request(), AbortSignal.timeout(5000)),
+      /Codex turn failed: Quota \[REDACTED\]/,
+    );
+  });
+
+function harness(kind: "fake" | "codex", text = "done") {
+  let started!: () => void;
+  const longStarted = new Promise<void>((resolve) => {
+    started = resolve;
+  });
+  const wait = (signal: AbortSignal) =>
+    new Promise<never>((_resolve, reject) => {
+      signal.throwIfAborted();
+      signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+      started();
+    });
+  if (kind === "fake") {
+    const runtime = new FakeRuntime();
+    runtime.run = async (run, signal) => {
+      if (run.context === "WAIT") return wait(signal);
+      return {
+        output: text,
+        handle: { namespace: run.work.route.agent.runtime, value: "fake-session" },
+      };
+    };
+    return { runtime: runtime as RuntimePort, longStarted };
+  }
+  let hasSession = false;
+  const execute: RuntimeCommand = async (run, command, signal) => {
+    signal.throwIfAborted();
+    if (command.executable === "sh")
+      return {
+        exitCode: command.args.some((arg) => arg.includes("find")) && !hasSession ? 1 : 0,
+        output: "",
+      };
+    assert.equal(command.environment.GIT_AUTHOR_NAME, "overlord-test[bot]");
+    assert.equal(command.environment.GIT_COMMITTER_NAME, "overlord-test[bot]");
+    assert.equal(
+      command.environment.GIT_AUTHOR_EMAIL,
+      "12345+overlord-test[bot]@users.noreply.github.com",
+    );
+    assert.equal(command.environment.GIT_COMMITTER_EMAIL, command.environment.GIT_AUTHOR_EMAIL);
+    assert.equal(command.environment.GH_TOKEN, undefined);
+    if (command.args[0] === "--version") return { exitCode: 0, output: "codex fixture" };
+    if (command.args[0] === "login") return { exitCode: 0, output: "Logged in using ChatGPT" };
+    assert.equal(command.input, run.context);
+    assert.equal(command.args.at(-1), "-");
+    if (run.context === "WAIT") return wait(signal);
+    hasSession = true;
+    for (const line of [
+      JSON.stringify({ type: "thread.started", thread_id: "native-session" }),
+      JSON.stringify({ type: "item.completed", item: { type: "agent_message", text } }),
+      JSON.stringify({ type: "turn.completed" }),
+    ])
+      command.onLine?.(line);
+    return { exitCode: 0, output: '{"type":"turn.completed"}\n' };
+  };
+  return {
+    runtime: new CodexRuntime(execute, async () => ({
+      authJson: '{"tokens":{"access_token":"runtime-secret-token"}}',
+      gitIdentity: {
+        name: "overlord-test[bot]",
+        email: "12345+overlord-test[bot]@users.noreply.github.com",
+      },
+    })) as RuntimePort,
+    longStarted,
+  };
+}
+
+for (const kind of ["fake", "codex"] as const)
+  test(`${kind} runtime contract: start/resume, opaque handles and cancellation`, async () => {
+    const { runtime, longStarted } = harness(kind);
+    const run = request();
+    const signal = AbortSignal.timeout(5000);
+    assert.equal(await runtime.validateHandle(run, signal), false);
+    const first = await runtime.start(run, signal);
+    assert.equal(first.output, "done");
+    assert.ok(first.handle);
+    const resumed = {
+      ...run,
+      executionId: randomUUID(),
+      session: { ...run.session, handle: first.handle },
+    };
+    assert.equal(await runtime.validateHandle(resumed, signal), true);
+    assert.equal((await runtime.resume(resumed, signal)).output, "done");
+    await assert.rejects(
+      runtime.resume({ ...run, session: { ...run.session, handle: null } }, signal),
+    );
+    const long = { ...run, executionId: randomUUID(), context: "WAIT" };
+    const promise = runtime.start(long, signal);
+    const rejected = assert.rejects(promise);
+    await longStarted;
+    await runtime.cancel(long.executionId, signal);
+    await rejected;
+  });
+
+test("Codex adapter redacts injected credentials from persisted final output", async () => {
+  const { runtime } = harness("codex", "Output runtime-secret-token");
+  const result = await runtime.start(request(), AbortSignal.timeout(5000));
+  assert.equal(result.output, "Output [REDACTED]");
+});
+
+test("Codex rejects generic identity and releases scoped tools before starting commands", async () => {
+  let released = false;
+  const runtime = new CodexRuntime(
+    async () => {
+      throw Error("must not execute");
+    },
+    async () => ({
+      authJson: "{}",
+      gitIdentity: { name: "Overlord", email: "overlord@users.noreply.github.com" },
+      tools: {
+        url: "http://fixture",
+        token: "fixture-secret",
+        release() {
+          released = true;
+        },
+      },
+    }),
+  );
+  await assert.rejects(
+    runtime.start(request(), AbortSignal.timeout(5000)),
+    /Invalid GitHub App commit identity/,
+  );
+  assert.equal(released, true);
+});
+
+test("Codex reports credential loading cause instead of hiding GitHub failure", async () => {
+  const runtime = new CodexRuntime(
+    async () => {
+      throw Error("must not execute");
+    },
+    async () => {
+      throw Error("GitHub App API failed (403) at /users/example%5Bbot%5D");
+    },
+  );
+  await assert.rejects(
+    runtime.start(request(), AbortSignal.timeout(1000)),
+    (error) =>
+      error instanceof ExecutionFailure &&
+      /credential loading failed: GitHub App API failed \(403\)/.test(error.message),
+  );
+});
+
+test("Codex preserves backend policy denial, redacts secrets and revokes tools on failed setup", async () => {
+  let released = false;
+  const runtime = new CodexRuntime(
+    async () => {
+      throw new EnvironmentError(
+        "policy_denied",
+        "Setup denied runtime-secret-token tool-secret-token",
+      );
+    },
+    async () => ({
+      authJson: '{"access_token":"runtime-secret-token"}',
+      tools: {
+        url: "http://fixture",
+        token: "tool-secret-token",
+        release() {
+          released = true;
+        },
+      },
+    }),
+  );
+  await assert.rejects(runtime.start(request(), AbortSignal.timeout(1000)), (error) => {
+    assert.ok(error instanceof ExecutionFailure);
+    assert.equal(error.failureClass, "policy_denied");
+    assert.equal(error.safeToRetry, false);
+    assert.equal(
+      error.message,
+      "Codex credential preparation failed: Setup denied [REDACTED] [REDACTED]",
+    );
+    return true;
+  });
+  assert.equal(released, true);
+});

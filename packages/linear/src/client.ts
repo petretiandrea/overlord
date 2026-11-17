@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { AgentActivitySignal, LinearClient as SdkLinearClient } from "@linear/sdk";
+import { LinearClient as SdkLinearClient } from "@linear/sdk";
 
 export interface LinearAgentEvent {
   action: "created" | "prompted" | "stop";
@@ -94,8 +94,6 @@ export interface LinearIssue {
   url: string;
   team: { id: string };
   project: { id: string; name?: string } | null;
-  labels: string[];
-  linkedPullRequests: string[];
 }
 export interface LinearSession {
   id: string;
@@ -120,58 +118,6 @@ export class LinearClient {
     return this.sdk().client.request(query, variables);
   }
 
-  async syncAgentLabels(
-    models: string[],
-    efforts: string[] = ["low", "medium", "high", "xhigh"],
-  ): Promise<number> {
-    const existing = new Set<string>();
-    let after: string | undefined;
-    let hasNextPage: boolean;
-    do {
-      const data = (await this.graphql(
-        `query OverlordModelLabels($after: String) {
-          issueLabels(first: 250, after: $after) {
-            nodes { name }
-            pageInfo { hasNextPage endCursor }
-          }
-        }`,
-        { after },
-      )) as {
-        issueLabels: {
-          nodes: { name: string }[];
-          pageInfo: { hasNextPage: boolean; endCursor: string | null };
-        };
-      };
-      for (const label of data.issueLabels.nodes) existing.add(label.name);
-      hasNextPage = data.issueLabels.pageInfo.hasNextPage;
-      if (!hasNextPage) break;
-      after = data.issueLabels.pageInfo.endCursor ?? undefined;
-      if (!after) throw new Error("Linear label pagination missing cursor");
-    } while (hasNextPage);
-
-    let created = 0;
-    const names = [
-      "overlord:provider/codex",
-      "overlord:model/default",
-      "overlord:effort/default",
-      ...models.map((model) => `overlord:model/${model}`),
-      ...efforts.map((effort) => `overlord:effort/${effort}`),
-    ];
-    for (const name of names) {
-      if (existing.has(name)) continue;
-      const data = (await this.graphql(
-        `mutation OverlordCreateModelLabel($name: String!) {
-          issueLabelCreate(input: { name: $name, color: "#5E6AD2" }) { success }
-        }`,
-        { name },
-      )) as { issueLabelCreate: { success: boolean } };
-      if (!data.issueLabelCreate.success) throw new Error(`Linear label creation failed: ${name}`);
-      existing.add(name);
-      created += 1;
-    }
-    return created;
-  }
-
   async createActivity(sessionId: string, type: LinearActivityType, body: string): Promise<void> {
     const result = await this.sdk().createAgentActivity({
       agentSessionId: sessionId,
@@ -180,43 +126,27 @@ export class LinearClient {
     if (!result.success) throw new Error("Linear agentActivityCreate failed");
   }
 
-  async requestProjectSelection(sessionId: string, projectIds: string[]): Promise<void> {
-    const result = await this.sdk().createAgentActivity({
-      agentSessionId: sessionId,
-      content: { type: "elicitation", body: "Quale progetto Overlord deve gestire questo issue?" },
-      signal: AgentActivitySignal.Select,
-      signalMetadata: { options: projectIds.map((value) => ({ value })) },
+  async addSessionExternalUrl(sessionId: string, external: LinearExternalUrl): Promise<void> {
+    const url = new URL(external.url);
+    if (url.protocol !== "https:" || url.username || url.password)
+      throw new Error("Public credential-free HTTPS URL required for agent session");
+    const sdk = this.sdk();
+    const session = await sdk.agentSession(sessionId);
+    const existing: unknown = session.externalUrls;
+    if (
+      Array.isArray(existing) &&
+      existing.some((item) => item && typeof item === "object" && item.url === url.href)
+    )
+      return;
+    const result = await sdk.updateAgentSession(sessionId, {
+      addedExternalUrls: [{ label: external.label, url: url.href }],
     });
-    if (!result.success) throw new Error("Linear agentActivityCreate failed");
-  }
-
-  async requestRepositorySelection(sessionId: string, repositories: string[]): Promise<void> {
-    const result = await this.sdk().createAgentActivity({
-      agentSessionId: sessionId,
-      content: {
-        type: "elicitation",
-        body: "Quale repository GitHub devo usare? Seleziona un repository oppure rispondi con repo: owner/name.",
-      },
-      ...(repositories.length > 0
-        ? {
-            signal: AgentActivitySignal.Select,
-            signalMetadata: { options: repositories.map((value) => ({ value })) },
-          }
-        : {}),
-    });
-    if (!result.success) throw new Error("Linear agentActivityCreate failed");
-  }
-
-  async setExternalUrls(sessionId: string, urls: LinearExternalUrl[]): Promise<void> {
-    const result = await this.sdk().updateAgentSession(sessionId, { addedExternalUrls: urls });
     if (!result.success) throw new Error("Linear agentSessionUpdate failed");
   }
 
   async getSession(sessionId: string): Promise<LinearSession> {
     const session = await this.sdk().agentSession(sessionId);
     const issue = await session.issue;
-    const labels = issue ? await issue.labels() : null;
-    const attachments = issue ? await issue.attachments({ first: 100 }) : null;
     const project = issue?.projectId ? await issue.project : null;
     return {
       id: session.id,
@@ -232,61 +162,74 @@ export class LinearClient {
             project: issue.projectId
               ? { id: issue.projectId, ...(project?.name ? { name: project.name } : {}) }
               : null,
-            labels: labels?.nodes.map((label) => label.name) ?? [],
-            linkedPullRequests:
-              attachments?.nodes
-                .filter(
-                  (attachment) =>
-                    attachment.sourceType === "github" &&
-                    /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/[1-9]\d*$/.test(
-                      attachment.url,
-                    ),
-                )
-                .map((attachment) => attachment.url) ?? [],
           }
         : null,
     };
   }
 
-  async createIssue(teamId: string, title: string, description: string, parentId?: string) {
-    const result = await this.sdk().createIssue({
-      teamId,
-      title,
-      description,
-      ...(parentId ? { parentId } : {}),
+  async findIssueComment(id: string): Promise<{ issueId: string; body: string } | null> {
+    const comments = await this.sdk().comments({ filter: { id: { eq: id } }, first: 1 });
+    const comment = comments.nodes[0];
+    if (!comment) return null;
+    const issue = await comment.issue;
+    return { issueId: issue?.id ?? "", body: comment.body };
+  }
+  async getIssue(id: string) {
+    const issue = await this.sdk().issue(id);
+    const state = await issue.state;
+    return {
+      id: issue.id,
+      identifier: issue.identifier,
+      title: issue.title,
+      description: issue.description ?? "",
+      url: issue.url,
+      teamId: issue.teamId,
+      state: state ? { id: state.id, name: state.name, type: state.type } : null,
+    };
+  }
+  async listIssueComments(id: string, cursor?: string) {
+    const issue = await this.sdk().issue(id);
+    const result = await issue.comments({ first: 50, ...(cursor ? { after: cursor } : {}) });
+    return {
+      comments: result.nodes.map((comment) => ({
+        id: comment.id,
+        body: comment.body,
+        url: comment.url,
+        createdAt: comment.createdAt,
+      })),
+      pageInfo: result.pageInfo,
+    };
+  }
+  async listIssueStates(id: string) {
+    const issue = await this.sdk().issue(id);
+    const states = await this.sdk().workflowStates({
+      filter: { team: { id: { eq: issue.teamId } } },
+      first: 100,
     });
-    if (!result.success) throw new Error("Linear issueCreate failed");
-    const issue = await result.issue;
-    if (!issue) throw new Error("Linear issueCreate returned no issue");
-    return { id: issue.id, identifier: issue.identifier, url: issue.url };
+    return states.nodes.map((state) => ({ id: state.id, name: state.name, type: state.type }));
   }
-
-  async teamStatuses(teamId: string): Promise<{ id: string; name: string }[]> {
-    const team = await this.sdk().team(teamId);
-    const states = await team.states();
-    return states.nodes.map((state) => ({ id: state.id, name: state.name }));
-  }
-
-  async updateIssue(
+  async updateWorkIssue(
     id: string,
-    changes: { title?: string; description?: string; stateId?: string },
+    input: { title?: string; description?: string; stateId?: string },
   ) {
-    const result = await this.sdk().updateIssue(id, changes);
+    if (
+      input.stateId &&
+      !(await this.listIssueStates(id)).some((state) => state.id === input.stateId)
+    )
+      throw new Error("Linear state does not belong to issue team");
+    const result = await this.sdk().updateIssue(id, input);
     if (!result.success) throw new Error("Linear issueUpdate failed");
-    const issue = await result.issue;
-    if (!issue) throw new Error("Linear issueUpdate returned no issue");
-    return { id: issue.id, identifier: issue.identifier, url: issue.url };
   }
-
-  async addIssueComment(issueId: string, body: string): Promise<void> {
-    const result = await this.sdk().createComment({ issueId, body });
+  async attachIssueUrl(id: string, title: string, url: string) {
+    const issue = await this.sdk().issue(id);
+    const existing = await issue.attachments({ filter: { url: { eq: url } }, first: 1 });
+    if (existing.nodes.length) return;
+    const result = await this.sdk().createAttachment({ issueId: id, title, url });
+    if (!result.success) throw new Error("Linear attachmentCreate failed");
+  }
+  async createIssueCommentWithId(id: string, issueId: string, body: string): Promise<void> {
+    const result = await this.sdk().createComment({ id, issueId, body });
     if (!result.success) throw new Error("Linear commentCreate failed");
-  }
-
-  async getProjectTeamIds(projectId: string): Promise<string[]> {
-    const project = await this.sdk().project(projectId);
-    const teams = await project.teams();
-    return teams.nodes.map((team) => team.id);
   }
 
   async createProjectComment(
@@ -306,43 +249,16 @@ export class LinearClient {
     }
   }
 
-  async createProjectIssue(
-    teamId: string,
-    projectId: string,
-    title: string,
-    description: string,
-    issueId: string,
-  ) {
-    try {
-      const result = await this.sdk().createIssue({
-        id: issueId,
-        teamId,
-        projectId,
-        title,
-        description,
-      });
-      if (!result.success) throw new Error("Linear issueCreate failed");
-      const issue = await result.issue;
-      if (!issue) throw new Error("Linear issueCreate returned no issue");
-      return { id: issue.id, url: issue.url };
-    } catch (error) {
-      const existing = await this.sdk()
-        .issue(issueId)
-        .catch(() => null);
-      if (!existing || existing.id !== issueId) throw error;
-      return { id: existing.id, url: existing.url };
-    }
-  }
-
-  async createAgentSessionOnIssue(issueId: string): Promise<void> {
-    const result = await this.sdk().agentSessionCreateOnIssue({ issueId });
-    if (!result.success) throw new Error("Linear agentSessionCreateOnIssue failed");
-  }
-
   async getOrganizationId(): Promise<string> {
     const organization = await this.sdk().organization;
     if (!organization?.id) throw new Error("Linear organization missing");
     return organization.id;
+  }
+
+  async getOrganizationName(): Promise<string> {
+    const organization = await this.sdk().organization;
+    if (!organization?.name) throw new Error("Linear organization name missing");
+    return organization.name;
   }
 
   async getCatalog(): Promise<{
@@ -359,20 +275,8 @@ export class LinearClient {
 
 export type LinearAgentClient = Pick<
   LinearClient,
-  | "createActivity"
-  | "setExternalUrls"
-  | "getSession"
-  | "getOrganizationId"
-  | "getCatalog"
-  | "requestProjectSelection"
-  | "requestRepositorySelection"
-  | "getProjectTeamIds"
-  | "createProjectComment"
-  | "createProjectIssue"
-  | "createAgentSessionOnIssue"
-> & {
-  syncAgentLabels?: LinearClient["syncAgentLabels"];
-};
+  "getSession" | "getOrganizationId" | "getCatalog" | "getOrganizationName"
+>;
 
 export interface LinearOAuthOptions {
   clientId: string;

@@ -1,0 +1,373 @@
+import { createHash } from "node:crypto";
+import { isAbsolute, posix, relative, resolve } from "node:path";
+import { realpath, stat } from "node:fs/promises";
+import { run } from "@overlord/core";
+import {
+  EnvironmentError,
+  type EnvironmentInstance,
+  type EnvironmentDefinition,
+  type WorkspaceInstance,
+} from "@overlord/core/domain";
+import type { Command, EnvironmentSpec, ExecutionBackend } from "@overlord/core/application";
+
+export type DockerCommand = (
+  args: string[],
+  signal: AbortSignal,
+  input?: string,
+  onLine?: (line: string) => void,
+) => Promise<{ exitCode: number; output: string }>;
+export interface DockerBackendOptions {
+  allowNetworkEgress?: boolean;
+  backendKey?: string;
+  mountResolver?: (workspace: WorkspaceInstance, signal: AbortSignal) => Promise<string>;
+}
+interface InspectedContainer {
+  Id: string;
+  State: { Running: boolean; Health?: { Status: string } };
+  Config: { Labels: Record<string, string> | null };
+}
+const ownerLabel = "io.overlord.v2.owner";
+const metadataLabel = "io.overlord.v2.instance";
+
+/** Compute only: no Git checkout, Work routing, Linear concepts or runtime protocol. */
+export class DockerExecutionBackend implements ExecutionBackend {
+  private readonly command: DockerCommand;
+  private readonly native: boolean;
+  constructor(
+    private readonly owner: string,
+    private readonly workspaceRoot: string,
+    command?: DockerCommand,
+    private readonly optionsPolicy: DockerBackendOptions = {},
+  ) {
+    this.command =
+      command ?? ((args, signal, input, onLine) => run("docker", args, { signal, input, onLine }));
+    this.native = command === undefined;
+    if (!owner || /[\r\n\0]/.test(owner))
+      throw new EnvironmentError("policy_denied", "Backend owner required");
+  }
+  capabilities() {
+    return { exec: true, persistentVolume: true, cancellation: true };
+  }
+  configurationKey(definition: EnvironmentDefinition): string {
+    return JSON.stringify({ enforcementVersion: 3, ...this.options(definition) });
+  }
+
+  async provision(spec: EnvironmentSpec, signal: AbortSignal): Promise<EnvironmentInstance> {
+    signal.throwIfAborted();
+    if (
+      !spec.instanceId ||
+      !spec.fingerprint ||
+      !spec.scope.key ||
+      !spec.scope.tenantId ||
+      !Number.isFinite(Date.parse(spec.expiresAt)) ||
+      Date.parse(spec.expiresAt) <= Date.now()
+    )
+      throw new EnvironmentError(
+        "policy_denied",
+        "Valid unexpired environment identity and scope required",
+      );
+    const options = this.options(spec.definition);
+    const workspace = this.optionsPolicy.mountResolver
+      ? await this.optionsPolicy.mountResolver(spec.workspace, signal)
+      : await this.validateWorkspace(spec.workspace.location);
+    const name = this.name(spec.instanceId);
+    const expected: EnvironmentInstance = {
+      id: spec.instanceId,
+      backend: this.optionsPolicy.backendKey ?? "docker",
+      providerResourceId: "",
+      definitionId: spec.definition.id,
+      definitionVersion: spec.definition.version,
+      fingerprint: spec.fingerprint,
+      scope: spec.scope,
+      state: "ready",
+      createdAt: new Date().toISOString(),
+      expiresAt: spec.expiresAt,
+    };
+    let container = await this.inspectContainer(name, signal);
+    if (!container) {
+      const result = await this.invoke(
+        [
+          "create",
+          "--name",
+          name,
+          "--label",
+          `${ownerLabel}=${this.owner}`,
+          "--label",
+          `${metadataLabel}=${JSON.stringify(expected)}`,
+          "--network",
+          options.network,
+          "--read-only",
+          "--cap-drop",
+          "ALL",
+          "--security-opt",
+          "no-new-privileges",
+          "--pids-limit",
+          "256",
+          "--cpus",
+          options.cpus,
+          "--memory",
+          options.memory,
+          "--user",
+          options.user,
+          "--mount",
+          `type=bind,src=${workspace},dst=/workspace`,
+          "--workdir",
+          "/workspace",
+          "--tmpfs",
+          "/tmp:rw,nosuid,nodev,size=268435456",
+          "--entrypoint",
+          "/bin/sh",
+          options.image,
+          "-c",
+          'remaining=$(($1 - $(date +%s))); [ "$remaining" -gt 0 ] && exec sleep "$remaining"',
+          "overlord",
+          String(Math.ceil(Date.parse(spec.expiresAt) / 1000)),
+        ],
+        signal,
+      );
+      // Includes create success followed by a transport failure or concurrent idempotent create.
+      container = await this.inspectContainer(name, signal);
+      if (!container)
+        throw new EnvironmentError("infrastructure", `Docker create failed (${result.exitCode})`);
+    }
+    this.owned(container, expected);
+    if (!container.State.Running) {
+      await this.checked(["start", container.Id], signal);
+      container = await this.inspectContainer(container.Id, signal);
+      if (!container)
+        throw new EnvironmentError(
+          "infrastructure",
+          "Docker environment disappeared during provisioning",
+        );
+    }
+    const instance = this.owned(container, expected);
+    if (instance.state !== "ready")
+      throw new EnvironmentError("infrastructure", "Docker environment is unhealthy");
+    return instance;
+  }
+
+  async inspect(instance: EnvironmentInstance, signal: AbortSignal): Promise<EnvironmentInstance> {
+    const container = await this.inspectContainer(
+      instance.providerResourceId || this.name(instance.id),
+      signal,
+    );
+    return container ? this.owned(container, instance) : { ...instance, state: "terminated" };
+  }
+
+  async exec(instance: EnvironmentInstance, command: Command, signal: AbortSignal) {
+    signal.throwIfAborted();
+    const observed = await this.inspect(instance, signal);
+    if (observed.state !== "ready")
+      throw new EnvironmentError("not_found", "Docker environment is not running");
+    const cwd = posix.normalize(command.cwd);
+    if (cwd !== "/workspace" && !cwd.startsWith("/workspace/"))
+      throw new EnvironmentError("policy_denied", "Command cwd must stay inside workspace");
+    if (
+      !command.executable ||
+      command.executable.startsWith("-") ||
+      /[\0\r\n]/.test(command.executable)
+    )
+      throw new EnvironmentError("policy_denied", "Invalid executable");
+    const args = ["exec", "--workdir", cwd];
+    if (command.input !== undefined) args.push("--interactive");
+    for (const [key, value] of Object.entries(command.environment)) {
+      if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key) || value.includes("\0"))
+        throw new EnvironmentError("policy_denied", "Invalid command environment");
+      args.push("--env", `${key}=${value}`);
+    }
+    try {
+      return await this.invoke(
+        [...args, "--", observed.providerResourceId, command.executable, ...command.args],
+        signal,
+        command.input,
+        command.onLine,
+      );
+    } catch (error) {
+      // Killing docker exec's client does not stop its remote command. Remove owned compute too.
+      if (signal.aborted) await this.destroy(instance, AbortSignal.timeout(30_000));
+      throw error;
+    }
+  }
+
+  async destroy(instance: EnvironmentInstance, signal: AbortSignal): Promise<void> {
+    const container = await this.inspectContainer(
+      instance.providerResourceId || this.name(instance.id),
+      signal,
+    );
+    if (!container) return;
+    this.owned(container, instance);
+    const result = await this.invoke(["rm", "--force", container.Id], signal);
+    if (result.exitCode !== 0 && (await this.inspectContainer(container.Id, signal)))
+      throw new EnvironmentError("infrastructure", "Docker environment removal failed");
+  }
+
+  async listManaged(signal: AbortSignal): Promise<EnvironmentInstance[]> {
+    const result = await this.checked(
+      ["ps", "--all", "--filter", `label=${ownerLabel}=${this.owner}`, "--format", "{{.ID}}"],
+      signal,
+    );
+    const instances: EnvironmentInstance[] = [];
+    for (const id of result.output.split(/\r?\n/).filter(Boolean)) {
+      const container = await this.inspectContainer(id, signal);
+      if (container) instances.push(this.owned(container));
+    }
+    return instances;
+  }
+
+  private name(id: string) {
+    return `overlord-v2-${createHash("sha256").update(this.owner).digest("hex").slice(0, 12)}-${createHash("sha256").update(id).digest("hex").slice(0, 24)}`;
+  }
+  private options(definition: EnvironmentDefinition) {
+    if (definition.backend !== (this.optionsPolicy.backendKey ?? "docker"))
+      throw new EnvironmentError("unsupported_capability", "Environment backend is not Docker");
+    const config = definition.configuration;
+    if (Object.keys(config).some((key) => !["image", "cpus", "memory", "user"].includes(key)))
+      throw new EnvironmentError(
+        "unsupported_capability",
+        "Unsupported Docker environment configuration",
+      );
+    const image = config.image;
+    if (!image || !/^[A-Za-z0-9][A-Za-z0-9._/:@-]*$/.test(image))
+      throw new EnvironmentError("policy_denied", "Valid Docker image required");
+    const cpus = config.cpus ?? "2";
+    const memory = config.memory ?? "4g";
+    const uid = process.getuid?.();
+    const gid = process.getgid?.();
+    const user = config.user ?? (uid && gid !== undefined ? `${uid}:${gid}` : "1000:1000");
+    if (
+      !/^\d+(\.\d+)?$/.test(cpus) ||
+      Number(cpus) <= 0 ||
+      Number(cpus) > 64 ||
+      !/^[1-9]\d*[mg]$/i.test(memory) ||
+      !/^[1-9]\d*:\d+$/.test(user)
+    )
+      throw new EnvironmentError(
+        "policy_denied",
+        "Invalid Docker resource limits or non-root user",
+      );
+    if (definition.network === "egress" && !this.optionsPolicy.allowNetworkEgress)
+      throw new EnvironmentError("policy_denied", "Docker network egress is not authorized");
+    return {
+      image,
+      cpus,
+      memory,
+      user,
+      network: definition.network === "egress" ? "bridge" : "none",
+    };
+  }
+  private async validateWorkspace(location: string) {
+    const root = await realpath(this.workspaceRoot);
+    const target = await realpath(location);
+    const child = relative(root, target);
+    if (
+      !child ||
+      child.startsWith("..") ||
+      isAbsolute(child) ||
+      target !== resolve(location) ||
+      !(await stat(target)).isDirectory() ||
+      target.includes(",")
+    )
+      throw new EnvironmentError(
+        "policy_denied",
+        "Docker workspace mount escapes configured root or has unsupported path",
+      );
+    return target;
+  }
+  private owned(
+    container: InspectedContainer,
+    expected?: EnvironmentInstance,
+  ): EnvironmentInstance {
+    if (container.Config.Labels?.[ownerLabel] !== this.owner)
+      throw new EnvironmentError(
+        "policy_denied",
+        "Docker resource is owned by another installation",
+      );
+    let metadata: EnvironmentInstance;
+    try {
+      metadata = JSON.parse(container.Config.Labels[metadataLabel]) as EnvironmentInstance;
+    } catch {
+      throw new EnvironmentError("infrastructure", "Docker resource metadata is invalid");
+    }
+    if (
+      !metadata.id ||
+      metadata.backend !== (this.optionsPolicy.backendKey ?? "docker") ||
+      !metadata.scope ||
+      !metadata.fingerprint ||
+      !Number.isFinite(Date.parse(metadata.expiresAt))
+    )
+      throw new EnvironmentError("infrastructure", "Docker resource metadata is invalid");
+    if (
+      expected &&
+      (metadata.id !== expected.id ||
+        metadata.fingerprint !== expected.fingerprint ||
+        JSON.stringify(metadata.scope) !== JSON.stringify(expected.scope))
+    )
+      throw new EnvironmentError(
+        "policy_denied",
+        "Docker resource identity/configuration mismatch",
+      );
+    return {
+      ...metadata,
+      providerResourceId: container.Id,
+      state:
+        container.State.Running &&
+        (!container.State.Health || container.State.Health.Status === "healthy")
+          ? "ready"
+          : "unhealthy",
+    };
+  }
+  private async inspectContainer(
+    id: string,
+    signal: AbortSignal,
+  ): Promise<InspectedContainer | null> {
+    const result = await this.invoke(["inspect", "--type", "container", id], signal);
+    if (result.exitCode !== 0) {
+      if (/No such (object|container)/i.test(result.output)) return null;
+      throw new EnvironmentError("infrastructure", "Docker inspection failed");
+    }
+    try {
+      const containers = JSON.parse(result.output) as InspectedContainer[];
+      const container = containers[0];
+      if (!container?.Id || !container.State || !container.Config)
+        throw new Error("Invalid inspect result");
+      return container;
+    } catch {
+      throw new EnvironmentError("infrastructure", "Invalid Docker inspection response");
+    }
+  }
+  private async invoke(
+    args: string[],
+    signal: AbortSignal,
+    input?: string,
+    onLine?: (line: string) => void,
+  ) {
+    try {
+      if (this.native) {
+        const context =
+          process.env.DOCKER_CONTEXT || !process.env.DOCKER_HOST
+            ? await this.command(
+                ["context", "inspect", "--format", "{{.Endpoints.docker.Host}}"],
+                signal,
+              )
+            : { exitCode: 0, output: process.env.DOCKER_HOST! };
+        if (context.exitCode !== 0)
+          throw new EnvironmentError("infrastructure", "Docker context inspection failed");
+        if (!/^(unix|npipe):\/\//.test(context.output.trim()))
+          throw new EnvironmentError(
+            "unsupported_capability",
+            "Docker v2 bind workspaces require a local Unix/npipe endpoint",
+          );
+      }
+      return await this.command(args, signal, input, onLine);
+    } catch (error) {
+      if (signal.aborted || error instanceof EnvironmentError) throw error;
+      throw new EnvironmentError("infrastructure", "Docker command transport failed");
+    }
+  }
+  private async checked(args: string[], signal: AbortSignal) {
+    const result = await this.invoke(args, signal);
+    if (result.exitCode !== 0)
+      throw new EnvironmentError("infrastructure", `Docker operation failed (${result.exitCode})`);
+    return result;
+  }
+}

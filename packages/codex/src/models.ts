@@ -1,5 +1,4 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import type { EnvironmentSession } from "@overlord/core";
 import { codexCommand } from "./command.js";
 
 export interface CodexModel {
@@ -118,15 +117,6 @@ export function listCodexModelCatalog(codexHome: string): Promise<CodexModel[]> 
 
 export async function listCodexModels(codexHome: string): Promise<string[]> {
   return (await listCodexModelCatalog(codexHome)).map((model) => model.id);
-}
-
-export function listRuntimeCodexModels(
-  session: EnvironmentSession,
-  executable: string,
-  signal: AbortSignal,
-): Promise<CodexModel[]> {
-  if (!session.open) throw new Error("Runtime does not support Codex model discovery");
-  return queryCatalog(() => session.open!([executable, "app-server"], signal), signal);
 }
 
 export function resolveCodexModel(

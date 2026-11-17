@@ -11,7 +11,6 @@
   },
   "dependencies": {
     "@linear/sdk": "^96.0.0",
-    "@modelcontextprotocol/sdk": "^1.32.2",
     "@overlord/core": "0.1.0",
     "better-sqlite3": "^12.0.0",
     "express": "^5.3.0",

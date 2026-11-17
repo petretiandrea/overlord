@@ -5,8 +5,8 @@ import { mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { Coordinator, Store } from "@overlord/core";
-import { createGitHubAuthIntegration, GitHubAppAuth } from "@overlord/github";
+import { AgentStore } from "@overlord/core";
+import { createGitHubAuthIntegration, GitHubAppAuth, GitHubAppApiError } from "@overlord/github";
 import { createOverlordServer } from "../src/server.js";
 
 test("GitHub App uses repository installation token for git and gh", async () => {
@@ -62,6 +62,13 @@ test("GitHub App uses repository installation token for git and gh", async () =>
       await auth.installationUrl(),
       "https://github.com/apps/overlord-test/installations/new",
     );
+    assert.deepEqual(await auth.gitIdentity(), {
+      name: "overlord-test[bot]",
+      email: "12345+overlord-test[bot]@users.noreply.github.com",
+    });
+    assert.equal(requests.filter((path) => path.includes("/users/")).length, 1);
+    await auth.gitIdentity();
+    assert.equal(requests.filter((path) => path.includes("/users/")).length, 1);
     const env = await auth.environment("git@github.com:acme/project.git");
     assert.equal(env?.GH_TOKEN, "installation-token");
     assert.equal((await auth.lease("https://github.com/acme/project.git"))?.token, env?.GH_TOKEN);
@@ -99,10 +106,67 @@ test("GitHub App uses repository installation token for git and gh", async () =>
       },
     ]);
     assert.equal(requests.filter((path) => path.endsWith("access_tokens")).length, 2);
-    assert.deepEqual(scopes, ['{"repositories":["project"]}', undefined]);
+    assert.deepEqual(scopes, [undefined, '{"repositories":["project"]}']);
     const restored = new GitHubAppAuth(dir, request);
     await restored.load();
     assert.equal(restored.status().configured, true);
+    assert.deepEqual(await restored.gitIdentity(), {
+      name: "overlord-test[bot]",
+      email: "12345+overlord-test[bot]@users.noreply.github.com",
+    });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("bot lookup skips suspended installations, authenticates and exposes API rate-limit classification", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "overlord-bot-identity-"));
+  const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const settings = {
+    appId: "123",
+    privateKey: privateKey.export({ type: "pkcs8", format: "pem" }).toString(),
+  };
+  let limited = false,
+    anonymousLookups = 0,
+    grants = 0;
+  const request = (async (url, init) => {
+    const path = new URL(String(url)).pathname;
+    if (path === "/app") return Response.json({ slug: "overlord-test" });
+    if (path === "/app/installations")
+      return limited
+        ? Response.json({}, { status: 403, headers: { "x-ratelimit-remaining": "0" } })
+        : Response.json([
+            { id: 1, suspended_at: "2026-01-01" },
+            { id: 7, suspended_at: null },
+          ]);
+    if (path === "/app/installations/7/access_tokens") {
+      grants++;
+      return Response.json({
+        token: "installation-token",
+        expires_at: new Date(Date.now() + 3600000).toISOString(),
+      });
+    }
+    if (path === "/users/overlord-test%5Bbot%5D") {
+      if (new Headers(init?.headers).get("authorization") !== "Bearer installation-token") {
+        anonymousLookups++;
+        return Response.json({}, { status: 403 });
+      }
+      return Response.json({ id: 12345, login: "overlord-test[bot]", type: "Bot" });
+    }
+    throw Error("Unexpected endpoint " + path);
+  }) as typeof fetch;
+  try {
+    const auth = new GitHubAppAuth(dir, request);
+    await auth.configure(settings);
+    assert.equal((await auth.gitIdentity())?.name, "overlord-test[bot]");
+    assert.equal(anonymousLookups, 0);
+    assert.equal(grants, 1);
+    limited = true;
+    await auth.configure(settings);
+    await assert.rejects(
+      auth.gitIdentity(),
+      (error) => error instanceof GitHubAppApiError && error.status === 403 && error.rateLimited,
+    );
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -118,22 +182,9 @@ test("GitHub manifest callback configures App without exposing PEM to browser", 
     if (path === "/app") return Response.json({ slug: "overlord-manifest-test" });
     return Response.json({}, { status: 404 });
   }) as typeof fetch;
-  const store = new Store(join(dir, "state.db"));
-  const coordinator = new Coordinator([], store, {
-    async prepare() {
-      throw new Error("Unexpected task");
-    },
-    async inspectWorkspace() {
-      return null;
-    },
-    async execute() {
-      throw new Error("Unexpected task");
-    },
-    async stopWorkspace() {},
-    async dispose() {},
-  });
+  const store = new AgentStore(join(dir, "state.db"));
   const auth = new GitHubAppAuth(dir, request);
-  const app = createOverlordServer(coordinator, store, { apiToken: "admin" }, [
+  const app = createOverlordServer(store, { apiToken: "admin" }, [
     createGitHubAuthIntegration(auth),
   ]);
   try {

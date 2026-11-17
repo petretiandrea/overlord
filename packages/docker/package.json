@@ -10,7 +10,6 @@
     }
   },
   "dependencies": {
-    "@overlord/core": "0.1.0",
-    "json5": "^2.2.3"
+    "@overlord/core": "0.1.0"
   }
 }

@@ -1,141 +1,83 @@
 import express from "express";
-import {
-  Coordinator,
-  Store,
-  type ConversationPlatform,
-  type RepositoryResolver,
-} from "@overlord/core";
-import { LinearAdapter, type LinearConfig } from "./adapter.js";
-import { verifyWebhook } from "./client.js";
+import { LinearAdapter, type LinearConfig, type LinearIntake } from "./adapter.js";
 import { LinearStore } from "./store.js";
-
+import { verifyWebhook } from "./client.js";
 export interface LinearIntegrationConfig extends LinearConfig {
   webhookSecret: string;
 }
-
 export function createLinearIntegration(
-  coordinator: Coordinator,
-  store: Store,
   databasePath: string,
   config: LinearIntegrationConfig,
-  repositoryResolver?: RepositoryResolver,
-  conversationPlatform?: ConversationPlatform,
+  intake: LinearIntake,
 ) {
-  if (!config.webhookSecret) throw new Error("LINEAR_WEBHOOK_SECRET required");
-  const linearStore = new LinearStore(databasePath);
-  const adapter = new LinearAdapter(
-    coordinator,
-    store,
-    linearStore,
-    linearStore.listMappings(),
-    config,
-    undefined,
-    undefined,
-    repositoryResolver,
-    conversationPlatform,
-  );
+  const store = new LinearStore(databasePath);
+  const adapter = new LinearAdapter(store, config, intake);
   const publicRouter = express.Router();
   const protectedRouter = express.Router();
-
   publicRouter.post(
     "/linear/webhook",
     express.raw({ type: () => true, limit: "1mb" }),
-    (request, response) => {
-      const raw = request.body as unknown;
+    (req, res) => {
+      const raw = req.body as unknown;
       if (!Buffer.isBuffer(raw)) {
-        response.status(400).json({ error: "Raw webhook body required" });
+        res.status(400).json({ error: "Raw webhook body required" });
         return;
       }
-
-      const signature = String(request.headers["linear-signature"] ?? "");
-      const timestamp = Number(request.headers["linear-timestamp"]);
       if (
-        !verifyWebhook(raw, signature, config.webhookSecret) ||
-        !Number.isFinite(timestamp) ||
-        Math.abs(Date.now() - timestamp) > 60_000
+        !verifyWebhook(raw, String(req.headers["linear-signature"] ?? ""), config.webhookSecret)
       ) {
-        response.status(401).json({ error: "Invalid Linear webhook" });
+        res.status(401).json({ error: "Invalid Linear webhook" });
         return;
       }
-
-      const delivery = String(request.headers["linear-delivery"] ?? "");
+      let payload: unknown;
+      try {
+        payload = JSON.parse(raw.toString("utf8"));
+      } catch {
+        res.status(400).json({ error: "Invalid JSON" });
+        return;
+      }
+      const timestamp = (payload as { webhookTimestamp?: unknown })?.webhookTimestamp;
+      if (typeof timestamp !== "number" || Math.abs(Date.now() - timestamp) > 60000) {
+        res.status(401).json({ error: "Invalid signed Linear timestamp" });
+        return;
+      }
+      const delivery = String(req.headers["linear-delivery"] ?? "");
       if (!delivery) {
-        response.status(400).json({ error: "Missing Linear-Delivery" });
+        res.status(400).json({ error: "Missing Linear-Delivery" });
         return;
       }
-
-      const payload = raw.toString("utf8");
-      JSON.parse(payload);
-
-      response.json({ accepted: adapter.receiveWebhook(delivery, payload) });
+      res.json({ accepted: adapter.receiveWebhook(delivery, raw.toString("utf8")) });
     },
   );
-
-  publicRouter.get("/linear/callback", async (request, response) => {
+  publicRouter.get("/linear/callback", async (req, res) => {
     const organizationId = await adapter.completeInstallation(
-      String(request.query.state ?? ""),
-      String(request.query.code ?? ""),
+      String(req.query.state ?? ""),
+      String(req.query.code ?? ""),
     );
-
-    if (request.headers.accept?.includes("text/html")) {
-      response
+    if (req.headers.accept?.includes("text/html"))
+      res
         .type("html")
         .send(
-          '<!doctype html><html lang="it"><meta charset="utf-8"><title>Linear connesso</title><body><h1>Linear connesso</h1><p>Torna alla scheda Overlord setup.</p></body></html>',
+          '<!doctype html><html lang="it"><title>Linear connesso</title><h1>Linear connesso</h1><p>Torna alla console Overlord.</p>',
         );
-    } else {
-      response.json({ installed: true, organizationId });
-    }
+    else res.json({ installed: true, organizationId });
   });
-
-  protectedRouter.get("/linear/install", (_request, response) => {
-    response.redirect(302, adapter.installationUrl());
-  });
-
-  protectedRouter.get("/linear/install-url", (_request, response) => {
-    response.json({ url: adapter.installationUrl() });
-  });
-
-  protectedRouter.get("/linear/status", (_request, response) => {
-    response.json({ organizations: adapter.installedOrganizations() });
-  });
-
-  protectedRouter.get("/linear/catalog", async (_request, response) => {
-    response.json(await adapter.catalog());
-  });
-
-  protectedRouter.post("/linear/labels/sync", async (_request, response) => {
-    response.json({ created: await adapter.syncAgentLabels() });
-  });
-
-  protectedRouter.get("/linear/mappings", (_request, response) => {
-    response.json(linearStore.listMappings());
-  });
-
-  protectedRouter.put("/linear/mappings/:projectId", (request, response) => {
-    const projectId = String(request.params.projectId);
-    if (!coordinator.listProjects().some((project) => project.id === projectId)) {
-      response.status(404).json({ error: "Unknown Overlord project" });
-      return;
-    }
-    const mapping = linearStore.saveMapping({ ...request.body, projectId });
-    adapter.replaceMappings(linearStore.listMappings());
-    response.json(mapping);
-  });
-
-  protectedRouter.delete("/linear/mappings/:projectId", (request, response) => {
-    linearStore.deleteMapping(String(request.params.projectId));
-    adapter.replaceMappings(linearStore.listMappings());
-    response.json({ deleted: true });
-  });
-
+  protectedRouter.get("/linear/install-url", (_req, res) =>
+    res.json({ url: adapter.installationUrl() }),
+  );
+  protectedRouter.get("/linear/status", (_req, res) =>
+    res.json({ organizations: adapter.installedOrganizations() }),
+  );
+  protectedRouter.get("/linear/trigger-catalog", async (_req, res) =>
+    res.json(await adapter.triggerCatalog()),
+  );
   return {
     publicRouter,
     protectedRouter,
     adapter,
     close: async () => {
       await adapter.close();
-      linearStore.close();
+      store.close();
     },
   };
 }
