@@ -1,0 +1,108 @@
+import type {
+  EnvironmentDefinition,
+  Session,
+  Work,
+  WorkspaceDefinition,
+} from "../domain/orchestration.js";
+import type {
+  BackendCapabilities,
+  RuntimeCapabilities,
+  EnvironmentInstance,
+  ExternalAction,
+  WorkspaceInstance,
+  RuntimeActivity,
+} from "../domain/execution.js";
+
+export interface EnvironmentSpec {
+  instanceId: string;
+  definition: EnvironmentDefinition;
+  scope: EnvironmentInstance["scope"];
+  fingerprint: string;
+  expiresAt: string;
+  workspace: WorkspaceInstance;
+}
+
+export interface Command {
+  executable: string;
+  args: readonly string[];
+  cwd: string;
+  environment: Readonly<Record<string, string>>;
+  input?: string;
+  onLine?: (line: string) => void;
+}
+
+/** Unsupported operations fail explicitly; adapters never silently change requested semantics. */
+export interface ExecutionBackend {
+  capabilities(): BackendCapabilities;
+  /** Opaque compatibility key covering effective defaults and enforcement version. */
+  configurationKey(definition: EnvironmentDefinition): string;
+  provision(spec: EnvironmentSpec, signal: AbortSignal): Promise<EnvironmentInstance>;
+  inspect(instance: EnvironmentInstance, signal: AbortSignal): Promise<EnvironmentInstance>;
+  exec(
+    instance: EnvironmentInstance,
+    command: Command,
+    signal: AbortSignal,
+  ): Promise<{ exitCode: number; output: string }>;
+  destroy(instance: EnvironmentInstance, signal: AbortSignal): Promise<void>;
+  /** Return only resources owned by this configured backend/installation. */
+  listManaged(signal: AbortSignal): Promise<EnvironmentInstance[]>;
+}
+
+export interface AgentRunRequest {
+  executionId: string;
+  work: Work;
+  session: Session;
+  environment: EnvironmentInstance;
+  workspace: WorkspaceInstance;
+  context: string;
+  instructions?: string;
+}
+
+export interface AgentRunResult {
+  output: string;
+  handle: Session["handle"];
+}
+
+export interface AgentRuntime {
+  capabilities(): RuntimeCapabilities;
+  start(
+    request: AgentRunRequest,
+    signal: AbortSignal,
+    activity?: (event: RuntimeActivity) => void,
+  ): Promise<AgentRunResult>;
+  resume(
+    request: AgentRunRequest,
+    signal: AbortSignal,
+    activity?: (event: RuntimeActivity) => void,
+  ): Promise<AgentRunResult>;
+  cancel(executionId: string, signal: AbortSignal): Promise<void>;
+  validateHandle(request: AgentRunRequest, signal: AbortSignal): Promise<boolean>;
+}
+
+export interface WorkspaceManager {
+  materialize(
+    work: Work,
+    definition: WorkspaceDefinition,
+    signal: AbortSignal,
+  ): Promise<WorkspaceInstance>;
+  restore(
+    work: Work,
+    workspace: WorkspaceInstance,
+    signal: AbortSignal,
+  ): Promise<WorkspaceInstance | void>;
+  finalize(work: Work, signal: AbortSignal): Promise<void>;
+  archive?(
+    work: Work,
+    workspace: WorkspaceInstance,
+    signal: AbortSignal,
+  ): Promise<WorkspaceInstance>;
+}
+
+export interface ExternalActionPublisher {
+  readonly deliveryGuarantee: "idempotent" | "guarded";
+  supports(kind: string): boolean;
+  publish(
+    action: ExternalAction,
+    signal: AbortSignal,
+  ): Promise<{ externalId: string; url?: string } | void>;
+}

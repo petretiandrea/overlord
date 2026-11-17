@@ -1,0 +1,142 @@
+import type { EnvironmentService } from "./environments.js";
+import type { ExecutionRepository } from "./scheduler.js";
+import type { RepositorySource, RepositoryCheckout } from "../domain/execution.js";
+import { EnvironmentError } from "../domain/environment-policy.js";
+
+export interface RepositoryAccess {
+  list(): Promise<RepositorySource[]>;
+}
+export interface CheckoutOperations {
+  checkout(
+    executionId: string,
+    checkout: RepositoryCheckout,
+    signal: AbortSignal,
+  ): Promise<{ initialHead: string }>;
+  push(
+    executionId: string,
+    checkout: RepositoryCheckout,
+    signal: AbortSignal,
+  ): Promise<{ head: string }>;
+}
+/** Work owns checkouts; neither agent nor workspace definition owns repositories. */
+export class WorkRepositories {
+  constructor(
+    private readonly repository: ExecutionRepository,
+    private readonly resources: EnvironmentService,
+    private readonly access: RepositoryAccess,
+    private readonly operations: CheckoutOperations,
+    private readonly hash: (value: string) => string,
+  ) {}
+  async available(query = "") {
+    const rows = await this.access.list();
+    return rows.filter((row) => row.fullName.toLowerCase().includes(query.toLowerCase()));
+  }
+  list(workId: string) {
+    return this.resources.workspace(workId)?.repositories ?? [];
+  }
+  private work(executionId: string) {
+    const execution = this.repository.getExecution(executionId);
+    const work = execution && this.repository.getWork(execution.workId);
+    if (
+      !execution ||
+      execution.status !== "running" ||
+      execution.cancelRequested ||
+      !execution.lease ||
+      Date.parse(execution.lease.expiresAt) <= Date.now() ||
+      !work ||
+      work.status !== "in_progress"
+    )
+      throw new EnvironmentError("policy_denied", "Active uncanceled execution required");
+    return work;
+  }
+  async checkout(
+    executionId: string,
+    selection: string,
+    ref: string | undefined,
+    signal: AbortSignal,
+  ) {
+    const work = this.work(executionId);
+    const selected = selection
+      .trim()
+      .replace(/\/$/, "")
+      .replace(/\.git$/, "")
+      .toLowerCase();
+    const matches = (await this.access.list()).filter((repo) =>
+      [repo.fullName, repo.fullName.split("/").at(-1)!, repo.cloneUrl.replace(/\.git$/, "")].some(
+        (value) => value.toLowerCase() === selected,
+      ),
+    );
+    if (matches.length !== 1)
+      throw new EnvironmentError(
+        "policy_denied",
+        matches.length
+          ? "Repository ambiguo: specifica owner/nome"
+          : "Repository non accessibile: scegli da list_repositories",
+      );
+    const source = matches[0];
+    const base = ref ?? source.defaultBranch;
+    if (!base || base.startsWith("-") || /[\r\n\0]/.test(base))
+      throw new EnvironmentError("policy_denied", "Branch non valido");
+    const id = this.hash(source.cloneUrl).slice(0, 16);
+    const directory =
+      "repos/" +
+      source.fullName
+        .split("/")
+        .at(-1)!
+        .replace(/[^A-Za-z0-9_.-]/g, "_") +
+      "-" +
+      id;
+    let result!: RepositoryCheckout;
+    await this.resources.updateWorkspace(
+      work.id,
+      signal,
+      async (workspace, operationSignal, save) => {
+        this.work(executionId);
+        const checkouts = (workspace.repositories ??= []);
+        let checkout = checkouts.find((entry) => entry.id === id);
+        if (checkout && checkout.repository !== source.cloneUrl)
+          throw new EnvironmentError("conflict", "Repository già collegato con branch diverso");
+        if (checkout && checkout.ref !== base && (ref || checkout.status === "preparing")) {
+          if (checkout.status !== "preparing" || checkout.initialHead)
+            throw new EnvironmentError("conflict", "Repository già collegato con branch diverso");
+          checkout.ref = base;
+          save();
+        }
+        if (!checkout) {
+          checkout = {
+            id,
+            repository: source.cloneUrl,
+            fullName: source.fullName,
+            ref: base,
+            directory,
+            branch: "overlord/work-" + this.hash(work.id).slice(0, 16) + "-" + id,
+            status: "preparing",
+          };
+          checkouts.push(checkout);
+          save();
+        }
+        const materialized = await this.operations.checkout(executionId, checkout, operationSignal);
+        this.work(executionId);
+        checkout.initialHead ??= materialized.initialHead;
+        checkout.status = "ready";
+        result = structuredClone(checkout);
+      },
+    );
+    return result;
+  }
+  async push(executionId: string, id: string, signal: AbortSignal) {
+    const work = this.work(executionId);
+    let result!: RepositoryCheckout;
+    await this.resources.updateWorkspace(work.id, signal, async (workspace, operationSignal) => {
+      this.work(executionId);
+      const checkout = workspace.repositories?.find((entry) => entry.id === id);
+      if (!checkout || checkout.status !== "ready")
+        throw new EnvironmentError("not_found", "Checkout non pronto");
+      const pushed = await this.operations.push(executionId, checkout, operationSignal);
+      this.work(executionId);
+      checkout.publishedHead = pushed.head;
+      result = structuredClone(checkout);
+    });
+    return result;
+  }
+}

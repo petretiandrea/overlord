@@ -1,0 +1,179 @@
+import {
+  DeterministicRoutingPolicy,
+  ParkUnroutablePolicy,
+  PerExternalResourcePolicy,
+  SubscribedTriggerPolicy,
+  type ExternalResourceRef,
+  type InboundEventRecord,
+  type OrchestrationConfig,
+  type RoutingFailurePolicy,
+  type RoutingPolicy,
+  type Session,
+  type TriggerEligibilityPolicy,
+  type TriggerEvent,
+  type Work,
+  type WorkCreationPolicy,
+  type WorkInput,
+} from "../domain/orchestration.js";
+
+/** All methods inside transaction are atomic, including inbox, work, session and input writes. */
+export interface IngestionRepository {
+  transaction<T>(operation: () => T): T;
+  findEvent(
+    integrationId: string,
+    provider: string,
+    providerEventId: string,
+  ): InboundEventRecord | null;
+  saveEvent(record: InboundEventRecord): void;
+  findWork(integrationId: string, resource: ExternalResourceRef): Work | null;
+  saveWork(work: Work, session: Session): void;
+  appendInput(input: Omit<WorkInput, "sequence">): WorkInput;
+}
+
+export interface IngestionResult {
+  duplicate: boolean;
+  record: InboundEventRecord;
+}
+
+export interface IngestionPolicies {
+  eligibility: TriggerEligibilityPolicy;
+  creation: WorkCreationPolicy;
+  routing: RoutingPolicy;
+  failure: RoutingFailurePolicy;
+}
+
+export class IngestEvent {
+  private config: OrchestrationConfig;
+
+  constructor(
+    private readonly repository: IngestionRepository,
+    config: OrchestrationConfig,
+    private readonly newId: () => string,
+    private readonly policies: IngestionPolicies = {
+      eligibility: new SubscribedTriggerPolicy(),
+      creation: new PerExternalResourcePolicy(),
+      routing: new DeterministicRoutingPolicy(),
+      failure: new ParkUnroutablePolicy(),
+    },
+    private readonly workControl?: {
+      cancelWork(workId: string): void;
+      reopenWork?(workId: string): void;
+    },
+  ) {
+    this.config = structuredClone(config);
+  }
+
+  execute(input: TriggerEvent): IngestionResult {
+    // Snapshot before any adapter callbacks; callers cannot mutate persisted decisions.
+    const event = structuredClone(input);
+    if (
+      event.schemaVersion !== 1 ||
+      !event.id ||
+      !event.integrationId ||
+      !event.providerEventId ||
+      !event.resource.id ||
+      !event.resource.type ||
+      event.resource.provider !== event.provider ||
+      !Number.isFinite(Date.parse(event.occurredAt)) ||
+      !Number.isFinite(Date.parse(event.receivedAt))
+    )
+      throw new Error("Invalid normalized trigger event");
+    return this.repository.transaction(() => {
+      const previous = this.repository.findEvent(
+        event.integrationId,
+        event.provider,
+        event.providerEventId,
+      );
+      if (previous) return { duplicate: true, record: previous };
+      const integration = this.config.integrations.find((item) => item.id === event.integrationId);
+      const ineligible = this.policies.eligibility.decide(event, integration);
+      const record = this.resolve(event, ineligible);
+      this.repository.saveEvent(record);
+      if (record.status === "routed" && record.workId && event.intent !== "cancel")
+        this.repository.appendInput({
+          id: this.newId(),
+          workId: record.workId,
+          eventId: event.id,
+          input: event.input,
+          receivedAt: event.receivedAt,
+        });
+      return { duplicate: false, record };
+    });
+  }
+
+  private resolve(event: TriggerEvent, ineligible: string | null): InboundEventRecord {
+    // Existing Work snapshots remain pinned even after explicit configuration updates.
+    if (ineligible) return { event, status: "ignored", workId: null, reason: ineligible };
+    const integration = this.config.integrations.find((item) => item.id === event.integrationId)!;
+    let existing = this.repository.findWork(event.integrationId, event.resource);
+    if (event.intent === "cancel") {
+      if (!existing || !this.workControl)
+        return {
+          event,
+          status: "ignored",
+          workId: existing?.id ?? null,
+          reason: "Cancellation target or handler unavailable",
+        };
+      this.workControl.cancelWork(existing.id);
+      return {
+        event,
+        status: "routed",
+        workId: existing.id,
+        reason: "Durable cancellation requested",
+      };
+    }
+    if (
+      existing &&
+      event.intent === "reopen" &&
+      ["completed", "canceled"].includes(existing.status) &&
+      existing.closedAt &&
+      Date.parse(event.occurredAt) < Date.parse(existing.closedAt)
+    )
+      return {
+        event,
+        status: "ignored",
+        workId: existing.id,
+        reason: "Request predates Work closure; send new input to resume",
+      };
+    if (
+      existing &&
+      event.intent === "reopen" &&
+      ["completed", "canceled", "failed", "needs_attention"].includes(existing.status) &&
+      this.workControl?.reopenWork
+    ) {
+      this.workControl.reopenWork(existing.id);
+      existing = this.repository.findWork(event.integrationId, event.resource);
+    }
+    const denied = this.policies.creation.decide(event, integration, existing);
+    if (denied) return { event, status: "ignored", workId: existing?.id ?? null, reason: denied };
+    if (existing)
+      return {
+        event,
+        status: "routed",
+        workId: existing.id,
+        reason: `Existing work ${existing.id}; pinned binding ${existing.route.bindingId}@${existing.route.bindingVersion}`,
+      };
+    const decision = this.policies.routing.resolve(event, this.config);
+    if (decision.outcome === "unroutable")
+      return this.policies.failure.decide(event, decision.reason);
+    const work: Work = {
+      id: this.newId(),
+      integrationId: event.integrationId,
+      resource: event.resource,
+      route: decision.route,
+      status: "open",
+      createdAt: event.receivedAt,
+    };
+    this.repository.saveWork(work, {
+      id: this.newId(),
+      workId: work.id,
+      runtime: work.route.agent.runtime,
+      handle: null,
+      status: "idle",
+    });
+    return { event, status: "routed", workId: work.id, reason: decision.route.reason };
+  }
+  replaceConfiguration(config: OrchestrationConfig): void {
+    this.config = structuredClone(config);
+  }
+}

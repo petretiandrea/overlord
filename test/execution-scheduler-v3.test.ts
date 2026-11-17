@@ -1,0 +1,491 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { randomUUID } from "node:crypto";
+import { EnvironmentService, ExecutionScheduler, IngestEvent } from "@overlord/core/application";
+import {
+  defaultExecutionConfig,
+  ExecutionFailure,
+  type ExecutionSession,
+  type ScheduledExecution,
+  type ExecutionConfig,
+  SessionUnavailable,
+} from "@overlord/core/domain";
+import { config, event, MemoryIngestionRepository } from "./fixtures/orchestration.js";
+import { FakeBackend, FakeWorkspaces } from "./fixtures/environments.js";
+import { FakeRuntime, MemoryExecutionRepository } from "./fixtures/executions.js";
+
+function fixture(
+  mode: "per_work" | "per_execution" = "per_work",
+  overrides: Partial<ExecutionConfig> = {},
+) {
+  let now = Date.now();
+  const source = new MemoryIngestionRepository();
+  const settings = config();
+  settings.bindings[0].policies.environmentLifecycle.mode = mode;
+  new IngestEvent(source, settings, randomUUID).execute(event());
+  const repository = new MemoryExecutionRepository();
+  const work = source.works[0];
+  repository.works.set(work.id, structuredClone(work));
+  repository.inputs.push(...source.inputs);
+  repository.sessions.set(work.id, {
+    ...source.sessions[0],
+    consumedThrough: 0,
+    instructionsSnapshot: null,
+    handleEnvironmentId: null,
+  });
+  const backend = new FakeBackend();
+  const workspaces = new FakeWorkspaces();
+  const runtime = new FakeRuntime();
+  const resources = new EnvironmentService(
+    repository,
+    new Map([["compute-x", backend]]),
+    workspaces,
+    randomUUID,
+    (value) => value,
+    () => now,
+  );
+  const executionConfig = {
+    ...structuredClone(defaultExecutionConfig),
+    leaseMs: 1000,
+    retryBaseMs: 100,
+    ...overrides,
+  };
+  const scheduler = new ExecutionScheduler(
+    repository,
+    resources,
+    new Map([["runtime-x", runtime]]),
+    new Map(),
+    {
+      async load() {
+        return "Trusted instructions";
+      },
+    },
+    randomUUID,
+    executionConfig,
+    () => now,
+  );
+  const add = (text: string) =>
+    repository.inputs.push({
+      id: randomUUID(),
+      workId: work.id,
+      eventId: randomUUID(),
+      sequence: repository.inputs.filter((input) => input.workId === work.id).length + 1,
+      input: text,
+      receivedAt: new Date(now).toISOString(),
+    });
+  return {
+    repository,
+    work,
+    backend,
+    workspaces,
+    runtime,
+    resources,
+    scheduler,
+    executionConfig,
+    add,
+    advance: (milliseconds: number) => {
+      now += milliseconds;
+    },
+  };
+}
+async function step(scheduler: ExecutionScheduler) {
+  await scheduler.tick();
+  await scheduler.drain();
+}
+
+test("explicit retry coalesces failed request and corrective input without duplicate execution", async () => {
+  const f = fixture();
+  try {
+    f.runtime.run = async () => {
+      throw new ExecutionFailure("task", "CI failed");
+    };
+    await step(f.scheduler);
+    assert.equal(f.repository.getWork(f.work.id)?.status, "needs_attention");
+    f.add("Use new CI configuration and retry");
+    f.scheduler.retryWork(f.work.id);
+    f.runtime.run = async () => ({ output: "fixed", handle: null });
+    await step(f.scheduler);
+    await step(f.scheduler);
+    assert.equal(f.runtime.calls.length, 2);
+    assert.match(f.runtime.calls[1].request.context, /Fix bug/);
+    assert.match(f.runtime.calls[1].request.context, /Use new CI configuration/);
+    assert.equal(f.repository.getExecutionSession(f.work.id).consumedThrough, 2);
+    assert.equal(f.repository.listExecutions().at(-1)?.inputWatermark, 2);
+  } finally {
+    await f.scheduler.close();
+    await f.resources.close();
+  }
+});
+
+test("FIFO inputs serialize per Work; valid session resumes and completed inputs never rerun", async () => {
+  const f = fixture();
+  try {
+    f.add("follow-up");
+    await step(f.scheduler);
+    await step(f.scheduler);
+    await step(f.scheduler);
+    assert.deepEqual(
+      f.runtime.calls.map((call) => call.mode),
+      ["start", "resume"],
+    );
+    assert.match(f.runtime.calls[1].request.context, /follow-up/);
+    assert.doesNotMatch(f.runtime.calls[1].request.context, /Fix bug/);
+    assert.equal(f.repository.getExecutionSession(f.work.id).consumedThrough, 2);
+    assert.equal(f.repository.getWork(f.work.id)?.status, "waiting");
+    assert.equal(
+      f.repository.listExecutions().filter((execution) => execution.status === "succeeded").length,
+      2,
+    );
+  } finally {
+    await f.scheduler.close();
+    await f.resources.close();
+  }
+});
+
+test("without native resume and after fresh compute, rehydration preserves original requirements and outputs", async () => {
+  for (const mode of ["per_work", "per_execution"] as const) {
+    const f = fixture(mode);
+    f.runtime.nativeResume = mode === "per_execution";
+    try {
+      await step(f.scheduler);
+      f.add("second input");
+      await step(f.scheduler);
+      assert.deepEqual(
+        f.runtime.calls.map((call) => call.mode),
+        ["start", "start"],
+      );
+      assert.match(f.runtime.calls[1].request.context, /Fix bug/);
+      assert.match(f.runtime.calls[1].request.context, /result-1/);
+      assert.match(f.runtime.calls[1].request.context, /second input/);
+      assert.equal(f.workspaces.materializations, 1);
+    } finally {
+      await f.scheduler.close();
+      await f.resources.close();
+    }
+  }
+});
+
+test("new input during running turn remains queued for next execution", async () => {
+  const f = fixture();
+  let complete!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    complete = resolve;
+  });
+  let started!: () => void;
+  const entered = new Promise<void>((resolve) => {
+    started = resolve;
+  });
+  f.runtime.run = async () => {
+    started();
+    await gate;
+    return { output: "done", handle: null };
+  };
+  try {
+    await f.scheduler.tick();
+    await entered;
+    f.add("arrived during run");
+    await f.scheduler.tick();
+    assert.equal(f.repository.listExecutions().length, 1);
+    complete();
+    await f.scheduler.drain();
+    f.runtime.run = undefined;
+    await step(f.scheduler);
+    assert.equal(f.runtime.calls.length, 2);
+  } finally {
+    complete();
+    await f.scheduler.close();
+    await f.resources.close();
+  }
+});
+
+test("bounded infrastructure retries before invocation; task failures require explicit retry", async () => {
+  const f = fixture();
+  const provision = f.backend.provision.bind(f.backend);
+  let fail = true;
+  f.backend.provision = async (spec, signal) => {
+    if (fail) {
+      fail = false;
+      throw new ExecutionFailure("infrastructure", "temporary", true);
+    }
+    return provision(spec, signal);
+  };
+  try {
+    await step(f.scheduler);
+    assert.deepEqual(
+      f.repository.listExecutions().map((execution) => execution.status),
+      ["failed", "queued"],
+    );
+    assert.equal(f.runtime.calls.length, 0);
+    f.advance(100);
+    await step(f.scheduler);
+    assert.equal(f.runtime.calls.length, 1);
+    f.add("failing input");
+    f.runtime.run = async () => {
+      throw new ExecutionFailure("task", "Task failed");
+    };
+    await step(f.scheduler);
+    assert.equal(f.repository.getWork(f.work.id)?.status, "needs_attention");
+    const attempts = f.runtime.calls.length;
+    await step(f.scheduler);
+    assert.equal(f.runtime.calls.length, attempts);
+    f.runtime.run = undefined;
+    f.scheduler.retryWork(f.work.id);
+    await step(f.scheduler);
+    assert.equal(f.repository.getExecutionSession(f.work.id).consumedThrough, 2);
+  } finally {
+    await f.scheduler.close();
+    await f.resources.close();
+  }
+});
+
+test("cancellation is durable and stale successful result cannot reopen Work or create side effects", async () => {
+  const f = fixture();
+  let complete!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    complete = resolve;
+  });
+  let started!: () => void;
+  const entered = new Promise<void>((resolve) => {
+    started = resolve;
+  });
+  f.runtime.run = async () => {
+    started();
+    await gate;
+    return { output: "late success", handle: null };
+  };
+  try {
+    await f.scheduler.tick();
+    await entered;
+    f.scheduler.cancelWork(f.work.id);
+    complete();
+    await f.scheduler.drain();
+    assert.equal(f.repository.getWork(f.work.id)?.status, "canceled");
+    assert.equal(f.repository.listExecutions()[0].status, "canceled");
+    assert.equal(f.repository.getExecutionSession(f.work.id).consumedThrough, 0);
+    assert.equal(f.repository.listOutbox().length, 0);
+    await step(f.scheduler);
+    assert.equal(f.runtime.calls.length, 1);
+  } finally {
+    complete();
+    await f.scheduler.close();
+    await f.resources.close();
+  }
+});
+
+test("expired execution lease stops old compute and parks uncertain work rather than replaying", async () => {
+  const f = fixture();
+  try {
+    const session = f.repository.getExecutionSession(f.work.id);
+    const execution: ScheduledExecution = {
+      id: "crashed",
+      workId: f.work.id,
+      sessionId: session.id,
+      attempt: 1,
+      inputWatermark: 1,
+      environmentInstanceId: null,
+      status: "running" as const,
+      lease: { owner: "dead", expiresAt: new Date(0).toISOString() },
+      createdAt: new Date(0).toISOString(),
+      availableAt: 0,
+      finishedAt: null,
+      output: null,
+      error: null,
+      failureClass: null,
+      cancelRequested: false,
+      continuity: null,
+      decision: null,
+    };
+    const allocated = await f.resources.allocate(
+      f.work.id,
+      execution.id,
+      AbortSignal.timeout(5000),
+    );
+    execution.environmentInstanceId = allocated.environment.id;
+    f.repository.insertExecution(execution);
+    await step(f.scheduler);
+    assert.equal(f.backend.resources.size, 0);
+    assert.equal(f.runtime.calls.length, 0);
+    assert.equal(f.repository.getWork(f.work.id)?.status, "needs_attention");
+    assert.match(f.repository.getExecution("crashed")!.error!, /outcome uncertain/);
+    await step(f.scheduler);
+    assert.equal(f.runtime.calls.length, 0);
+  } finally {
+    await f.scheduler.close();
+    await f.resources.close();
+  }
+});
+
+test("context policy rejects overflow without silently dropping original requirements", async () => {
+  const f = fixture();
+  f.repository.inputs[0].input = "x".repeat(70000);
+  try {
+    await step(f.scheduler);
+    assert.equal(f.runtime.calls.length, 0);
+    assert.match(f.repository.listExecutions()[0].error!, /context exceeds/);
+    assert.equal(f.repository.getExecutionSession(f.work.id).consumedThrough, 0);
+  } finally {
+    await f.scheduler.close();
+    await f.resources.close();
+  }
+});
+
+test("two independent Works may run concurrently with one shared agent definition", async () => {
+  const f = fixture();
+  const other = { ...structuredClone(f.work), id: "other" };
+  f.repository.works.set(other.id, other);
+  f.repository.sessions.set(other.id, {
+    ...f.repository.getExecutionSession(f.work.id),
+    id: "other-session",
+    workId: other.id,
+  } as ExecutionSession);
+  f.repository.inputs.push({
+    ...f.repository.inputs[0],
+    id: "other-input",
+    workId: other.id,
+    eventId: "other-event",
+  });
+  let complete!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    complete = resolve;
+  });
+  let entered!: () => void;
+  const both = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
+  f.runtime.run = async () => {
+    if (f.runtime.calls.length === 2) entered();
+    await gate;
+    return { output: "done", handle: null };
+  };
+  try {
+    await f.scheduler.tick();
+    await both;
+    assert.equal(f.backend.resources.size, 2);
+    complete();
+    await f.scheduler.drain();
+    assert.equal(
+      f.repository.listExecutions().filter((execution) => execution.status === "succeeded").length,
+      2,
+    );
+  } finally {
+    complete();
+    await f.scheduler.close();
+    await f.resources.close();
+  }
+});
+
+test("native handle rejected before invocation falls back to full rehydration in same execution", async () => {
+  const f = fixture();
+  let rejected = 0;
+  try {
+    await step(f.scheduler);
+    f.add("new requirements");
+    f.runtime.resume = async () => {
+      rejected++;
+      throw new SessionUnavailable();
+    };
+    await step(f.scheduler);
+    assert.equal(rejected, 1);
+    assert.equal(f.repository.listExecutions().length, 2);
+    assert.equal(f.repository.listExecutions()[1].continuity, "rehydrate");
+    assert.match(f.runtime.calls[1].request.context, /Fix bug/);
+    assert.match(f.runtime.calls[1].request.context, /new requirements/);
+  } finally {
+    await f.scheduler.close();
+    await f.resources.close();
+  }
+});
+
+test("closing idle Work terminates retained compute and durably closes logical session", async () => {
+  const f = fixture();
+  try {
+    await step(f.scheduler);
+    assert.equal(f.backend.resources.size, 1);
+    f.scheduler.closeWork(f.work.id);
+    await step(f.scheduler);
+    assert.equal(f.backend.resources.size, 0);
+    assert.equal(f.repository.getExecutionSession(f.work.id).status, "closed");
+    assert.equal(f.repository.getWork(f.work.id)?.status, "completed");
+  } finally {
+    await f.scheduler.close();
+    await f.resources.close();
+  }
+});
+
+test("run deadline terminates compute even if runtime fails to settle its promise", async () => {
+  const f = fixture("per_work", { runTimeoutMs: 30 });
+  f.runtime.run = async () => new Promise(() => {});
+  try {
+    await step(f.scheduler);
+    assert.equal(f.repository.listExecutions()[0].status, "timed_out");
+    assert.equal(f.backend.resources.size, 0);
+    assert.equal(f.repository.getWork(f.work.id)?.status, "needs_attention");
+  } finally {
+    await f.scheduler.close();
+    await f.resources.close();
+  }
+});
+
+test("explicit binding migration preserves Work/input history, invalidates native handle and rejects checkout changes", async () => {
+  const f = fixture();
+  try {
+    await step(f.scheduler);
+    const original = f.repository.getWork(f.work.id)!;
+    const updated = config();
+    updated.environments[0].version = 2;
+    updated.bindings[0].version = 2;
+    f.scheduler.migrateWork(f.work.id, "alpha", updated);
+    assert.equal(f.repository.getWork(f.work.id)?.id, original.id);
+    assert.equal(f.repository.getExecutionSession(f.work.id).consumedThrough, 1);
+    assert.equal(f.repository.getExecutionSession(f.work.id).handle, null);
+    assert.equal(f.scheduler.migrations(f.work.id)[0].from.environment.version, 1);
+    f.add("after migration");
+    await step(f.scheduler);
+    assert.equal(f.runtime.calls[1].mode, "start");
+    assert.match(f.runtime.calls[1].request.context, /Fix bug/);
+    updated.workspaces[0].repository = "https://example.com/other.git";
+    assert.throws(
+      () => f.scheduler.migrateWork(f.work.id, "alpha", updated),
+      /separate workspace migration/,
+    );
+  } finally {
+    await f.scheduler.close();
+    await f.resources.close();
+  }
+});
+
+test("failed finalization of closed Work cannot starve unrelated runnable Work", async () => {
+  const f = fixture("per_work", { maxConcurrent: 1 });
+  const closed = f.repository.getWork(f.work.id)!;
+  closed.status = "completed";
+  f.repository.saveWorkState(closed);
+  const other = {
+    ...structuredClone(f.work),
+    id: "runnable-work",
+    resource: { ...f.work.resource, id: "other-issue" },
+  };
+  f.repository.works.set(other.id, other);
+  f.repository.sessions.set(other.id, {
+    ...f.repository.getExecutionSession(f.work.id),
+    id: "other-session",
+    workId: other.id,
+  });
+  f.repository.inputs.push({
+    ...f.repository.inputs[0],
+    id: randomUUID(),
+    eventId: randomUUID(),
+    workId: other.id,
+  });
+  f.resources.finalizeWork = async () => {
+    throw new Error("Archive unavailable");
+  };
+  try {
+    await step(f.scheduler);
+    assert.equal(f.runtime.calls.length, 1);
+    assert.equal(f.runtime.calls[0].request.work.id, other.id);
+    assert.equal(f.repository.listExecutions(other.id)[0].status, "succeeded");
+  } finally {
+    await f.scheduler.close();
+    await f.resources.close();
+  }
+});

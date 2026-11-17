@@ -1,0 +1,270 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { EnvironmentService, IngestEvent } from "@overlord/core/application";
+import {
+  SameWorkEnvironmentReuse,
+  BoundedEnvironmentTimeouts,
+  IsolatedWorkMaterialization,
+  type Work,
+} from "@overlord/core/domain";
+import { config, event, MemoryIngestionRepository } from "./fixtures/orchestration.js";
+import {
+  FakeBackend,
+  FakeWorkspaces,
+  MemoryEnvironmentRepository,
+} from "./fixtures/environments.js";
+
+const signal = () => AbortSignal.timeout(5000);
+function fixture(mode: "per_work" | "per_execution" = "per_work") {
+  let next = 0;
+  let now = Date.parse("2026-11-09T10:00:00Z");
+  const ids = () => `id-${++next}`;
+  const source = new MemoryIngestionRepository();
+  const settings = config();
+  settings.bindings[0].policies.environmentLifecycle = {
+    mode,
+    idleTimeoutMs: 1000,
+    maxLifetimeMs: 10000,
+  };
+  new IngestEvent(source, settings, ids).execute(event());
+  const work = source.works[0];
+  const repository = new MemoryEnvironmentRepository();
+  repository.works.set(work.id, work);
+  const backend = new FakeBackend();
+  const workspaces = new FakeWorkspaces();
+  const service = new EnvironmentService(
+    repository,
+    new Map([["compute-x", backend]]),
+    workspaces,
+    ids,
+    (text) => text,
+    () => now,
+  );
+  return {
+    work,
+    repository,
+    backend,
+    workspaces,
+    service,
+    advance: (ms: number) => {
+      now += ms;
+    },
+    now: () => now,
+  };
+}
+
+test("per_work reuses only same healthy compatible Work and rejects parallel/stale executions", async () => {
+  const { service, work, backend, repository } = fixture();
+  const first = await service.allocate(work.id, "exec-1", signal());
+  assert.equal(
+    (await service.allocate(work.id, "exec-1", signal())).environment.id,
+    first.environment.id,
+  );
+  await assert.rejects(service.allocate(work.id, "exec-2", signal()), /active allocation/);
+  await service.release("exec-1", signal());
+  const next = await service.allocate(work.id, "exec-2", signal());
+  assert.equal(first.environment.id, next.environment.id);
+  assert.equal(backend.provisions, 1);
+  await service.release("exec-1", signal()); // stale release is inert
+  assert.equal(repository.getEnvironment(next.environment.id)?.instance.state, "busy");
+  const other: Work = {
+    ...structuredClone(work),
+    id: "other-work",
+    resource: { ...work.resource, id: "other-issue" },
+  };
+  repository.works.set(other.id, other);
+  const independent = await service.allocate(other.id, "other-exec", signal());
+  assert.notEqual(independent.environment.id, first.environment.id);
+  await assert.rejects(service.allocate(work.id, "exec-1", signal()), /not active/);
+  await service.close();
+});
+
+test("per_execution always provisions fresh compute while retaining workspace and Work", async () => {
+  const { service, work, workspaces, backend, repository } = fixture("per_execution");
+  const first = await service.allocate(work.id, "exec-1", signal());
+  workspaces.data.set(work.id, "dirty files");
+  await service.release("exec-1", signal());
+  assert.equal(backend.resources.size, 0);
+  const next = await service.allocate(work.id, "exec-2", signal());
+  assert.notEqual(next.environment.id, first.environment.id);
+  assert.deepEqual(next.workspace, first.workspace);
+  assert.equal(workspaces.data.get(work.id), "dirty files");
+  assert.equal(repository.getWork(work.id)?.id, work.id);
+  await service.release("exec-2", signal());
+  await service.close();
+});
+
+test("idle expiry destroys compute, then reprovisions same Work without losing dirty checkout", async () => {
+  const { service, work, advance, workspaces } = fixture();
+  const first = await service.allocate(work.id, "exec-1", signal());
+  await service.release("exec-1", signal());
+  workspaces.data.set(work.id, "patch");
+  advance(1000);
+  assert.deepEqual((await service.reconcile(signal())).terminated, [first.environment.id]);
+  const next = await service.allocate(work.id, "exec-2", signal());
+  assert.notEqual(next.environment.id, first.environment.id);
+  assert.equal(next.workspace.id, first.workspace.id);
+  assert.equal(workspaces.data.get(work.id), "patch");
+  await service.close();
+});
+
+test("maximum lifetime and missing provider compute fail active allocations and permit new attempts", async () => {
+  const { service, work, advance, repository, backend } = fixture();
+  const first = await service.allocate(work.id, "exec-1", signal());
+  advance(10000);
+  await service.reconcile(signal());
+  assert.equal(repository.getAllocation("exec-1")?.status, "failed");
+  assert.equal(repository.getEnvironment(first.environment.id)?.instance.state, "terminated");
+  const next = await service.allocate(work.id, "exec-2", signal());
+  backend.resources.delete(next.environment.id);
+  await service.reconcile(signal());
+  assert.equal(repository.getAllocation("exec-2")?.status, "failed");
+  await service.allocate(work.id, "exec-3", signal());
+  await service.close();
+});
+
+test("incompatible fingerprint is retired, unsafe scopes and busy/unhealthy instances cannot be reused", async () => {
+  const { service, work, repository, now } = fixture();
+  const first = await service.allocate(work.id, "exec-1", signal());
+  await service.release("exec-1", signal());
+  const record = repository.environments.get(first.environment.id)!;
+  const request = {
+    work,
+    executionId: "exec-2",
+    fingerprint: record.instance.fingerprint,
+    workspaceId: first.workspace.id,
+    now: now(),
+  };
+  const reuse = new SameWorkEnvironmentReuse();
+  assert.equal(reuse.canReuse(record, request).allowed, true);
+  for (const mutation of [
+    { ...record, workId: "other" },
+    {
+      ...record,
+      instance: { ...record.instance, scope: { ...record.instance.scope, tenantId: "other" } },
+    },
+    { ...record, instance: { ...record.instance, state: "busy" as const } },
+    { ...record, instance: { ...record.instance, state: "unhealthy" as const } },
+  ])
+    assert.equal(reuse.canReuse(mutation, request).allowed, false);
+  repository.works.get(work.id)!.route.environment.version++;
+  const next = await service.allocate(work.id, "exec-2", signal());
+  assert.notEqual(next.environment.id, first.environment.id);
+  await service.close();
+});
+
+test("concurrent allocation is serialized across asynchronous provider calls", async () => {
+  const { service, work, backend } = fixture();
+  let resume!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    resume = resolve;
+  });
+  let arrived!: () => void;
+  const entered = new Promise<void>((resolve) => {
+    arrived = resolve;
+  });
+  backend.provisionGate = async () => {
+    arrived();
+    await gate;
+  };
+  const first = service.allocate(work.id, "exec-1", signal());
+  await entered;
+  await assert.rejects(service.allocate(work.id, "exec-2", signal()), /already in progress/);
+  resume();
+  await first;
+  assert.equal(backend.provisions, 1);
+  await service.close();
+});
+
+test("failed destroy is durable and retried; managed orphans are removed", async () => {
+  const { service, work, backend, repository } = fixture("per_execution");
+  const first = await service.allocate(work.id, "exec-1", signal());
+  backend.failDestroy = true;
+  await assert.rejects(service.release("exec-1", signal()), /Destroy failed/);
+  assert.equal(repository.getEnvironment(first.environment.id)?.instance.state, "terminating");
+  backend.failDestroy = false;
+  backend.resources.set("orphan", { ...first.environment, id: "orphan" });
+  const report = await service.reconcile(signal());
+  assert.deepEqual(report.orphans, ["orphan"]);
+  assert.equal(backend.resources.size, 0);
+  assert.equal(repository.getEnvironment(first.environment.id)?.instance.state, "terminated");
+  assert.ok(repository.audits.some((audit) => audit.action === "orphan.terminate"));
+  await service.close();
+});
+
+test("missing workspace fails closed without cloning over lost work", async () => {
+  const { service, work, workspaces } = fixture();
+  await service.allocate(work.id, "exec-1", signal());
+  await service.release("exec-1", signal());
+  workspaces.data.delete(work.id);
+  await assert.rejects(service.allocate(work.id, "exec-2", signal()), /manual recovery/);
+  assert.equal(workspaces.materializations, 1);
+  await service.close();
+});
+
+test("lease fencing prevents stale provider completion from overwriting new owner state", async () => {
+  const { service, work, backend, repository, advance, now } = fixture();
+  let resume!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    resume = resolve;
+  });
+  let arrived!: () => void;
+  const entered = new Promise<void>((resolve) => {
+    arrived = resolve;
+  });
+  backend.provisionGate = async () => {
+    arrived();
+    await gate;
+  };
+  const allocation = service.allocate(work.id, "exec-1", signal());
+  await entered;
+  advance(31000);
+  const replacement = { workId: work.id, owner: "replacement" };
+  assert.equal(repository.acquireEnvironmentLease(replacement, now(), now() + 30000), true);
+  resume();
+  await assert.rejects(allocation, /lease lost/);
+  assert.equal(repository.getAllocation("exec-1")?.status, "allocating");
+  repository.releaseEnvironmentLease(replacement);
+  await service.reconcile(signal());
+  assert.equal(backend.resources.size, 0);
+  await service.close();
+});
+
+test("unsupported capabilities fail before materializing workspace", async () => {
+  const { service, work, backend, workspaces } = fixture();
+  backend.capabilities = () => ({ exec: true, persistentVolume: false, cancellation: true });
+  await assert.rejects(service.allocate(work.id, "exec-1", signal()), /persistent_volume/);
+  assert.equal(workspaces.materializations, 0);
+  await service.close();
+});
+
+test("effective backend defaults/enforcement changes invalidate idle reuse", async () => {
+  const { service, work, backend } = fixture();
+  const first = await service.allocate(work.id, "first", signal());
+  await service.release("first", signal());
+  backend.configurationKey = () => "new-enforcement-version";
+  const next = await service.allocate(work.id, "second", signal());
+  assert.notEqual(first.environment.id, next.environment.id);
+  await service.close();
+});
+
+test("materialization and timeout policies validate explicit isolation and bounds", () => {
+  const { work } = fixture();
+  const policy = new IsolatedWorkMaterialization();
+  assert.equal(policy.decide(work, null).action, "materialize");
+  assert.equal(
+    policy.decide(work, {
+      id: "workspace",
+      workId: "other",
+      definitionId: "alpha",
+      location: "path",
+      artifactRef: null,
+    }).action,
+    "reject",
+  );
+  assert.throws(
+    () => new BoundedEnvironmentTimeouts({ operationMs: 0, leaseMs: 30000, cleanupMs: 30000 }),
+    /Environment timeouts/,
+  );
+  assert.equal(new BoundedEnvironmentTimeouts().limits().leaseMs, 30000);
+});

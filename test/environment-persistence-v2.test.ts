@@ -1,0 +1,158 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { randomUUID } from "node:crypto";
+import { mkdtemp, rm } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { EnvironmentService, IngestEvent } from "@overlord/core/application";
+import { SqliteEnvironmentRepository } from "@overlord/core/adapters/sqlite-environments";
+import { config, event } from "./fixtures/orchestration.js";
+import { FakeBackend, FakeWorkspaces } from "./fixtures/environments.js";
+
+test("SQLite preserves workspace/environment definitions and allocations after restart; missing compute reprovisions same Work", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "overlord-environment-v2-"));
+  const database = join(directory, "state.db");
+  let repository = new SqliteEnvironmentRepository(database);
+  const backend = new FakeBackend();
+  const workspaces = new FakeWorkspaces();
+  const makeService = () =>
+    new EnvironmentService(
+      repository,
+      new Map([["compute-x", backend]]),
+      workspaces,
+      randomUUID,
+      (input) => input,
+    );
+  let service = makeService();
+  try {
+    const workId = new IngestEvent(repository, config(), randomUUID).execute(event()).record
+      .workId!;
+    const first = await service.allocate(workId, "execution-1", AbortSignal.timeout(5000));
+    await service.release("execution-1", AbortSignal.timeout(5000));
+    await service.close();
+    repository.close();
+    repository = new SqliteEnvironmentRepository(database);
+    service = makeService();
+    const reused = await service.allocate(workId, "execution-2", AbortSignal.timeout(5000));
+    assert.equal(reused.environment.id, first.environment.id);
+    assert.equal(repository.getEnvironment(first.environment.id)?.definition.id, "go");
+    assert.deepEqual(reused.workspace, first.workspace);
+    backend.resources.delete(reused.environment.id);
+    await service.reconcile(AbortSignal.timeout(5000));
+    assert.equal(repository.getAllocation("execution-2")?.status, "failed");
+    const next = await service.allocate(workId, "execution-3", AbortSignal.timeout(5000));
+    assert.notEqual(next.environment.id, first.environment.id);
+    assert.equal(next.workspace.id, first.workspace.id);
+    assert.equal(repository.listWorks().length, 1);
+    assert.equal(repository.listInputs(workId).length, 1);
+    assert.ok(
+      repository
+        .listEnvironmentAudit(workId)
+        .some((audit) => audit.reason === "Provider resource absent"),
+    );
+  } finally {
+    await service.close();
+    repository.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("SQLite leases fence stale writes and only expired claims can be reclaimed", () => {
+  const repository = new SqliteEnvironmentRepository(":memory:");
+  try {
+    const workId = new IngestEvent(repository, config(), randomUUID).execute(event()).record
+      .workId!;
+    const first = { workId, owner: "first" };
+    const second = { workId, owner: "second" };
+    assert.equal(repository.acquireEnvironmentLease(first, 1000, 2000), true);
+    assert.equal(repository.acquireEnvironmentLease(second, 1500, 2500), false);
+    assert.equal(repository.acquireEnvironmentLease(second, 2000, 3000), true);
+    repository.releaseEnvironmentLease(first);
+    assert.equal(repository.renewEnvironmentLease(second, 2100, 4000), true);
+    assert.equal(repository.renewEnvironmentLease(first, 2100, 4000), false);
+    const workspace = {
+      id: "workspace",
+      workId,
+      definitionId: "alpha",
+      location: "location",
+      artifactRef: null,
+    };
+    assert.throws(() => repository.saveWorkspaceInstance(workspace, first, 2100), /lease lost/);
+    repository.saveWorkspaceInstance(workspace, second, 2100);
+    assert.equal(repository.getWorkspaceInstance(workId)?.id, workspace.id);
+  } finally {
+    repository.close();
+  }
+});
+
+test("restart cleans abandoned provisioning, failed cleanup and owned orphans without deleting workspace", async () => {
+  const repository = new SqliteEnvironmentRepository(":memory:");
+  const backend = new FakeBackend();
+  const workspaces = new FakeWorkspaces();
+  let now = Date.now();
+  const service = new EnvironmentService(
+    repository,
+    new Map([["compute-x", backend]]),
+    workspaces,
+    randomUUID,
+    (input) => input,
+    () => now,
+  );
+  try {
+    const workId = new IngestEvent(repository, config(), randomUUID).execute(event()).record
+      .workId!;
+    const allocation = await service.allocate(workId, "execution", AbortSignal.timeout(5000));
+    const record = repository.getEnvironment(allocation.environment.id)!;
+    record.instance.state = "provisioning";
+    const deadLease = { workId, owner: "dead-worker" };
+    assert.equal(repository.acquireEnvironmentLease(deadLease, now, now + 1000), true);
+    repository.saveEnvironment(record, deadLease, now);
+    now += 1001;
+    const report = await service.reconcile(AbortSignal.timeout(5000));
+    assert.deepEqual(report.terminated, [record.instance.id]);
+    assert.equal(backend.resources.size, 0);
+    assert.ok(repository.getWorkspaceInstance(workId));
+    assert.equal(workspaces.data.get(workId), "checkout");
+    assert.equal(repository.getAllocation("execution")?.status, "failed");
+  } finally {
+    await service.close();
+    repository.close();
+  }
+});
+
+test("failed release transaction preserves active allocation and busy compute for safe retry", async () => {
+  const repository = new SqliteEnvironmentRepository(":memory:");
+  const service = new EnvironmentService(
+    repository,
+    new Map([["compute-x", new FakeBackend()]]),
+    new FakeWorkspaces(),
+    randomUUID,
+    (input) => input,
+  );
+  try {
+    const workId = new IngestEvent(repository, config(), randomUUID).execute(event()).record
+      .workId!;
+    const allocated = await service.allocate(workId, "execution", AbortSignal.timeout(5000));
+    const save = repository.saveAllocation.bind(repository);
+    repository.saveAllocation = (allocation, lease, now) => {
+      if (allocation.status === "released") throw new Error("Simulated disk failure");
+      save(allocation, lease, now);
+    };
+    await assert.rejects(
+      service.release("execution", AbortSignal.timeout(5000)),
+      /Simulated disk failure/,
+    );
+    assert.equal(repository.getAllocation("execution")?.status, "active");
+    assert.equal(repository.getEnvironment(allocated.environment.id)?.instance.state, "busy");
+    await assert.rejects(
+      service.allocate(workId, "other-execution", AbortSignal.timeout(5000)),
+      /active allocation/,
+    );
+    repository.saveAllocation = save;
+    await service.release("execution", AbortSignal.timeout(5000));
+    assert.equal(repository.getEnvironment(allocated.environment.id)?.instance.state, "idle");
+  } finally {
+    await service.close();
+    repository.close();
+  }
+});

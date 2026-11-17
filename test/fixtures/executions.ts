@@ -1,0 +1,259 @@
+import {
+  ExecutionFailure,
+  type ExecutionSession,
+  type OutboxRecord,
+  type ScheduledExecution,
+} from "@overlord/core/domain";
+import type {
+  AgentRunRequest,
+  AgentRunResult,
+  AgentRuntime,
+  ExecutionRepository,
+} from "@overlord/core/application";
+import { MemoryEnvironmentRepository } from "./environments.js";
+import type { WorkMigrationRecord } from "@overlord/core/domain";
+import type { Work, WorkInput } from "@overlord/core/domain";
+
+export class MemoryExecutionRepository
+  extends MemoryEnvironmentRepository
+  implements ExecutionRepository
+{
+  readonly sessions = new Map<string, ExecutionSession>();
+  readonly inputs: WorkInput[] = [];
+  readonly executions = new Map<string, ScheduledExecution>();
+  readonly outbox = new Map<string, OutboxRecord>();
+  readonly migrationRecords: WorkMigrationRecord[] = [];
+  transaction<T>(operation: () => T): T {
+    const works = structuredClone(this.works);
+    const sessions = structuredClone(this.sessions);
+    const executions = structuredClone(this.executions);
+    const outbox = structuredClone(this.outbox);
+    try {
+      return super.transaction(operation);
+    } catch (error) {
+      const restore = <T>(target: Map<string, T>, source: Map<string, T>) => {
+        target.clear();
+        for (const [key, value] of source) target.set(key, value);
+      };
+      restore(this.works, works);
+      restore(this.sessions, sessions);
+      restore(this.executions, executions);
+      restore(this.outbox, outbox);
+      throw error;
+    }
+  }
+  listWorks() {
+    return structuredClone([...this.works.values()]);
+  }
+  listInputs(workId: string) {
+    return structuredClone(
+      this.inputs
+        .filter((input) => input.workId === workId)
+        .sort((a, b) => a.sequence - b.sequence),
+    );
+  }
+  getExecutionSession(workId: string) {
+    return structuredClone(this.sessions.get(workId)!);
+  }
+  saveExecutionSession(session: ExecutionSession) {
+    this.sessions.set(session.workId, structuredClone(session));
+  }
+  saveWorkState(work: Work) {
+    this.works.set(work.id, structuredClone(work));
+  }
+  recordMigration(record: WorkMigrationRecord) {
+    this.migrationRecords.push(structuredClone(record));
+  }
+  listMigrations(workId: string) {
+    return structuredClone(this.migrationRecords.filter((record) => record.workId === workId));
+  }
+  listExecutions(workId?: string) {
+    return structuredClone(
+      [...this.executions.values()].filter(
+        (execution) => workId === undefined || execution.workId === workId,
+      ),
+    );
+  }
+  getExecution(id: string) {
+    return structuredClone(this.executions.get(id) ?? null);
+  }
+  insertExecution(execution: ScheduledExecution) {
+    if (this.executions.has(execution.id)) throw new Error("Duplicate execution");
+    this.saveExecution(execution);
+  }
+  saveExecution(execution: ScheduledExecution) {
+    if (
+      ["queued", "provisioning", "running"].includes(execution.status) &&
+      this.listExecutions(execution.workId).some(
+        (other) =>
+          other.id !== execution.id && ["queued", "provisioning", "running"].includes(other.status),
+      )
+    )
+      throw new Error("Concurrent execution constraint");
+    this.executions.set(execution.id, structuredClone(execution));
+  }
+  claimExecution(owner: string, now: number, until: number, capacity: number, expired: boolean) {
+    if (
+      !expired &&
+      this.listExecutions().filter((execution) =>
+        ["provisioning", "running"].includes(execution.status),
+      ).length >= capacity
+    )
+      return null;
+    const execution = this.listExecutions().find((entry) =>
+      expired
+        ? ["provisioning", "running"].includes(entry.status) &&
+          Boolean(entry.lease && Date.parse(entry.lease.expiresAt) <= now)
+        : entry.status === "queued" && entry.availableAt <= now,
+    );
+    if (!execution) return null;
+    if (!expired) execution.status = "provisioning";
+    execution.lease = { owner, expiresAt: new Date(until).toISOString() };
+    this.saveExecution(execution);
+    const work = this.getWork(execution.workId)!;
+    if (["open", "in_progress", "waiting"].includes(work.status)) {
+      work.status = "in_progress";
+      this.saveWorkState(work);
+    }
+    return execution;
+  }
+  withExecutionClaim(id: string, owner: string, now: number, operation: () => void) {
+    return this.transaction(() => {
+      const execution = this.getExecution(id);
+      if (
+        !execution?.lease ||
+        execution.lease.owner !== owner ||
+        Date.parse(execution.lease.expiresAt) <= now ||
+        !["provisioning", "running"].includes(execution.status)
+      )
+        return false;
+      operation();
+      return true;
+    });
+  }
+  renewExecution(id: string, owner: string, now: number, until: number) {
+    return this.withExecutionClaim(id, owner, now, () => {
+      const execution = this.getExecution(id)!;
+      execution.lease = { owner, expiresAt: new Date(until).toISOString() };
+      this.saveExecution(execution);
+    });
+  }
+  requestWorkStop(workId: string, status: "canceled" | "completed") {
+    const work = this.getWork(workId)!;
+    work.status = status;
+    this.saveWorkState(work);
+    for (const execution of this.listExecutions(workId)) {
+      if (["queued", "provisioning", "running"].includes(execution.status)) {
+        execution.cancelRequested = true;
+        if (execution.status === "queued") execution.status = "canceled";
+        this.saveExecution(execution);
+      }
+    }
+  }
+  listOutbox(workId?: string) {
+    return structuredClone(
+      [...this.outbox.values()].filter(
+        (record) => workId === undefined || record.action.workId === workId,
+      ),
+    );
+  }
+  saveOutbox(record: OutboxRecord) {
+    this.outbox.set(record.action.id, structuredClone(record));
+  }
+  claimOutbox(owner: string, now: number, until: number) {
+    const record = this.listOutbox().find(
+      (record) => record.status === "pending" && record.availableAt <= now,
+    );
+    if (!record) return null;
+    record.status = "sending";
+    record.attempt++;
+    record.lease = { owner, expiresAt: new Date(until).toISOString() };
+    this.saveOutbox(record);
+    return record;
+  }
+  withOutboxClaim(id: string, owner: string, now: number, operation: () => void) {
+    return this.transaction(() => {
+      const record = this.outbox.get(id);
+      if (
+        !record?.lease ||
+        record.status !== "sending" ||
+        record.lease.owner !== owner ||
+        Date.parse(record.lease.expiresAt) <= now
+      )
+        return false;
+      operation();
+      return true;
+    });
+  }
+  renewOutbox(id: string, owner: string, now: number, until: number) {
+    return this.withOutboxClaim(id, owner, now, () => {
+      const record = this.outbox.get(id)!;
+      record.lease = { owner, expiresAt: new Date(until).toISOString() };
+      this.saveOutbox(record);
+    });
+  }
+}
+
+export class FakeRuntime implements AgentRuntime {
+  private readonly active = new Map<string, AbortController>();
+  private readonly handles = new Set<string>();
+  calls: { mode: "start" | "resume"; request: AgentRunRequest }[] = [];
+  nativeResume = true;
+  handleValid = true;
+  run?: (request: AgentRunRequest, signal: AbortSignal) => Promise<AgentRunResult>;
+  capabilities() {
+    return {
+      nativeSessionResume: this.nativeResume,
+      cancellation: true,
+      resumeScope: "environment" as const,
+      requiresNetwork: false,
+    };
+  }
+  async validateHandle(_request: AgentRunRequest, signal: AbortSignal) {
+    signal.throwIfAborted();
+    return (
+      this.handleValid &&
+      Boolean(_request.session.handle && this.handles.has(_request.session.handle.value))
+    );
+  }
+  async cancel(_id: string, signal: AbortSignal) {
+    signal.throwIfAborted();
+    this.active.get(_id)?.abort();
+  }
+  start(request: AgentRunRequest, signal: AbortSignal) {
+    return this.invoke("start", request, signal);
+  }
+  resume(request: AgentRunRequest, signal: AbortSignal) {
+    if (!request.session.handle)
+      return Promise.reject(new ExecutionFailure("runtime", "Session handle unavailable"));
+    return this.invoke("resume", request, signal);
+  }
+  private async invoke(
+    mode: "start" | "resume",
+    request: AgentRunRequest,
+    signal: AbortSignal,
+  ): Promise<AgentRunResult> {
+    signal.throwIfAborted();
+    const controller = new AbortController();
+    this.active.set(request.executionId, controller);
+    signal = AbortSignal.any([signal, controller.signal]);
+    this.calls.push({ mode, request: structuredClone(request) });
+    try {
+      const result = this.run
+        ? await this.run(request, signal)
+        : {
+            output: `result-${this.calls.length}`,
+            handle: this.nativeResume
+              ? { namespace: request.work.route.agent.runtime, value: `session-${request.work.id}` }
+              : null,
+          };
+      if (result.handle) this.handles.add(result.handle.value);
+      return result;
+    } finally {
+      this.active.delete(request.executionId);
+    }
+  }
+}
+export function interrupted(): never {
+  throw new ExecutionFailure("runtime", "Interrupted; outcome uncertain");
+}

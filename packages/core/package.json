@@ -7,11 +7,50 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./domain": {
+      "types": "./dist/domain/index.d.ts",
+      "default": "./dist/domain/index.js"
+    },
+    "./application": {
+      "types": "./dist/application/index.d.ts",
+      "default": "./dist/application/index.js"
+    },
+    "./adapters/sqlite-ingestion": {
+      "types": "./dist/adapters/sqlite-ingestion.d.ts",
+      "default": "./dist/adapters/sqlite-ingestion.js"
+    },
+    "./adapters/sqlite-environments": {
+      "types": "./dist/adapters/sqlite-environments.d.ts",
+      "default": "./dist/adapters/sqlite-environments.js"
+    },
+    "./adapters/sqlite-executions": {
+      "types": "./dist/adapters/sqlite-executions.d.ts",
+      "default": "./dist/adapters/sqlite-executions.js"
+    },
+    "./adapters/file-instructions": {
+      "types": "./dist/adapters/file-instructions.d.ts",
+      "default": "./dist/adapters/file-instructions.js"
+    },
+    "./adapters/directory-workspaces": {
+      "types": "./dist/adapters/directory-workspaces.d.ts",
+      "default": "./dist/adapters/directory-workspaces.js"
+    },
+    "./adapters/shared-agents": {
+      "types": "./dist/adapters/shared-agents.d.ts",
+      "default": "./dist/adapters/shared-agents.js"
+    },
+    "./adapters/workspace-registry": {
+      "types": "./dist/adapters/workspace-registry.d.ts",
+      "default": "./dist/adapters/workspace-registry.js"
+    },
+    "./adapters/git-checkouts": {
+      "types": "./dist/adapters/git-checkouts.d.ts",
+      "default": "./dist/adapters/git-checkouts.js"
     }
   },
   "dependencies": {
     "better-sqlite3": "^12.0.0",
-    "yaml": "^2.8.0",
     "zod": "^4.6.7"
   }
 }

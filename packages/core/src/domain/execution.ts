@@ -1,0 +1,99 @@
+export interface BackendCapabilities {
+  exec: boolean;
+  persistentVolume: boolean;
+  cancellation: boolean;
+}
+
+export interface RuntimeCapabilities {
+  nativeSessionResume: boolean;
+  cancellation: boolean;
+  resumeScope?: "environment" | "workspace";
+  requiresNetwork?: boolean;
+}
+
+export interface EnvironmentInstance {
+  id: string;
+  backend: string;
+  providerResourceId: string;
+  definitionId: string;
+  definitionVersion: number;
+  fingerprint: string;
+  scope: {
+    kind: "execution" | "work" | "persistent";
+    key: string;
+    tenantId: string;
+    principalId?: string;
+  };
+  state:
+    | "requested"
+    | "provisioning"
+    | "ready"
+    | "busy"
+    | "idle"
+    | "terminating"
+    | "terminated"
+    | "unhealthy"
+    | "failed";
+  createdAt: string;
+  expiresAt: string;
+}
+
+export interface RepositorySource {
+  fullName: string;
+  cloneUrl: string;
+  defaultBranch: string;
+}
+export interface RepositoryCheckout {
+  id: string;
+  repository: string;
+  fullName: string;
+  ref: string;
+  directory: string;
+  branch: string;
+  status: "preparing" | "ready";
+  initialHead?: string;
+  publishedHead?: string;
+}
+export interface WorkspaceInstance {
+  id: string;
+  workId: string;
+  definitionId: string;
+  location: string;
+  artifactRef: string | null;
+  repositories?: RepositoryCheckout[];
+  state?: "ready" | "archived";
+}
+
+export interface Execution {
+  id: string;
+  workId: string;
+  sessionId: string;
+  attempt: number;
+  inputWatermark: number;
+  environmentInstanceId: string | null;
+  status: "queued" | "provisioning" | "running" | "succeeded" | "failed" | "canceled" | "timed_out";
+  lease: { owner: string; expiresAt: string } | null;
+  activity?: {
+    updatedAt: string;
+    tool?: { label: string; status: "running" | "completed" };
+    messages: { id: string; text: string; at: string }[];
+  };
+}
+
+export type RuntimeActivity =
+  | { kind: "message"; id: string; text: string; forward: boolean }
+  | { kind: "tool"; id: string; label: string; status: "running" | "completed" };
+
+export type FailureClass =
+  "infrastructure" | "runtime" | "policy_denied" | "task" | "unsupported_capability";
+
+export interface ExternalAction {
+  id: string;
+  integrationId: string;
+  workId: string;
+  executionId: string;
+  kind: string;
+  target: { provider: string; type: string; id: string };
+  idempotencyKey: string;
+  attributes: Readonly<Record<string, string>>;
+}
