@@ -4,9 +4,11 @@ import { mkdtemp, mkdir, writeFile, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { checked, run } from "@overlord/core";
+import { GitHubPullRequestPublisher } from "@overlord/github";
+import { LinearCommentPublisher } from "@overlord/linear";
 import { GitCheckouts } from "@overlord/core/adapters/git-checkouts";
 import { DirectoryWorkspaces } from "@overlord/core/adapters/directory-workspaces";
-import { IngestEvent } from "@overlord/core/application";
+import { IngestEvent, WorkReconciler } from "@overlord/core/application";
 import { diagnoseRecovery, type RepositoryCheckout } from "@overlord/core/domain";
 import { config, event, MemoryIngestionRepository } from "./fixtures/orchestration.js";
 import { fixture } from "./fixtures/engine.js";
@@ -171,7 +173,7 @@ test("diagnoseRecovery reports only safe, existing recovery actions", async () =
     const items = diagnoseRecovery({ ...base, outbox, workspace });
     assert.deepEqual(
       items.map((item) => item.kind),
-      ["retry_work", "retry_action", "checkout_incomplete"],
+      ["retry_work", "reconcile", "retry_action", "checkout_incomplete"],
     );
     assert.equal(items.find((item) => item.kind === "retry_action")?.detail, "boom");
     // Never offer recovery while an execution is active.
@@ -180,4 +182,180 @@ test("diagnoseRecovery reports only safe, existing recovery actions", async () =
   } finally {
     await f.close();
   }
+});
+
+test("reconciler settles uncertain deliveries from real provider state and never guesses", async () => {
+  const f = await fixture();
+  try {
+    const created = await f.service.create({
+      prompt: "Reconcile",
+      agentId: "developer",
+      workspaceId: "empty",
+      environmentId: "docker",
+      idempotencyKey: "reconcile-1",
+    });
+    await f.scheduler.tick();
+    await f.scheduler.drain();
+    const work = f.repository.getWork(created.id)!;
+    const execution = f.repository.listExecutions(work.id).at(-1)!;
+    assert.equal(execution.status, "succeeded");
+    const record = (id: string, status: "needs_attention" | "failed") => ({
+      action: {
+        id,
+        integrationId: "github",
+        workId: work.id,
+        executionId: execution.id,
+        kind: "pull_request.ensure",
+        target: { provider: "github", type: "repository", id },
+        idempotencyKey: id,
+        attributes: {},
+      },
+      status,
+      attempt: 1,
+      availableAt: 0,
+      lease: null,
+      error: "Delivery outcome uncertain; automatic resend denied",
+    });
+    for (const [id, status] of [
+      ["delivered", "needs_attention"],
+      ["absent", "needs_attention"],
+      ["unknown", "failed"],
+      ["throws", "needs_attention"],
+    ] as const)
+      f.repository.saveOutbox(record(id, status));
+    work.status = "needs_attention";
+    f.repository.saveWorkState(work);
+    const verdicts: Record<string, () => Promise<never> | object> = {
+      delivered: () => ({
+        state: "delivered",
+        receipt: { externalId: "7", url: "https://github.com/a/b/pull/7" },
+      }),
+      absent: () => ({ state: "absent" }),
+      unknown: () => ({ state: "unknown" }),
+      throws: () => Promise.reject(new Error("provider down")),
+    };
+    const reconciler = new WorkReconciler(
+      f.repository,
+      new Map([
+        [
+          "github",
+          {
+            deliveryGuarantee: "guarded" as const,
+            supports: () => true,
+            publish: async () => {
+              throw Error("reconcile must never write");
+            },
+            verify: async (action: { id: string }) => verdicts[action.id]() as never,
+          },
+        ],
+      ]),
+    );
+    const report = await reconciler.reconcile(work.id, AbortSignal.timeout(5000));
+    const outcome = Object.fromEntries(report.items.map((i) => [i.actionId, i.outcome]));
+    assert.deepEqual(outcome, {
+      delivered: "delivered",
+      absent: "requeued",
+      unknown: "unknown",
+      throws: "unknown",
+    });
+    const stored = Object.fromEntries(
+      f.repository.listOutbox(work.id).map((r) => [r.action.id, r]),
+    );
+    assert.equal(stored.delivered.status, "succeeded");
+    assert.equal(stored.delivered.receipt?.url, "https://github.com/a/b/pull/7");
+    assert.equal(stored.delivered.error, null);
+    assert.equal(stored.absent.status, "pending");
+    assert.equal(stored.unknown.status, "failed");
+    assert.equal(stored.throws.status, "needs_attention");
+    // Unverified records remain, so the Work stays parked for a human.
+    assert.equal(report.workReopened, false);
+    assert.equal(f.repository.getWork(work.id)!.status, "needs_attention");
+
+    // Once every record is settled, the Work returns to waiting.
+    for (const id of ["unknown", "throws"]) verdicts[id] = () => ({ state: "delivered" });
+    const second = await reconciler.reconcile(work.id, AbortSignal.timeout(5000));
+    assert.equal(second.items.length, 2);
+    // `absent` is pending (queued for resend), not unsettled: nothing blocks the reopen.
+    assert.equal(second.workReopened, true);
+    assert.equal(f.repository.getWork(work.id)!.status, "waiting");
+  } finally {
+    await f.close();
+  }
+});
+
+test("GitHub and Linear publishers verify delivery read-only", async () => {
+  const intent = {
+    id: "00000000-0000-4000-8000-000000000001",
+    integrationId: "github",
+    workId: "work-1",
+    executionId: "exec-1",
+    kind: "pull_request.ensure",
+    target: { provider: "repository", type: "repository", id: "https://github.com/o/r.git" },
+    idempotencyKey: "exec-1:pr",
+    attributes: {
+      repository: "https://github.com/o/r.git",
+      head: "overlord/work",
+      base: "main",
+      title: "T",
+      body: "B",
+    },
+  };
+  const methods: string[] = [];
+  const pull = (body: string | null, state = "open") => ({
+    number: 9,
+    html_url: "https://github.com/o/r/pull/9",
+    body,
+    state,
+    head: { ref: "overlord/work" },
+    base: { ref: "main" },
+  });
+  const serve = (entries: unknown[], status = 200) =>
+    new GitHubPullRequestPublisher(async () => "token", (async (
+      _url: unknown,
+      init?: { method?: string },
+    ) => {
+      methods.push(init?.method ?? "GET");
+      return new Response(JSON.stringify(entries), { status });
+    }) as typeof fetch);
+  const signal = AbortSignal.timeout(5000);
+  assert.deepEqual(await serve([]).verify(intent, signal), { state: "absent" });
+  assert.deepEqual(await serve([pull("x\n<!-- overlord-work:work-1 -->")]).verify(intent, signal), {
+    state: "delivered",
+    receipt: { externalId: "9", url: "https://github.com/o/r/pull/9" },
+  });
+  // Someone else's PR on the same branch, closed unmanaged PR, API errors: never claim delivery.
+  assert.deepEqual(await serve([pull("human PR")]).verify(intent, signal), { state: "unknown" });
+  assert.deepEqual(
+    await serve([pull("<!-- overlord-work:work-1 -->", "closed")]).verify(intent, signal),
+    { state: "unknown" },
+  );
+  assert.deepEqual(await serve([], 500).verify(intent, signal), { state: "unknown" });
+  assert.deepEqual(
+    methods.filter((m) => m !== "GET"),
+    [],
+  );
+
+  const comment = {
+    ...intent,
+    kind: "resource.comment",
+    target: { provider: "linear", type: "issue", id: "issue-1" },
+    attributes: { body: "hello" },
+  };
+  const linear = (found: { issueId: string; body: string } | null) =>
+    new LinearCommentPublisher({
+      async findIssueComment() {
+        return found;
+      },
+      async createIssueCommentWithId() {
+        throw Error("verify must not write");
+      },
+    });
+  assert.deepEqual(await linear(null).verify(comment), { state: "absent" });
+  assert.deepEqual(await linear({ issueId: "issue-1", body: "hello" }).verify(comment), {
+    state: "delivered",
+    receipt: { externalId: comment.id },
+  });
+  assert.deepEqual(await linear({ issueId: "issue-1", body: "other" }).verify(comment), {
+    state: "unknown",
+  });
 });

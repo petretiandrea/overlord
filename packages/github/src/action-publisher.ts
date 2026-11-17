@@ -1,4 +1,4 @@
-import type { ExternalActionPublisher } from "@overlord/core/application";
+import type { DeliveryVerification, ExternalActionPublisher } from "@overlord/core/application";
 import { ExecutionFailure, type ExternalAction } from "@overlord/core/domain";
 
 interface PullRequest {
@@ -19,6 +19,58 @@ export class GitHubPullRequestPublisher implements ExternalActionPublisher {
   ) {}
   supports(kind: string) {
     return kind === "pull_request.ensure";
+  }
+  /** Read-only: is the pull request for this action already on GitHub and owned by this Work? */
+  async verify(action: ExternalAction, signal: AbortSignal): Promise<DeliveryVerification> {
+    if (!this.supports(action.kind)) return { state: "unknown" };
+    const { repository, head, base } = action.attributes;
+    let url: URL;
+    try {
+      url = new URL(repository);
+    } catch {
+      return { state: "unknown" };
+    }
+    const match = url.pathname.match(/^\/([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/);
+    if (url.protocol !== "https:" || url.hostname !== "github.com" || !match || !head || !base)
+      return { state: "unknown" };
+    const [, owner, name] = match;
+    const query = new URLSearchParams({
+      state: "all",
+      head: `${owner}:${head}`,
+      base,
+      per_page: "100",
+    });
+    const response = await this.request(
+      `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/pulls?${query}`,
+      {
+        signal,
+        headers: {
+          Authorization: `Bearer ${await this.credential(repository)}`,
+          Accept: "application/vnd.github+json",
+          "X-GitHub-Api-Version": "2022-11-28",
+        },
+      },
+    );
+    if (!response.ok) return { state: "unknown" };
+    const entries = (await response.json()) as PullRequest[];
+    if (!Array.isArray(entries)) return { state: "unknown" };
+    const existing = entries.find((entry) => entry.head.ref === head && entry.base.ref === base);
+    if (!existing) return { state: "absent" };
+    const owned = existing.body?.includes(`<!-- overlord-work:${action.workId} -->`);
+    const usable =
+      existing.state === "open" ||
+      existing.body?.includes(`<!-- overlord-action:${action.idempotencyKey} -->`);
+    if (
+      !owned ||
+      !usable ||
+      !Number.isSafeInteger(existing.number) ||
+      !existing.html_url?.startsWith(`https://github.com/${owner}/${name}/pull/`)
+    )
+      return { state: "unknown" };
+    return {
+      state: "delivered",
+      receipt: { externalId: String(existing.number), url: existing.html_url },
+    };
   }
   async publish(
     action: ExternalAction,

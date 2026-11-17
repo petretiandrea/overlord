@@ -98,9 +98,16 @@ export interface WorkspaceManager {
   ): Promise<WorkspaceInstance>;
 }
 
+export type DeliveryVerification =
+  | { state: "delivered"; receipt?: { externalId: string; url?: string } }
+  | { state: "absent" }
+  | { state: "unknown" };
+
 export interface ExternalActionPublisher {
   readonly deliveryGuarantee: "idempotent" | "guarded";
   supports(kind: string): boolean;
+  /** Read-only lookup of the real provider state; never writes. Omitted when not verifiable. */
+  verify?(action: ExternalAction, signal: AbortSignal): Promise<DeliveryVerification>;
   publish(
     action: ExternalAction,
     signal: AbortSignal,

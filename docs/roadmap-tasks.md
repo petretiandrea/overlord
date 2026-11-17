@@ -37,10 +37,10 @@ Obiettivo: agente che riceve task da Linear/UI/GitHub, lavora in sandbox prepara
 - Accettazione: i casi storici coperti da test; nessun recupero amministrativo manuale ripetibile
 
 ### T05 Reconciler per esiti incerti
-- [ ] Confronto stato registrato vs reale (branch, SHA, PR, commenti Linear)
-- [ ] Uscita chiara da `needs_attention` con evidenza
+- [~] `WorkReconciler` (core/application) + `verify()` read-only sui publisher: PR GitHub (propria del Work, aperta o con marker azione) e commento Linear. Delivered → `succeeded` con receipt; assente → rimessa in coda; non verificabile → invariata. Endpoint `POST /work/:id/reconcile`, voce "Verifica stato reale" nella console. Aperto: verifica branch/SHA remoti dei checkout (`publishedHead`)
+- [x] Uscita da `needs_attention` con evidenza: il Work torna `waiting` solo se ultima esecuzione `succeeded` e nessuna consegna irrisolta
 - [ ] Tracciare scritture dirette (`gh`, MCP Linear) nel Work
-- Accettazione: nessun Work bloccato senza azione proposta
+- Accettazione: nessun Work bloccato senza azione proposta (non coperto per esecuzioni fallite: serve ancora "Riprova")
 
 ---
 
@@ -141,3 +141,4 @@ Obiettivo: agente che riceve task da Linear/UI/GitHub, lavora in sandbox prepara
 | 2026-11-17 | T02 | Smoke e2e HTTP + fixture condivisa, `/health` con contatori, `typecheck` aggiunto alla CI. 120 test, 115 pass, 5 skip. Aperti: lease/backend in health, consegna provider nello smoke |
 | 2026-11-17 | T03 | Drain + `release.mjs` + tag immagini. 121 test, 116 pass. Da provare su un rilascio reale a stato inattivo |
 | 2026-11-17 | T04 | Test regressione BEAES-6/16, `diagnoseRecovery` + UI recupero. 124 test, 119 pass. UI non provata a mano |
+| 2026-11-17 | T05 | Reconciler + verify GitHub/Linear + endpoint/UI. 126 test, 121 pass. Mai provato su provider reali |

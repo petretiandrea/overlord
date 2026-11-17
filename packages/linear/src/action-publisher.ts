@@ -1,4 +1,4 @@
-import type { ExternalActionPublisher } from "@overlord/core/application";
+import type { DeliveryVerification, ExternalActionPublisher } from "@overlord/core/application";
 import { ExecutionFailure, type ExternalAction } from "@overlord/core/domain";
 
 export interface IssueCommentClient {
@@ -12,6 +12,15 @@ export class LinearCommentPublisher implements ExternalActionPublisher {
   constructor(private readonly client: IssueCommentClient) {}
   supports(kind: string) {
     return kind === "resource.comment";
+  }
+  async verify(action: ExternalAction): Promise<DeliveryVerification> {
+    if (!this.supports(action.kind) || typeof action.attributes.body !== "string")
+      return { state: "unknown" };
+    const existing = await this.client.findIssueComment(action.id);
+    if (!existing) return { state: "absent" };
+    return existing.issueId === action.target.id && existing.body === action.attributes.body
+      ? { state: "delivered", receipt: { externalId: action.id } }
+      : { state: "unknown" };
   }
   async publish(action: ExternalAction, signal: AbortSignal): Promise<{ externalId: string }> {
     signal.throwIfAborted();

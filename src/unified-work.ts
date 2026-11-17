@@ -5,6 +5,7 @@ import {
   IngestEvent,
   type EnvironmentService,
   type ExecutionScheduler,
+  type WorkReconciler,
 } from "@overlord/core/application";
 import {
   defaultPolicySet,
@@ -213,7 +214,11 @@ export class UnifiedWorkService {
   }
 }
 
-export function unifiedWorkHttp(service: UnifiedWorkService, resources: EnvironmentService) {
+export function unifiedWorkHttp(
+  service: UnifiedWorkService,
+  resources: EnvironmentService,
+  reconciler?: WorkReconciler,
+) {
   const router = express.Router();
   router.get("/routing/unassigned", (_request, response) =>
     response.json(
@@ -295,6 +300,15 @@ export function unifiedWorkHttp(service: UnifiedWorkService, resources: Environm
         workspace: resources.workspace(work.id),
       }),
     });
+  });
+  router.post("/work/:id/reconcile", async (request, response) => {
+    if (!reconciler) {
+      response.status(503).json({ error: "Riconciliazione non disponibile" });
+      return;
+    }
+    response.json(
+      await reconciler.reconcile(String(request.params.id), AbortSignal.timeout(30000)),
+    );
   });
   router.post("/work/:id/turns", async (request, response) => {
     await service.followUp(

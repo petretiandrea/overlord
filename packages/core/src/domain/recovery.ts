@@ -4,6 +4,7 @@ import type { OutboxRecord, ScheduledExecution } from "./execution-policy.js";
 
 export type RecoveryItem =
   | { kind: "retry_work"; label: string; detail: string }
+  | { kind: "reconcile"; label: string; detail: string }
   | { kind: "retry_action"; id: string; label: string; detail: string }
   | { kind: "checkout_incomplete"; id: string; label: string; detail: string };
 
@@ -29,6 +30,13 @@ export function diagnoseRecovery(input: {
       kind: "retry_work",
       label: "Riprova richiesta",
       detail: "Riapre il Work; il nuovo turno riceve input e contesto falliti una sola volta.",
+    });
+  if (input.outbox.some((record) => ["failed", "needs_attention"].includes(record.status)))
+    items.push({
+      kind: "reconcile",
+      label: "Verifica stato reale",
+      detail:
+        "Controlla sul provider se le consegne incerte sono già avvenute; conferma o rimette in coda solo quelle verificate.",
     });
   for (const record of input.outbox)
     if (["failed", "needs_attention"].includes(record.status))

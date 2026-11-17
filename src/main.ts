@@ -5,6 +5,7 @@ import {
   EnvironmentService,
   ExecutionScheduler,
   WorkRepositories,
+  WorkReconciler,
   type ExternalActionPublisher,
   type ExecutionBackend,
   type WorkspaceManager,
@@ -383,7 +384,14 @@ const { server, close } = createOverlordServer(
   store,
   { apiToken: process.env.OVERLORD_API_TOKEN ?? "" },
   [
-    { protectedRouter: unifiedWorkHttp(work, resources), close: async () => {} },
+    {
+      protectedRouter: unifiedWorkHttp(
+        work,
+        resources,
+        new WorkReconciler(environmentRepository, publishers),
+      ),
+      close: async () => {},
+    },
     {
       protectedRouter: routingHttp(configuration, environmentRepository, scheduler),
       health: () => {

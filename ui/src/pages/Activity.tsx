@@ -392,6 +392,11 @@ export function ActivityPage() {
                       method: "POST",
                       body: "{}",
                     });
+                  else if (item.kind === "reconcile")
+                    await api(`/work/${encodeURIComponent(detail.work.id)}/reconcile`, {
+                      method: "POST",
+                      body: "{}",
+                    });
                   else if (item.kind === "retry_action")
                     await api(`/orchestration/outbox/${encodeURIComponent(item.id)}/retry`, {
                       method: "POST",
