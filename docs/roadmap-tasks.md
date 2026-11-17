@@ -14,7 +14,8 @@ Obiettivo: agente che riceve task da Linear/UI/GitHub, lavora in sandbox prepara
 - [x] Verificare `git status`, nessun segreto/log (`.tmp-*.log`, `.playwright-mcp/`) da committare
 - [x] Aggiornare `.gitignore`
 - [x] Commit a fasi logiche (core, adapters, runtime, linear/github, ui, docs, test)
-- [~] Branch pushata (`chore/commit-unified-engine`); PR da aprire (`gh` non autenticato), poi proteggere `main`
+- [x] Pushato direttamente su `main` (scelta utente, niente PR); branch temporanea eliminata
+- [ ] Proteggere `main` (opzionale, richiede impostazioni repo)
 - Accettazione: working tree pulito, `npm test`, `lint`, `typecheck`, `build` verdi su CI
 
 ### T02 Smoke test end-to-end in CI
