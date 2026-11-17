@@ -11,10 +11,10 @@ Obiettivo: agente che riceve task da Linear/UI/GitHub, lavora in sandbox prepara
 ## P0 — Affidabilità e fiducia (blocca uso serio)
 
 ### T01 Mettere in sicurezza la riscrittura non committata
-- [ ] Verificare `git status`, nessun segreto/log (`.tmp-*.log`, `.playwright-mcp/`) da committare
-- [ ] Aggiornare `.gitignore`
-- [ ] Commit a fasi logiche (core, adapters, runtime, linear/github, ui, docs, test)
-- [ ] Branch + PR, proteggere `main`
+- [x] Verificare `git status`, nessun segreto/log (`.tmp-*.log`, `.playwright-mcp/`) da committare
+- [x] Aggiornare `.gitignore`
+- [x] Commit a fasi logiche (core, adapters, runtime, linear/github, ui, docs, test)
+- [~] Branch pushata (`chore/commit-unified-engine`); PR da aprire (`gh` non autenticato), poi proteggere `main`
 - Accettazione: working tree pulito, `npm test`, `lint`, `typecheck`, `build` verdi su CI
 
 ### T02 Smoke test end-to-end in CI
@@ -136,3 +136,4 @@ Obiettivo: agente che riceve task da Linear/UI/GitHub, lavora in sandbox prepara
 | Data | Task | Nota |
 | --- | --- | --- |
 | 2026-11-17 | — | Roadmap creata dall'analisi iniziale |
+| 2026-11-17 | T01 | 6 commit su `chore/commit-unified-engine`, pushati. typecheck/lint ok, test 114 pass/5 skip. PR non aperta: `gh auth login` mancante |
