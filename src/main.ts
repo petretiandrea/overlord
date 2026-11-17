@@ -385,7 +385,7 @@ const { server, close } = createOverlordServer(
   [
     { protectedRouter: unifiedWorkHttp(work, resources), close: async () => {} },
     {
-      protectedRouter: routingHttp(configuration, environmentRepository),
+      protectedRouter: routingHttp(configuration, environmentRepository, scheduler),
       health: () => {
         const executions = environmentRepository.listExecutions();
         const count = (status: string) => executions.filter((e) => e.status === status).length;

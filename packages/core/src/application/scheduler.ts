@@ -85,6 +85,7 @@ export class ExecutionScheduler {
   private readonly shutdown = new AbortController();
   private readonly jobs = new Set<Promise<void>>();
   private pumping = false;
+  private draining = false;
   private readonly finalizing = new Set<string>();
   private lastError: string | null = null;
   readonly config: ExecutionConfig;
@@ -323,25 +324,29 @@ export class ExecutionScheduler {
       this.recoverOutbox();
       while (this.jobs.size < this.config.maxConcurrent) {
         const owner = this.newId();
-        const expired = this.repository.claimExecution(
-          owner,
-          this.clock(),
-          this.clock() + this.config.leaseMs,
-          this.config.maxConcurrent,
-          true,
-        );
+        const expired = this.draining
+          ? null
+          : this.repository.claimExecution(
+              owner,
+              this.clock(),
+              this.clock() + this.config.leaseMs,
+              this.config.maxConcurrent,
+              true,
+            );
         if (expired) {
           this.launch(this.execute(expired, owner, true));
           continue;
         }
         if (!this.policies.concurrency.capacity(this.config, this.jobs.size)) break;
-        const execution = this.repository.claimExecution(
-          owner,
-          this.clock(),
-          this.clock() + this.config.leaseMs,
-          this.config.maxConcurrent,
-          false,
-        );
+        const execution = this.draining
+          ? null
+          : this.repository.claimExecution(
+              owner,
+              this.clock(),
+              this.clock() + this.config.leaseMs,
+              this.config.maxConcurrent,
+              false,
+            );
         if (execution) {
           this.launch(this.execute(execution, owner, false));
           continue;
@@ -968,6 +973,16 @@ export class ExecutionScheduler {
       );
       if (signal.aborted) abort();
     });
+  }
+  /** Stops claiming new executions; running jobs and outbox deliveries continue. */
+  setDraining(value: boolean): void {
+    this.draining = value;
+  }
+  isDraining(): boolean {
+    return this.draining;
+  }
+  activeJobs(): number {
+    return this.jobs.size;
   }
   async drain(): Promise<void> {
     await Promise.allSettled([...this.jobs]);

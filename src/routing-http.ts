@@ -3,9 +3,15 @@ import { EnvironmentError } from "@overlord/core/domain";
 import type { SqliteExecutionRepository } from "@overlord/core/adapters/sqlite-executions";
 import type { FileBindingConfigurationStore } from "./orchestration-config-store.js";
 
+export interface EngineControl {
+  setDraining(value: boolean): void;
+  isDraining(): boolean;
+  activeJobs(): number;
+}
 export function routingHttp(
   configuration: FileBindingConfigurationStore,
   repository: SqliteExecutionRepository,
+  control?: EngineControl,
 ) {
   const router = express.Router();
   for (const method of ["put", "delete"] as const)
@@ -45,10 +51,24 @@ export function routingHttp(
       }, request.body.expectedRevision);
       response.json({ configuration: next, editable: true });
     });
+  for (const [path, value] of [
+    ["drain", true],
+    ["resume", false],
+  ] as const)
+    router.post("/engine/" + path, (_request, response) => {
+      if (!control) {
+        response.status(409).json({ error: "Motore non attivo" });
+        return;
+      }
+      control.setDraining(value);
+      response.json({ draining: control.isDraining(), active: control.activeJobs() });
+    });
   router.get("/engine/status", async (_request, response) => {
     const config = await configuration.load();
     response.json({
       engine: "v2",
+      draining: control?.isDraining() ?? false,
+      active: control?.activeJobs() ?? 0,
       enabled: config.execution.enabled,
       pending: repository
         .listExecutions()

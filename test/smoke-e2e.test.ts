@@ -103,3 +103,55 @@ test("smoke: HTTP request runs to completion, resumes after failure, and /health
     await f.close();
   }
 });
+
+test("smoke: drain stops new executions, reports idle, and resume runs the queued work", async () => {
+  const f = await fixture();
+  const server = createOverlordServer(f.store, { apiToken: "smoke" }, [
+    {
+      protectedRouter: routingHttp(f.configuration, f.repository, f.scheduler),
+      close: async () => {},
+    },
+    {
+      protectedRouter: unifiedWorkHttp(f.service, f.resources),
+      close: async () => {},
+    },
+  ]);
+  await new Promise<void>((resolve) => server.server.listen(0, "127.0.0.1", resolve));
+  const address = server.server.address();
+  assert.ok(address && typeof address !== "string");
+  const url = "http://127.0.0.1:" + address.port;
+  const headers = { Authorization: "Bearer smoke", "Content-Type": "application/json" };
+  const post = (path: string, body: unknown = {}) =>
+    fetch(url + path, { method: "POST", headers, body: JSON.stringify(body) });
+  try {
+    const drained = (await (await post("/engine/drain")).json()) as {
+      draining: boolean;
+      active: number;
+    };
+    assert.deepEqual(drained, { draining: true, active: 0 });
+    const created = await post("/work", {
+      prompt: "Queued while draining",
+      agentId: "developer",
+      workspaceId: "empty",
+      environmentId: "docker",
+      idempotencyKey: "drain-1",
+    });
+    assert.equal(created.status, 202);
+    await f.scheduler.tick();
+    await f.scheduler.drain();
+    assert.equal(f.runtime.calls.length, 0);
+    const status = (await (await fetch(url + "/engine/status", { headers })).json()) as {
+      draining: boolean;
+      active: number;
+    };
+    assert.equal(status.draining, true);
+    assert.equal(status.active, 0);
+    await post("/engine/resume");
+    await f.scheduler.tick();
+    await f.scheduler.drain();
+    assert.equal(f.runtime.calls.length, 1);
+  } finally {
+    await server.close();
+    await f.close();
+  }
+});

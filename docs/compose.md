@@ -98,3 +98,14 @@ Fixture isolata verifica TLS, scrittura non-root, restart e archivio/ripristino 
 Non usa AI o scritture provider.
 
 docker compose down conserva volumi. Aggiungere -v cancella dati e credenziali persistenti.
+
+## Rilascio sicuro
+
+```powershell
+node deploy/release.mjs            # tag = SHA corto di HEAD
+node deploy/release.mjs --dry-run  # mostra i comandi senza eseguirli
+```
+
+Sequenza: build (servizio attivo) → `POST /engine/drain` (nessuna nuova esecuzione; consegne in uscita proseguono) → attesa `active == 0` da `GET /engine/status` (timeout 30 min, poi `resume` e nessuno swap) → `up -d --wait` con `OVERLORD_IMAGE_TAG` → controllo `/health`. Se fallisce, ripristina l'immagine `overlord:previous`. Esecuzioni `queued` restano nel database e ripartono dopo lo swap. Non usa mai `down -v`. Il token si legge da `OVERLORD_API_TOKEN` o `.env`.
+
+`POST /engine/resume` annulla un drain manuale. Il drain è in memoria: un riavvio lo azzera.

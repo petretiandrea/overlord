@@ -1,6 +1,8 @@
 services:
   overlord:
     build: .
+    image: overlord:${OVERLORD_IMAGE_TAG:-local}
+    stop_grace_period: 2m
     restart: unless-stopped
     environment:
       OVERLORD_API_TOKEN: ${OVERLORD_API_TOKEN:?Set OVERLORD_API_TOKEN in .env}

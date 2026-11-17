@@ -26,9 +26,9 @@ Obiettivo: agente che riceve task da Linear/UI/GitHub, lavora in sandbox prepara
 - Accettazione: job CI che fallisce se il flusso base si rompe
 
 ### T03 Rilascio sicuro (drain + rollback)
-- [ ] Modalità drain: stop nuovi lavori, attesa esecuzioni attive
-- [ ] Script rilascio con verifica health e rollback a immagine precedente
-- [ ] Immagini versionate (tag per commit)
+- [x] Drain: `POST /engine/drain|resume`, `/engine/status` con `draining`/`active` (scheduler non reclama nuove esecuzioni; test in smoke-e2e)
+- [~] `deploy/release.mjs` (build → drain → swap → health → rollback). Verificato solo con `--dry-run`: nessun rilascio reale eseguito
+- [x] Immagine `overlord:${OVERLORD_IMAGE_TAG}` (tag = SHA), `overlord:previous` per rollback, `stop_grace_period: 2m`
 - Accettazione: deploy senza intervento manuale e senza interrompere turni attivi
 
 ### T04 Regressioni dai recuperi manuali
@@ -139,3 +139,4 @@ Obiettivo: agente che riceve task da Linear/UI/GitHub, lavora in sandbox prepara
 | 2026-11-17 | — | Roadmap creata dall'analisi iniziale |
 | 2026-11-17 | T01 | 6 commit su `chore/commit-unified-engine`, pushati. typecheck/lint ok, test 114 pass/5 skip. PR non aperta: `gh auth login` mancante |
 | 2026-11-17 | T02 | Smoke e2e HTTP + fixture condivisa, `/health` con contatori, `typecheck` aggiunto alla CI. 120 test, 115 pass, 5 skip. Aperti: lease/backend in health, consegna provider nello smoke |
+| 2026-11-17 | T03 | Drain + `release.mjs` + tag immagini. 121 test, 116 pass. Da provare su un rilascio reale a stato inattivo |
