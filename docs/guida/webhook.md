@@ -2,7 +2,7 @@
 
 Per avviare un Work da qualunque servizio che firmi il corpo con HMAC-SHA256 (Linear, Sentry,
 Stripe-like, strumenti interni) si aggiunge una sorgente in `execution.webhooks` di
-`orchestration.json`. Nessun codice; la modifica richiede il riavvio del controller (la sezione `execution` si legge all'avvio).
+`orchestration.json`. Nessun codice e nessun riavvio: si modifica dalla pagina Automazioni (vedi sotto).
 
 ```json
 "webhooks": [
@@ -90,7 +90,7 @@ della settimana sono limitati, basta che uno dei due corrisponda (cron classico)
 - **Gli orari persi non si recuperano.** Se il controller è spento alle 07:00, quel lavoro non parte
   al riavvio. Un tick in ritardo valuta comunque gli ultimi 5 minuti.
 - Ogni esecuzione avvia un nuovo Work; se il precedente è ancora in corso, non viene fermato.
-- Come per i webhook, la modifica richiede il riavvio del controller. `enabled: false` sospende una
+- `enabled: false` sospende una
   pianificazione senza toglierla.
 
 ## Dove va la risposta
@@ -124,3 +124,19 @@ Il seed `deploy/orchestration.json` li include.
 - Slack non è interrogabile per chiave: se la consegna fallisce non si riprova da soli, il lavoro va
   in "richiede attenzione".
 - Anche un'esecuzione fallita pubblica la risposta, con il motivo.
+
+## Console: pagina Automazioni
+
+La pagina **Automazioni** (menu laterale) mostra e modifica tutto questo senza toccare il JSON:
+
+- **Provider**: per GitHub, Slack, Linear, webhook e pianificazioni mostra se i segreti sono presenti
+  (mai il valore), gli URL da registrare nel servizio esterno e l'ultima attività (ultima consegna di
+  ogni webhook, prossimo avvio di ogni pianificazione).
+- **Webhook** e **Pianificazioni**: elenco, creazione, modifica ed eliminazione. I filtri si scrivono
+  una riga per volta (`percorso = valore`, `!=`, `~` regex, `contains`, `exists`/`missing`).
+- **Canali**: Slack e GitHub (agente, ambiente, utenti consentiti, risposta nel thread).
+
+**Le modifiche valgono subito, senza riavvio**, ma solo per queste tre sezioni (`channels`, `webhooks`,
+`schedules`). Il resto di `execution` (permessi, credenziali, budget...) e i segreti restano a riavvio,
+di proposito: chi ha il token API può cambiare _chi_ avvia lavori e _da dove_, non cosa possono fare.
+API: `GET/PUT /automation` (con `expectedRevision`, come le altre definizioni).

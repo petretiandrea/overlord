@@ -8,6 +8,7 @@ import {
   ShieldCheck,
   Bot,
   Coins,
+  Workflow,
 } from "lucide-react";
 import { api, ApiError } from "./api";
 import { ActivityPage } from "./pages/Activity";
@@ -17,9 +18,17 @@ import { IntegrationsPage } from "./pages/Integrations";
 import { AgentsPage } from "./pages/Agents";
 import { OrchestrationPage } from "./pages/Orchestration";
 import { UsagePage } from "./pages/Usage";
+import { AutomationPage } from "./pages/Automation";
 
 type Page =
-  "dashboard" | "workspaces" | "projects" | "agents" | "integrations" | "orchestration" | "usage";
+  | "dashboard"
+  | "workspaces"
+  | "projects"
+  | "agents"
+  | "integrations"
+  | "automation"
+  | "orchestration"
+  | "usage";
 
 const navigation = [
   { id: "dashboard", label: "Lavori", icon: Activity },
@@ -27,6 +36,7 @@ const navigation = [
   { id: "workspaces", label: "Workspace", icon: Boxes },
   { id: "projects", label: "Repository", icon: FolderGit2 },
   { id: "integrations", label: "Integrazioni", icon: KeyRound },
+  { id: "automation", label: "Automazioni", icon: Workflow },
   { id: "usage", label: "Costi", icon: Coins },
   { id: "orchestration", label: "Regole", icon: Settings2 },
 ] as const;
@@ -176,6 +186,7 @@ export function App() {
           {page === "workspaces" && <WorkspacesPage />}
           {page === "agents" && <AgentsPage />}
           {page === "usage" && <UsagePage />}
+          {page === "automation" && <AutomationPage />}
           {page === "projects" && <ProjectsPage />}
           {page === "integrations" && <IntegrationsPage />}
         </main>

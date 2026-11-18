@@ -31,6 +31,8 @@ import {
 import { KnowledgeInstructions, KnowledgeStore, knowledgeHttp } from "./knowledge.js";
 import { prepareExecutionImages } from "./images.js";
 import { routingHttp } from "./routing-http.js";
+import { automationHttp } from "./automation-http.js";
+import { automationKeys } from "./orchestration-config.js";
 import { WorkspaceRegistry } from "@overlord/core/adapters/workspace-registry";
 import { SshTransport, SshWorkspaces } from "@overlord/ssh";
 import { FileBindingConfigurationStore } from "./orchestration-config-store.js";
@@ -101,6 +103,11 @@ let providerHost!: ProviderHost;
       .register(slackProvider())
       .register(webhookProvider())
       .register(scheduleProvider());
+    // Who may start Work and from where changes live: the same objects the components hold.
+    configuration.onChange = (next) => {
+      for (const key of automationKeys)
+        (settings.execution as Record<string, unknown>)[key] = next.execution[key];
+    };
     providerHost = {
       execution: () => activeSettings.execution,
       createWork: (request) => work.create(request),
@@ -414,6 +421,9 @@ const { server, close } = createOverlordServer(
     createSetupIntegration(dataDir),
     createAgentSettingsIntegration(dataDir),
     knowledgeHttp(knowledge),
+    {
+      ...automationHttp(configuration, () => providers.statuses(providerHost)),
+    },
     ...providerRoutes,
   ],
 );

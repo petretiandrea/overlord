@@ -5,6 +5,7 @@ import type { WebhookSourceConfig } from "@overlord/core/domain";
 import { orchestrationConfigSchema } from "../src/orchestration-config.js";
 import { ProviderRegistry, type Provider } from "../src/providers.js";
 import { createOverlordServer } from "../src/server.js";
+import { automationHttp } from "../src/automation-http.js";
 import { cronMatches, parseCron, SchedulePoller } from "../src/schedules.js";
 import {
   filterMatches,
@@ -292,3 +293,90 @@ test("configuration validates schedules", () => {
   assert.ok(!parse({ ...base, cron: "every monday" }).success);
   assert.ok(!parse({ ...base, id: "A B" }).success);
 });
+
+test("automation settings change live while the rest of execution stays frozen", async () => {
+  const f = await fixture();
+  const adopted: unknown[] = [];
+  f.configuration.onChange = (next) => void adopted.push(next.execution.webhooks);
+  const server = createOverlordServer(f.store, { apiToken: "t" }, [
+    automationHttp(f.configuration, () => [
+      { id: "x", label: "X", configured: true, checks: [], endpoints: [], activity: [] },
+    ]),
+  ]);
+  await new Promise<void>((resolve) => server.server.listen(0, "127.0.0.1", resolve));
+  const address = server.server.address();
+  assert.ok(address && typeof address !== "string");
+  const base = "http://127.0.0.1:" + address.port;
+  const call = async (method: string, body?: unknown) => {
+    const response = await fetch(base + "/automation", {
+      method,
+      headers: { Authorization: "Bearer t", "Content-Type": "application/json" },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    return { status: response.status, body: (await response.json()) as AutomationBody };
+  };
+  try {
+    const before = await call("GET");
+    assert.equal(before.status, 200);
+    assert.deepEqual(before.body.webhooks, []);
+    assert.equal(before.body.providers[0].id, "x");
+    const next = {
+      expectedRevision: before.body.revision,
+      channels: before.body.channels,
+      schedules: [
+        {
+          id: "weekly",
+          cron: "0 9 * * 1",
+          prompt: "Report",
+          agentId: "developer",
+          environmentId: "docker",
+        },
+      ],
+      webhooks: [source()],
+    };
+    const saved = await call("PUT", next);
+    assert.equal(saved.status, 200);
+    assert.equal(saved.body.revision, before.body.revision + 1);
+    assert.equal(saved.body.webhooks[0].id, "linear-triage");
+    assert.equal(saved.body.schedules[0].enabled, true, "defaults are applied");
+    assert.equal(adopted.length, 1, "running components are told");
+    // The next load still accepts the file: only automation keys differ from startup.
+    assert.equal((await f.configuration.load()).execution.webhooks.length, 1);
+
+    assert.equal(
+      (await call("PUT", { ...next, expectedRevision: before.body.revision })).status,
+      409,
+    );
+    assert.equal(
+      (
+        await call("PUT", {
+          ...next,
+          expectedRevision: saved.body.revision,
+          webhooks: [{ ...source(), secret: "inline" }],
+        })
+      ).status,
+      400,
+    );
+    assert.equal(
+      (
+        await call("PUT", {
+          ...next,
+          expectedRevision: saved.body.revision,
+          webhooks: [source(), source()],
+        })
+      ).status,
+      422,
+    );
+  } finally {
+    await new Promise<void>((resolve) => server.server.close(() => resolve()));
+    await server.close();
+  }
+});
+
+interface AutomationBody {
+  revision: number;
+  channels: unknown;
+  webhooks: { id: string }[];
+  schedules: { enabled: boolean }[];
+  providers: { id: string }[];
+}

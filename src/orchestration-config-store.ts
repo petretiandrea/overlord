@@ -2,7 +2,21 @@ import { open, readFile, rename, unlink } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { EnvironmentError, type AgentDefinition } from "@overlord/core/domain";
-import { orchestrationConfigSchema, type OrchestrationSettings } from "./orchestration-config.js";
+import {
+  automationKeys,
+  orchestrationConfigSchema,
+  type OrchestrationSettings,
+} from "./orchestration-config.js";
+
+/** Settings without the automation keys, which are the only `execution` part editable live. */
+const frozen = (settings: OrchestrationSettings) => ({
+  ...settings,
+  execution: Object.fromEntries(
+    Object.entries(settings.execution).filter(
+      ([key]) => !(automationKeys as readonly string[]).includes(key),
+    ),
+  ),
+});
 
 export interface BindingConfigurationStore {
   load(): Promise<OrchestrationSettings>;
@@ -20,6 +34,8 @@ export interface BindingConfigurationStore {
 /** Only routing bindings may change without restarting runtime/security adapters. */
 export class FileBindingConfigurationStore implements BindingConfigurationStore {
   private current: OrchestrationSettings;
+  /** Called after a change was saved, so running components can adopt the live-editable parts. */
+  onChange?: (settings: OrchestrationSettings) => void;
   constructor(
     private readonly path: string,
     private readonly startup: OrchestrationSettings,
@@ -42,7 +58,7 @@ export class FileBindingConfigurationStore implements BindingConfigurationStore 
     );
     const globals = (settings: OrchestrationSettings) =>
       Object.fromEntries(
-        Object.entries(settings).filter(
+        Object.entries(frozen(settings)).filter(
           ([key]) =>
             !["bindings", "revision", "integrations", "workspaces", "environments"].includes(key) &&
             !(this.agents && key === "agents"),
@@ -95,7 +111,7 @@ export class FileBindingConfigurationStore implements BindingConfigurationStore 
       change(updated);
       const security = (settings: OrchestrationSettings) =>
         Object.fromEntries(
-          Object.entries(settings).filter(
+          Object.entries(frozen(settings)).filter(
             ([key]) =>
               !["revision", "bindings", "integrations", "workspaces", "environments"].includes(key),
           ),
@@ -120,6 +136,7 @@ export class FileBindingConfigurationStore implements BindingConfigurationStore 
       }
       await rename(temporary, this.path);
       this.current = next;
+      this.onChange?.(next);
       return next;
     } finally {
       await lock.close();

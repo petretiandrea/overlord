@@ -70,6 +70,16 @@ export function cronMatches(cron: Cron, date: Date): boolean {
   return cron.dayOr ? day || weekday : day && weekday;
 }
 
+/** Next UTC minute after `from` that matches, looking at most 366 days ahead. */
+export function nextRun(expression: string, from: number): string | undefined {
+  const cron = parseCron(expression);
+  const start = Math.floor(from / 60_000) + 1;
+  for (let minute = start; minute < start + 366 * 24 * 60; minute++)
+    if (cronMatches(cron, new Date(minute * 60_000)))
+      return new Date(minute * 60_000).toISOString();
+  return undefined;
+}
+
 const minuteOf = (time: number) => Math.floor(time / 60_000);
 
 /**
@@ -78,6 +88,8 @@ const minuteOf = (time: number) => Math.floor(time / 60_000);
  * replayed: a schedule describes "when running", not a backlog.
  */
 export class SchedulePoller {
+  /** Most recent start per schedule (ISO), for the console. */
+  readonly lastStarted = new Map<string, string>();
   private last: number;
   private timer?: NodeJS.Timeout;
   private busy = false;
@@ -121,6 +133,7 @@ export class SchedulePoller {
               reply: replyFromConfig(schedule.reply),
             });
             started.push(schedule.id);
+            this.lastStarted.set(schedule.id, date.toISOString());
           } catch (error) {
             this.onError(schedule.id, error);
           }

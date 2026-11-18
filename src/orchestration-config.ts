@@ -95,6 +95,14 @@ const schedule = z.strictObject({
   repositoryHints: z.array(z.string().min(1).max(300)).max(20).optional(),
   reply: replyTarget.optional(),
 });
+const channels = z.strictObject({ github: channel.optional(), slack: channel.optional() });
+/** The parts of `execution` that can change while running: who may trigger Work, and from where. */
+export const automationSchema = z.strictObject({
+  channels,
+  webhooks: z.array(webhookSource).max(20),
+  schedules: z.array(schedule).max(50),
+});
+export const automationKeys = ["channels", "webhooks", "schedules"] as const;
 const permissionSet = z.strictObject({
   contents: z.enum(["read", "write"]).optional(),
   pull_requests: z.enum(["read", "write"]).optional(),
@@ -278,12 +286,7 @@ export const orchestrationConfigSchema = z
               .optional(),
           })
           .default({ permissions: { contents: "write", pull_requests: "write" } }),
-        channels: z
-          .strictObject({
-            github: channel.optional(),
-            slack: channel.optional(),
-          })
-          .default({}),
+        channels: channels.default({}),
         webhooks: z.array(webhookSource).max(20).default([]),
         schedules: z.array(schedule).max(50).default([]),
         playbooks: z

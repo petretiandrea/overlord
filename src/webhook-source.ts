@@ -109,6 +109,8 @@ export function webhookSourcesHttp(options: {
   secret: (name: string) => string | undefined;
   create: CreateWork;
   now?: () => number;
+  /** Observability hook: one call per request that reached a known source. */
+  onDelivery?: (id: string, result: string) => void;
 }) {
   const publicRouter = express.Router();
   publicRouter.post(
@@ -126,6 +128,7 @@ export function webhookSourcesHttp(options: {
       if (
         !verifyHmac(raw, String(req.headers[source.signatureHeader.toLowerCase()] ?? ""), secret)
       ) {
+        options.onDelivery?.(source.id, "firma non valida");
         res.status(401).json({ error: "Invalid signature" });
         return;
       }
@@ -137,8 +140,14 @@ export function webhookSourcesHttp(options: {
         return;
       }
       try {
-        res.json(await acceptDelivery(source, payload, raw, options.create, options.now?.()));
+        const outcome = await acceptDelivery(source, payload, raw, options.create, options.now?.());
+        options.onDelivery?.(
+          source.id,
+          outcome.status === "created" ? "Work avviato" : outcome.reason,
+        );
+        res.json(outcome);
       } catch (error) {
+        options.onDelivery?.(source.id, "rifiutato");
         res.status(422).json({ error: error instanceof Error ? error.message : "rejected" });
       }
     },

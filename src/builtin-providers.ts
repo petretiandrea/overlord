@@ -16,11 +16,11 @@ import {
 import { GitHubIssueIntake, slackHttp } from "./channels.js";
 import { githubWebhookHttp, PullRequestFollower } from "./pr-follow.js";
 import { createLinearIntake } from "./unified-linear.js";
-import { SchedulePoller } from "./schedules.js";
+import { nextRun, SchedulePoller } from "./schedules.js";
 import { githubReplyPublisher, slackReplyPublisher } from "./replies.js";
 import { SlackReplyPublisher } from "./slack-reply.js";
 import { webhookSourcesHttp } from "./webhook-source.js";
-import type { Provider, ProviderHost } from "./providers.js";
+import type { Provider, ProviderHost, ProviderStatus } from "./providers.js";
 import type { OrchestrationSettings } from "./orchestration-config.js";
 
 /** GitHub: PR publisher, follow-ups on review/CI, issue intake and the App setup routes. */
@@ -43,6 +43,20 @@ export function githubProvider(
     });
   return {
     id: "github",
+    status: (host) => ({
+      id: "github",
+      label: "GitHub",
+      configured: !!host.secret("GITHUB_WEBHOOK_SECRET"),
+      checks: [
+        {
+          name: "GITHUB_WEBHOOK_SECRET",
+          ok: !!host.secret("GITHUB_WEBHOOK_SECRET"),
+          hint: "Segreto del webhook della GitHub App; senza, niente follow-up su PR né issue.",
+        },
+      ],
+      endpoints: [{ label: "Webhook della GitHub App", path: "/github/webhook" }],
+      activity: [],
+    }),
     publishers(host) {
       host.publishers.set("github", publisher(host));
       for (const integration of outbound)
@@ -92,6 +106,21 @@ export function githubProvider(
 export function slackProvider(): Provider {
   return {
     id: "slack",
+    status: (host) => ({
+      id: "slack",
+      label: "Slack",
+      configured: !!host.secret("SLACK_SIGNING_SECRET"),
+      checks: [
+        { name: "SLACK_SIGNING_SECRET", ok: !!host.secret("SLACK_SIGNING_SECRET") },
+        {
+          name: "SLACK_BOT_TOKEN",
+          ok: !!host.secret("SLACK_BOT_TOKEN"),
+          hint: "Necessario per rispondere nel thread.",
+        },
+      ],
+      endpoints: [{ label: "Events API (Request URL)", path: "/slack/events" }],
+      activity: [],
+    }),
     publishers(host) {
       host.publishers.set(
         slackReplyPublisher,
@@ -118,29 +147,87 @@ export function slackProvider(): Provider {
 
 /** Any signed webhook described in `execution.webhooks`: no code needed to add a source. */
 export function webhookProvider(): Provider {
+  const seen = new Map<string, { at: string; result: string }>();
   return {
     id: "webhooks",
+    status: (host) => {
+      const sources = host.execution().webhooks ?? [];
+      return {
+        id: "webhooks",
+        label: "Webhook generici",
+        configured:
+          sources.length > 0 && sources.every((source) => !!host.secret(source.secretEnv)),
+        checks: sources.map((source) => ({
+          name: source.secretEnv,
+          ok: !!host.secret(source.secretEnv),
+          hint: `Segreto della sorgente ${source.id}`,
+        })),
+        endpoints: sources.map((source) => ({
+          label: source.id,
+          path: `/webhooks/${source.id}`,
+        })),
+        activity: sources.map((source) => ({ id: source.id, ...seen.get(source.id) })),
+      };
+    },
     http: (host) =>
       webhookSourcesHttp({
         sources: () => host.execution().webhooks ?? [],
         secret: host.secret,
         create: host.createWork,
+        onDelivery: (id, result) => void seen.set(id, { at: new Date().toISOString(), result }),
       }),
   };
 }
 
 /** Recurring Work from `execution.schedules` (cron, UTC). */
 export function scheduleProvider(): Provider {
+  let poller: SchedulePoller | undefined;
   return {
     id: "schedules",
-    start: (host) =>
-      new SchedulePoller(() => host.execution().schedules ?? [], host.createWork).start(),
+    status: (host) => {
+      const schedules = host.execution().schedules ?? [];
+      return {
+        id: "schedules",
+        label: "Pianificazioni",
+        configured: !!poller,
+        checks: [],
+        endpoints: [],
+        activity: schedules.map((schedule) => ({
+          id: schedule.id,
+          at: poller?.lastStarted.get(schedule.id),
+          result: schedule.enabled
+            ? `prossima: ${nextRun(schedule.cron, Date.now()) ?? "—"}`
+            : "sospesa",
+        })),
+      };
+    },
+    start: (host) => {
+      poller = new SchedulePoller(() => host.execution().schedules ?? [], host.createWork);
+      return poller.start();
+    },
   };
 }
 
 /** Linear: managed OAuth app, intake of issue events, comment publishers. */
 export class LinearProvider implements Provider {
   readonly id = "linear";
+  status(_host: ProviderHost): ProviderStatus {
+    const organizations = this.store.installedOrganizations().length;
+    return {
+      id: "linear",
+      label: "Linear",
+      configured: !!this.managed && organizations > 0,
+      checks: [
+        { name: "App Linear configurata", ok: !!this.managed, hint: "Vedi Integrazioni." },
+        { name: "Organizzazioni collegate", ok: organizations > 0 },
+      ],
+      endpoints: [
+        { label: "Webhook", path: "/linear/webhook" },
+        { label: "Callback OAuth", path: "/linear/callback" },
+      ],
+      activity: [],
+    };
+  }
   private managed?: Awaited<ReturnType<typeof createManagedLinearIntegration>>;
   constructor(
     private readonly dataDir: string,

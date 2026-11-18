@@ -9,6 +9,19 @@ import type { UnifiedWorkService } from "./unified-work.js";
  * What the controller offers to a provider. Everything is lazy: a provider is built before the
  * Work service exists and must only call these from request handlers.
  */
+/** What an administrator needs to see to wire a provider: secrets, endpoints, recent activity. */
+export interface ProviderStatus {
+  id: string;
+  label: string;
+  /** True when everything required to receive or send is present. */
+  configured: boolean;
+  /** Secret/credential presence only: values are never exposed. */
+  checks: { name: string; ok: boolean; hint?: string }[];
+  /** Paths to register in the external service (prefix with the public URL). */
+  endpoints: { label: string; path: string }[];
+  /** Per source/schedule, most recent activity. */
+  activity: { id: string; at?: string; result?: string }[];
+}
 export interface ProviderHost {
   /** Active execution policy (re-read on every call so edits apply without restart). */
   execution(): ExecutionConfig;
@@ -34,6 +47,8 @@ export interface Provider {
   readonly id: string;
   /** Outbound side: register publishers (synchronously, before the scheduler starts). */
   publishers?(host: ProviderHost): void | Promise<void>;
+  /** Read-only snapshot for the administration console. */
+  status?(host: ProviderHost): ProviderStatus;
   /** Background work (timers). Returns the function that stops it. */
   start?(host: ProviderHost): (() => void) | void;
   /** Inbound side: HTTP routes. Returning undefined means "not configured". */
@@ -59,6 +74,9 @@ export class ProviderRegistry {
   }
   async registerPublishers(host: ProviderHost): Promise<void> {
     for (const provider of this.providers.values()) await provider.publishers?.(host);
+  }
+  statuses(host: ProviderHost): ProviderStatus[] {
+    return [...this.providers.values()].flatMap((provider) => provider.status?.(host) ?? []);
   }
   /** Starts every provider's background work; call the result to stop it all. */
   start(host: ProviderHost): () => void {
