@@ -9,6 +9,7 @@ import {
   Bot,
   Coins,
   Workflow,
+  Server,
 } from "lucide-react";
 import { api, ApiError } from "./api";
 import { ActivityPage } from "./pages/Activity";
@@ -25,20 +26,22 @@ type Page =
   | "workspaces"
   | "projects"
   | "agents"
+  | "environments"
   | "integrations"
   | "automation"
   | "orchestration"
   | "usage";
 
 const navigation = [
-  { id: "dashboard", label: "Lavori", icon: Activity },
-  { id: "agents", label: "Agenti", icon: Bot },
-  { id: "workspaces", label: "Workspace", icon: Boxes },
-  { id: "projects", label: "Repository", icon: FolderGit2 },
-  { id: "integrations", label: "Integrazioni", icon: KeyRound },
-  { id: "automation", label: "Automazioni", icon: Workflow },
-  { id: "usage", label: "Costi", icon: Coins },
-  { id: "orchestration", label: "Regole", icon: Settings2 },
+  { id: "dashboard", label: "Lavori", icon: Activity, group: "LAVORO" },
+  { id: "usage", label: "Costi", icon: Coins, group: "LAVORO" },
+  { id: "agents", label: "Agenti", icon: Bot, group: "CONFIGURAZIONE" },
+  { id: "environments", label: "Ambienti", icon: Server, group: "CONFIGURAZIONE" },
+  { id: "workspaces", label: "File dei lavori", icon: Boxes, group: "CONFIGURAZIONE" },
+  { id: "projects", label: "Repository", icon: FolderGit2, group: "CONFIGURAZIONE" },
+  { id: "integrations", label: "Connessioni", icon: KeyRound, group: "COLLEGAMENTI" },
+  { id: "automation", label: "Automazioni", icon: Workflow, group: "AVVIO AUTOMATICO" },
+  { id: "orchestration", label: "Regole Linear", icon: Settings2, group: "AVVIO AUTOMATICO" },
 ] as const;
 
 function pageFromPath(): Page {
@@ -137,17 +140,9 @@ export function App() {
           </span>
         </div>
         <nav aria-label="Navigazione principale">
-          {navigation.map(({ id, label, icon: Icon }) => (
+          {navigation.map(({ id, label, icon: Icon, group }, index) => (
             <div key={id} className="nav-entry">
-              {(id === "dashboard" || id === "projects" || id === "orchestration") && (
-                <p className="nav-caption">
-                  {id === "dashboard"
-                    ? "LAVORO"
-                    : id === "projects"
-                      ? "CONFIGURAZIONE"
-                      : "AUTOMAZIONE"}
-                </p>
-              )}
+              {group !== navigation[index - 1]?.group && <p className="nav-caption">{group}</p>}
               <button
                 className={`nav-item ${page === id ? "active" : ""}`}
                 aria-current={page === id ? "page" : undefined}
@@ -182,7 +177,8 @@ export function App() {
         </div>
         <main id="main" className="main-content" key={page}>
           {page === "dashboard" && <ActivityPage />}
-          {page === "orchestration" && <OrchestrationPage />}
+          {page === "orchestration" && <OrchestrationPage view="rules" />}
+          {page === "environments" && <OrchestrationPage view="environments" />}
           {page === "workspaces" && <WorkspacesPage />}
           {page === "agents" && <AgentsPage />}
           {page === "usage" && <UsagePage />}

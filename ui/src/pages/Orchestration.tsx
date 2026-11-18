@@ -6,7 +6,6 @@ import type {
   OrchestrationConfig,
   PersistentScope,
   Work,
-  WorkspaceInstance,
 } from "@overlord/core/domain";
 import { defaultPolicySet } from "@overlord/core/domain";
 import { api, ApiError } from "../api";
@@ -22,23 +21,7 @@ interface Envelope {
   configuration: Configuration;
   editable: boolean;
 }
-interface Inventory {
-  workId: string;
-  workspace: WorkspaceInstance;
-  retention: { archive: boolean; reason: string };
-}
 const path = (value: string) => encodeURIComponent(value);
-const retentionReasons: Record<string, string> = {
-  "Workspace already archived":
-    "File già archiviati. Verranno ripristinati se lavoro viene riaperto ed eseguito.",
-  "Work open or closure time unavailable":
-    "Lavoro ancora aperto oppure data di chiusura non disponibile. Archiviazione automatica non prevista.",
-  "Live compute still references workspace":
-    "Ambiente ancora presente. Arrestalo prima di archiviare file.",
-  "Closed Work exceeded configured workspace retention":
-    "Tempo di conservazione trascorso: file pronti per archiviazione.",
-  "Within retention period": "File ancora nel periodo di conservazione previsto.",
-};
 const blank = (config: Configuration): Binding => ({
   id: "",
   version: 1,
@@ -58,13 +41,11 @@ const blank = (config: Configuration): Binding => ({
   policies: { ...structuredClone(defaultPolicySet), postExecution: { comment: true } },
 });
 
-export function OrchestrationPage() {
+export function OrchestrationPage({ view }: { view: "rules" | "environments" }) {
   const [catalog, setCatalog] = useState<Envelope>();
   const [works, setWorks] = useState<Work[]>([]);
   const [environments, setEnvironments] = useState<EnvironmentRecord[]>([]);
   const [scopes, setScopes] = useState<PersistentScope[]>([]);
-  const [workspaces, setWorkspaces] = useState<Inventory[]>([]);
-  const [tab, setTab] = useState("bindings");
   const [unassigned, setUnassigned] = useState<InboundEventRecord[]>([]);
   const [linear, setLinear] = useState<{
     organizations: {
@@ -98,14 +79,12 @@ export function OrchestrationPage() {
         throw reason;
       }
     };
-    const [compute, owners, inventory] = await Promise.all([
+    const [compute, owners] = await Promise.all([
       optional<EnvironmentRecord>("/orchestration/environments"),
       optional<PersistentScope>("/orchestration/scopes"),
-      optional<Inventory>("/orchestration/workspaces"),
     ]);
     setEnvironments(compute);
     setScopes(owners);
-    setWorkspaces(inventory);
   }
   useEffect(() => {
     void api<{
@@ -159,9 +138,13 @@ export function OrchestrationPage() {
   return (
     <>
       <PageHeader
-        eyebrow="AUTOMAZIONE"
-        title="Regole"
-        description="Unico punto per avvii automatici Linear. Ogni regola sceglie quando partire, agente, file e ambiente. Avvii manuali in Lavori usano stesso motore."
+        eyebrow={view === "rules" ? "AVVIO AUTOMATICO" : "CONFIGURAZIONE"}
+        title={view === "rules" ? "Regole Linear" : "Ambienti"}
+        description={
+          view === "rules"
+            ? "Quando un ticket Linear viene assegnato all'agente o lo menziona, una regola decide quale agente lavora, con quali file e in quale ambiente. Senza una regola corrispondente il ticket resta in attesa. I lavori avviati a mano dalla pagina Lavori non passano da qui."
+            : "Un ambiente è la macchina isolata in cui lavora l'agente. Qui definisci con quali strumenti nasce (immagine, installazione, test) e vedi quelli attivi in questo momento."
+        }
         action={
           <button className="button" disabled={busy || loading} onClick={() => void run(refresh)}>
             Aggiorna
@@ -179,24 +162,7 @@ export function OrchestrationPage() {
         />
       ) : (
         <>
-          <div className="actions-row page-tabs" role="tablist" aria-label="Regole e ambienti">
-            {[
-              ["bindings", "Regole di assegnazione"],
-              ["compute", "Ambienti"],
-              ["retention", "File e archivi"],
-            ].map(([id, label]) => (
-              <button
-                key={id}
-                role="tab"
-                aria-selected={tab === id}
-                className={`button ${tab === id ? "button-primary" : ""}`}
-                onClick={() => setTab(id)}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-          {tab === "bindings" && unassigned.length > 0 && (
+          {view === "rules" && unassigned.length > 0 && (
             <Panel title="Richieste senza regola">
               <p>Nessun agente è partito. Correggi regola, poi rielabora richiesta.</p>
               {unassigned.map((record) => (
@@ -222,7 +188,7 @@ export function OrchestrationPage() {
               ))}
             </Panel>
           )}
-          {tab === "bindings" && (
+          {view === "rules" && (
             <Panel
               title="Regole di assegnazione"
               action={
@@ -238,7 +204,8 @@ export function OrchestrationPage() {
               <Notice>
                 Ogni regola collega ingresso, agente, workspace e ambiente. Modifiche valgono per
                 nuovi lavori. Crea o modifica agenti in <a href="/app/agents">Agenti</a>; repository
-                sono disponibili dal catalogo GitHub; ambienti nella scheda Ambienti.
+                sono disponibili dal catalogo GitHub; ambienti nella pagina{" "}
+                <a href="/app/environments">Ambienti</a>.
               </Notice>
               {new URLSearchParams(location.search).get("agent") && (
                 <Notice>
@@ -636,7 +603,7 @@ export function OrchestrationPage() {
               )}
             </Panel>
           )}
-          {tab === "compute" && (
+          {view === "environments" && (
             <>
               <EnvironmentDefinitions />
               <Panel
@@ -745,53 +712,6 @@ export function OrchestrationPage() {
                 ))}
               </Panel>
             </>
-          )}
-          {tab === "retention" && (
-            <Panel title="File conservati e archivi">
-              <Notice>
-                Archiviazione conserva repository e modifiche, senza cancellarli né liberare spazio.
-                File vengono ripristinati alla prossima esecuzione. Archiviazione automatica{" "}
-                {catalog.configuration.workspaceRetention.enabled ? "attiva" : "disattivata"}.
-              </Notice>
-              {!workspaces.length && (
-                <Empty
-                  title="Nessun file di lavori v2"
-                  description="File vengono creati alla prima esecuzione. Possono contenere zero, uno o più repository."
-                />
-              )}
-              {workspaces.map((item) => (
-                <div className="orchestration-card" key={item.workId}>
-                  <strong>Work {item.workId}</strong>
-                  <p>
-                    <code>{item.workspace.artifactRef ?? item.workspace.location}</code>
-                  </p>
-                  <p>{retentionReasons[item.retention.reason] ?? item.retention.reason}</p>
-                  <Badge value={item.workspace.state ?? "ready"} />
-                  <button
-                    className="button"
-                    disabled={
-                      busy ||
-                      !catalog.configuration.workspaceRetention.enabled ||
-                      item.workspace.state === "archived" ||
-                      environments.some(
-                        (record) =>
-                          record.workId === item.workId && record.instance.state !== "terminated",
-                      ) ||
-                      !works.some(
-                        (work) =>
-                          work.id === item.workId &&
-                          ["completed", "canceled"].includes(work.status),
-                      )
-                    }
-                    onClick={() =>
-                      void run(() => post(`/orchestration/works/${path(item.workId)}/archive`))
-                    }
-                  >
-                    Archivia ora
-                  </button>
-                </div>
-              ))}
-            </Panel>
           )}
         </>
       )}

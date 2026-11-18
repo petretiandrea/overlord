@@ -51,6 +51,7 @@ import { CodexChatGptCredentials, CodexRuntime } from "@overlord/codex";
 import { GitHubAppAuth, GitHubAppApiError, type GitHubPermissions } from "@overlord/github";
 import { LinearStore } from "@overlord/linear";
 import { createSetupIntegration } from "./setup.js";
+import { ClaudeCredentials, claudeCredentialsHttp } from "./claude-credentials.js";
 import { createAgentSettingsIntegration } from "./agent-settings.js";
 import { verifyRuntimeWorker } from "./runtime-preflight.js";
 import { createOrchestrationIntegration } from "./orchestration.js";
@@ -63,6 +64,7 @@ const workerDocker = await verifyRuntimeWorker(dataDir);
 const dockerBackends = new Map<string, DockerExecutionBackend>();
 
 const codexCredentials = new CodexChatGptCredentials(dataDir);
+const claudeCredentials = new ClaudeCredentials(dataDir);
 const knowledge = new KnowledgeStore(dataDir);
 const githubAuth = new GitHubAppAuth(dataDir);
 await githubAuth.load();
@@ -330,14 +332,9 @@ let providerHost!: ProviderHost;
       });
       const claudeRuntime = new ClaudeCodeRuntime(runOnBackend, async (request) => {
         credentials.authorize("claude.login", settings.execution);
-        // Operator-provided secret from the controller environment; never stored in config/DB.
-        const env: Record<string, string> = {};
-        for (const key of ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"])
-          if (process.env[key]) env[key] = process.env[key]!;
+        // Credential saved from the console (0600 file) or, as fallback, the controller environment.
         return {
-          env: process.env.CLAUDE_CODE_OAUTH_TOKEN
-            ? { CLAUDE_CODE_OAUTH_TOKEN: env.CLAUDE_CODE_OAUTH_TOKEN }
-            : env,
+          env: await claudeCredentials.env(),
           gitIdentity: await botIdentity(),
           tools: tools.issue(request.executionId),
         };
@@ -419,6 +416,7 @@ const { server, close } = createOverlordServer(
     orchestration!,
     tools,
     createSetupIntegration(dataDir),
+    claudeCredentialsHttp(claudeCredentials),
     createAgentSettingsIntegration(dataDir),
     knowledgeHttp(knowledge),
     {

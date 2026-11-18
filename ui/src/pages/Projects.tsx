@@ -16,9 +16,9 @@ export function ProjectsPage() {
   return (
     <>
       <PageHeader
-        eyebrow="GITHUB"
+        eyebrow="CONFIGURAZIONE"
         title="Repository accessibili"
-        description="Catalogo fornito dalla GitHub App. Nessuna registrazione manuale: agente può cercare e collegare repository durante lavoro."
+        description="Elenco dei repository a cui la GitHub App ha accesso (si gestisce in Connessioni). Non serve registrarli: indica il nome nella richiesta e l'agente lo scarica nel proprio lavoro."
       />
       {error && <Notice tone="error">{error}</Notice>}
       <label>
@@ -35,7 +35,7 @@ export function ProjectsPage() {
         ) : !rows.length ? (
           <Empty
             title="Nessun repository accessibile"
-            description="Collega GitHub App in Integrazioni e concedi accesso ai repository necessari."
+            description="Collega la GitHub App in Connessioni e concedile l'accesso ai repository necessari."
           />
         ) : (
           rows

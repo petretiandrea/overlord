@@ -1,0 +1,84 @@
+import assert from "node:assert/strict";
+import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { ClaudeCredentials, claudeCredentialsHttp } from "../src/claude-credentials.js";
+import { createOverlordServer } from "../src/server.js";
+import { fixture } from "./fixtures/engine.js";
+
+test("a stored Claude credential wins over the environment and is never exposed", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "claude-cred-"));
+  try {
+    const none = new ClaudeCredentials(dir, {});
+    assert.deepEqual(await none.status(), { configured: false, source: null, kind: null });
+    assert.deepEqual(await none.env(), {});
+
+    const environment = new ClaudeCredentials(dir, {
+      ANTHROPIC_API_KEY: "sk-ant-env-key-0000000000",
+    });
+    assert.deepEqual(await environment.status(), {
+      configured: true,
+      source: "environment",
+      kind: "api_key",
+    });
+    const both = new ClaudeCredentials(dir, {
+      CLAUDE_CODE_OAUTH_TOKEN: "oauth-env-token-00000000",
+      ANTHROPIC_API_KEY: "sk-ant-env-key-0000000000",
+    });
+    assert.deepEqual(
+      Object.keys(await both.env()),
+      ["CLAUDE_CODE_OAUTH_TOKEN"],
+      "never two credentials",
+    );
+
+    await environment.save("oauth", "  sk-ant-oat-stored-token-123456  ");
+    assert.deepEqual(await environment.env(), {
+      CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat-stored-token-123456",
+    });
+    assert.equal((await environment.status()).source, "stored");
+    if (process.platform !== "win32")
+      assert.equal((await stat(join(dir, "claude-credentials.json"))).mode & 0o777, 0o600);
+    await assert.rejects(environment.save("oauth", "short"), /non valida/);
+    await assert.rejects(environment.save("oauth", "has space in it 0000000000"), /non valida/);
+
+    await environment.clear();
+    assert.equal((await environment.status()).source, "environment");
+    await assert.rejects(readFile(join(dir, "claude-credentials.json")));
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("the console API reports status without ever returning the secret", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "claude-cred-"));
+  const f = await fixture();
+  const server = createOverlordServer(f.store, { apiToken: "t" }, [
+    claudeCredentialsHttp(new ClaudeCredentials(dir, {})),
+  ]);
+  await new Promise<void>((resolve) => server.server.listen(0, "127.0.0.1", resolve));
+  const address = server.server.address();
+  assert.ok(address && typeof address !== "string");
+  const call = async (method: string, body?: unknown) => {
+    const response = await fetch(`http://127.0.0.1:${address.port}/setup/claude`, {
+      method,
+      headers: { Authorization: "Bearer t", "Content-Type": "application/json" },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    return { status: response.status, text: await response.text() };
+  };
+  try {
+    const secret = "sk-ant-oat-very-secret-token-1";
+    assert.equal((await call("GET")).text, '{"configured":false,"source":null,"kind":null}');
+    assert.equal((await call("PUT", { kind: "other", value: secret })).status, 400);
+    const saved = await call("PUT", { kind: "oauth", value: secret });
+    assert.equal(saved.status, 200);
+    assert.ok(!saved.text.includes(secret));
+    assert.ok(!(await call("GET")).text.includes(secret));
+    assert.equal(JSON.parse((await call("DELETE")).text).configured, false);
+  } finally {
+    await new Promise<void>((resolve) => server.server.close(() => resolve()));
+    await server.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});

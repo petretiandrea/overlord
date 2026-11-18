@@ -39,10 +39,10 @@ Controller prepara immagine Codex predefinita nel worker se manca.
 Healthcheck concede fino a dieci minuti per preparazione iniziale.
 Nessuna chiamata AI parte senza lavoro.
 
-Configura agente in Agenti, connessioni in Integrazioni, storage in Workspace.
+Configura agente in Agenti, connessioni in Connessioni, storage in File dei lavori.
 Repository mostra catalogo GitHub App: nessuna registrazione obbligatoria.
 Ogni lavoro può aggiungere più checkout nel proprio workspace durante esecuzione.
-Dopo installazione OAuth Linear, ingresso organizzazione compare in Regole.
+Dopo installazione OAuth Linear, ingresso organizzazione compare in Regole Linear.
 Crea regola esplicita prima di delegare issue o menzionare bot.
 
 Endpoint strumenti repository viene risolto automaticamente sulla rete privata Compose.

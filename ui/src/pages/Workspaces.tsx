@@ -56,8 +56,8 @@ export function WorkspacesPage() {
     <>
       <PageHeader
         eyebrow="LAVORO"
-        title="Workspace"
-        description="File di ciascun lavoro. Ogni lavoro crea cartella propria: più workspace corrispondono a più lavori, non a più agenti."
+        title="File dei lavori"
+        description="Ogni lavoro ha una cartella propria con i repository scaricati dall'agente e le sue modifiche. Qui vedi cosa è conservato e puoi archiviare i file dei lavori chiusi: l'archivio non cancella nulla e i file tornano alla prossima esecuzione."
       />
       {error && <Notice tone="error">{error}</Notice>}
       <details>

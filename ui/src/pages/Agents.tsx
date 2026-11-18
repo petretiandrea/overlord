@@ -101,7 +101,7 @@ export function AgentsPage() {
       <PageHeader
         eyebrow="AGENTI"
         title="Agenti"
-        description="Definisci istruzioni e modello. Scegli agente in Lavori oppure collega eventi Linear dalla pagina Regole."
+        description="Un agente è un ruolo con istruzioni proprie e un motore (Codex o Claude Code). Lo scegli quando avvii un lavoro dalla pagina Lavori; per i ticket Linear lo assegna una regola in Regole Linear."
       />
       {error && <Notice tone="error">{error}</Notice>}
       <div className="activity-grid">
@@ -167,7 +167,7 @@ export function AgentsPage() {
                 />
               </label>
               <label>
-                Agente
+                Motore
                 <select
                   value={provider}
                   onChange={(event) => {
@@ -252,12 +252,15 @@ export function AgentsPage() {
             </form>
           </Panel>
           <Panel title="Avvio automatico">
-            <p>Regole sceglie quando avviare questo agente e su quali file lavorare.</p>
+            <p>
+              Le regole Linear decidono quando questo agente parte da un ticket e con quali file e
+              ambiente. Per webhook, pianificazioni e Slack usa Automazioni.
+            </p>
             <a
               className="button"
               href={`/app/orchestration?agent=${encodeURIComponent(selected ?? "")}`}
             >
-              Apri regole di questo agente
+              Apri le regole Linear di questo agente
             </a>
           </Panel>
         </div>

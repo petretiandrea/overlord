@@ -7,7 +7,7 @@ Avvia servizi con [Compose](../compose.md). Apri http://127.0.0.1:3000/ e inseri
 In Agenti configura istruzioni e modello. In Lavori descrivi richiesta e scegli:
 
 - Agente: istruzioni e modello riutilizzabili.
-- Spazio file: storage persistente, indipendente dai repository. Configurazione disponibile in Workspace.
+- Spazio file: storage persistente, indipendente dai repository. Configurazione disponibile in File dei lavori.
 - Repository di riferimento: facoltativi, anche più di uno. Agente cerca nel catalogo GitHub App e aggiunge checkout durante lavoro.
 - Ambiente: immagine e backend con strumenti necessari.
 
@@ -23,14 +23,14 @@ Gestisci lavoro permette riprova dopo errore, chiusura o interruzione. Riapri la
 
 ## Linear
 
-Configura connessione in Integrazioni e collegamento evento/agente/file/ambiente in Regole.
+Configura connessione in Connessioni e collegamento evento/agente/file/ambiente in Regole Linear.
 Issue delegata al bot o menzione nei commenti progetto produce Work nello stesso motore.
 Più sessioni della stessa issue riprendono stesso Work.
-Nessuna regola o regole ambigue: nessun agente parte; richiesta compare in Regole per correzione e rielaborazione.
+Nessuna regola o regole ambigue: nessun agente parte; richiesta compare in Regole Linear per correzione e rielaborazione.
 
 ## File e ambienti
 
-Workspace mostra cartelle dei lavori: più lavori producono più cartelle.
+File dei lavori mostra le cartelle dei lavori: più lavori producono più cartelle.
 Disponibili mostra file pronti, Archiviati mostra file conservati, Tutti unisce entrambe categorie.
 Arrestare ambiente non elimina file. Archivio viene ripristinato quando lavoro riparte.
-Definizioni e ambienti in esecuzione sono in Regole → Ambienti.
+Definizioni e ambienti in esecuzione sono nella pagina Ambienti.

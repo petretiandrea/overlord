@@ -25,7 +25,7 @@ Nessun repository o regola viene importato o scelto automaticamente.
 - **Regole**: eventi Linear → agente, file, ambiente e risultato.
 - **Repository**: sorgenti Git disponibili per lavori e regole.
 - **Workspace**: file durevoli per lavoro.
-- **Integrazioni**: Codex, GitHub App e Linear.
+- **Connessioni**: Codex, Claude Code, GitHub App e Linear.
 
 Stessa issue Linear mantiene Work, file e impostazioni anche con nuove Agent Session.
 Regole modificate valgono per nuovi lavori. Richieste senza regola restano visibili

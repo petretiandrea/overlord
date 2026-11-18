@@ -30,7 +30,7 @@ Follow-up mantiene snapshot iniziale. Modificare regola o agente vale per nuovi 
 - **Repository**: catalogo accessibile tramite GitHub App, senza registrazione obbligatoria.
 - **Workspace**: spazio file per Work e definizioni storage, distinti da repository e ambienti temporanei.
 - **Regole → Ambienti**: definizioni per nuovi lavori, compute attivo, arresto e riconciliazione.
-- **Integrazioni**: login Codex, GitHub App, app e installazioni Linear.
+- **Connessioni**: login Codex, credenziale Claude Code, GitHub App, app e installazioni Linear.
 
 ## Routing
 
@@ -39,7 +39,7 @@ Binding appartiene a ingresso configurato. Match può limitare progetto, team e 
 Progetto prevale su team, poi regola senza ambito; a parità prevale priorità maggiore.
 Parità completa blocca avvio. Routing sceglie storage, senza imporre repository.
 Agente cerca repository nel catalogo GitHub e richiede checkout esplicito; nomi ambigui richiedono chiarimento.
-Richieste senza regola compaiono in Regole; dopo correzione amministratore può rielaborarle.
+Richieste senza regola compaiono in Regole Linear; dopo correzione amministratore può rielaborarle.
 Rielaborazione non avviene automaticamente.
 
 ## Persistenza e ripresa

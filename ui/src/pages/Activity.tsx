@@ -3,6 +3,7 @@ import type { Work, OrchestrationConfig } from "@overlord/core/domain";
 import { api, stream } from "../api";
 import { Badge, Empty, Notice, PageHeader, Panel } from "../components";
 import { WorkDetailView, type WorkDetail } from "./WorkDetail";
+import { GettingStarted } from "./GettingStarted";
 
 type Row = Work & { title: string; executions: number; pendingInputs: number };
 const fromUrl = () => new URLSearchParams(location.search).get("work") ?? "";
@@ -154,7 +155,7 @@ export function ActivityPage() {
         description={
           selected
             ? "Conversazione, piano e risultati dello stesso incarico."
-            : "Descrivi obiettivo. Agente raccoglie contesto, usa strumenti e restituisce risultati verificabili."
+            : "Descrivi cosa deve fare l'agente: raccoglie il contesto, lavora in un ambiente isolato e ti restituisce il risultato."
         }
         action={
           selected ? (
@@ -165,6 +166,7 @@ export function ActivityPage() {
         }
       />
       {error && <Notice tone="error">{error}</Notice>}
+      {!selected && <GettingStarted />}
       {!enabled && (
         <Notice>
           Motore in pausa: richieste vengono conservate in coda. Abilitazione disponibile nella
@@ -355,8 +357,8 @@ export function ActivityPage() {
                     )}
                     <p className="helper">
                       {chosenWorkspace
-                        ? `Spazio file: ${chosenWorkspace.id}. Cartella isolata creata automaticamente per questo lavoro.`
-                        : "Nessuno spazio file compatibile con ambiente. Configuralo in Workspace."}{" "}
+                        ? `Cartella: ${chosenWorkspace.id}. Cartella isolata creata automaticamente per questo lavoro.`
+                        : "Nessuno spazio file compatibile con ambiente. Configuralo in File dei lavori."}{" "}
                       File e repository rimangono disponibili tra turni.
                     </p>
                   </div>

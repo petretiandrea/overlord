@@ -16,8 +16,21 @@ interface LinearConfig {
   hasWebhookSecret: boolean;
 }
 
+interface ClaudeStatus {
+  configured: boolean;
+  source: "stored" | "environment" | null;
+  kind: "oauth" | "api_key" | null;
+}
+
 export function IntegrationsPage() {
   const [codex, setCodex] = useState(false);
+  const [claude, setClaude] = useState<ClaudeStatus>({
+    configured: false,
+    source: null,
+    kind: null,
+  });
+  const [claudeKind, setClaudeKind] = useState<"oauth" | "api_key">("oauth");
+  const [claudeSecret, setClaudeSecret] = useState("");
   const [job, setJob] = useState<LoginJob | null>(null);
   const [github, setGithub] = useState<{ configured: boolean; slug?: string } | null>(null);
   const [githubProjects, setGithubProjects] = useState<
@@ -39,14 +52,17 @@ export function IntegrationsPage() {
 
   async function refresh() {
     try {
-      const [codexState, loginJob, githubState, linearState, config] = await Promise.all([
-        api<{ codex: boolean }>("/setup/status"),
-        api<LoginJob | null>("/setup/job"),
-        api<{ configured: boolean; slug?: string }>("/github/app/status"),
-        api<{ organizations: string[] }>("/linear/status").catch(() => ({ organizations: [] })),
-        api<LinearConfig>("/linear/config"),
-      ]);
+      const [codexState, claudeState, loginJob, githubState, linearState, config] =
+        await Promise.all([
+          api<{ codex: boolean }>("/setup/status"),
+          api<ClaudeStatus>("/setup/claude"),
+          api<LoginJob | null>("/setup/job"),
+          api<{ configured: boolean; slug?: string }>("/github/app/status"),
+          api<{ organizations: string[] }>("/linear/status").catch(() => ({ organizations: [] })),
+          api<LinearConfig>("/linear/config"),
+        ]);
       setCodex(codexState.codex);
+      setClaude(claudeState);
       setJob(loginJob);
       setGithub(githubState);
       setLinear(linearState.organizations);
@@ -134,9 +150,9 @@ export function IntegrationsPage() {
   return (
     <>
       <PageHeader
-        eyebrow="CONNESSIONI"
-        title="Integrazioni"
-        description="Collega Codex, GitHub e Linear. Le credenziali vengono conservate dall’host Overlord."
+        eyebrow="COLLEGAMENTI"
+        title="Connessioni"
+        description="Collega i servizi che Overlord usa: i motori degli agenti (Codex, Claude Code), GitHub per il codice e Linear per i ticket. Le credenziali restano sul server e non vengono mai mostrate. Slack e webhook generici si gestiscono in Automazioni."
       />
       {error && <Notice tone="error">{error}</Notice>}
       {message && <Notice tone="success">{message}</Notice>}
@@ -208,6 +224,100 @@ export function IntegrationsPage() {
               </details>
             </div>
           )}
+        </Panel>
+        <Panel
+          title="Claude Code"
+          action={<Badge value={claude.configured ? "Connesso" : "Da connettere"} />}
+        >
+          <p className="panel-description">
+            Usa il tuo abbonamento Claude (consigliato) o una chiave API Anthropic. La credenziale
+            resta sul server di Overlord e non viene mai mostrata né passata al repository.
+          </p>
+          {claude.configured && (
+            <p className="connected-line">
+              <CheckCircle2 size={17} />{" "}
+              {claude.kind === "oauth" ? "Token dell'abbonamento" : "Chiave API"} ·{" "}
+              {claude.source === "stored"
+                ? "salvata da questa pagina"
+                : "letta dall'ambiente del server"}
+            </p>
+          )}
+          <form
+            className="form-grid"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void perform(async () => {
+                setClaude(
+                  await api<ClaudeStatus>("/setup/claude", {
+                    method: "PUT",
+                    body: JSON.stringify({ kind: claudeKind, value: claudeSecret }),
+                  }),
+                );
+                setClaudeSecret("");
+                setMessage("Credenziale Claude Code salvata.");
+              });
+            }}
+          >
+            <label>
+              Tipo di credenziale
+              <select
+                value={claudeKind}
+                onChange={(event) => setClaudeKind(event.target.value as "oauth" | "api_key")}
+              >
+                <option value="oauth">Abbonamento Claude (token di setup-token)</option>
+                <option value="api_key">Chiave API Anthropic</option>
+              </select>
+            </label>
+            <label>
+              {claudeKind === "oauth" ? "Token" : "Chiave API"}
+              <input
+                type="password"
+                autoComplete="off"
+                value={claudeSecret}
+                onChange={(event) => setClaudeSecret(event.target.value)}
+                placeholder={
+                  claude.source === "stored" ? "Già salvata: incolla per sostituirla" : ""
+                }
+                required
+              />
+            </label>
+            <div className="form-actions">
+              <button className="button button-primary" disabled={busy}>
+                Salva credenziale
+              </button>
+              {claude.source === "stored" && (
+                <button
+                  type="button"
+                  className="button button-secondary"
+                  disabled={busy}
+                  onClick={() =>
+                    void perform(async () => {
+                      setClaude(await api<ClaudeStatus>("/setup/claude", { method: "DELETE" }));
+                      setMessage("Credenziale rimossa.");
+                    })
+                  }
+                >
+                  Rimuovi
+                </button>
+              )}
+            </div>
+          </form>
+          <details className="subsection">
+            <summary>Come ottengo il token dell'abbonamento?</summary>
+            <ol>
+              <li>Sul tuo computer installa Claude Code e accedi con il tuo account.</li>
+              <li>
+                Esegui <code>claude setup-token</code> in un terminale: stampa un token di lunga
+                durata.
+              </li>
+              <li>Incollalo qui sopra. Per cambiare account, ripeti e sostituisci.</li>
+            </ol>
+            <p className="helper">
+              Un token salvato qui ha la precedenza su <code>CLAUDE_CODE_OAUTH_TOKEN</code> e{" "}
+              <code>ANTHROPIC_API_KEY</code> dell'ambiente del server. Per usare Claude Code scegli
+              il motore "Claude Code" in <a href="/app/agents">Agenti</a>.
+            </p>
+          </details>
         </Panel>
         <Panel
           title="GitHub App"
@@ -407,7 +517,7 @@ export function IntegrationsPage() {
           </div>
           <p className="helper">
             Modello e ragionamento si scelgono in <a href="/app/agents">Agenti</a>. Eventi e
-            assegnazioni si configurano solo in <a href="/app/orchestration">Regole</a>.
+            assegnazioni si configurano solo in <a href="/app/orchestration">Regole Linear</a>.
           </p>
         </Panel>
       </div>
