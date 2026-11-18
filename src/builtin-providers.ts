@@ -12,6 +12,7 @@ import {
 import { GitHubIssueIntake, slackHttp } from "./channels.js";
 import { githubWebhookHttp, PullRequestFollower } from "./pr-follow.js";
 import { createLinearIntake } from "./unified-linear.js";
+import { SchedulePoller } from "./schedules.js";
 import { webhookSourcesHttp } from "./webhook-source.js";
 import type { Provider, ProviderHost } from "./providers.js";
 import type { OrchestrationSettings } from "./orchestration-config.js";
@@ -93,6 +94,15 @@ export function webhookProvider(): Provider {
         secret: host.secret,
         create: host.createWork,
       }),
+  };
+}
+
+/** Recurring Work from `execution.schedules` (cron, UTC). */
+export function scheduleProvider(): Provider {
+  return {
+    id: "schedules",
+    start: (host) =>
+      new SchedulePoller(() => host.execution().schedules ?? [], host.createWork).start(),
   };
 }
 

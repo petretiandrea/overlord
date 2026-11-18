@@ -24,6 +24,7 @@ import { ProviderRegistry, type ProviderHost } from "./providers.js";
 import {
   githubProvider,
   LinearProvider,
+  scheduleProvider,
   slackProvider,
   webhookProvider,
 } from "./builtin-providers.js";
@@ -98,7 +99,8 @@ let providerHost!: ProviderHost;
       .register(githubProvider(githubAuth, settings.outboundIntegrations))
       .register(linearProvider)
       .register(slackProvider())
-      .register(webhookProvider());
+      .register(webhookProvider())
+      .register(scheduleProvider());
     providerHost = {
       execution: () => activeSettings.execution,
       createWork: (request) => work.create(request),
@@ -416,6 +418,7 @@ const { server, close } = createOverlordServer(
   ],
 );
 await orchestration!.start();
+const stopProviders = providers.start(providerHost);
 const port = Number(process.env.PORT ?? 3000);
 const host = process.env.HOST ?? "127.0.0.1";
 if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Invalid PORT");
@@ -423,6 +426,7 @@ server.listen(port, host, () =>
   console.log("Overlord single v2 engine listening on http://" + host + ":" + port),
 );
 async function shutdown() {
+  stopProviders();
   await close();
   environmentRepository.close();
   sharedAgents?.close();

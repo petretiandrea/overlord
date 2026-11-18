@@ -185,6 +185,8 @@ export interface ExecutionConfig {
   channels?: { github?: ChannelConfig; slack?: ChannelConfig };
   /** Generic signed webhook sources (any service that signs with HMAC-SHA256). */
   webhooks?: WebhookSourceConfig[];
+  /** Recurring Work (cron, UTC). A tick missed while the controller is down is not replayed. */
+  schedules?: ScheduleConfig[];
 }
 export const defaultExecutionConfig: Readonly<ExecutionConfig> = {
   maxConcurrent: 2,
@@ -387,4 +389,17 @@ export class ConfiguredPostExecution implements PostExecutionPolicy {
       });
     return actions;
   }
+}
+/** Recurring Work started by the controller itself (5-field cron, evaluated in UTC). */
+export interface ScheduleConfig {
+  id: string;
+  /** minute hour day-of-month month day-of-week; `*`, lists, ranges and `/step`. */
+  cron: string;
+  prompt: string;
+  enabled: boolean;
+  agentId: string;
+  environmentId: string;
+  workspaceId?: string;
+  bindingId?: string;
+  repositoryHints?: string[];
 }

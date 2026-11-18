@@ -5,6 +5,7 @@ import type { WebhookSourceConfig } from "@overlord/core/domain";
 import { orchestrationConfigSchema } from "../src/orchestration-config.js";
 import { ProviderRegistry, type Provider } from "../src/providers.js";
 import { createOverlordServer } from "../src/server.js";
+import { cronMatches, parseCron, SchedulePoller } from "../src/schedules.js";
 import {
   filterMatches,
   readPath,
@@ -182,4 +183,112 @@ test("the registry composes providers without knowing any of them", async () => 
   await registry.registerPublishers(host);
   assert.deepEqual(calls, ["pub:a", "pub:b"]);
   assert.equal((await registry.httpExtensions(host)).length, 2);
+});
+
+test("cron fields: lists, ranges, steps, weekdays and classic day-or-weekday", () => {
+  const at = (text: string) => new Date(text);
+  const monday9 = parseCron("0 9 * * 1");
+  assert.ok(cronMatches(monday9, at("2026-11-16T09:00:00Z")));
+  assert.ok(!cronMatches(monday9, at("2026-11-17T09:00:00Z")));
+  assert.ok(!cronMatches(monday9, at("2026-11-16T09:01:00Z")));
+  const every15 = parseCron("*/15 8-10 * * *");
+  assert.ok(cronMatches(every15, at("2026-11-18T09:45:00Z")));
+  assert.ok(!cronMatches(every15, at("2026-11-18T11:00:00Z")));
+  assert.ok(cronMatches(parseCron("0,30 * * * 7"), at("2026-11-22T03:30:00Z")), "7 is Sunday");
+  const either = parseCron("0 0 13 * 5");
+  assert.ok(cronMatches(either, at("2026-11-13T00:00:00Z")), "day-of-month or Friday");
+  assert.ok(cronMatches(either, at("2026-11-20T00:00:00Z")));
+  assert.ok(!cronMatches(either, at("2026-11-18T00:00:00Z")));
+  for (const bad of [
+    "* * * *",
+    "60 * * * *",
+    "* 24 * * *",
+    "*/0 * * * *",
+    "a * * * *",
+    "5-1 * * * *",
+  ])
+    assert.throws(() => parseCron(bad), bad);
+});
+
+test("schedules start one Work per due minute, never twice, never from the past at startup", async () => {
+  let now = Date.parse("2026-11-16T08:59:30Z");
+  const created: { prompt: string; idempotencyKey: string }[] = [];
+  const keys = new Set<string>();
+  const poller = new SchedulePoller(
+    () => [
+      {
+        id: "weekly",
+        cron: "0 9 * * 1",
+        prompt: "Report",
+        enabled: true,
+        agentId: "a",
+        environmentId: "e",
+      },
+      {
+        id: "off",
+        cron: "* * * * *",
+        prompt: "No",
+        enabled: false,
+        agentId: "a",
+        environmentId: "e",
+      },
+      { id: "broken", cron: "nope", prompt: "No", enabled: true, agentId: "a", environmentId: "e" },
+    ],
+    async (request) => {
+      created.push(request);
+      keys.add(request.idempotencyKey);
+      return { id: "w" + created.length };
+    },
+    () => now,
+    () => {},
+  );
+  assert.deepEqual(await poller.tick(), [], "09:00 not reached yet");
+  now = Date.parse("2026-11-16T09:00:20Z");
+  assert.deepEqual(await poller.tick(), ["weekly"]);
+  assert.deepEqual(await poller.tick(), [], "same minute: nothing more");
+  assert.equal(created[0].prompt, "Report");
+  // A tick delayed by several minutes still evaluates every elapsed minute (bounded to 5).
+  now = Date.parse("2026-11-23T09:03:00Z");
+  assert.deepEqual(await poller.tick(), ["weekly"], "09:00 fell inside the delayed window");
+  assert.equal(keys.size, 2, "different minutes have different idempotency keys");
+  // A fresh poller (restart) does not replay the past.
+  now = Date.parse("2026-11-30T09:10:00Z");
+  const restarted = new SchedulePoller(
+    () => [
+      {
+        id: "weekly",
+        cron: "0 9 * * 1",
+        prompt: "Report",
+        enabled: true,
+        agentId: "a",
+        environmentId: "e",
+      },
+    ],
+    async () => ({ id: "x" }),
+    () => now,
+  );
+  assert.deepEqual(await restarted.tick(), []);
+});
+
+test("configuration validates schedules", () => {
+  const base = {
+    id: "weekly",
+    cron: "0 9 * * 1",
+    prompt: "Report",
+    agentId: "a",
+    environmentId: "e",
+  };
+  const parse = (schedule: unknown) =>
+    orchestrationConfigSchema.safeParse({
+      version: 1,
+      integrations: [],
+      agents: [],
+      workspaces: [],
+      environments: [],
+      bindings: [],
+      execution: { schedules: [schedule] },
+    });
+  assert.ok(parse(base).success);
+  assert.ok(!parse({ ...base, cron: "every monday" }).success);
+  assert.ok(!parse({ ...base, id: "A B" }).success);
 });

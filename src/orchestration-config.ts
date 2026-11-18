@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { parseCron } from "./schedules.js";
 import { defaultPolicySet } from "@overlord/core/domain";
 import { defaultExecutionConfig } from "@overlord/core/domain";
 
@@ -52,6 +53,24 @@ const webhookSource = z.strictObject({
   idempotencyPath: payloadPath.optional(),
   timestampPath: payloadPath.optional(),
   toleranceSeconds: z.number().int().min(1).max(86400).optional(),
+  agentId: id,
+  environmentId: id,
+  workspaceId: id.optional(),
+  bindingId: id.optional(),
+  repositoryHints: z.array(z.string().min(1).max(300)).max(20).optional(),
+});
+const schedule = z.strictObject({
+  id: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/),
+  cron: z.string().refine((value) => {
+    try {
+      parseCron(value);
+      return true;
+    } catch {
+      return false;
+    }
+  }, "Cron non valido (5 campi, UTC)"),
+  prompt: z.string().trim().min(1).max(20000),
+  enabled: z.boolean().default(true),
   agentId: id,
   environmentId: id,
   workspaceId: id.optional(),
@@ -248,6 +267,7 @@ export const orchestrationConfigSchema = z
           })
           .default({}),
         webhooks: z.array(webhookSource).max(20).default([]),
+        schedules: z.array(schedule).max(50).default([]),
         playbooks: z
           .array(
             z.strictObject({
@@ -290,6 +310,7 @@ export const orchestrationConfigSchema = z
         github: { permissions: { contents: "write", pull_requests: "write" } as const },
         channels: {},
         webhooks: [],
+        schedules: [],
         enabled: false,
       })),
     outboundIntegrations: z

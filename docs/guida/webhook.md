@@ -63,3 +63,32 @@ interface Provider {
 
 GitHub, Linear, Slack e i webhook generici sono provider built-in (`src/builtin-providers.ts`).
 È codice del controller, non un plugin: vedi [ADR 0006](../adr/0006-provider.md).
+
+## Lavori pianificati
+
+`execution.schedules` avvia un Work a orari fissi (cron a 5 campi, **sempre in UTC**):
+
+```json
+"schedules": [
+  {
+    "id": "report-settimanale",
+    "cron": "0 7 * * 1",
+    "prompt": "Riassumi le PR aperte e le issue critiche del repository.",
+    "agentId": "developer",
+    "environmentId": "codex-default",
+    "repositoryHints": ["https://github.com/acme/backend.git"]
+  }
+]
+```
+
+Campi cron: minuto, ora, giorno del mese, mese, giorno della settimana (0 o 7 = domenica);
+supportati `*`, liste `1,15`, intervalli `8-10` e passi `*/15`. Se sia giorno del mese sia giorno
+della settimana sono limitati, basta che uno dei due corrisponda (cron classico).
+
+- Ogni coppia pianificazione-minuto ha una chiave di idempotenza fissa: un riavvio o un secondo
+  controller non creano mai due Work per lo stesso orario.
+- **Gli orari persi non si recuperano.** Se il controller è spento alle 07:00, quel lavoro non parte
+  al riavvio. Un tick in ritardo valuta comunque gli ultimi 5 minuti.
+- Ogni esecuzione avvia un nuovo Work; se il precedente è ancora in corso, non viene fermato.
+- Come per i webhook, la modifica richiede il riavvio del controller. `enabled: false` sospende una
+  pianificazione senza toglierla.

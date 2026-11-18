@@ -1,0 +1,132 @@
+import { createHash } from "node:crypto";
+import type { ScheduleConfig } from "@overlord/core/domain";
+import type { CreateWork } from "./channels.js";
+
+const ranges = [
+  [0, 59],
+  [0, 23],
+  [1, 31],
+  [1, 12],
+  [0, 6],
+] as const;
+
+/** Parses one cron field into the set of allowed values; throws on anything malformed. */
+function field(
+  text: string,
+  [min, max]: readonly [number, number],
+  dayOfWeek: boolean,
+): Set<number> {
+  const values = new Set<number>();
+  for (const part of text.split(",")) {
+    const match = /^(\*|\d{1,2}(?:-\d{1,2})?)(?:\/(\d{1,2}))?$/.exec(part);
+    if (!match) throw new Error(`Campo cron non valido: ${text}`);
+    const step = match[2] === undefined ? 1 : Number(match[2]);
+    if (step < 1) throw new Error(`Passo cron non valido: ${text}`);
+    let [from, to] = [min, max];
+    if (match[1] !== "*") {
+      const [a, b] = match[1].split("-").map(Number);
+      from = a;
+      // `N/step` means "from N to the end", like most cron implementations.
+      to = b ?? (match[2] === undefined ? a : max);
+    }
+    if (from < min || to > (dayOfWeek ? 7 : max) || from > to)
+      throw new Error(`Valore cron fuori intervallo: ${text}`);
+    for (let value = from; value <= to; value += step)
+      values.add(dayOfWeek && value === 7 ? 0 : value);
+  }
+  return values;
+}
+
+export interface Cron {
+  minute: Set<number>;
+  hour: Set<number>;
+  day: Set<number>;
+  month: Set<number>;
+  weekday: Set<number>;
+  /** Day-of-month and day-of-week both restricted: either may match (classic cron). */
+  dayOr: boolean;
+}
+
+export function parseCron(expression: string): Cron {
+  const parts = expression.trim().split(/\s+/);
+  if (parts.length !== 5)
+    throw new Error("Il cron richiede 5 campi: minuto ora giorno mese giorno-settimana");
+  const [minute, hour, day, month, weekday] = parts.map((part, index) =>
+    field(part, ranges[index], index === 4),
+  );
+  return { minute, hour, day, month, weekday, dayOr: parts[2] !== "*" && parts[4] !== "*" };
+}
+
+export function cronMatches(cron: Cron, date: Date): boolean {
+  if (
+    !cron.minute.has(date.getUTCMinutes()) ||
+    !cron.hour.has(date.getUTCHours()) ||
+    !cron.month.has(date.getUTCMonth() + 1)
+  )
+    return false;
+  const day = cron.day.has(date.getUTCDate());
+  const weekday = cron.weekday.has(date.getUTCDay());
+  return cron.dayOr ? day || weekday : day && weekday;
+}
+
+const minuteOf = (time: number) => Math.floor(time / 60_000);
+
+/**
+ * Starts Work on schedule. Each (schedule, minute) has a fixed idempotency key, so a duplicate tick
+ * (restart, second controller) can never create two Works. Ticks missed while stopped are not
+ * replayed: a schedule describes "when running", not a backlog.
+ */
+export class SchedulePoller {
+  private last: number;
+  private timer?: NodeJS.Timeout;
+  private busy = false;
+  constructor(
+    private readonly schedules: () => readonly ScheduleConfig[],
+    private readonly create: CreateWork,
+    private readonly now: () => number = Date.now,
+    private readonly onError: (id: string, error: unknown) => void = (id, error) =>
+      console.error("Schedule failed", id, error instanceof Error ? error.message : error),
+  ) {
+    this.last = minuteOf(now());
+  }
+  start(intervalMs = 15_000): () => void {
+    this.timer = setInterval(() => void this.tick(), intervalMs);
+    this.timer.unref();
+    return () => clearInterval(this.timer);
+  }
+  /** Evaluates every minute elapsed since the previous tick (at most the last 5). */
+  async tick(): Promise<string[]> {
+    if (this.busy) return [];
+    this.busy = true;
+    const started: string[] = [];
+    try {
+      const current = minuteOf(this.now());
+      const from = Math.max(this.last + 1, current - 4);
+      this.last = Math.max(this.last, current);
+      for (let minute = from; minute <= current; minute++) {
+        const date = new Date(minute * 60_000);
+        for (const schedule of this.schedules()) {
+          if (!schedule.enabled) continue;
+          try {
+            if (!cronMatches(parseCron(schedule.cron), date)) continue;
+            await this.create({
+              prompt: schedule.prompt,
+              agentId: schedule.agentId,
+              environmentId: schedule.environmentId,
+              workspaceId: schedule.workspaceId,
+              bindingId: schedule.bindingId,
+              idempotencyKey: `sched-${schedule.id}-${createHash("sha256").update(String(minute)).digest("hex").slice(0, 16)}`,
+              repositoryHints: schedule.repositoryHints,
+            });
+            started.push(schedule.id);
+          } catch (error) {
+            this.onError(schedule.id, error);
+          }
+        }
+      }
+    } finally {
+      this.busy = false;
+    }
+    return started;
+  }
+}

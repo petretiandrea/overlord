@@ -34,6 +34,8 @@ export interface Provider {
   readonly id: string;
   /** Outbound side: register publishers (synchronously, before the scheduler starts). */
   publishers?(host: ProviderHost): void | Promise<void>;
+  /** Background work (timers). Returns the function that stops it. */
+  start?(host: ProviderHost): (() => void) | void;
   /** Inbound side: HTTP routes. Returning undefined means "not configured". */
   http?(
     host: ProviderHost,
@@ -57,6 +59,11 @@ export class ProviderRegistry {
   }
   async registerPublishers(host: ProviderHost): Promise<void> {
     for (const provider of this.providers.values()) await provider.publishers?.(host);
+  }
+  /** Starts every provider's background work; call the result to stop it all. */
+  start(host: ProviderHost): () => void {
+    const stops = [...this.providers.values()].flatMap((provider) => provider.start?.(host) ?? []);
+    return () => stops.forEach((stop) => stop());
   }
   async httpExtensions(host: ProviderHost): Promise<HttpExtension[]> {
     const extensions: HttpExtension[] = [];
