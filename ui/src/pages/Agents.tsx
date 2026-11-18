@@ -101,7 +101,7 @@ export function AgentsPage() {
       <PageHeader
         eyebrow="AGENTI"
         title="Agenti"
-        description="Un agente è un ruolo con istruzioni proprie e un motore (Codex o Claude Code). Lo scegli quando avvii un lavoro dalla pagina Lavori; per i ticket Linear lo assegna una regola in Regole Linear."
+        description="Per un primo agente completo usa la Configurazione guidata. Un agente è un ruolo con istruzioni proprie e un motore (Codex o Claude Code). Lo scegli quando avvii un lavoro dalla pagina Lavori; per i ticket Linear lo assegna una regola in Regole Linear."
       />
       {error && <Notice tone="error">{error}</Notice>}
       <div className="activity-grid">

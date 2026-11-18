@@ -1601,3 +1601,55 @@ a.button {
   font-size: 12px;
   white-space: pre;
 }
+
+/* Work progress: where the work is and what is needed from the person */
+.work-progress {
+  margin-bottom: 1.1rem;
+}
+.progress-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 1.1rem;
+  list-style: none;
+  margin: 0 0 0.7rem;
+  padding: 0;
+}
+.progress-step {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.85rem;
+  color: #7a8aa0;
+}
+.progress-done {
+  color: #36744f;
+}
+.progress-current {
+  color: #2f55a8;
+  font-weight: 600;
+}
+.progress-failed {
+  color: #b9463f;
+  font-weight: 600;
+}
+.next-action {
+  margin: 0;
+  padding: 0.7rem 0.9rem;
+  border-radius: 10px;
+  font-size: 0.88rem;
+  line-height: 1.55;
+  background: #f1f6fd;
+  border: 1px solid #dce5f4;
+}
+.next-you {
+  background: #fff8e8;
+  border-color: #efdca8;
+}
+.spin {
+  animation: spin 1s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}

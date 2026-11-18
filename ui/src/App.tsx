@@ -10,6 +10,7 @@ import {
   Coins,
   Workflow,
   Server,
+  Rocket,
 } from "lucide-react";
 import { api, ApiError } from "./api";
 import { ActivityPage } from "./pages/Activity";
@@ -20,11 +21,13 @@ import { AgentsPage } from "./pages/Agents";
 import { OrchestrationPage } from "./pages/Orchestration";
 import { UsagePage } from "./pages/Usage";
 import { AutomationPage } from "./pages/Automation";
+import { SetupPage } from "./pages/Setup";
 
 type Page =
   | "dashboard"
   | "workspaces"
   | "projects"
+  | "setup"
   | "agents"
   | "environments"
   | "integrations"
@@ -35,6 +38,7 @@ type Page =
 const navigation = [
   { id: "dashboard", label: "Lavori", icon: Activity, group: "LAVORO" },
   { id: "usage", label: "Costi", icon: Coins, group: "LAVORO" },
+  { id: "setup", label: "Configurazione guidata", icon: Rocket, group: "CONFIGURAZIONE" },
   { id: "agents", label: "Agenti", icon: Bot, group: "CONFIGURAZIONE" },
   { id: "environments", label: "Ambienti", icon: Server, group: "CONFIGURAZIONE" },
   { id: "workspaces", label: "File dei lavori", icon: Boxes, group: "CONFIGURAZIONE" },
@@ -181,6 +185,7 @@ export function App() {
           {page === "environments" && <OrchestrationPage view="environments" />}
           {page === "workspaces" && <WorkspacesPage />}
           {page === "agents" && <AgentsPage />}
+          {page === "setup" && <SetupPage />}
           {page === "usage" && <UsagePage />}
           {page === "automation" && <AutomationPage />}
           {page === "projects" && <ProjectsPage />}

@@ -9,3 +9,22 @@
 
 Richiesta guida risultato: indica quando vuoi analisi, modifiche o PR. Creare PR richiede GitHub App
 installata con accesso in scrittura. File appartengono al lavoro e restano dopo arresto ambiente.
+
+## Percorso guidato (consigliato)
+
+Dalla pagina **Configurazione guidata** (o dal riquadro «Per iniziare» in Lavori) quattro passi, una domanda
+per schermata:
+
+1. **Motore**: Codex o Claude Code. Se non è collegato lo colleghi lì (Claude: incolli il token).
+2. **Agente**: ruolo di partenza (sviluppatore, revisore, personalizzato), nome e istruzioni.
+3. **Ambiente**: uno esistente oppure uno nuovo (Node.js, Python o comandi tuoi), con preparazione e
+   verifica facoltative.
+4. **Prova**: crea tutto e avvia un lavoro che non modifica nulla (presentazione e versioni degli
+   strumenti). La prima volta costruisce l'immagine dell'ambiente e può richiedere alcuni minuti.
+
+## Seguire un lavoro
+
+In cima a ogni lavoro c'è una striscia con i passi (richiesta, ambiente, piano approvato, agente,
+verifiche, consegna) e una riga che dice cosa serve da te in questo momento: approvare il piano,
+correggere una causa e riprovare, controllare un risultato, oppure niente. Se l'ambiente ha una
+definizione non più valida, la riga ti dice di correggerlo in Ambienti e avviare un nuovo lavoro.

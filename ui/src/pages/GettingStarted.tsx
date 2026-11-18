@@ -70,7 +70,11 @@ export function GettingStarted() {
       }
     >
       <p className="panel-description">
-        Prima di avviare il primo lavoro mancano ancora alcune cose. Poi descrivilo qui sotto.
+        Prima di avviare il primo lavoro mancano ancora alcune cose. La configurazione guidata le
+        sistema in quattro passi e finisce con un lavoro di prova.{" "}
+        <a className="button button-primary" href="/app/setup">
+          Avvia la configurazione guidata
+        </a>
       </p>
       {steps.map((step) => (
         <p className="status-row" key={step.title}>

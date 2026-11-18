@@ -9,6 +9,7 @@ import type {
 } from "@overlord/core/domain";
 import { api } from "../api";
 import { Badge, Empty, Panel, Notice } from "../components";
+import { WorkProgress } from "./WorkProgress";
 
 export type WorkDetail = {
   work: Work;
@@ -259,6 +260,7 @@ export function WorkDetailView({
           <p>{state.description}</p>
         </div>
       </section>
+      <WorkProgress detail={detail} />
       {detail.work.approval?.status === "pending" && (
         <Panel title="Approvazione piano richiesta">
           <p className="helper">
