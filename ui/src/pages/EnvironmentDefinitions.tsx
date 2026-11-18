@@ -52,6 +52,19 @@ export function EnvironmentDefinitions() {
         configurano nella regola. Backend SSH devono essere registrati da amministratore.
       </p>
       {error && <Notice tone="error">{error}</Notice>}
+      {editing &&
+        form.backend === "docker" &&
+        Object.keys(form.configuration).some((key) => key !== "user") && (
+          <Notice tone="error">
+            Questo ambiente usa impostazioni vecchie (
+            {Object.keys(form.configuration)
+              .filter((key) => key !== "user")
+              .join(", ")}
+            ) e i lavori che lo usano falliscono. Controlla il blueprint e premi «Salva ambiente»:
+            le impostazioni vecchie vengono rimosse. Poi avvia un nuovo lavoro (i lavori già creati
+            mantengono l'ambiente con cui sono nati).
+          </Notice>
+        )}
       <div className="actions-row">
         {config?.environments.map((env) => (
           <button
@@ -91,7 +104,20 @@ export function EnvironmentDefinitions() {
           setError("");
           void api(`/definitions/environments/${encodeURIComponent(form.id)}`, {
             method: "PUT",
-            body: JSON.stringify({ expectedRevision: config?.revision, definition: form }),
+            // Docker environments are defined by the blueprint alone; legacy keys are dropped.
+            body: JSON.stringify({
+              expectedRevision: config?.revision,
+              definition:
+                form.backend === "docker"
+                  ? {
+                      ...form,
+                      configuration: form.configuration.user
+                        ? { user: form.configuration.user }
+                        : {},
+                      blueprint,
+                    }
+                  : form,
+            }),
           })
             .then(refresh)
             .catch((e) => setError(String(e)))

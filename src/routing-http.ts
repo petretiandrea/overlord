@@ -37,6 +37,21 @@ export function routingHttp(
           const definition = request.body.definition;
           if (!definition || definition.id !== id)
             throw new EnvironmentError("policy_denied", "ID definizione non corrisponde");
+          if (collection === "environments" && definition.backend === "docker") {
+            const extra = Object.keys(definition.configuration ?? {}).filter(
+              (key) => key !== "user",
+            );
+            if (!definition.blueprint)
+              throw new EnvironmentError(
+                "policy_denied",
+                "Un ambiente Docker si definisce con il suo blueprint (immagine di base, installazione, setup, verifica).",
+              );
+            if (extra.length)
+              throw new EnvironmentError(
+                "policy_denied",
+                `Impostazioni non più supportate: ${extra.join(", ")}. L'immagine va nel blueprint; in configuration resta solo user.`,
+              );
+          }
           if (collection === "workspaces")
             config.workspaces = [
               ...config.workspaces.filter((entry) => entry.id !== id),
