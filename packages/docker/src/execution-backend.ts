@@ -267,11 +267,14 @@ export class DockerExecutionBackend implements ExecutionBackend {
     if (definition.backend !== (this.optionsPolicy.backendKey ?? "docker"))
       throw new EnvironmentError("unsupported_capability", "Environment backend is not Docker");
     const config = definition.configuration;
-    const unsupported = Object.keys(config).filter((key) => key !== "user");
+    // The blueprint is the only definition of the toolchain. The old format's `image` key has no
+    // effect and is ignored, so Work created before the change still runs instead of failing on a
+    // dead setting. Anything else (e.g. privileges, mounts) is never silently accepted.
+    const unsupported = Object.keys(config).filter((key) => key !== "user" && key !== "image");
     if (unsupported.length)
       throw new EnvironmentError(
         "unsupported_capability",
-        `Docker environments are defined by their blueprint; configuration accepts only user (remove: ${unsupported.join(", ")}). Fix the environment in Ambienti, then start a new Work: a Work keeps the environment it was created with.`,
+        `Docker environments are defined by their blueprint; configuration accepts only user (remove: ${unsupported.join(", ")}).`,
       );
     const blueprint = definition.blueprint;
     if (!blueprint)

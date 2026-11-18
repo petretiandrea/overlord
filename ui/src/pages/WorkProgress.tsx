@@ -99,7 +99,7 @@ export function workProgress(detail: WorkDetail): { steps: ProgressStep[]; next:
       ? {
           who: "you",
           title: "Correggi l'ambiente e avvia un nuovo lavoro",
-          text: "L'ambiente scelto ha una definizione non più valida. Aprilo in Ambienti, salvalo di nuovo e poi avvia un nuovo lavoro: questo mantiene l'ambiente con cui è nato, quindi «Riprova» fallirebbe ancora.",
+          text: "L'ambiente scelto ha una definizione non più valida (manca il blueprint). Aprilo in Ambienti, salvalo con un blueprint e avvia un nuovo lavoro: un lavoro mantiene l'ambiente con cui è nato, quindi «Riprova» fallirebbe ancora.",
         }
       : {
           who: "you",

@@ -188,7 +188,6 @@ test("Docker configuration rejects unsupported privileges/mounts before provider
   const request = spec("docker", "unused");
   for (const configuration of [
     { configuration: { privileged: "true" } },
-    { configuration: { image: "node:22" } },
     { configuration: { user: "0:0" } },
   ]) {
     await assert.rejects(

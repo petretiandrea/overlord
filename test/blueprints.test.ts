@@ -118,12 +118,19 @@ test("docker environments are defined by their blueprint only", () => {
   const key = JSON.parse(docker.configurationKey(definition({ blueprint: python })));
   assert.equal(key.image, blueprintTag(python));
   assert.throws(() => docker.configurationKey(definition({})), /requires a blueprint/);
-  assert.throws(
-    () =>
+  // Legacy image-based settings are dead keys: ignored when a blueprint exists, never a way to
+  // choose the image, and not enough on their own.
+  assert.equal(
+    JSON.parse(
       docker.configurationKey(
-        definition({ blueprint: python, configuration: { image: "node:24" } }),
+        definition({ blueprint: python, configuration: { image: "node:24", user: "1000:1000" } }),
       ),
-    /defined by their blueprint/,
+    ).image,
+    blueprintTag(python),
+  );
+  assert.throws(
+    () => docker.configurationKey(definition({ configuration: { image: "node:24" } })),
+    /requires a blueprint/,
   );
 
   const args = blueprintCreateArguments("owner", python);
