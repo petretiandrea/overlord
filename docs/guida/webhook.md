@@ -1,0 +1,65 @@
+# Webhook generici
+
+Per avviare un Work da qualunque servizio che firmi il corpo con HMAC-SHA256 (Linear, Sentry,
+Stripe-like, strumenti interni) si aggiunge una sorgente in `execution.webhooks` di
+`orchestration.json`. Nessun codice; la modifica richiede il riavvio del controller (la sezione `execution` si legge all'avvio).
+
+```json
+"webhooks": [
+  {
+    "id": "sentry",
+    "secretEnv": "SENTRY_WEBHOOK_SECRET",
+    "signatureHeader": "sentry-hook-signature",
+    "eventPath": "action",
+    "events": ["created"],
+    "filters": [{ "path": "data.issue.level", "equals": "error" }],
+    "template": "Errore {{data.issue.title}} in {{data.issue.project.slug}}\n{{data.issue.culprit}}",
+    "idempotencyPath": "data.issue.id",
+    "agentId": "developer",
+    "environmentId": "codex-default"
+  }
+]
+```
+
+1. Esporta il segreto nell'ambiente del controller (`SENTRY_WEBHOOK_SECRET=...`). Il segreto non
+   sta mai in configurazione, database o prompt, e l'agente non lo vede.
+2. Nel servizio imposta come URL `https://<host>/webhooks/<id>`.
+3. La firma è l'HMAC-SHA256 esadecimale del corpo grezzo, con o senza prefisso `sha256=`, nell'header
+   `signatureHeader` (default `x-signature-256`; Linear usa `linear-signature`).
+
+| Campo                                | Significato                                                              |
+| ------------------------------------ | ------------------------------------------------------------------------ |
+| `eventPath` + `events`               | Valore del payload che deve essere uno dei `events`                      |
+| `filters`                            | Tutti veri: `equals`, `notEquals`, `contains`, `matches`, `exists`       |
+| `template`                           | Testo del compito; `{{percorso.nel[0].payload}}`, valori troncati a 6000 |
+| `idempotencyPath`                    | Percorso che identifica l'evento; senza, hash del corpo                  |
+| `timestampPath` + `toleranceSeconds` | Scarta eventi vecchi (secondi o millisecondi), contro i replay           |
+| `agentId`, `environmentId`, ...      | Dove gira il Work (come i canali Slack/GitHub)                           |
+
+Percorsi: `a.b[0].c`. Le espressioni regolari sono limitate a 300 caratteri e applicate ai primi 4000
+del valore.
+
+**Limiti, da sapere**
+
+- È a senso unico: avvia un Work, ma non risponde al servizio. Per leggere e rispondere serve un
+  provider (vedi sotto).
+- Ogni evento accettato avvia un nuovo Work; non c'è raggruppamento per risorsa.
+- Il contenuto del payload è non fidato: la richiesta all'agente lo dichiara dato e non istruzione,
+  ma scrivi il template in modo che non lo presenti come comando.
+- Una sorgente sconosciuta e una senza segreto configurato rispondono entrambe 404.
+
+## Provider
+
+Per integrare un servizio in modo completo (eventi in ingresso, risposte, credenziali, tool) si
+implementa il contratto `Provider` (`src/providers.ts`) e lo si registra in `src/main.ts`:
+
+```ts
+interface Provider {
+  id: string;
+  publishers?(host: ProviderHost): void | Promise<void>; // uscita: outbox
+  http?(host: ProviderHost): HttpExtension | HttpExtension[] | undefined; // ingresso
+}
+```
+
+GitHub, Linear, Slack e i webhook generici sono provider built-in (`src/builtin-providers.ts`).
+È codice del controller, non un plugin: vedi [ADR 0006](../adr/0006-provider.md).

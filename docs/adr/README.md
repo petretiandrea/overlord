@@ -7,3 +7,4 @@ Una pagina breve per decisione: contesto, scelta, conseguenze. Nuove decisioni: 
 - [0003 Runtime agente come porta](0003-runtime-agente.md)
 - [0004 Segreti mai nei prompt né in argv](0004-segreti.md)
 - [0005 Controlli di pubblicazione: verifica e approvazione](0005-controlli-pubblicazione.md)
+- [0006 Provider: un contratto, nessun cablaggio nel core](0006-provider.md)

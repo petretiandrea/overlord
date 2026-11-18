@@ -11,6 +11,53 @@ const channel = z.strictObject({
   allowedUsers: z.array(z.string().trim().min(1)).max(100).default([]),
   allowedRepositories: z.array(z.string().trim().min(1)).max(100).optional(),
 });
+const regex = z
+  .string()
+  .min(1)
+  .max(300)
+  .refine((value) => {
+    try {
+      new RegExp(value, "i");
+      return true;
+    } catch {
+      return false;
+    }
+  }, "Espressione regolare non valida");
+const payloadPath = z
+  .string()
+  .regex(/^[A-Za-z0-9_$-]+(\.[A-Za-z0-9_$-]+|\[\d{1,3}\])*$/, "Percorso non valido");
+const webhookSource = z.strictObject({
+  id: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/),
+  secretEnv: z.string().regex(/^[A-Z][A-Z0-9_]+$/),
+  signatureHeader: z
+    .string()
+    .regex(/^[A-Za-z0-9-]+$/)
+    .default("x-signature-256"),
+  eventPath: payloadPath.optional(),
+  events: z.array(z.string().min(1).max(200)).max(50).optional(),
+  filters: z
+    .array(
+      z.strictObject({
+        path: payloadPath,
+        equals: z.string().max(500).optional(),
+        notEquals: z.string().max(500).optional(),
+        contains: z.string().max(500).optional(),
+        matches: regex.optional(),
+        exists: z.boolean().optional(),
+      }),
+    )
+    .max(20)
+    .default([]),
+  template: z.string().trim().min(1).max(8000),
+  idempotencyPath: payloadPath.optional(),
+  timestampPath: payloadPath.optional(),
+  toleranceSeconds: z.number().int().min(1).max(86400).optional(),
+  agentId: id,
+  environmentId: id,
+  workspaceId: id.optional(),
+  bindingId: id.optional(),
+  repositoryHints: z.array(z.string().min(1).max(300)).max(20).optional(),
+});
 const permissionSet = z.strictObject({
   contents: z.enum(["read", "write"]).optional(),
   pull_requests: z.enum(["read", "write"]).optional(),
@@ -200,6 +247,7 @@ export const orchestrationConfigSchema = z
             slack: channel.optional(),
           })
           .default({}),
+        webhooks: z.array(webhookSource).max(20).default([]),
         playbooks: z
           .array(
             z.strictObject({
@@ -241,6 +289,7 @@ export const orchestrationConfigSchema = z
         playbooks: [],
         github: { permissions: { contents: "write", pull_requests: "write" } as const },
         channels: {},
+        webhooks: [],
         enabled: false,
       })),
     outboundIntegrations: z

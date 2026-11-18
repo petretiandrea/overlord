@@ -116,6 +116,44 @@ export interface ChannelConfig {
   allowedUsers: string[];
   allowedRepositories?: string[];
 }
+/** One condition on the webhook payload (dotted path); all filters of a source must hold. */
+export interface WebhookFilter {
+  path: string;
+  equals?: string;
+  notEquals?: string;
+  /** Case-insensitive substring. */
+  contains?: string;
+  /** Case-insensitive regular expression. */
+  matches?: string;
+  exists?: boolean;
+}
+/**
+ * Administrator-defined inbound webhook (POST /webhooks/<id>). Starts one Work per accepted
+ * delivery; the secret is read from the controller environment and never reaches an agent.
+ */
+export interface WebhookSourceConfig {
+  id: string;
+  /** Environment variable holding the signing secret (HMAC-SHA256 of the raw body, hex). */
+  secretEnv: string;
+  /** Header carrying the signature, with or without a `sha256=` prefix. */
+  signatureHeader: string;
+  /** Payload path of the event type (e.g. `type`); `events` restricts the accepted values. */
+  eventPath?: string;
+  events?: string[];
+  filters: WebhookFilter[];
+  /** Task text; `{{dotted.path}}` is replaced with the payload value. */
+  template: string;
+  /** Payload path that makes the delivery idempotent (default: hash of the body). */
+  idempotencyPath?: string;
+  /** Payload path of a timestamp (seconds or milliseconds); with `toleranceSeconds` blocks replays. */
+  timestampPath?: string;
+  toleranceSeconds?: number;
+  agentId: string;
+  environmentId: string;
+  workspaceId?: string;
+  bindingId?: string;
+  repositoryHints?: string[];
+}
 /** GitHub App permission names an administrator may grant to agent tokens. */
 export type GitHubPermissionSet = Partial<
   Record<
@@ -145,6 +183,8 @@ export interface ExecutionConfig {
   /** Agent token permissions (default contents+pull_requests write), with per-repository overrides. */
   github?: { permissions: GitHubPermissionSet; repositories?: Record<string, GitHubPermissionSet> };
   channels?: { github?: ChannelConfig; slack?: ChannelConfig };
+  /** Generic signed webhook sources (any service that signs with HMAC-SHA256). */
+  webhooks?: WebhookSourceConfig[];
 }
 export const defaultExecutionConfig: Readonly<ExecutionConfig> = {
   maxConcurrent: 2,

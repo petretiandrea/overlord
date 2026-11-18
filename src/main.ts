@@ -20,10 +20,14 @@ import {
 } from "@overlord/core/domain";
 import { DirectoryWorkspaces } from "@overlord/core/adapters/directory-workspaces";
 import { UnifiedWorkService, unifiedWorkHttp } from "./unified-work.js";
-import { createLinearIntake } from "./unified-linear.js";
+import { ProviderRegistry, type ProviderHost } from "./providers.js";
+import {
+  githubProvider,
+  LinearProvider,
+  slackProvider,
+  webhookProvider,
+} from "./builtin-providers.js";
 import { KnowledgeInstructions, KnowledgeStore, knowledgeHttp } from "./knowledge.js";
-import { GitHubIssueIntake, slackHttp } from "./channels.js";
-import { githubWebhookHttp, PullRequestFollower } from "./pr-follow.js";
 import { prepareExecutionImages } from "./images.js";
 import { routingHttp } from "./routing-http.js";
 import { WorkspaceRegistry } from "@overlord/core/adapters/workspace-registry";
@@ -41,20 +45,8 @@ import { createOverlordServer } from "./server.js";
 import { DockerExecutionBackend } from "@overlord/docker";
 import { ClaudeCodeRuntime } from "@overlord/claude";
 import { CodexChatGptCredentials, CodexRuntime } from "@overlord/codex";
-import {
-  createGitHubAuthIntegration,
-  GitHubAppAuth,
-  GitHubAppApiError,
-  type GitHubPermissions,
-  GitHubPullRequestPublisher,
-} from "@overlord/github";
-import {
-  createManagedLinearIntegration,
-  LinearClient,
-  LinearCommentPublisher,
-  LinearExecutionPublisher,
-  LinearStore,
-} from "@overlord/linear";
+import { GitHubAppAuth, GitHubAppApiError, type GitHubPermissions } from "@overlord/github";
+import { LinearStore } from "@overlord/linear";
 import { createSetupIntegration } from "./setup.js";
 import { createAgentSettingsIntegration } from "./agent-settings.js";
 import { verifyRuntimeWorker } from "./runtime-preflight.js";
@@ -83,6 +75,9 @@ let tools!: ReturnType<typeof repositoryTools>;
 const publishers = new Map<string, ExternalActionPublisher>();
 const linearStore = new LinearStore(join(dataDir, "state.db"));
 let activeSettings!: OrchestrationSettings;
+const providers = new ProviderRegistry();
+let linearProvider!: LinearProvider;
+let providerHost!: ProviderHost;
 {
   const orchestrationPath = join(dataDir, "orchestration.json");
   await readFile(orchestrationPath, "utf8");
@@ -98,6 +93,21 @@ let activeSettings!: OrchestrationSettings;
   {
     const executions = new SqliteExecutionRepository(databasePath);
     environmentRepository = executions;
+    linearProvider = new LinearProvider(dataDir, linearStore, settings.outboundIntegrations);
+    providers
+      .register(githubProvider(githubAuth, settings.outboundIntegrations))
+      .register(linearProvider)
+      .register(slackProvider())
+      .register(webhookProvider());
+    providerHost = {
+      execution: () => activeSettings.execution,
+      createWork: (request) => work.create(request),
+      followUp: (id, prompt, key) => work.followUp(id, prompt, key),
+      work: () => work,
+      repository: executions,
+      secret: (name) => process.env[name],
+      publishers,
+    };
     const workspaceRoot = join(dataDir, "v2-workspaces");
     const owner = createHash("sha256").update(dataDir).digest("hex");
     const backends = new Map<string, ExecutionBackend>([
@@ -211,7 +221,9 @@ let activeSettings!: OrchestrationSettings;
           new ScopedCredentials().authorize("linear.read", settings.execution);
           if (work.resource.provider !== "linear" || !work.integrationId.startsWith("linear:"))
             throw new ExecutionFailure("policy_denied", "Linear issue context required");
-          return linear.executionClient(work.integrationId.slice("linear:".length));
+          return linearProvider.integration.executionClient(
+            work.integrationId.slice("linear:".length),
+          );
         },
         checks,
         approval,
@@ -229,7 +241,7 @@ let activeSettings!: OrchestrationSettings;
           const readOnly =
             !activeSettings.execution.allowedCredentials.includes("linear.write") ||
             !activeSettings.execution.allowedActions.includes("linear.mcp");
-          return linear.executionMcpRequest(
+          return linearProvider.integration.executionMcpRequest(
             work.integrationId.slice("linear:".length),
             init,
             readOnly,
@@ -321,53 +333,7 @@ let activeSettings!: OrchestrationSettings;
           tools: tools.issue(request.executionId),
         };
       });
-      publishers.set(
-        "github",
-        new GitHubPullRequestPublisher(async (repository) => {
-          credentials.authorize("github.write", settings.execution);
-          const lease = await githubAuth.lease(repository, {
-            permissions: { pull_requests: "write", contents: "read" },
-          });
-          if (!lease)
-            throw new ExecutionFailure(
-              "policy_denied",
-              "Repository-scoped GitHub credential unavailable",
-            );
-          return lease.token;
-        }),
-      );
-      for (const integration of settings.outboundIntegrations) {
-        if (integration.provider === "linear") {
-          const client = () => {
-            credentials.authorize("linear.write", settings.execution);
-            const token = process.env[integration.tokenEnv];
-            if (!token)
-              throw new ExecutionFailure("policy_denied", "Linear outbound credential unavailable");
-            return new LinearClient(token);
-          };
-          publishers.set(
-            integration.id,
-            new LinearCommentPublisher({
-              findIssueComment: (id) => client().findIssueComment(id),
-              createIssueCommentWithId: (id, issueId, body) =>
-                client().createIssueCommentWithId(id, issueId, body),
-            }),
-          );
-        } else
-          publishers.set(
-            integration.id,
-            new GitHubPullRequestPublisher(async (repository) => {
-              credentials.authorize("github.write", settings.execution);
-              const lease = await githubAuth.lease(repository);
-              if (!lease)
-                throw new ExecutionFailure(
-                  "policy_denied",
-                  "Repository-scoped GitHub credential unavailable",
-                );
-              return lease.token;
-            }),
-          );
-      }
+      await providers.registerPublishers(providerHost);
       scheduler = new ExecutionScheduler(
         executions,
         resources,
@@ -413,19 +379,7 @@ if (activeSettings.execution.enabled) {
       });
   }
 }
-const intake = createLinearIntake(work, linearStore, publishers);
-const linear = await createManagedLinearIntegration(join(dataDir, "state.db"), dataDir, intake);
-for (const organizationId of linearStore.installedOrganizations()) {
-  await intake.installed(organizationId);
-  const id = "linear:" + organizationId;
-  publishers.set(
-    id,
-    new LinearExecutionPublisher(organizationId, linearStore, () => {
-      new ScopedCredentials().authorize("linear.write", activeSettings.execution);
-      return linear.executionClient(organizationId);
-    }),
-  );
-}
+const providerRoutes = await providers.httpExtensions(providerHost);
 const { server, close } = createOverlordServer(
   store,
   { apiToken: process.env.OVERLORD_API_TOKEN ?? "" },
@@ -458,41 +412,7 @@ const { server, close } = createOverlordServer(
     createSetupIntegration(dataDir),
     createAgentSettingsIntegration(dataDir),
     knowledgeHttp(knowledge),
-    createGitHubAuthIntegration(githubAuth, async () =>
-      (await githubAuth.listRepositories()).map((repo) => ({
-        id: repo.fullName,
-        repository: repo.cloneUrl,
-      })),
-    ),
-    ...(process.env.GITHUB_WEBHOOK_SECRET
-      ? [
-          githubWebhookHttp(
-            [
-              new PullRequestFollower(
-                environmentRepository,
-                (id, prompt, key) => work.followUp(id, prompt, key),
-                () => activeSettings.execution,
-              ),
-              new GitHubIssueIntake(
-                (request) => work.create(request),
-                () => activeSettings.execution,
-              ),
-            ],
-            process.env.GITHUB_WEBHOOK_SECRET,
-          ),
-        ]
-      : []),
-    ...(process.env.SLACK_SIGNING_SECRET
-      ? [
-          slackHttp({
-            signingSecret: process.env.SLACK_SIGNING_SECRET,
-            botToken: process.env.SLACK_BOT_TOKEN,
-            config: () => activeSettings.execution.channels?.slack,
-            create: (request) => work.create(request),
-          }),
-        ]
-      : []),
-    linear,
+    ...providerRoutes,
   ],
 );
 await orchestration!.start();
