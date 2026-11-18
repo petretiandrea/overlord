@@ -77,6 +77,17 @@ export interface EnvironmentDefinition {
   network?: "isolated" | "egress";
 }
 
+/**
+ * Where the final result of a Work is posted when it did not start from a resource with its own
+ * comment channel (Slack thread, GitHub issue, webhook/schedule with an explicit destination).
+ */
+export interface WorkReply {
+  /** Publisher id registered in the outbox (e.g. "slack", "github-reply"). */
+  publisher: string;
+  target: { provider: string; type: string; id: string };
+  /** Publisher specific, non secret (e.g. repository). */
+  attributes?: Record<string, string>;
+}
 export interface PolicySet {
   version: 1;
   environmentLifecycle: {
@@ -87,7 +98,7 @@ export interface PolicySet {
   };
   sessionContinuity: "resume_or_rehydrate";
   concurrency: "serial_per_work";
-  postExecution?: { comment?: boolean };
+  postExecution?: { comment?: boolean; reply?: WorkReply };
   workspaceRetention?: { archiveAfterMs: number };
 }
 

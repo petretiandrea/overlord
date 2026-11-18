@@ -1,6 +1,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import express from "express";
-import type { ChannelConfig, ExecutionConfig } from "@overlord/core/domain";
+import type { ChannelConfig, ExecutionConfig, WorkReply } from "@overlord/core/domain";
+import { githubReply, slackReply } from "./replies.js";
 import type { FollowResult } from "./pr-follow.js";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -13,6 +14,7 @@ export type CreateWork = (request: {
   bindingId?: string;
   idempotencyKey: string;
   repositoryHints?: string[];
+  reply?: WorkReply;
 }) => Promise<{ id: string }>;
 
 const safeKey = (value: string) => value.replace(/[^A-Za-z0-9_-]/g, "-").slice(0, 128);
@@ -56,14 +58,17 @@ export class GitHubIssueIntake {
       prompt:
         `Repository: ${repository}\nIssue #${issue.number}: ${String(issue.title ?? "").slice(0, 300)}\n` +
         `URL: ${issue.html_url}\n\n${String(issue.body ?? "").slice(0, 8000)}\n\n` +
-        `Richiesta di ${user}: ${request || "Risolvi questa issue."}\n\n` +
-        "Quando hai finito, commenta il risultato sull'issue con `gh issue comment`.",
+        `Richiesta di ${user}: ${request || "Risolvi questa issue."}` +
+        (channel.reply === false
+          ? "\n\nQuando hai finito, commenta il risultato sull'issue con `gh issue comment`."
+          : "\n\n(La risposta finale viene pubblicata automaticamente come commento sull'issue.)"),
       agentId: channel.agentId,
       environmentId: channel.environmentId,
       workspaceId: channel.workspaceId,
       bindingId: channel.bindingId,
       idempotencyKey: safeKey("gh-" + delivery),
       repositoryHints: [`https://github.com/${repository}.git`],
+      reply: channel.reply === false ? undefined : githubReply(repository, Number(issue.number)),
     });
     return { status: "followed", reason: "created", workId: work.id };
   }
@@ -160,12 +165,16 @@ export function slackHttp(options: {
       const work = await options.create({
         prompt:
           prompt +
-          "\n\n(Richiesta da Slack: non hai accesso a Slack, riassumi il risultato nella risposta finale.)",
+          "\n\n(Richiesta da Slack: non hai accesso a Slack. La tua risposta finale viene pubblicata nel thread.)",
         agentId: channel.agentId,
         environmentId: channel.environmentId,
         workspaceId: channel.workspaceId,
         bindingId: channel.bindingId,
         idempotencyKey: safeKey("slack-" + String(body.event_id ?? event.ts)),
+        reply:
+          channel.reply === false || !options.botToken
+            ? undefined
+            : slackReply(String(event.channel), String(event.thread_ts ?? event.ts)),
       });
       if (options.botToken)
         await post(

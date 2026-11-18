@@ -92,3 +92,35 @@ della settimana sono limitati, basta che uno dei due corrisponda (cron classico)
 - Ogni esecuzione avvia un nuovo Work; se il precedente è ancora in corso, non viene fermato.
 - Come per i webhook, la modifica richiede il riavvio del controller. `enabled: false` sospende una
   pianificazione senza toglierla.
+
+## Dove va la risposta
+
+Il risultato finale di un Work avviato da un canale torna **dove è partita la richiesta**, salvo diversa
+indicazione:
+
+| Origine                 | Risposta predefinita                                | Per cambiarla                        |
+| ----------------------- | --------------------------------------------------- | ------------------------------------ |
+| Linear                  | Commento sul ticket (come prima)                    | `postExecution.comment` della regola |
+| Menzione Slack          | Nel thread della menzione (serve `SLACK_BOT_TOKEN`) | `channels.slack.reply: false`        |
+| Issue/commento GitHub   | Commento sulla issue (non più `gh issue comment`)   | `channels.github.reply: false`       |
+| Webhook, pianificazione | Nessuna                                             | `reply` nella sorgente               |
+
+`reply` esplicito per webhook e pianificazioni:
+
+```json
+"reply": { "provider": "slack", "channel": "C0123456", "thread": "1731900000.000100" }
+"reply": { "provider": "github", "repository": "acme/backend", "issue": 42 }
+```
+
+`thread` è opzionale (senza, il messaggio va in cima al canale).
+
+Requisiti: `reply.post` in `execution.allowedActions`; `slack.write` in `allowedCredentials` per Slack,
+`github.write` per GitHub (il token ha solo `issues:write` e `contents:read` sul repository).
+Il seed `deploy/orchestration.json` li include.
+
+- La destinazione è fissata alla creazione del Work: l'agente non può dirottare la risposta (la
+  policy confronta publisher e destinazione con quelle salvate).
+- GitHub è idempotente: un marker nascosto nel commento evita doppioni sui retry.
+- Slack non è interrogabile per chiave: se la consegna fallisce non si riprova da soli, il lavoro va
+  in "richiede attenzione".
+- Anche un'esecuzione fallita pubblica la risposta, con il motivo.

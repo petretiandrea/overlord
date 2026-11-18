@@ -2,6 +2,7 @@ import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import express from "express";
 import type { WebhookFilter, WebhookSourceConfig } from "@overlord/core/domain";
 import type { CreateWork } from "./channels.js";
+import { replyFromConfig } from "./replies.js";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Payload = Record<string, any>;
@@ -97,6 +98,7 @@ export async function acceptDelivery(
     bindingId: source.bindingId,
     idempotencyKey: `wh-${source.id}-${createHash("sha256").update(identity).digest("hex").slice(0, 40)}`,
     repositoryHints: source.repositoryHints,
+    reply: replyFromConfig(source.reply),
   });
   return { status: "created", workId: work.id };
 }

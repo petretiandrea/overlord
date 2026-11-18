@@ -113,7 +113,10 @@ test("GitHub issues and Slack mentions start Work only for allowed users", async
     assert.equal(created.reason, "created");
     const work = f.repository.getWork(created.workId)!;
     assert.deepEqual(work.route.repositoryHints, ["https://github.com/acme/backend.git"]);
-    assert.match(f.repository.listInputs(work.id)[0].input, /fix the crash[\s\S]*gh issue comment/);
+    assert.match(
+      f.repository.listInputs(work.id)[0].input,
+      /fix the crash[\s\S]*pubblicata automaticamente/,
+    );
     // Redelivery of the same webhook does not duplicate the Work.
     assert.equal(
       (await github("issue_comment", "g3", comment("Alice", "/overlord fix the crash"))).workId,

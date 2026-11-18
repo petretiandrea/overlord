@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { ScheduleConfig } from "@overlord/core/domain";
 import type { CreateWork } from "./channels.js";
+import { replyFromConfig } from "./replies.js";
 
 const ranges = [
   [0, 59],
@@ -117,6 +118,7 @@ export class SchedulePoller {
               bindingId: schedule.bindingId,
               idempotencyKey: `sched-${schedule.id}-${createHash("sha256").update(String(minute)).digest("hex").slice(0, 16)}`,
               repositoryHints: schedule.repositoryHints,
+              reply: replyFromConfig(schedule.reply),
             });
             started.push(schedule.id);
           } catch (error) {

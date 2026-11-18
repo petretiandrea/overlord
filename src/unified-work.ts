@@ -31,6 +31,17 @@ const createWorkRequest = z.strictObject({
     .regex(/^[A-Za-z0-9_-]{1,128}$/)
     .optional(),
   repositoryHints: z.array(z.string().trim().min(1).max(512)).max(20).optional(),
+  reply: z
+    .strictObject({
+      publisher: z.string().min(1).max(64),
+      target: z.strictObject({
+        provider: z.string().min(1).max(64),
+        type: z.string().min(1).max(64),
+        id: z.string().min(1).max(512),
+      }),
+      attributes: z.record(z.string().max(64), z.string().max(512)).optional(),
+    })
+    .optional(),
 });
 
 export class UnifiedWorkService {
@@ -91,7 +102,7 @@ export class UnifiedWorkService {
     if (input.bindingId && !preset)
       throw new EnvironmentError("not_found", "Regola non disponibile");
     const policies: PolicySet = structuredClone(preset?.policies ?? defaultPolicySet);
-    policies.postExecution = { comment: false };
+    policies.postExecution = { comment: false, ...(input.reply ? { reply: input.reply } : {}) };
     if (
       input.repositoryHints &&
       (!Array.isArray(input.repositoryHints) ||

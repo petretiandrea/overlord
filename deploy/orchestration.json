@@ -52,7 +52,8 @@
       "repository.write",
       "github.write",
       "linear.write",
-      "linear.read"
+      "linear.read",
+      "slack.write"
     ],
     "allowedActions": [
       "resource.comment",
@@ -60,7 +61,8 @@
       "resource.link",
       "resource.update",
       "linear.mcp",
-      "github.cli"
+      "github.cli",
+      "reply.post"
     ]
   }
 }

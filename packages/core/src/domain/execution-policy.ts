@@ -115,7 +115,13 @@ export interface ChannelConfig {
   /** GitHub logins or Slack user IDs allowed to start Work. */
   allowedUsers: string[];
   allowedRepositories?: string[];
+  /** Post the final result back where the request came from (default true). */
+  reply?: boolean;
 }
+/** Explicit destination for the result of Work that has no originating thread. */
+export type ReplyConfig =
+  | { provider: "slack"; channel: string; thread?: string }
+  | { provider: "github"; repository: string; issue: number };
 /** One condition on the webhook payload (dotted path); all filters of a source must hold. */
 export interface WebhookFilter {
   path: string;
@@ -143,6 +149,8 @@ export interface WebhookSourceConfig {
   filters: WebhookFilter[];
   /** Task text; `{{dotted.path}}` is replaced with the payload value. */
   template: string;
+  /** Where the result is posted; none by default (a webhook has no thread to answer). */
+  reply?: ReplyConfig;
   /** Payload path that makes the delivery idempotent (default: hash of the body). */
   idempotencyPath?: string;
   /** Payload path of a timestamp (seconds or milliseconds); with `toleranceSeconds` blocks replays. */
@@ -330,6 +338,10 @@ export class ExplicitExternalWrites implements ApprovalPolicy {
       throw new ExecutionFailure("policy_denied", `External action not authorized: ${action.kind}`);
     if (
       action.workId !== work.id ||
+      (action.kind === "reply.post" &&
+        (action.integrationId !== work.route.policies.postExecution?.reply?.publisher ||
+          JSON.stringify(action.target) !==
+            JSON.stringify(work.route.policies.postExecution.reply.target))) ||
       (["resource.comment", "resource.link", "resource.update"].includes(action.kind) &&
         (action.integrationId !== work.integrationId ||
           action.target.id !== work.resource.id ||
@@ -387,6 +399,18 @@ export class ConfiguredPostExecution implements PostExecutionPolicy {
         idempotencyKey: `${execution.id}:${failed ? "failure" : "comment"}`,
         attributes: { body, ...(failed ? { severity: "error" } : {}) },
       });
+    const reply = policy?.reply;
+    if (reply)
+      actions.push({
+        id: newId(),
+        integrationId: reply.publisher,
+        workId: work.id,
+        executionId: execution.id,
+        kind: "reply.post",
+        target: { ...reply.target },
+        idempotencyKey: `${execution.id}:reply`,
+        attributes: { ...reply.attributes, body, ...(failed ? { severity: "error" } : {}) },
+      });
     return actions;
   }
 }
@@ -402,4 +426,5 @@ export interface ScheduleConfig {
   workspaceId?: string;
   bindingId?: string;
   repositoryHints?: string[];
+  reply?: ReplyConfig;
 }

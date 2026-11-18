@@ -4,7 +4,23 @@ import { defaultPolicySet } from "@overlord/core/domain";
 import { defaultExecutionConfig } from "@overlord/core/domain";
 
 const id = z.string().trim().min(1);
+const replyTarget = z.discriminatedUnion("provider", [
+  z.strictObject({
+    provider: z.literal("slack"),
+    channel: z.string().regex(/^[A-Z0-9]+$/),
+    thread: z
+      .string()
+      .regex(/^\d+\.\d+$/)
+      .optional(),
+  }),
+  z.strictObject({
+    provider: z.literal("github"),
+    repository: z.string().regex(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/),
+    issue: z.number().int().min(1),
+  }),
+]);
 const channel = z.strictObject({
+  reply: z.boolean().default(true),
   agentId: id,
   environmentId: id,
   workspaceId: id.optional(),
@@ -51,6 +67,7 @@ const webhookSource = z.strictObject({
     .default([]),
   template: z.string().trim().min(1).max(8000),
   idempotencyPath: payloadPath.optional(),
+  reply: replyTarget.optional(),
   timestampPath: payloadPath.optional(),
   toleranceSeconds: z.number().int().min(1).max(86400).optional(),
   agentId: id,
@@ -76,6 +93,7 @@ const schedule = z.strictObject({
   workspaceId: id.optional(),
   bindingId: id.optional(),
   repositoryHints: z.array(z.string().min(1).max(300)).max(20).optional(),
+  reply: replyTarget.optional(),
 });
 const permissionSet = z.strictObject({
   contents: z.enum(["read", "write"]).optional(),
