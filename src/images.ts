@@ -20,11 +20,27 @@ export async function prepareExecutionImages(
   command: Command,
 ) {
   if (!environments.some((entry) => entry.blueprint?.base === defaultBaseImage)) return;
-  if (
+  const present =
     (await command(["image", "inspect", defaultBaseImage], AbortSignal.timeout(15000))).exitCode ===
-    0
-  )
-    return;
+    0;
+  // An image built before an agent CLI was added to the Dockerfile would fail every Work later.
+  const complete =
+    present &&
+    (
+      await command(
+        [
+          "run",
+          "--rm",
+          "--entrypoint",
+          "sh",
+          defaultBaseImage,
+          "-c",
+          "command -v claude && command -v codex",
+        ],
+        AbortSignal.timeout(60000),
+      )
+    ).exitCode === 0;
+  if (complete) return;
   console.log("Preparing bundled base image", defaultBaseImage);
   const built = await command(
     ["build", "-t", defaultBaseImage, resolve(import.meta.dirname, "../packages/codex/default")],
