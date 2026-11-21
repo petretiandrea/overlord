@@ -56,7 +56,7 @@ test("what the person must do is spelled out", () => {
     },
   ]);
   assert.match(workProgress(legacy).next.title, /Correggi l'ambiente/);
-  assert.match(workProgress(legacy).next.text, /nuovo lavoro/);
+  assert.match(workProgress(legacy).next.text, /Riprova richiesta/);
   assert.equal(
     state(legacy, "environment"),
     "done",

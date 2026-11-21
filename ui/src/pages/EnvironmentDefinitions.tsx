@@ -61,8 +61,8 @@ export function EnvironmentDefinitions() {
               .filter((key) => key !== "user")
               .join(", ")}
             ) e i lavori che lo usano falliscono. Controlla il blueprint e premi «Salva ambiente»:
-            le impostazioni vecchie vengono rimosse. Poi avvia un nuovo lavoro (i lavori già creati
-            mantengono l'ambiente con cui sono nati).
+            le impostazioni vecchie vengono rimosse. Poi apri il lavoro fallito e premi «Riprova
+            richiesta»: userà l'ambiente aggiornato.
           </Notice>
         )}
       <div className="actions-row">

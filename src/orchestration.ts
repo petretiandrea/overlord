@@ -259,7 +259,7 @@ export function createOrchestrationIntegration(
     response.json(scheduler.outbox());
   });
   for (const command of ["cancel", "close", "retry"] as const)
-    protectedRouter.post(`/orchestration/works/:id/${command}`, (request, response, next) => {
+    protectedRouter.post(`/orchestration/works/:id/${command}`, async (request, response, next) => {
       if (!scheduler) {
         response.status(503).json({ error: "Execution disabled" });
         return;
@@ -268,7 +268,26 @@ export function createOrchestrationIntegration(
         const id = String(request.params.id);
         if (command === "cancel") scheduler.cancelWork(id);
         else if (command === "close") scheduler.closeWork(id);
-        else scheduler.retryWork(id);
+        else {
+          // A retry after the environment was fixed must not replay the stale copy the Work kept:
+          // re-snapshot from the Work's own binding (migration reopens the Work), else plain retry.
+          const work = repository.getWork(id);
+          if (work && work.status !== "waiting") {
+            await refreshConfiguration();
+            const current = settings.environments.find(
+              (entry) => entry.id === work.route.environment.id,
+            );
+            if (current && current.version !== work.route.environment.version)
+              try {
+                scheduler.migrateWork(id, work.route.bindingId, settings);
+                response.status(202).json({ accepted: true });
+                return;
+              } catch {
+                // No matching binding (e.g. a manual request): fall through to a plain retry.
+              }
+          }
+          scheduler.retryWork(id);
+        }
         response.status(202).json({ accepted: true });
       } catch (error) {
         next(error);

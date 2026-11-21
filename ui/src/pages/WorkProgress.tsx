@@ -98,8 +98,8 @@ export function workProgress(detail: WorkDetail): { steps: ProgressStep[]; next:
     next = /blueprint|Docker environment|configuration accepts/i.test(error)
       ? {
           who: "you",
-          title: "Correggi l'ambiente e avvia un nuovo lavoro",
-          text: "L'ambiente scelto ha una definizione non più valida (manca il blueprint). Aprilo in Ambienti, salvalo con un blueprint e avvia un nuovo lavoro: un lavoro mantiene l'ambiente con cui è nato, quindi «Riprova» fallirebbe ancora.",
+          title: "Correggi l'ambiente e riprova",
+          text: "L'ambiente scelto ha una definizione non più valida (manca il blueprint). Aprilo in Ambienti, salvalo con un blueprint, poi premi «Riprova richiesta»: il lavoro riparte con l'ambiente aggiornato.",
         }
       : {
           who: "you",

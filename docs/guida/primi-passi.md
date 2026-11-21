@@ -27,4 +27,4 @@ per schermata:
 In cima a ogni lavoro c'è una striscia con i passi (richiesta, ambiente, piano approvato, agente,
 verifiche, consegna) e una riga che dice cosa serve da te in questo momento: approvare il piano,
 correggere una causa e riprovare, controllare un risultato, oppure niente. Se l'ambiente ha una
-definizione non più valida, la riga ti dice di correggerlo in Ambienti e avviare un nuovo lavoro.
+definizione non più valida, la riga ti dice di correggerlo in Ambienti e premere «Riprova richiesta»: il lavoro riparte con l'ambiente aggiornato.
