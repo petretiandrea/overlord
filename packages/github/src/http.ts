@@ -45,6 +45,8 @@ export function createGitHubAuthIntegration(
         pull_requests: "write",
         issues: "write",
         checks: "read",
+        statuses: "read",
+        actions: "read",
       },
       default_events: [],
     };

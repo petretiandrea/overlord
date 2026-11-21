@@ -44,6 +44,13 @@ Chiavi ammesse: `contents`, `pull_requests`, `issues`, `checks`, `statuses`, `ac
 `write`). Il permesso deve essere concesso anche alla App su GitHub, altrimenti il token non viene
 emesso. `gh issue comment` (canale GitHub, T15) richiede `issues: write`.
 
+**Leggere la CI di una PR.** Perché l'agente veda gli esiti dei check (`gh pr checks`, log dei run)
+servono `checks`, `statuses` e `actions` in `read`. Le App create dalla console li chiedono già; una App
+creata prima va aggiornata a mano: su GitHub, _Settings → Developer settings → GitHub Apps →_ la tua App →
+_Permissions_, imposta Checks, Commit statuses e Actions su _Read-only_ e accetta la modifica
+nell'installazione. Poi aggiungi `checks`/`statuses`/`actions: "read"` a `execution.github.permissions` e
+riavvia. Se manca il permesso GitHub risponde 422 e nessun token viene emesso.
+
 - Niente tool `push_repository`. `create_pull_request` controlla che la branch assegnata sul
   remoto coincida con `HEAD` e che ogni nuovo commit abbia autore e committer del bot della App.
 - Il resto del perimetro lo impone GitHub: protezione del branch di default, check obbligatori,
