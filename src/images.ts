@@ -35,7 +35,7 @@ export async function prepareExecutionImages(
           "sh",
           defaultBaseImage,
           "-c",
-          "command -v claude && command -v codex",
+          "command -v claude && command -v codex && test -x /usr/local/lib/gh/gh",
         ],
         AbortSignal.timeout(60000),
       )

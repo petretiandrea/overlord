@@ -29,9 +29,9 @@ const credential=async repository=>{
  }
  if(!repository){try{repository=cp.execFileSync('git',['remote','get-url','origin'],{encoding:'utf8',stdio:['ignore','pipe','ignore']}).trim();}catch{throw Error('Run gh inside a checkout or set GH_REPO=owner/repository');}}
  const token=await credential(repository);
- const binary=(process.env.PATH||'').split(path.delimiter).map(folder=>path.join(folder,'gh')).find(file=>path.resolve(file)!==path.join(__dirname,'bin','gh')&&fs.existsSync(file));
+ const binary=['/usr/local/lib/gh/gh',...(process.env.PATH||'').split(path.delimiter).map(folder=>path.join(folder,'gh'))].find(file=>path.resolve(file)!==path.join(__dirname,'bin','gh')&&fs.existsSync(file));
  if(!binary)throw Error('Environment image does not provide GitHub CLI');
- const child=cp.spawn(binary,args,{stdio:'inherit',env:{...process.env,GH_TOKEN:token,GH_HOST:'github.com',GH_PROMPT_DISABLED:'1'}});
+ const child=cp.spawn(binary,args,{stdio:'inherit',env:{...process.env,OVERLORD_GITHUB_ACCESS:'',GH_TOKEN:token,GH_HOST:'github.com',GH_PROMPT_DISABLED:'1'}});
  child.on('error',()=>{console.error('GitHub CLI failed');process.exitCode=1;});
  child.on('exit',code=>{process.exitCode=code??1;});
 })().catch(error=>{console.error(error.message);process.exitCode=1;});

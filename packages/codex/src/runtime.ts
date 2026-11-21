@@ -159,6 +159,7 @@ export class CodexRuntime implements AgentRuntime {
       if (credentials.tools?.githubCredentialsUrl)
         Object.assign(environment, {
           OVERLORD_GITHUB_CREDENTIALS_URL: credentials.tools.githubCredentialsUrl,
+          OVERLORD_GITHUB_ACCESS: home + "/github-access.cjs",
           PATH: home + "/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
           GIT_CONFIG_COUNT: "4",
           GIT_CONFIG_KEY_1: "credential.helper",
