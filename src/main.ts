@@ -1,4 +1,4 @@
-import { mkdir, readFile } from "node:fs/promises";
+import { access, mkdir, readFile } from "node:fs/promises";
 import { resolve, join } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import {
@@ -30,6 +30,7 @@ import {
 } from "./builtin-providers.js";
 import { KnowledgeInstructions, KnowledgeStore, knowledgeHttp } from "./knowledge.js";
 import { prepareExecutionImages } from "./images.js";
+import { spawnCheckHttp } from "./spawn-check.js";
 import { routingHttp } from "./routing-http.js";
 import { automationHttp } from "./automation-http.js";
 import { automationKeys } from "./orchestration-config.js";
@@ -417,6 +418,46 @@ const { server, close } = createOverlordServer(
     tools,
     createSetupIntegration(dataDir),
     claudeCredentialsHttp(claudeCredentials),
+    spawnCheckHttp({
+      environment: (id) =>
+        configuration.peek().environments.find((entry) => entry.id === id) ?? null,
+      agents: () =>
+        store.listAgents().map((agent) => ({
+          id: agent.id,
+          name: agent.name,
+          enabled: agent.enabled,
+          provider: agent.agentSelection?.provider === "claude" ? "claude" : "codex",
+        })),
+      execution: () => configuration.peek().execution,
+      claudeConfigured: async () => (await claudeCredentials.status()).configured,
+      codexLoggedIn: () =>
+        access(join(dataDir, "codex-home", "auth.json")).then(
+          () => true,
+          () => false,
+        ),
+      githubConfigured: () => githubAuth.status().configured,
+      image: async (environmentId, blueprint, tools, build, signal) => {
+        const environment = configuration
+          .peek()
+          .environments.find((entry) => entry.id === environmentId);
+        const backend = environment && dockerBackends.get(environment.backend);
+        if (!backend) return { state: "ready", missing: [] };
+        const current = await backend.checkImage(blueprint, tools, signal);
+        if (build && (current.state === "missing" || current.state === "stale")) {
+          // Background: the build can take minutes and outlives this request.
+          void (async () => {
+            await prepareExecutionImages(
+              [{ backend: environment.backend, blueprint }],
+              workerDocker ??
+                ((args: string[], signal: AbortSignal) => run("docker", args, { signal })),
+            );
+            await backend.prepareImage(blueprint, AbortSignal.timeout(3_600_000));
+          })().catch((error) => console.error("Environment image build failed:", error));
+          return { state: "building", missing: [] };
+        }
+        return current;
+      },
+    }),
     createAgentSettingsIntegration(dataDir),
     knowledgeHttp(knowledge),
     {

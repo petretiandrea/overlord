@@ -1653,3 +1653,41 @@ a.button {
     transform: rotate(360deg);
   }
 }
+
+.spawn-check {
+  margin-top: 24px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line, #e3e6ea);
+}
+.spawn-check h3 {
+  margin: 0 0 4px;
+}
+.spawn-check-list {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.spawn-check-list li {
+  display: grid;
+  grid-template-columns: 20px 1fr;
+  gap: 8px;
+  align-items: start;
+}
+.spawn-check-list em {
+  font-style: normal;
+  opacity: 0.75;
+}
+.spawn-check-ok svg {
+  color: #1a7f4b;
+}
+.spawn-check-problem svg {
+  color: #c0392b;
+}
+.spawn-check-warning svg {
+  color: #b7791f;
+}
+.spawn-check-building svg {
+  color: #2b6cb0;
+}

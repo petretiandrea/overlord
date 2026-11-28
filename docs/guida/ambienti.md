@@ -54,6 +54,19 @@ installarlo nel proprio `initialize`, per esempio
   successivo la trova pronta.
 - Funziona anche sui backend SSH con docker remoto: il Dockerfile viaggia su stdin, senza contesto.
 
+## Verifica prima dello spawn
+
+In **Ambienti**, aprendo un ambiente Docker, «Verifica ambiente» risponde a «un agente può partire
+qui?» senza avviare nulla. Controlla insieme: definizione (blueprint valido), permessi e credenziali
+degli agenti attivi (`claude.login`/`codex.login` e l'accesso collegato), immagine (costruita,
+aggiornata rispetto alla base, con `git`, `gh`, `node` e il programma dell'agente) e GitHub. Ogni
+problema ha la sua frase e cosa fare; GitHub mancante è un avviso, non un blocco. Se l'immagine non
+c'è, «Costruisci immagine» la prepara in background. Stessa risposta da API:
+`GET /spawn-check?environmentId=…&agentId=…`.
+
+L'immagine derivata registra l'identità della base da cui è nata: se la base viene ricostruita, la
+prima esecuzione (o la verifica) lo rileva e ricostruisce anche quella derivata.
+
 ## Un ambiente, una toolchain
 
 `setup` e `verify` valgono per **ogni** repository del lavoro. Repository con comandi diversi vanno su

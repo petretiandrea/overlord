@@ -63,19 +63,44 @@ export class DockerExecutionBackend implements ExecutionBackend {
     if (!build) {
       build = (async () => {
         const inspected = await this.command(
-          ["image", "inspect", "--format", "{{.Created}}", tag],
+          [
+            "image",
+            "inspect",
+            "--format",
+            '{{.Created}} {{index .Config.Labels "overlord.base"}}',
+            tag,
+          ],
           AbortSignal.timeout(30000),
         );
-        const created = inspected.exitCode === 0 ? Date.parse(inspected.output.trim()) : NaN;
+        const [createdText, builtOn] =
+          inspected.exitCode === 0 ? inspected.output.trim().split(" ") : [];
+        const created = createdText ? Date.parse(createdText) : NaN;
         const age = (options.now ?? Date.now()) - created;
+        // The tag only hashes the blueprint, so a rebuilt base image must invalidate the derived
+        // one: compare the base id recorded at build time with the base as it is now. A base that
+        // is not local (registry image) has no id to compare and is left to maxAgeHours.
+        const base = await this.command(
+          ["image", "inspect", "--format", "{{.Id}}", blueprint.base],
+          AbortSignal.timeout(30000),
+        );
+        const baseId = base.exitCode === 0 ? base.output.trim() : "";
+        const baseChanged = Number.isFinite(created) && !!baseId && builtOn !== baseId;
         if (
           Number.isFinite(created) &&
+          !baseChanged &&
           !(options.refresh && age > (blueprint.maxAgeHours ?? 168) * 3_600_000)
         )
           return;
         // Dockerfile on stdin: no build context, so it also works against a remote docker socket.
         const built = await this.command(
-          ["build", ...(Number.isFinite(created) ? ["--pull"] : []), "-t", tag, "-"],
+          [
+            "build",
+            ...(Number.isFinite(created) && !baseChanged ? ["--pull"] : []),
+            ...(baseId ? ["--label", `overlord.base=${baseId}`] : []),
+            "-t",
+            tag,
+            "-",
+          ],
           AbortSignal.timeout(3_600_000),
           blueprintDockerfile(blueprint),
         );
@@ -88,6 +113,45 @@ export class DockerExecutionBackend implements ExecutionBackend {
       signal.addEventListener("abort", () => reject(signal.reason), { once: true }),
     );
     await Promise.race([build, aborted]);
+  }
+  /**
+   * Read-only look at the environment image: is it built, is it current with its base, and which of
+   * the given tools are missing from it. Nothing is built or created; used before an agent spawns.
+   */
+  async checkImage(
+    blueprint: EnvironmentBlueprint,
+    tools: readonly string[],
+    signal: AbortSignal,
+  ): Promise<{ state: "missing" | "stale" | "building" | "ready"; missing: string[] }> {
+    const tag = blueprintTag(blueprint);
+    if (this.builds.has(tag)) return { state: "building", missing: [] };
+    const inspected = await this.command(
+      ["image", "inspect", "--format", '{{index .Config.Labels "overlord.base"}}', tag],
+      signal,
+    );
+    if (inspected.exitCode !== 0) return { state: "missing", missing: [] };
+    const base = await this.command(
+      ["image", "inspect", "--format", "{{.Id}}", blueprint.base],
+      signal,
+    );
+    const baseId = base.exitCode === 0 ? base.output.trim() : "";
+    if (baseId && inspected.output.trim() !== baseId) return { state: "stale", missing: [] };
+    const probe = await this.command(
+      [
+        "run",
+        "--rm",
+        "--entrypoint",
+        "sh",
+        tag,
+        "-c",
+        `for t in ${tools.map((tool) => JSON.stringify(tool)).join(" ")}; do command -v "$t" >/dev/null 2>&1 || echo "$t"; done`,
+      ],
+      signal,
+    );
+    return {
+      state: "ready",
+      missing: probe.exitCode === 0 ? probe.output.split("\n").filter(Boolean) : [...tools],
+    };
   }
   capabilities() {
     return { exec: true, persistentVolume: true, cancellation: true, browser: true };

@@ -40,13 +40,28 @@ test("the image is content-addressed: only base and initialize change the tag", 
   );
 });
 
-function backend(options: { exists?: () => string | null; fail?: boolean } = {}) {
+function backend(
+  options: {
+    exists?: () => string | null;
+    fail?: boolean;
+    /** Id of the base image as it is now (absent: base is not a local image). */
+    baseId?: string;
+    /** Base id recorded on the derived image when it was built. */
+    builtOn?: string;
+  } = {},
+) {
   const calls: { args: string[]; input?: string }[] = [];
   const docker = new DockerExecutionBackend("owner", "unused", async (args, _signal, input) => {
     calls.push({ args, input });
+    if (args[0] === "image" && args.includes("{{.Id}}"))
+      return options.baseId
+        ? { exitCode: 0, output: options.baseId + "\n" }
+        : { exitCode: 1, output: "" };
     if (args[0] === "image") {
       const created = options.exists?.() ?? null;
-      return created ? { exitCode: 0, output: created + "\n" } : { exitCode: 1, output: "" };
+      return created
+        ? { exitCode: 0, output: `${created} ${options.builtOn ?? ""}\n` }
+        : { exitCode: 1, output: "" };
     }
     return { exitCode: options.fail ? 1 : 0, output: "" };
   });
@@ -80,6 +95,35 @@ test("prepareImage builds when missing, reuses a fresh image and refreshes a sta
     backend({ fail: true }).docker.prepareImage(python, signal()),
     /image build failed/,
   );
+});
+
+test("prepareImage rebuilds when the base image changed since the derived one was built", async () => {
+  const same = backend({
+    exists: () => "2026-11-19T00:00:00Z",
+    baseId: "sha256:new",
+    builtOn: "sha256:new",
+  });
+  await same.docker.prepareImage(python, signal());
+  assert.equal(same.builds().length, 0);
+
+  const changed = backend({
+    exists: () => "2026-11-19T00:00:00Z",
+    baseId: "sha256:new",
+    builtOn: "sha256:old",
+  });
+  await changed.docker.prepareImage(python, signal());
+  assert.equal(changed.builds().length, 1);
+  const args = changed.builds()[0].args;
+  assert.ok(!args.includes("--pull"), "the base is local: no registry pull");
+  assert.deepEqual(args.slice(args.indexOf("--label"), args.indexOf("--label") + 2), [
+    "--label",
+    "overlord.base=sha256:new",
+  ]);
+
+  // An image built before this check carries no label: it is rebuilt once, then recorded.
+  const unlabeled = backend({ exists: () => "2026-11-19T00:00:00Z", baseId: "sha256:new" });
+  await unlabeled.docker.prepareImage(python, signal());
+  assert.equal(unlabeled.builds().length, 1);
 });
 
 test("concurrent allocations share one build and a caller timeout does not cancel it", async () => {

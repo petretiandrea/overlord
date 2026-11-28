@@ -6,6 +6,7 @@ import type {
 } from "@overlord/core/domain";
 import { api } from "../api";
 import { Notice, Panel } from "../components";
+import { SpawnCheckPanel } from "./SpawnCheck";
 const blankBlueprint = (): EnvironmentBlueprint => ({
   base: "overlord-default:codex-node24",
   initialize: [],
@@ -177,6 +178,7 @@ export function EnvironmentDefinitions() {
           Salva ambiente
         </button>
       </form>
+      {editing && form.backend === "docker" && <SpawnCheckPanel environmentId={form.id} />}
     </Panel>
   );
 }
