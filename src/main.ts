@@ -389,9 +389,11 @@ if (activeSettings.execution.enabled) {
   for (const environment of environments) {
     const backend = dockerBackends.get(environment.backend);
     if (backend && environment.blueprint)
-      await backend.prepareImage(environment.blueprint, AbortSignal.timeout(3_600_000), {
-        refresh: true,
-      });
+      // A failed prebuild must not keep the controller down: the first Work retries the build and
+      // "Verifica ambiente" reports the missing image.
+      await backend
+        .prepareImage(environment.blueprint, AbortSignal.timeout(3_600_000), { refresh: true })
+        .catch((error) => console.error(`Image prebuild failed for ${environment.id}:`, error));
   }
 }
 const providerRoutes = await providers.httpExtensions(providerHost);

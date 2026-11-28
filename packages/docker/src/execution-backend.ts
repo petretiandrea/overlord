@@ -95,7 +95,13 @@ export class DockerExecutionBackend implements ExecutionBackend {
         const built = await this.command(
           [
             "build",
-            ...(Number.isFinite(created) && !baseChanged ? ["--pull"] : []),
+            // Refreshing an old image: a registry base is pulled again; a base that only exists
+            // locally cannot be pulled, so its layers are rebuilt without the cache instead.
+            ...(Number.isFinite(created) && !baseChanged
+              ? baseId
+                ? ["--no-cache"]
+                : ["--pull"]
+              : []),
             ...(baseId ? ["--label", `overlord.base=${baseId}`] : []),
             "-t",
             tag,

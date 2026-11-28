@@ -186,3 +186,21 @@ test("docker environments are defined by their blueprint only", () => {
   );
   assert.deepEqual(blueprintCreateArguments("owner", { ...python, env: {}, cache: false }), []);
 });
+
+test("an old image on a local-only base is rebuilt without pulling a base the registry lacks", async () => {
+  const now = Date.parse("2026-11-28T00:00:00Z");
+  const local = backend({
+    exists: () => "2026-11-20T00:00:00Z",
+    baseId: "sha256:local",
+    builtOn: "sha256:local",
+  });
+  await local.docker.prepareImage(python, signal(), { refresh: true, now });
+  assert.equal(local.builds().length, 1);
+  assert.ok(!local.builds()[0].args.includes("--pull"), "the local base is not in any registry");
+  assert.ok(local.builds()[0].args.includes("--no-cache"), "layers are refreshed instead");
+
+  // A base the daemon does not hold is a registry image: it is pulled again.
+  const registry = backend({ exists: () => "2026-11-20T00:00:00Z" });
+  await registry.docker.prepareImage(python, signal(), { refresh: true, now });
+  assert.ok(registry.builds()[0].args.includes("--pull"));
+});
