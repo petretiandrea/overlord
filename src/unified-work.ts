@@ -19,6 +19,7 @@ import {
 } from "@overlord/core/domain";
 import type { SqliteExecutionRepository } from "@overlord/core/adapters/sqlite-executions";
 import type { BindingConfigurationStore } from "./orchestration-config-store.js";
+import { repositoriesIn, withToolchains, type DetectedToolchain } from "./toolchain.js";
 
 const createWorkRequest = z.strictObject({
   prompt: z.string().trim().min(1).max(100000),
@@ -44,14 +45,55 @@ const createWorkRequest = z.strictObject({
     .optional(),
 });
 
+type LoadedConfig = Awaited<ReturnType<BindingConfigurationStore["load"]>>;
+
+/** Which toolchains the given GitHub repositories (`owner/name`) ask for; never throws. */
+export type ToolchainDetector = (repositories: string[]) => Promise<DetectedToolchain[]>;
+
 export class UnifiedWorkService {
   constructor(
     readonly repository: SqliteExecutionRepository,
     readonly configuration: BindingConfigurationStore,
     private readonly scheduler?: ExecutionScheduler,
+    private readonly detectToolchains?: ToolchainDetector,
   ) {}
+  /**
+   * The configuration with each Docker environment extended by the toolchains the request's
+   * repositories ask for. The Work snapshots the result, so its image is the one it needs.
+   */
+  private async withToolchains(
+    config: LoadedConfig,
+    text: string[],
+    hints: string[],
+  ): Promise<LoadedConfig> {
+    if (!this.detectToolchains || config.execution.detectToolchains === false) return config;
+    const repositories = repositoriesIn(text, hints);
+    if (!repositories.length) return config;
+    const detected = await Promise.race([
+      this.detectToolchains(repositories).catch(() => []),
+      new Promise<DetectedToolchain[]>((resolve) => setTimeout(() => resolve([]), 10_000)),
+    ]);
+    if (!detected.length) return config;
+    return {
+      ...config,
+      environments: config.environments.map((environment) =>
+        environment.backend === "docker" && environment.blueprint
+          ? { ...environment, blueprint: withToolchains(environment.blueprint, detected) }
+          : environment,
+      ),
+    };
+  }
   async ingest(event: TriggerEvent, raw: string) {
-    const settings = await this.configuration.load();
+    let settings = await this.configuration.load();
+    // Only a new Work picks its image; an existing one keeps the environment it was created with.
+    if (!this.repository.findWork(event.integrationId, event.resource))
+      settings = await this.withToolchains(
+        settings,
+        [event.input, event.resource.title ?? ""],
+        settings.bindings
+          .filter((binding) => binding.integrationId === event.integrationId)
+          .flatMap((binding) => binding.repositoryHints ?? []),
+      );
     return this.repository.transaction(() => {
       this.repository.savePayload(event.payloadRef, raw);
       return new IngestEvent(this.repository, settings, randomUUID, undefined, {
@@ -138,6 +180,7 @@ export class UnifiedWorkService {
       resourceId,
     );
     event.resource.title = input.prompt.split("\n")[0].slice(0, 140);
+    const routed = await this.withToolchains(config, [input.prompt], input.repositoryHints ?? []);
     const result = this.repository.transaction(() => {
       const existing = this.repository.findWork("manual", event.resource);
       if (existing) {
@@ -160,7 +203,7 @@ export class UnifiedWorkService {
       this.repository.savePayload(event.payloadRef, input.prompt);
       return new IngestEvent(
         this.repository,
-        { ...config, bindings: [binding] },
+        { ...routed, bindings: [binding] },
         randomUUID,
       ).execute(event);
     });

@@ -31,6 +31,7 @@ import {
 import { KnowledgeInstructions, KnowledgeStore, knowledgeHttp } from "./knowledge.js";
 import { prepareExecutionImages } from "./images.js";
 import { spawnCheckHttp } from "./spawn-check.js";
+import { githubToolchainDetector } from "./toolchain.js";
 import { routingHttp } from "./routing-http.js";
 import { automationHttp } from "./automation-http.js";
 import { automationKeys } from "./orchestration-config.js";
@@ -370,7 +371,14 @@ let providerHost!: ProviderHost;
     sharedAgents,
   );
 }
-const work = new UnifiedWorkService(environmentRepository, configuration, scheduler);
+const work = new UnifiedWorkService(
+  environmentRepository,
+  configuration,
+  scheduler,
+  githubToolchainDetector((repository) =>
+    githubAuth.lease(repository, { permissions: { contents: "read" } }),
+  ),
+);
 if (activeSettings.execution.enabled) {
   const environments = configuration.peek().environments;
   await prepareExecutionImages(

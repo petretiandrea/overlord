@@ -273,6 +273,7 @@ export const orchestrationConfigSchema = z
           .max(1000000)
           .default(defaultExecutionConfig.contextMaxChars),
         allowNetworkEgress: z.boolean().default(false),
+        detectToolchains: z.boolean().optional(),
         allowedActions: z.array(id).default([]),
         allowedCredentials: z.array(id).default([]),
         requireVerification: z.boolean().default(false),

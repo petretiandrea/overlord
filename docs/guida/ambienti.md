@@ -72,6 +72,25 @@ prima esecuzione (o la verifica) lo rileva e ricostruisce anche quella derivata.
 `setup` e `verify` valgono per **ogni** repository del lavoro. Repository con comandi diversi vanno su
 ambienti diversi (e regole diverse). Non c'è un livello organizzazione/repository come in Devin.
 
+## Toolchain rilevata dal repository
+
+Quando nasce un lavoro che nomina un repository GitHub (un URL nel testo, o un «repository di
+riferimento» nella regola), Overlord legge pochi file di versione con un token di sola lettura della
+App e aggiunge all'ambiente i passi di installazione della toolchain trovata:
+
+| File                                                    | Toolchain | Cosa viene aggiunto                                                                         |
+| ------------------------------------------------------- | --------- | ------------------------------------------------------------------------------------------- |
+| `go.mod`, `.go-version`                                 | Go        | Go 1.24 in `/usr/local`; un `go.mod` più recente è servito dal download automatico di Go    |
+| `package.json`, `.nvmrc`, `.node-version`               | Node      | niente: Node 24 è già nell'immagine di base                                                 |
+| `.python-version`, `pyproject.toml`, `requirements.txt` | Python    | `python3`, `pip`, `venv` di Debian (la versione richiesta è letta ma non ancora rispettata) |
+
+Il contenuto del repository sceglie solo **uno dei preset fissi**: nessun comando viene mai preso dal
+repository. Il lavoro conserva l'ambiente così esteso, quindi l'immagine è quella che gli serve
+(diventa un'immagine nuova, costruita al primo lavoro) e un lavoro già nato non cambia. Un
+repository non visibile alla App, un errore o più di 10 secondi non aggiungono nulla. Si spegne con
+`execution.detectToolchains: false`. Se l'ambiente installa già la toolchain a mano, i passi non
+vengono duplicati solo se identici ai preset.
+
 ## Cache condivisa: rischio
 
 Il volume `/cache` è condiviso tra i lavori che usano la stessa immagine. Una cache avvelenata da un

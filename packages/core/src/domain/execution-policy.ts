@@ -177,6 +177,8 @@ export interface ExecutionConfig {
   retryBaseMs: number;
   contextMaxChars: number;
   allowNetworkEgress: boolean;
+  /** Add install steps for the toolchains a repository asks for (go.mod, package.json…). Default on. */
+  detectToolchains?: boolean;
   allowedActions: readonly string[];
   allowedCredentials: readonly string[];
   /** When true, PRs need Overlord-run verification passing on the current HEAD. */
@@ -204,6 +206,7 @@ export const defaultExecutionConfig: Readonly<ExecutionConfig> = {
   retryBaseMs: 1000,
   contextMaxChars: 64000,
   allowNetworkEgress: false,
+  detectToolchains: true,
   allowedActions: [],
   allowedCredentials: [],
 };
