@@ -1,5 +1,6 @@
 export * from "./adapter.js";
 export * from "./client.js";
+export * from "./context.js";
 export * from "./http.js";
 export * from "./managed.js";
 export * from "./manifest.js";

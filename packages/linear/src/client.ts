@@ -1,5 +1,6 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { LinearClient as SdkLinearClient } from "@linear/sdk";
+import { issueContextQuery, parseIssueContext, renderIssueContext } from "./context.js";
 
 export interface LinearAgentEvent {
   action: "created" | "prompted" | "stop";
@@ -142,6 +143,19 @@ export class LinearClient {
       addedExternalUrls: [{ label: external.label, url: url.href }],
     });
     if (!result.success) throw new Error("Linear agentSessionUpdate failed");
+  }
+
+  /**
+   * Text with what surrounds an issue (parent, sub-issues, relations, documents, links), for the
+   * Work's first message. Never throws: context is a convenience, and a failure just yields "".
+   */
+  async getIssueContext(issueId: string): Promise<string> {
+    try {
+      const context = parseIssueContext(await this.graphql(issueContextQuery, { id: issueId }));
+      return context ? renderIssueContext(context) : "";
+    } catch {
+      return "";
+    }
   }
 
   async getSession(sessionId: string): Promise<LinearSession> {

@@ -114,6 +114,17 @@ export function createLinearIntake(
         const issueId = known ?? session?.issue?.id;
         if (!issueId) throw new Error("Linear session missing stable issue identity");
         adapter.bindExecutionSession(agentEvent.sessionId, organizationId, issueId);
+        // A new session also gets what surrounds the issue (parent, sub-issues, documents, links).
+        // Bounded to a few seconds: Linear expects an acknowledgement within ten.
+        const surrounding =
+          agentEvent.action === "created"
+            ? await Promise.race([
+                adapter
+                  .executionClient(organizationId)
+                  .then((client) => client.getIssueContext(issueId)),
+                new Promise<string>((resolve) => setTimeout(() => resolve(""), 4000)),
+              ]).catch(() => "")
+            : "";
         event = {
           ...base,
           eventType:
@@ -139,7 +150,9 @@ export function createLinearIntake(
               ? { team: session?.issue?.team.id ?? agentEvent.teamId! }
               : {}),
           },
-          input: agentEvent.prompt ?? session?.issue?.description ?? session?.issue?.title ?? "",
+          input:
+            (agentEvent.prompt ?? session?.issue?.description ?? session?.issue?.title ?? "") +
+            (surrounding ? "\n\n" + surrounding : ""),
           intent: agentEvent.action === "stop" ? "cancel" : "reopen",
         };
       } else return;

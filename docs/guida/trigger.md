@@ -12,6 +12,13 @@ Repository non appartiene all'agente.
 5. Limita progetto/team se necessario e salva.
 
 Issue assegnata al bot usa `linear.issue`; menzione in commento di progetto usa `linear.project-comment`.
+
+Alla creazione della sessione Linear, oltre a titolo, descrizione e commenti che Linear manda già, il lavoro riceve
+anche cosa sta intorno all'issue: issue padre, sotto-issue (con stato), relazioni (blocca, correlata),
+documenti allegati e del progetto, link allegati ed etichette. È testo di contesto, dichiarato come dato e non
+come istruzioni, limitato a circa 12.000 caratteri (documenti 3.000 ciascuno, al massimo 25 sotto-issue). Se Linear
+non risponde entro 4 secondi o dà errore, il lavoro parte comunque senza questo contesto. Vale solo per il
+primo messaggio, non per le risposte successive nella sessione.
 Ogni richiesta compatibile accetta entrambi eventi. Ambiti vuoti coprono organizzazione dell'ingresso.
 Progetto Linear limita eventi. Spazio file conserva lavoro; agente può aggiungere più repository durante esecuzione.
 
