@@ -61,7 +61,7 @@ export function repositoryTools(
       },
     };
   };
-  const publicRouter = express.Router(),
+  const executionRouter = express.Router(),
     protectedRouter = express.Router();
   const tools = [
     {
@@ -92,7 +92,7 @@ export function repositoryTools(
     },
   ];
   const text = (value: unknown) => ({ content: [{ type: "text", text: JSON.stringify(value) }] });
-  publicRouter.post(
+  executionRouter.post(
     "/execution-github-credentials",
     express.json({ limit: "4kb" }),
     async (req, res) => {
@@ -150,7 +150,7 @@ export function repositoryTools(
       }
     },
   );
-  publicRouter.all("/execution-linear", express.json({ limit: "1mb" }), async (req, res) => {
+  executionRouter.all("/execution-linear", express.json({ limit: "1mb" }), async (req, res) => {
     const token = req.headers.authorization?.replace(/^Bearer /i, "") ?? "";
     const grant = tokens.get(token);
     const execution = grant && repository.getExecution(grant.executionId);
@@ -195,7 +195,7 @@ export function repositoryTools(
         });
     }
   });
-  publicRouter.post("/execution-tools", express.json({ limit: "64kb" }), async (req, res) => {
+  executionRouter.post("/execution-tools", express.json({ limit: "64kb" }), async (req, res) => {
     const token = req.headers.authorization?.replace(/^Bearer /i, "") ?? "";
     const grant = tokens.get(token),
       executionId = grant?.executionId,
@@ -299,7 +299,7 @@ export function repositoryTools(
       });
     }
   });
-  publicRouter.get("/execution-tools", (_req, res) => res.sendStatus(405));
+  executionRouter.get("/execution-tools", (_req, res) => res.sendStatus(405));
   protectedRouter.get("/repositories", async (req, res) =>
     res.json(
       await repositories.available(typeof req.query.query === "string" ? req.query.query : ""),
@@ -309,7 +309,7 @@ export function repositoryTools(
     res.json(repositories.list(String(req.params.id))),
   );
   return {
-    publicRouter,
+    executionRouter,
     protectedRouter,
     issue,
     close: async () => {
