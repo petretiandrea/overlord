@@ -5,6 +5,8 @@ export const ownerLabel = "overlord.io/owner";
 export const instanceLabel = "overlord.io/instance";
 export const instanceAnnotation = "overlord.io/instance";
 export const ownerAnnotation = "overlord.io/owner";
+/** Network mode of the Pod; the chart's NetworkPolicies select on it (ADR 0011). */
+export const networkLabel = "overlord.io/network";
 export const containerName = "environment";
 
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
@@ -83,6 +85,7 @@ export interface PodSpecInput {
   workspaceClaim: string;
   env: Readonly<Record<string, string>>;
   cache: boolean;
+  network: "isolated" | "egress";
   secretName?: string;
   imagePullSecrets?: readonly string[];
   cpus?: string;
@@ -133,6 +136,7 @@ export function buildPod(input: PodSpecInput): PodManifest {
       labels: {
         [ownerLabel]: ownerHash(input.owner),
         [instanceLabel]: instanceHash(instance.id),
+        [networkLabel]: input.network,
       },
       annotations: {
         [ownerAnnotation]: input.owner,
@@ -161,7 +165,7 @@ export function buildPod(input: PodSpecInput): PodManifest {
             "-c",
             'remaining=$(($1 - $(date +%s))); [ "$remaining" -gt 0 ] && exec sleep "$remaining"',
             "overlord",
-            String(expires / 1000),
+            String(Math.ceil(expires / 1000)), // integer: dash arithmetic rejects fractions
           ],
           workingDir: "/workspace",
           env: Object.entries(env).map(([name, value]) => ({ name, value })),

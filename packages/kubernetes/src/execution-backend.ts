@@ -31,6 +31,11 @@ export interface KubernetesBackendOptions {
   imagePullSecrets?: string[];
   /** Stable credentials of the Work (ADR 0010): become the Secret mounted with envFrom. */
   workSecret?: (spec: EnvironmentSpec) => Record<string, string>;
+  /**
+   * The chart generates NetworkPolicies (`networkPolicy.enabled`, ADR 0011). Without them
+   * `isolated` cannot be enforced and is refused. Default false.
+   */
+  networkPolicies?: boolean;
   /** How long a Pending Pod may stay Unschedulable inside `provision`. */
   readyTimeoutMs?: number;
   pollMs?: number;
@@ -104,6 +109,10 @@ export class KubernetesExecutionBackend implements ExecutionBackend {
       problems.push(
         "`maxAgeHours` non è supportato dal backend Kubernetes, che non ricostruisce immagini: usa un'immagine propria in `base` e aggiorna il tag.",
       );
+    if ((definition.network ?? "isolated") === "isolated" && !this.options.networkPolicies)
+      problems.push(
+        "La rete 'isolated' richiede le NetworkPolicy del chart (networkPolicy.enabled=true): senza, Kubernetes non può isolare l'agente. Usa 'egress' o abilitale.",
+      );
     return problems;
   }
 
@@ -168,6 +177,7 @@ export class KubernetesExecutionBackend implements ExecutionBackend {
         workspaceClaim: spec.workspace.location,
         env: definition.env,
         cache: definition.cache,
+        network: definition.network,
         cpus: definition.cpus,
         memory: definition.memory,
         secretName: hasSecret ? name : undefined,

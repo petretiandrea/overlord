@@ -323,12 +323,12 @@ test("capabilities, configurationKey and validateDefinition", () => {
     cancellation: true,
     browser: true,
   });
-  const definition = spec().definition;
+  const definition = { ...spec().definition, network: "egress" as const };
   assert.deepEqual(backend.validateDefinition(definition), []);
   assert.ok(backend.validateDefinition({ ...definition, configuration: { nope: "x" } }).length > 0);
   assert.notEqual(
     backend.configurationKey(definition),
-    backend.configurationKey({ ...definition, network: "egress" }),
+    backend.configurationKey({ ...definition, network: "isolated" }),
   );
 });
 
@@ -363,4 +363,29 @@ test("provision: imagePullSecrets from the configuration land on the Pod", async
   const plain = setup();
   const other = await plain.backend.provision(spec(), signal());
   assert.equal(plain.kube.pods.get(other.providerResourceId)!.spec.imagePullSecrets, undefined);
+});
+
+test("isolated is refused without NetworkPolicies and accepted with them (ADR 0011)", () => {
+  const definition = spec().definition; // no network declared means isolated
+  const refused = setup().backend.validateDefinition(definition);
+  assert.equal(refused.length, 1);
+  assert.match(refused[0], /isolated/);
+  assert.match(refused[0], /networkPolicy\.enabled/);
+  assert.ok(setup().backend.validateDefinition({ ...definition, network: "isolated" }).length > 0);
+  const enabled = setup({ networkPolicies: true }).backend;
+  assert.deepEqual(enabled.validateDefinition(definition), []);
+  assert.deepEqual(enabled.validateDefinition({ ...definition, network: "egress" }), []);
+});
+
+test("provision marks the Pod with the network mode and creates no NetworkPolicy", async () => {
+  const { kube, backend } = setup({ networkPolicies: true });
+  const request = spec();
+  await backend.provision(
+    { ...request, definition: { ...request.definition, network: "egress" } },
+    signal(),
+  );
+  assert.equal([...kube.pods.values()][0].metadata.labels["overlord.io/network"], "egress");
+  const other = setup({ networkPolicies: true });
+  await other.backend.provision(spec(), signal());
+  assert.equal([...other.kube.pods.values()][0].metadata.labels["overlord.io/network"], "isolated");
 });
