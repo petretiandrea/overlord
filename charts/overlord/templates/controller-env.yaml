@@ -1,0 +1,14 @@
+# Environment of the controller that depends on several values (a subchart cannot read them), read
+# through envFrom. Pod-wide settings (HOST, PORT, OVERLORD_DATA_DIR) come from the image.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-env
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+data:
+  # A separate listener: agents reach only this port (ADR 0010, 0011).
+  OVERLORD_EXECUTION_PORT: {{ .Values.executionPort | quote }}
+  OVERLORD_EXECUTION_TOOLS_URL: {{ include "overlord.executionToolsUrl" . | quote }}

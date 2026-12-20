@@ -17,6 +17,21 @@ jobs:
       - run: npm test
       - run: npm run lint
       - run: npm run typecheck
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.17.3
+      - name: Chart lint and schema validation (default values and everything on)
+        run: |
+          curl -fsSL https://github.com/yannh/kubeconform/releases/download/v0.7.0/kubeconform-linux-amd64.tar.gz | tar xz -C "$RUNNER_TEMP" kubeconform
+          all_on=(--set networkPolicy.enabled=true --set agents.quota.enabled=true --set cloudflared.enabled=true \
+            --set controller.ingress.enabled=true --set 'agents.imagePullSecrets[0]=regcred')
+          helm lint charts/overlord
+          helm lint charts/overlord "${all_on[@]}"
+          for variant in default all-on; do
+            args=(); [ "$variant" = all-on ] && args=("${all_on[@]}")
+            helm template overlord charts/overlord --namespace ctl --kube-version 1.31.0 "${args[@]}" \
+              | "$RUNNER_TEMP/kubeconform" -strict -summary -kubernetes-version 1.30.0 -
+          done
 
   compose:
     runs-on: ubuntu-latest
@@ -70,6 +85,8 @@ jobs:
           node-version: 22
           cache: npm
       - uses: azure/setup-helm@v4
+        with:
+          version: v3.17.3
       - uses: helm/kind-action@v1
         with:
           version: v0.29.0
@@ -87,3 +104,63 @@ jobs:
         run: |
           source "$RUNNER_TEMP/k8s.env"
           node --import tsx --test --test-reporter=spec test/kubernetes-kind.test.ts
+      # The chart on a real cluster (ADR 0014). The release is called `ovl` so that its agents
+      # namespace (ovl-agents) does not clash with the one the contract suite fixture created.
+      - name: Controller image, loaded into kind
+        run: |
+          docker build -t overlord:ci .
+          kind load docker-image overlord:ci
+      - name: Chart install (controller under Pod Security restricted)
+        run: |
+          kubectl create namespace overlord-ci
+          kubectl label namespace overlord-ci pod-security.kubernetes.io/enforce=restricted
+          if ! helm install ovl charts/overlord --namespace overlord-ci $CHART_SET --wait --timeout 8m; then
+            kubectl -n overlord-ci get pods -o wide
+            kubectl -n overlord-ci describe pods
+            kubectl -n overlord-ci logs deploy/ovl --tail=100 || true
+            exit 1
+          fi
+          kubectl get namespace ovl-agents -o jsonpath='{.metadata.labels.pod-security\.kubernetes\.io/enforce}' | grep -x restricted
+        env:
+          CHART_SET: >-
+            --set controller.deployment.image.repository=overlord
+            --set controller.deployment.image.tag=ci
+            --set controller.deployment.image.pullPolicy=Never
+            --set agents.image.repository=overlord-agent-test
+            --set agents.image.tag=ci
+            --set networkPolicy.enabled=true
+      - name: Controller answers /health
+        run: |
+          kubectl -n overlord-ci port-forward svc/ovl 3000:3000 > "$RUNNER_TEMP/pf.log" 2>&1 &
+          for i in $(seq 1 30); do
+            curl -fsS http://127.0.0.1:3000/health && exit 0
+            sleep 2
+          done
+          cat "$RUNNER_TEMP/pf.log"; exit 1
+      - name: Upgrade (atomic) runs the drain Job and keeps the API token
+        run: |
+          token() { kubectl -n overlord-ci get secret ovl-secrets -o jsonpath='{.data.OVERLORD_API_TOKEN}'; }
+          before=$(token); [ -n "$before" ]
+          helm upgrade ovl charts/overlord --namespace overlord-ci $CHART_SET --set maxConcurrent=3 \
+            --atomic --timeout 12m
+          kubectl -n overlord-ci logs job/ovl-drain | tee "$RUNNER_TEMP/drain.log"
+          grep -q "Drained" "$RUNNER_TEMP/drain.log"
+          [ "$(token)" = "$before" ]
+          kubectl -n overlord-ci rollout status deploy/ovl --timeout=5m
+          kubectl -n overlord-ci get deploy ovl -o jsonpath='{.spec.template.spec.containers[0].env[?(@.name=="OVERLORD_RELEASE_REVISION")].value}' | grep -x 2
+        env:
+          CHART_SET: >-
+            --set controller.deployment.image.repository=overlord
+            --set controller.deployment.image.tag=ci
+            --set controller.deployment.image.pullPolicy=Never
+            --set agents.image.repository=overlord-agent-test
+            --set agents.image.tag=ci
+            --set networkPolicy.enabled=true
+      - name: A StorageClass that does not exist fails the install with a clear message
+        run: |
+          if helm install bad charts/overlord --namespace overlord-bad --create-namespace --dry-run=server \
+            --set controller.persistence.storageClass=does-not-exist > "$RUNNER_TEMP/bad.log" 2>&1; then
+            cat "$RUNNER_TEMP/bad.log"; exit 1
+          fi
+          cat "$RUNNER_TEMP/bad.log"
+          grep -q 'StorageClass "does-not-exist"' "$RUNNER_TEMP/bad.log"

@@ -1,0 +1,37 @@
+{{- /* First-run orchestration.json (deploy/bootstrap-orchestration.mjs copies it once into the data
+volume; the UI owns it afterwards). Only the `kubernetes` backend; no DinD (ADR 0014). */}}
+{{- $seed := dict
+  "version" 1
+  "revision" 1
+  "environmentManagement" (dict "enabled" true)
+  "workspaceRetention" (dict "enabled" true "archiveAfterMs" 172800000)
+  "integrations" (list (dict "id" "manual" "provider" "manual" "eventTypes" (list "work.requested" "input.received" "work.cancel.requested") "createWorkOn" (list "work.requested")))
+  "agents" (list)
+  "workspaces" (list (dict "id" "empty" "version" 1 "provider" "kubernetes" "isolation" "per_work"))
+  "environments" (list (dict
+    "id" "codex-default"
+    "version" 1
+    "backend" "kubernetes"
+    "capabilities" (list "exec")
+    "configuration" (dict)
+    "blueprint" (dict "base" (include "overlord.agentImage" .) "initialize" (list) "setup" (list) "verify" (list) "cache" true)
+    "network" (default "egress" .Values.orchestration.network)))
+  "bindings" (list)
+  "execution" (dict
+    "enabled" true
+    "maxConcurrent" (int .Values.maxConcurrent)
+    "allowNetworkEgress" true
+    "allowedCredentials" (list "codex.login" "claude.login" "repository.write" "github.write" "linear.write" "linear.read" "slack.write")
+    "allowedActions" (list "resource.comment" "pull_request.ensure" "resource.link" "resource.update" "linear.mcp" "github.cli" "reply.post")) }}
+{{- $seed = mergeOverwrite $seed (deepCopy .Values.orchestration.config) }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-seed
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+data:
+  orchestration.json: |
+    {{- $seed | toPrettyJson | nindent 4 }}
