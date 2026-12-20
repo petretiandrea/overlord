@@ -1,4 +1,5 @@
-import type { BackendCapabilities } from "@overlord/core/domain";
+import type { ExecutionBackend } from "@overlord/core/application";
+import type { BackendCapabilities, ReadinessCheck } from "@overlord/core/domain";
 
 /** What the controller and the UI know about a registered backend (ADR 0007, punti 1, 4 e 6). */
 export interface BackendEntry {
@@ -6,11 +7,15 @@ export interface BackendEntry {
   capabilities: BackendCapabilities;
   /** Key of the workspace provider this backend works with, declared at registration. */
   workspaceProvider: string;
+  /** The backend's own optional ports (ADR 0007, punti 3 e 5); absent = nothing to validate or probe. */
+  validateDefinition?: ExecutionBackend["validateDefinition"];
+  preflight?: ExecutionBackend["preflight"];
 }
 
 /** Registered backends and their declared pairing with a workspace provider. */
 export class BackendCatalog {
   private readonly entries = new Map<string, BackendEntry>();
+  private readonly readiness = new Map<string, ReadinessCheck[]>();
   constructor(entries: readonly BackendEntry[] = []) {
     for (const entry of entries) this.register(entry);
   }
@@ -22,6 +27,38 @@ export class BackendCatalog {
   }
   list(): BackendEntry[] {
     return [...this.entries.values()];
+  }
+  /**
+   * Runs every backend's preflight once. Problems go to the log and are kept for the spawn check;
+   * nothing here throws, so a failing preflight never stops the controller (ADR 0007, punto 5).
+   */
+  async runPreflights(signal: AbortSignal, log: (line: string) => void) {
+    for (const entry of this.entries.values()) {
+      if (!entry.preflight) continue;
+      let checks: ReadinessCheck[];
+      try {
+        checks = await entry.preflight(signal);
+      } catch (error) {
+        checks = [
+          {
+            id: "preflight",
+            label: "Verifica del backend",
+            status: "problem",
+            detail: `Il preflight non è riuscito: ${error instanceof Error ? error.message : String(error)}`,
+          },
+        ];
+      }
+      this.readiness.set(entry.key, checks);
+      for (const check of checks)
+        if (check.status === "problem" || check.status === "warning")
+          log(
+            `Backend ${entry.key}: ${check.label}: ${check.detail}${check.fix ? ` ${check.fix}` : ""}`,
+          );
+    }
+  }
+  /** What the last preflight found for this backend. */
+  readinessOf(key: string): ReadinessCheck[] {
+    return this.readiness.get(key) ?? [];
   }
   /** True when the backend is registered and declares that its environments need a blueprint. */
   requiresBlueprint(key: string): boolean {

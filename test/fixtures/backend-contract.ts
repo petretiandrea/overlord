@@ -117,6 +117,34 @@ export function executionBackendContract(
       }),
   );
 
+  test(
+    `${name} validateDefinition: a valid definition has no errors, a foreign key is reported`,
+    { skip: !enabled },
+    () =>
+      withBackend(async ({ backend }, request) => {
+        if (!backend.validateDefinition) return; // optional port: nothing to assert
+        assert.deepEqual(backend.validateDefinition(request.definition), []);
+        const errors = backend.validateDefinition({
+          ...request.definition,
+          configuration: { "not-a-real-key": "x" },
+        });
+        assert.ok(errors.length > 0);
+        assert.ok(errors.every((error) => typeof error === "string" && error.length > 0));
+      }),
+  );
+
+  test(`${name} preflight: reports readiness checks and never throws`, { skip: !enabled }, () =>
+    withBackend(async ({ backend }, _request, signal) => {
+      if (!backend.preflight) return; // optional port
+      const checks = await backend.preflight(signal);
+      assert.ok(Array.isArray(checks));
+      for (const check of checks) {
+        assert.ok(check.id && check.label && check.detail);
+        assert.ok(["ok", "problem", "warning", "building"].includes(check.status));
+      }
+    }),
+  );
+
   test(`${name} exec: stdin reaches the command and EOF lets it finish`, { skip: !enabled }, () =>
     withBackend(async ({ backend }, request, signal) => {
       const instance = await backend.provision(request, signal);

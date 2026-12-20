@@ -57,7 +57,7 @@ import { LinearStore } from "@overlord/linear";
 import { createSetupIntegration } from "./setup.js";
 import { ClaudeCredentials, claudeCredentialsHttp } from "./claude-credentials.js";
 import { createAgentSettingsIntegration } from "./agent-settings.js";
-import { verifyRuntimeWorker } from "./runtime-preflight.js";
+import { probeSharedPaths, verifyRuntimeWorker } from "./runtime-preflight.js";
 import { createOrchestrationIntegration } from "./orchestration.js";
 import { orchestrationConfigSchema, type OrchestrationSettings } from "./orchestration-config.js";
 
@@ -132,6 +132,9 @@ let providerHost!: ProviderHost;
         "docker",
         new DockerExecutionBackend(owner, workspaceRoot, workerDocker, {
           allowNetworkEgress: settings.execution.enabled && settings.execution.allowNetworkEgress,
+          sharedPathProbe: workerDocker
+            ? (signal) => probeSharedPaths(dataDir, workerDocker, signal)
+            : undefined,
         }),
       ],
     ]);
@@ -191,7 +194,13 @@ let providerHost!: ProviderHost;
         key,
         capabilities: backend.capabilities(),
         workspaceProvider: backendWorkspaces.get(key) ?? key,
+        validateDefinition: backend.validateDefinition?.bind(backend),
+        preflight: backend.preflight?.bind(backend),
       });
+    // Problems found at startup are logged and shown in "Verifica ambiente"; they never stop the controller.
+    void backendCatalog
+      .runPreflights(AbortSignal.timeout(300_000), (line) => console.warn(line))
+      .catch((error) => console.error("Backend preflight failed:", error));
     for (const [key, backend] of backends)
       if (backend instanceof DockerExecutionBackend) dockerBackends.set(key, backend);
     resources = new EnvironmentService(

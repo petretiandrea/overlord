@@ -8,6 +8,17 @@ export interface BackendCapabilities {
   cancellation: boolean;
 }
 
+/** One verified precondition for starting an agent, reported in plain words (ADR 0007, punto 5). */
+export interface ReadinessCheck {
+  id: string;
+  label: string;
+  status: "ok" | "problem" | "warning" | "building";
+  /** What was found, in plain words. */
+  detail: string;
+  /** What the person can do about it, when there is something to do. */
+  fix?: string;
+}
+
 export interface RuntimeCapabilities {
   nativeSessionResume: boolean;
   cancellation: boolean;

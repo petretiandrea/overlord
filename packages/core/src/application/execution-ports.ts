@@ -9,6 +9,7 @@ import type {
   RuntimeCapabilities,
   EnvironmentInstance,
   ExternalAction,
+  ReadinessCheck,
   WorkspaceInstance,
   RuntimeActivity,
 } from "../domain/execution.js";
@@ -44,6 +45,10 @@ export interface ExecutionBackend {
     signal: AbortSignal,
   ): Promise<{ exitCode: number; output: string }>;
   destroy(instance: EnvironmentInstance, signal: AbortSignal): Promise<void>;
+  /** Errors in the backend's own `configuration` keys when a definition is saved; empty = valid. */
+  validateDefinition?(definition: EnvironmentDefinition): string[];
+  /** Startup readiness probes. Problems are reported, never thrown: the controller keeps running. */
+  preflight?(signal: AbortSignal): Promise<ReadinessCheck[]>;
   /** Return only resources owned by this configured backend/installation. */
   listManaged(signal: AbortSignal): Promise<EnvironmentInstance[]>;
 }
