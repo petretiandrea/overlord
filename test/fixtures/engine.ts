@@ -9,6 +9,7 @@ import { DirectoryWorkspaces } from "@overlord/core/adapters/directory-workspace
 import { LinearStore } from "@overlord/linear";
 import { FileBindingConfigurationStore } from "../../src/orchestration-config-store.js";
 import { orchestrationConfigSchema } from "../../src/orchestration-config.js";
+import { BackendCatalog } from "../../src/backend-catalog.js";
 import { UnifiedWorkService } from "../../src/unified-work.js";
 import { config } from "./orchestration.js";
 import { FakeBackend } from "./environments.js";
@@ -80,7 +81,19 @@ export async function fixture(executionOverrides: Record<string, unknown> = {}) 
     randomUUID,
     settings.execution,
   );
-  const service = new UnifiedWorkService(repository, configuration, scheduler);
+  const backends = new BackendCatalog([
+    {
+      key: "docker",
+      capabilities: {
+        exec: true,
+        blueprint: "required",
+        persistentVolume: true,
+        cancellation: true,
+      },
+      workspaceProvider: "directory",
+    },
+  ]);
+  const service = new UnifiedWorkService(repository, configuration, scheduler, undefined, backends);
   return {
     directory,
     database,
@@ -95,6 +108,7 @@ export async function fixture(executionOverrides: Record<string, unknown> = {}) 
     runtime,
     scheduler,
     service,
+    backends,
     async close() {
       await scheduler.close();
       linearStore.close();

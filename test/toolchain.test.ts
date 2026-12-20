@@ -141,10 +141,16 @@ test("a new Work snapshots an environment extended with the detected toolchain",
       },
     } as typeof f.configuration;
     let asked: string[][] = [];
-    const service = new UnifiedWorkService(f.repository, store, undefined, async (repositories) => {
-      asked.push(repositories);
-      return [{ language: "go", version: "1.23", evidence: "go.mod" }];
-    });
+    const service = new UnifiedWorkService(
+      f.repository,
+      store,
+      undefined,
+      async (repositories) => {
+        asked.push(repositories);
+        return [{ language: "go", version: "1.23", evidence: "go.mod" }];
+      },
+      f.backends,
+    );
     const work = await service.create({
       prompt: "Fix https://github.com/acme/api/pull/3",
       agentId: "developer",
@@ -181,6 +187,7 @@ test("a new Work snapshots an environment extended with the detected toolchain",
       async () => {
         throw new Error("must not be asked");
       },
+      f.backends,
     );
     const disabled = await off.create({
       prompt: "Fix https://github.com/acme/api/pull/4",

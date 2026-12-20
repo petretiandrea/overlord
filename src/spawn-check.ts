@@ -1,5 +1,6 @@
 import express from "express";
 import type { EnvironmentBlueprint } from "@overlord/core/domain";
+import type { BackendCatalog } from "./backend-catalog.js";
 
 export type CheckStatus = "ok" | "problem" | "warning" | "building";
 export interface SpawnCheck {
@@ -19,6 +20,7 @@ export interface SpawnCheckResult {
 
 type Provider = "codex" | "claude";
 export interface SpawnCheckDeps {
+  backends: BackendCatalog;
   environment(id: string): {
     id: string;
     backend: string;
@@ -30,7 +32,7 @@ export interface SpawnCheckDeps {
   claudeConfigured(): Promise<boolean>;
   codexLoggedIn(): Promise<boolean>;
   githubConfigured(): boolean;
-  /** Read-only image look; absent for backends that are not Docker. */
+  /** Read-only image look; absent for backends without an image concept. */
   image?(
     environmentId: string,
     blueprint: EnvironmentBlueprint,
@@ -84,15 +86,16 @@ export async function spawnCheck(
   const extra = Object.keys(environment.configuration).filter(
     (key) => key !== "user" && key !== "image",
   );
-  if (environment.backend === "docker" && !environment.blueprint)
+  const blueprintRequired = deps.backends.requiresBlueprint(environment.backend);
+  if (blueprintRequired && !environment.blueprint)
     add({
       id: "environment",
       label: "Ambiente",
       status: "problem",
-      detail: "Manca il blueprint: un ambiente Docker è definito solo da quello.",
+      detail: "Manca il blueprint: un ambiente di questo backend è definito solo da quello.",
       fix: "Apri l'ambiente in Ambienti, imposta immagine di base e comandi, poi salva.",
     });
-  else if (environment.backend === "docker" && extra.length)
+  else if (blueprintRequired && extra.length)
     add({
       id: "environment",
       label: "Ambiente",
@@ -140,7 +143,7 @@ export async function spawnCheck(
     });
 
   // 3. The image: built, current, and carrying the tools the agent runs.
-  if (environment.backend === "docker" && environment.blueprint && deps.image) {
+  if (blueprintRequired && environment.blueprint && deps.image) {
     const tools = ["git", "gh", "node", ...providers];
     const image = await deps.image(
       environment.id,
