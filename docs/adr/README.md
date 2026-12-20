@@ -15,3 +15,4 @@ Una pagina breve per decisione: contesto, scelta, conseguenze. Nuove decisioni: 
 - [0011 Rete degli agenti su Kubernetes: internet sì, rete del cluster no](0011-rete-agenti-kubernetes.md)
 - [0012 Risorse e quote dei Work su Kubernetes: Guaranteed, "mai" contro "ora"](0012-risorse-quote-kubernetes.md)
 - [0013 Contract suite del backend Kubernetes su kind](0013-contract-suite-kubernetes-kind.md)
+- [0014 Chart Helm di Overlord: wrapper su `stakater/application`, rilascio unico, nessun push](0014-chart-helm.md)

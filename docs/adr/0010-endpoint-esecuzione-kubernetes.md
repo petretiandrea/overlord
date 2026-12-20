@@ -46,3 +46,7 @@ finisce nell'audit log dell'API server.
 - Il wrapper exec diventa anche il punto in cui l'env per esecuzione entra nel processo: va coperto
   dalla contract suite su kind (nessun segreto in argv né in `/proc/*/cmdline`).
 - L'isolamento di rete degli agenti può ragionare su una sola porta del controller.
+
+> Nota (ADR 0014): il punto 1 è corretto. Non c'è un Service `<release>-execution` separato: un solo
+> Service con le porte `http` ed `execution`, quindi
+> `OVERLORD_EXECUTION_TOOLS_URL=http://<release>.<namespace>.svc:<executionPort>`.
