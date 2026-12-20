@@ -126,7 +126,6 @@ test("podState maps Pod status to environment states", () => {
   );
 });
 
-<<<<<<< HEAD
 test("buildPod: fsGroup makes the PVC writable without a fixed UID", () => {
   const pod = buildPod({ ...input, fsGroup: 2000 });
   assert.equal(pod.spec.securityContext.fsGroup, 2000);
@@ -135,7 +134,8 @@ test("buildPod: fsGroup makes the PVC writable without a fixed UID", () => {
   assert.equal("runAsUser" in pod.spec.securityContext, false);
   // Left out, the platform decides (OpenShift assigns a group from the namespace range).
   assert.equal("fsGroup" in buildPod(input).spec.securityContext, false);
-=======
+});
+
 test("buildPod: marks the Pod with its network mode for the chart's NetworkPolicies", () => {
   assert.equal(
     buildPod({ ...input, network: "egress" }).metadata.labels["overlord.io/network"],
@@ -145,5 +145,4 @@ test("buildPod: marks the Pod with its network mode for the chart's NetworkPolic
     buildPod({ ...input, network: "isolated" }).metadata.labels["overlord.io/network"],
     "isolated",
   );
->>>>>>> origin/spec/kubernetes-backend
 });

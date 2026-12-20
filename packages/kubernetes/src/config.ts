@@ -168,6 +168,7 @@ export function createKubernetes(
       serviceAccount: config.serviceAccount,
       backendKey: key,
       fsGroup: config.pvc.fsGroup,
+      networkPolicies: config.networkPolicy.enabled,
       readyTimeoutMs: config.readyTimeoutSeconds * 1000,
       workSecret: options.workSecret,
     }),

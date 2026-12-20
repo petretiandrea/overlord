@@ -167,11 +167,8 @@ export class KubernetesExecutionBackend implements ExecutionBackend {
         workspaceClaim: spec.workspace.location,
         env: definition.env,
         cache: definition.cache,
-<<<<<<< HEAD
         fsGroup: this.options.fsGroup,
-=======
         network: definition.network,
->>>>>>> origin/spec/kubernetes-backend
         cpus: definition.cpus,
         memory: definition.memory,
         secretName: hasSecret ? name : undefined,

@@ -86,12 +86,9 @@ export interface PodSpecInput {
   workspaceClaim: string;
   env: Readonly<Record<string, string>>;
   cache: boolean;
-<<<<<<< HEAD
   /** Group that owns the workspace volume; the agent needs no fixed UID. Omitted: the platform picks. */
   fsGroup?: number;
-=======
   network: "isolated" | "egress";
->>>>>>> origin/spec/kubernetes-backend
   secretName?: string;
   cpus?: string;
   memory?: string;

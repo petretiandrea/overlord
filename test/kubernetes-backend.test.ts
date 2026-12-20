@@ -332,12 +332,12 @@ test("capabilities, configurationKey and validateDefinition", () => {
   );
 });
 
-<<<<<<< HEAD
 test("provision gives the Pod the configured fsGroup for the workspace volume", async () => {
   const { kube, backend } = setup({ fsGroup: 2000 });
   const instance = await backend.provision(spec(), signal());
   assert.equal(kube.pods.get(instance.providerResourceId)!.spec.securityContext.fsGroup, 2000);
-=======
+});
+
 test("isolated is refused without NetworkPolicies and accepted with them (ADR 0011)", () => {
   const definition = spec().definition; // no network declared means isolated
   const refused = setup().backend.validateDefinition(definition);
@@ -361,5 +361,4 @@ test("provision marks the Pod with the network mode and creates no NetworkPolicy
   const other = setup({ networkPolicies: true });
   await other.backend.provision(spec(), signal());
   assert.equal([...other.kube.pods.values()][0].metadata.labels["overlord.io/network"], "isolated");
->>>>>>> origin/spec/kubernetes-backend
 });
