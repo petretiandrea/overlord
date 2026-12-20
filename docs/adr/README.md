@@ -9,3 +9,4 @@ Una pagina breve per decisione: contesto, scelta, conseguenze. Nuove decisioni: 
 - [0005 Controlli di pubblicazione: verifica e approvazione](0005-controlli-pubblicazione.md)
 - [0006 Provider: un contratto, nessun cablaggio nel core](0006-provider.md)
 - [0007 Backend di esecuzione: capability, non nomi](0007-contratti-backend.md)
+- [0008 Backend Kubernetes: un Pod nudo per ambiente, exec senza riaggancio](0008-backend-kubernetes-pod.md)
