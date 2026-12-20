@@ -214,3 +214,18 @@ test("checkImage is read-only: it never builds and reports what is missing", asy
   );
   assert.deepEqual(failed.missing, tools, "a probe that cannot run counts everything as missing");
 });
+
+test("the Docker backend accepts only user in configuration", () => {
+  const backend = new DockerExecutionBackend("owner", "/root");
+  const definition = { id: "d", version: 1, backend: "docker", capabilities: ["exec" as const] };
+  assert.deepEqual(
+    backend.validateDefinition({ ...definition, configuration: { user: "1000:1000" } }),
+    [],
+  );
+  const problems = backend.validateDefinition({
+    ...definition,
+    configuration: { image: "node:24", user: "1000:1000" },
+  });
+  assert.equal(problems.length, 1);
+  assert.match(problems[0]!, /image/);
+});

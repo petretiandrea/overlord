@@ -6,6 +6,7 @@ import { AgentStore } from "@overlord/core";
 import { EnvironmentService, ExecutionScheduler } from "@overlord/core/application";
 import { SqliteExecutionRepository } from "@overlord/core/adapters/sqlite-executions";
 import { DirectoryWorkspaces } from "@overlord/core/adapters/directory-workspaces";
+import { DockerExecutionBackend } from "@overlord/docker";
 import { LinearStore } from "@overlord/linear";
 import { FileBindingConfigurationStore } from "../../src/orchestration-config-store.js";
 import { orchestrationConfigSchema } from "../../src/orchestration-config.js";
@@ -81,6 +82,7 @@ export async function fixture(executionOverrides: Record<string, unknown> = {}) 
     randomUUID,
     settings.execution,
   );
+  const dockerRules = new DockerExecutionBackend("fixture", directory);
   const backends = new BackendCatalog([
     {
       key: "docker",
@@ -91,6 +93,7 @@ export async function fixture(executionOverrides: Record<string, unknown> = {}) 
         cancellation: true,
       },
       workspaceProvider: "directory",
+      validateDefinition: (definition) => dockerRules.validateDefinition(definition),
     },
   ]);
   const service = new UnifiedWorkService(repository, configuration, scheduler, undefined, backends);

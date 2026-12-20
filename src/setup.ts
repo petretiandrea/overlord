@@ -35,7 +35,14 @@ function runStatus(args: string[], env: NodeJS.ProcessEnv): Promise<string | nul
 }
 
 /** Local setup UI delegates Codex login to its CLI. */
-export function createSetupIntegration(dataDir: string): HttpExtension {
+export function createSetupIntegration(
+  dataDir: string,
+  /** Lease state of the Codex login: active, in use by a Work, or login required (ADR 0009). */
+  codexLogin?: () => Promise<{
+    state: "active" | "in_use" | "login_required";
+    workId: string | null;
+  }>,
+): HttpExtension {
   mkdirSync(join(dataDir, "codex-home"), { recursive: true, mode: 0o700 });
   const protectedRouter = express.Router();
   let job: LoginJob | null = null;
@@ -45,7 +52,13 @@ export function createSetupIntegration(dataDir: string): HttpExtension {
 
   protectedRouter.get("/setup/status", async (_request, response) => {
     const codex = await runStatus(["login", "status"], codexEnv);
-    response.json({ codex: /Logged in using ChatGPT/i.test(codex ?? "") });
+    const loggedIn = /Logged in using ChatGPT/i.test(codex ?? "");
+    if (!codexLogin) {
+      response.json({ codex: loggedIn });
+      return;
+    }
+    const login = await codexLogin();
+    response.json({ codex: loggedIn && login.state !== "login_required", login });
   });
 
   protectedRouter.get("/setup/job", (_request, response) => response.json(job));
