@@ -24,6 +24,10 @@ const catalog = () =>
       key: "pods",
       capabilities: { ...caps, blueprint: "required" },
       workspaceProvider: "pod-files",
+      images: {
+        check: async () => ({ state: "missing", missing: [] }),
+        prepare: async () => {},
+      },
     },
     {
       key: "docker",
@@ -95,7 +99,6 @@ const checkDeps = (overrides: Partial<SpawnCheckDeps> = {}): SpawnCheckDeps => (
   claudeConfigured: async () => true,
   codexLoggedIn: async () => true,
   githubConfigured: () => true,
-  image: async () => ({ state: "missing", missing: [] }),
   ...overrides,
 });
 
