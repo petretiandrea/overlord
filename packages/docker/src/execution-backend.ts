@@ -123,8 +123,13 @@ export class DockerExecutionBackend implements ExecutionBackend {
           AbortSignal.timeout(3_600_000),
           blueprintDockerfile(blueprint),
         );
-        if (built.exitCode !== 0)
-          throw new EnvironmentError("infrastructure", `Environment image build failed (${tag})`);
+        if (built.exitCode !== 0) {
+          const tail = (built.output ?? "").trim().split("\n").slice(-15).join("\n");
+          throw new EnvironmentError(
+            "infrastructure",
+            `Environment image build failed (${tag})${tail ? `:\n${tail}` : ""}`,
+          );
+        }
       })().finally(() => this.builds.delete(tag));
       this.builds.set(tag, build);
     }
