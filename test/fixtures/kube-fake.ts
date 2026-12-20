@@ -6,7 +6,9 @@ import {
   KubeError,
   type ExecOutcome,
   type ExecRequest,
+  type AccessAttributes,
   type KubeApi,
+  type PvcManifest,
   type PodManifest,
   type SecretManifest,
 } from "@overlord/kubernetes";
@@ -37,6 +39,11 @@ export class FakeKube implements KubeApi {
   cuts: number[] = [];
   streamOffsets: number[] = [];
   killFails = false;
+  /** Verbs the identity lacks, as "verb resource[/subresource]". */
+  readonly denied = new Set<string>();
+  /** Kinds of the manifests that went through a dry-run, in order. */
+  readonly dryRuns: string[] = [];
+  readonly rejectDryRun = new Map<string, { status: number; message: string }>();
   rejectPods?: { status: number; message: string };
   /** Applied to a Pod right after creation. */
   podStatus: PodManifest["status"] = {
@@ -95,6 +102,15 @@ export class FakeKube implements KubeApi {
   async deleteSecret(name: string) {
     this.calls.push("deleteSecret");
     this.secrets.delete(name);
+  }
+
+  async reviewAccess({ verb, resource, subresource }: AccessAttributes) {
+    return !this.denied.has(`${verb} ${resource}${subresource ? `/${subresource}` : ""}`);
+  }
+  async dryRunCreate(manifest: PodManifest | SecretManifest | PvcManifest) {
+    this.dryRuns.push(manifest.kind);
+    const rejected = this.rejectDryRun.get(manifest.kind);
+    if (rejected) throw new KubeError(rejected.status, rejected.message);
   }
 
   async exec(request: ExecRequest): Promise<ExecOutcome> {

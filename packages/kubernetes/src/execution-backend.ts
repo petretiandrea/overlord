@@ -3,11 +3,19 @@ import { posix } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import {
   EnvironmentError,
+  type EnvironmentBlueprint,
   type EnvironmentDefinition,
   type EnvironmentInstance,
+  type ReadinessCheck,
 } from "@overlord/core/domain";
 import type { Command, EnvironmentSpec, ExecutionBackend } from "@overlord/core/application";
-import { KubeError, type KubeApi, type SecretManifest } from "./api.js";
+import {
+  KubeError,
+  type AccessAttributes,
+  type KubeApi,
+  type PvcManifest,
+  type SecretManifest,
+} from "./api.js";
 import { finishScript, killScript, startPayload, startScript, streamScript } from "./exec.js";
 import {
   buildPod,
@@ -38,6 +46,15 @@ export interface KubernetesBackendOptions {
   /** A Secret without owner and without Pod is swept only once it is this old. */
   orphanGraceMs?: number;
 }
+
+/** Everything the backend does in the agents namespace; mirrors the chart's agents Role. */
+const requiredAccess: AccessAttributes[] = [
+  ...["create", "get", "list", "delete"].map((verb) => ({ verb, resource: "pods" })),
+  ...["create", "get"].map((verb) => ({ verb, resource: "pods", subresource: "exec" })),
+  ...["create", "get", "list", "patch", "delete"].map((verb) => ({ verb, resource: "secrets" })),
+];
+const accessName = ({ verb, resource, subresource }: AccessAttributes) =>
+  `${verb} ${resource}${subresource ? `/${subresource}` : ""}`;
 
 const waitingFailures = new Set([
   "ErrImagePull",
@@ -112,6 +129,131 @@ export class KubernetesExecutionBackend implements ExecutionBackend {
       memory: blueprint.memory,
       network: definition.network ?? "isolated",
     };
+  }
+
+  /** Startup and on-demand: which verbs of the Role are missing (ADR 0007, punto 5). */
+  async preflight(signal: AbortSignal): Promise<ReadinessCheck[]> {
+    const missing: string[] = [];
+    for (const access of requiredAccess)
+      if (!(await this.api.reviewAccess(access, signal))) missing.push(accessName(access));
+    return [
+      missing.length
+        ? {
+            id: "kubernetes-access",
+            label: "Permessi sul cluster",
+            status: "problem",
+            detail: `Al ServiceAccount di Overlord mancano nel namespace degli agenti: ${missing.join(", ")}.`,
+            fix: "Applica il Role del chart (agents-role) e verifica il RoleBinding.",
+          }
+        : {
+            id: "kubernetes-access",
+            label: "Permessi sul cluster",
+            status: "ok",
+            detail: "Il Role del namespace degli agenti copre tutti i verbi usati.",
+          },
+    ];
+  }
+
+  /**
+   * Before a spawn: a server-side dry-run of Pod, PVC and Secret finds admission errors (Pod
+   * Security, quota) that would otherwise surface only at the first Work. Nothing is persisted.
+   */
+  async preflightEnvironment(
+    blueprint: EnvironmentBlueprint,
+    signal: AbortSignal,
+  ): Promise<ReadinessCheck[]> {
+    const id = `preflight-${randomUUID()}`;
+    const instance: EnvironmentInstance = {
+      id,
+      backend: this.key,
+      providerResourceId: podName(this.owner, id),
+      definitionId: "preflight",
+      definitionVersion: 1,
+      fingerprint: "preflight",
+      scope: { kind: "work", key: "preflight", tenantId: "preflight" },
+      state: "ready",
+      createdAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+    };
+    const name = instance.providerResourceId;
+    const labels = { [ownerLabel]: ownerHash(this.owner) };
+    // The PVC is only probed when the identity may create PVCs: the Role does not grant it today.
+    const probePvc = await this.api.reviewAccess(
+      { verb: "create", resource: "persistentvolumeclaims" },
+      signal,
+    );
+    const manifests = [
+      buildPod({
+        owner: this.owner,
+        instance,
+        image: blueprint.base,
+        serviceAccount: this.options.serviceAccount,
+        workspaceClaim: name,
+        env: blueprint.env,
+        cache: blueprint.cache,
+        cpus: blueprint.cpus,
+        memory: blueprint.memory,
+        secretName: name,
+      }),
+      ...(probePvc
+        ? [
+            {
+              apiVersion: "v1",
+              kind: "PersistentVolumeClaim",
+              metadata: { name, labels },
+              spec: { accessModes: ["ReadWriteOnce"], resources: { requests: { storage: "1Gi" } } },
+            } satisfies PvcManifest,
+          ]
+        : []),
+      {
+        apiVersion: "v1",
+        kind: "Secret",
+        metadata: { name, labels },
+        type: "Opaque",
+        stringData: { OVERLORD_PREFLIGHT: "1" },
+      } satisfies SecretManifest,
+    ];
+    const problems: string[] = [];
+    const warnings: string[] = [];
+    for (const manifest of manifests) {
+      try {
+        await this.api.dryRunCreate(manifest, signal);
+      } catch (error) {
+        if (signal.aborted) throw error;
+        const text = `${manifest.kind}: ${error instanceof Error ? error.message : String(error)}`;
+        const full = error instanceof KubeError && /exceeded quota/i.test(error.message);
+        (full ? warnings : problems).push(text);
+      }
+    }
+    const label = "Ammissione nel cluster";
+    if (problems.length)
+      return [
+        {
+          id: "kubernetes-admission",
+          label,
+          status: "problem",
+          detail: `Il cluster rifiuta le risorse dell'ambiente: ${problems.join(" | ")}`,
+          fix: "Correggi la policy del namespace degli agenti (Pod Security, quota) o l'ambiente.",
+        },
+      ];
+    if (warnings.length)
+      return [
+        {
+          id: "kubernetes-admission",
+          label,
+          status: "warning",
+          detail: `La quota del namespace è piena adesso: ${warnings.join(" | ")}`,
+          fix: "Libera risorse o alza la ResourceQuota; il Work riproverà da solo.",
+        },
+      ];
+    return [
+      {
+        id: "kubernetes-admission",
+        label,
+        status: "ok",
+        detail: "Il cluster accetta Pod, PVC e Secret dell'ambiente.",
+      },
+    ];
   }
 
   async provision(spec: EnvironmentSpec, signal: AbortSignal): Promise<EnvironmentInstance> {
