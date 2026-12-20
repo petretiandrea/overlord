@@ -5,6 +5,7 @@ Unico motore v2 per richieste manuali e Linear. Unico catalogo Agenti e unica pa
 | Obiettivo                          | Guida                            |
 | ---------------------------------- | -------------------------------- |
 | Avvio sempre via Compose           | [Docker Compose](../compose.md)  |
+| Installare su Kubernetes (Helm)    | [Kubernetes](kubernetes.md)      |
 | Avviare lavori e seguire risultati | [Utilizzo](utilizzo.md)          |
 | Collegare Linear agli agenti       | [Agenti e Regole](trigger.md)    |
 | Avviare Work da altri servizi      | [Webhook e provider](webhook.md) |

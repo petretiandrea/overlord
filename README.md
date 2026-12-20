@@ -31,7 +31,7 @@ Stessa issue Linear mantiene Work, file e impostazioni anche con nuove Agent Ses
 Regole modificate valgono per nuovi lavori. Richieste senza regola restano visibili
 e possono essere rielaborate dopo correzione.
 
-[Guida operativa](docs/guida/README.md) · [Architettura e API](docs/guida/design-v2.md) · [Handoff per agente subentrante](HANDOFF.md).
+[Guida operativa](docs/guida/README.md) · [Kubernetes](docs/guida/kubernetes.md) · [Architettura e API](docs/guida/design-v2.md) · [Handoff per agente subentrante](HANDOFF.md).
 
 ## Verifiche
 
