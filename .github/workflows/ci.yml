@@ -48,3 +48,41 @@ jobs:
         env:
           OVERLORD_V2_DOCKER_TEST: "1"
           OVERLORD_V3_DOCKER_TEST: "1"
+
+  # Contract suite of the Kubernetes backend on a real cluster (ADR 0013): kind with one node and
+  # kindnet; 1.30 is the minimum supported version, the empty image is the latest kind offers.
+  kubernetes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: "1.30"
+            node_image: kindest/node:v1.30.13
+          - name: latest
+            node_image: ""
+    name: kubernetes (${{ matrix.name }})
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: azure/setup-helm@v4
+      - uses: helm/kind-action@v1
+        with:
+          version: v0.29.0
+          node_image: ${{ matrix.node_image }}
+      - run: npm ci
+      - run: npm run build
+      - name: Agent image, loaded into kind (no registry)
+        run: |
+          docker build -t overlord-agent-test:ci test/kubernetes
+          kind load docker-image overlord-agent-test:ci
+      - name: Namespace, Role and token from the chart templates
+        run: test/kubernetes/prepare.sh > "$RUNNER_TEMP/k8s.env"
+      - name: Contract suite
+        run: |
+          source "$RUNNER_TEMP/k8s.env"
+          node --import tsx --test --test-reporter=spec test/kubernetes-kind.test.ts

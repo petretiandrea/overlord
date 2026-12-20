@@ -1,0 +1,15 @@
+# Namespace where agent Pods run (ADR 0008, 0014). The controller stays in the release namespace.
+agents:
+  namespace:
+    # false: the namespace already exists; its Pod Security labels are then up to whoever installs.
+    create: true
+    # Empty means <release>-agents.
+    name: ""
+  serviceAccount:
+    # ServiceAccount the agent Pods run as. It never gets a token mounted.
+    name: overlord-agents
+
+# Identity the controller uses to reach the agents namespace; the RoleBinding points at it.
+controllerServiceAccount:
+  name: ""
+  namespace: ""

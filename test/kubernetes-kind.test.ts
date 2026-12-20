@@ -1,0 +1,305 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { createServer, connect, type Server, type Socket } from "node:net";
+import { randomUUID } from "node:crypto";
+import type { EnvironmentSpec } from "@overlord/core/application";
+import { HttpKubeApi, KubeError, KubernetesExecutionBackend, buildPod } from "@overlord/kubernetes";
+import { executionBackendContract, type BackendFixture } from "./fixtures/backend-contract.js";
+
+/**
+ * Contract suite of the Kubernetes backend on a real cluster (ADR 0013). Needs kind plus the
+ * variables printed by test/kubernetes/prepare.sh; the CI job `kubernetes` provides both.
+ */
+const enabled = process.env.OVERLORD_K8S_TEST === "1";
+const env = (name: string) => process.env[name] ?? "";
+const namespace = env("OVERLORD_K8S_NAMESPACE");
+
+const config = () => ({
+  server: env("OVERLORD_K8S_SERVER"),
+  token: env("OVERLORD_K8S_TOKEN"),
+  ca: enabled ? readFileSync(env("OVERLORD_K8S_CA_FILE"), "utf8") : undefined,
+  namespace,
+});
+
+/** Cluster-admin side of the fixture (the kind kubeconfig): the backend itself never uses it. */
+function kubectl(args: string[], input?: string) {
+  const result = spawnSync("kubectl", args, { input, encoding: "utf8" });
+  assert.equal(result.status, 0, `kubectl ${args.join(" ")}: ${result.stderr}`);
+  return result.stdout;
+}
+
+async function fixture(
+  workSecret?: ConstructorParameters<typeof KubernetesExecutionBackend>[1]["workSecret"],
+  apiConfig = config(),
+): Promise<BackendFixture & { claim: string }> {
+  const claim = `pvc-${randomUUID().slice(0, 8)}`;
+  kubectl(
+    ["apply", "-n", namespace, "-f", "-"],
+    JSON.stringify({
+      apiVersion: "v1",
+      kind: "PersistentVolumeClaim",
+      metadata: { name: claim },
+      spec: { accessModes: ["ReadWriteOnce"], resources: { requests: { storage: "64Mi" } } },
+    }),
+  );
+  return {
+    claim,
+    backend: new KubernetesExecutionBackend(owner, {
+      api: new HttpKubeApi(apiConfig),
+      serviceAccount: env("OVERLORD_K8S_SERVICE_ACCOUNT"),
+      workSecret,
+    }),
+    backendKey: "kubernetes",
+    image: env("OVERLORD_K8S_IMAGE"),
+    workspace: {
+      id: "workspace",
+      workId: "work-1",
+      definitionId: "repo",
+      location: claim,
+      artifactRef: null,
+    },
+    dispose: async () => {
+      kubectl(["delete", "pvc", claim, "-n", namespace, "--wait=false", "--ignore-not-found"]);
+    },
+  };
+}
+const owner = `test-${randomUUID()}`;
+
+executionBackendContract("Kubernetes", () => fixture(), enabled);
+
+const spec = (f: BackendFixture): EnvironmentSpec => ({
+  instanceId: randomUUID(),
+  definition: {
+    id: "node",
+    version: 1,
+    backend: "kubernetes",
+    capabilities: ["exec"],
+    configuration: {},
+    blueprint: {
+      base: f.image!,
+      initialize: [],
+      setup: [],
+      verify: [],
+      timeoutMs: 1000,
+      env: {},
+      cache: false,
+    },
+  },
+  scope: { kind: "work", key: "work-1", tenantId: "tenant" },
+  fingerprint: "k8s-v1",
+  expiresAt: new Date(Date.now() + 300_000).toISOString(),
+  workspace: f.workspace,
+});
+const signal = () => AbortSignal.timeout(120_000);
+
+async function cleanup(f: BackendFixture) {
+  for (const resource of await f.backend.listManaged(signal()))
+    await f.backend.destroy(resource, signal());
+  await f.dispose();
+}
+
+test(
+  "Kubernetes: provision is idempotent, one Pod for one instanceId",
+  { skip: !enabled },
+  async () => {
+    const f = await fixture();
+    try {
+      const request = spec(f);
+      const [a, b] = await Promise.all([
+        f.backend.provision(request, signal()),
+        f.backend.provision(request, signal()),
+      ]);
+      assert.equal(a.providerResourceId, b.providerResourceId);
+      const pods = JSON.parse(kubectl(["get", "pods", "-n", namespace, "-o", "json"])).items;
+      assert.equal(
+        pods.filter(
+          (pod: { metadata: { name: string } }) => pod.metadata.name === a.providerResourceId,
+        ).length,
+        1,
+      );
+    } finally {
+      await cleanup(f);
+    }
+  },
+);
+
+test(
+  "Kubernetes: Pod Security restricted refuses a non-conforming Pod",
+  { skip: !enabled },
+  async () => {
+    const f = await fixture();
+    try {
+      const request = spec(f);
+      const instance = await f.backend.provision(request, signal());
+      const pod = buildPod({
+        owner,
+        instance: { ...instance, id: randomUUID() },
+        image: f.image!,
+        serviceAccount: env("OVERLORD_K8S_SERVICE_ACCOUNT"),
+        workspaceClaim: (f as { claim: string }).claim,
+        env: {},
+        cache: false,
+      });
+      (pod.spec.containers[0].securityContext as Record<string, unknown>).privileged = true;
+      await assert.rejects(
+        new HttpKubeApi(config()).createPod(pod, signal()),
+        (error) =>
+          error instanceof KubeError && error.status === 403 && /PodSecurity/.test(error.message),
+      );
+    } finally {
+      await cleanup(f);
+    }
+  },
+);
+
+test(
+  "Kubernetes: per-execution env is in no argv and in no /proc/*/cmdline",
+  { skip: !enabled },
+  async () => {
+    const f = await fixture();
+    try {
+      const instance = await f.backend.provision(spec(f), signal());
+      const secret = `zz-${randomUUID()}`;
+      // node reads every cmdline in the container; the script text itself never contains the secret.
+      const script = `
+      const fs = require("fs");
+      const secret = process.env.OVERLORD_TEST_SECRET;
+      let hits = 0;
+      for (const pid of fs.readdirSync("/proc").filter((name) => /^\\d+$/.test(name)))
+        try { if (fs.readFileSync("/proc/" + pid + "/cmdline", "utf8").includes(secret)) hits++; } catch {}
+      console.log("hits=" + hits, "env=" + (process.env.OVERLORD_TEST_SECRET === secret));
+    `;
+      // Poll /proc while the wrapper is alive too: sleep keeps the exec process around.
+      const result = await f.backend.exec(
+        instance,
+        {
+          executable: "sh",
+          args: ["-c", `sleep 1 & node -e '${script.replaceAll("'", "")}'; wait`],
+          cwd: "/workspace",
+          environment: { OVERLORD_TEST_SECRET: secret },
+        },
+        signal(),
+      );
+      assert.equal(result.exitCode, 0, result.output);
+      assert.match(result.output, /hits=0 env=true/);
+    } finally {
+      await cleanup(f);
+    }
+  },
+);
+
+test(
+  "Kubernetes: exec re-attaches after the API connection is cut, no duplicates",
+  { skip: !enabled },
+  async () => {
+    const f = await fixture();
+    const proxy = await cuttingProxy(env("OVERLORD_K8S_SERVER"));
+    try {
+      const instance = await f.backend.provision(spec(f), signal());
+      const viaProxy = new KubernetesExecutionBackend(owner, {
+        api: new HttpKubeApi({ ...config(), server: proxy.url }),
+        serviceAccount: env("OVERLORD_K8S_SERVICE_ACCOUNT"),
+        retryDelayMs: 200,
+      });
+      const lines: string[] = [];
+      const running = viaProxy.exec(
+        instance,
+        {
+          executable: "sh",
+          args: ["-c", "for i in 1 2 3 4 5 6 7 8 9 10; do echo line$i; sleep 1; done; exit 5"],
+          cwd: "/workspace",
+          environment: {},
+          onLine: (line) => lines.push(line),
+        },
+        signal(),
+      );
+      // Cut every connection a few times while the command is running.
+      for (let i = 0; i < 3; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 2500));
+        proxy.cut();
+      }
+      const result = await running;
+      const expected = Array.from({ length: 10 }, (_, i) => `line${i + 1}`);
+      assert.equal(result.exitCode, 5);
+      assert.deepEqual(result.output.trim().split("\n"), expected);
+      assert.deepEqual(lines, expected);
+      assert.ok(proxy.cuts() >= 1, "the proxy actually cut connections");
+    } finally {
+      await proxy.close();
+      await cleanup(f);
+    }
+  },
+);
+
+test("Kubernetes: Work Secret reaches the command as environment", { skip: !enabled }, async () => {
+  const f = await fixture(() => ({ WORK_TOKEN: "from-secret" }));
+  try {
+    const instance = await f.backend.provision(spec(f), signal());
+    const result = await f.backend.exec(
+      instance,
+      {
+        executable: "sh",
+        args: ["-c", 'printf "%s" "$WORK_TOKEN"'],
+        cwd: "/workspace",
+        environment: {},
+      },
+      signal(),
+    );
+    assert.equal(result.output, "from-secret");
+    await f.backend.destroy(instance, signal());
+    assert.equal(
+      JSON.parse(kubectl(["get", "secrets", "-n", namespace, "-o", "json"])).items.length,
+      0,
+    );
+  } finally {
+    await cleanup(f);
+  }
+});
+
+test("Kubernetes: the Role of the chart is all the backend has", { skip: !enabled }, async () => {
+  const api = new HttpKubeApi({ ...config(), namespace: "default" });
+  await assert.rejects(
+    api.listPods("", signal()),
+    (error) => error instanceof KubeError && error.status === 403,
+  );
+});
+
+/** TCP proxy in front of the API server whose connections the test can cut at will. */
+async function cuttingProxy(target: string) {
+  const upstream = new URL(target);
+  const open = new Set<Socket>();
+  let cuts = 0;
+  const server: Server = createServer((client) => {
+    const remote = connect(Number(upstream.port), upstream.hostname);
+    open.add(client);
+    open.add(remote);
+    client.pipe(remote);
+    remote.pipe(client);
+    for (const socket of [client, remote]) {
+      socket.on("error", () => {});
+      socket.on("close", () => {
+        open.delete(client);
+        open.delete(remote);
+        client.destroy();
+        remote.destroy();
+      });
+    }
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const port = (server.address() as { port: number }).port;
+  return {
+    url: `https://127.0.0.1:${port}`,
+    cut() {
+      cuts++;
+      for (const socket of open) socket.destroy();
+    },
+    cuts: () => cuts,
+    close: () =>
+      new Promise<void>((resolve) => {
+        for (const socket of open) socket.destroy();
+        server.close(() => resolve());
+      }),
+  };
+}
