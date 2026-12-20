@@ -4,6 +4,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { createServer, connect, type Server, type Socket } from "node:net";
 import { randomUUID } from "node:crypto";
+import { EnvironmentError } from "@overlord/core/domain";
 import type { EnvironmentSpec } from "@overlord/core/application";
 import { HttpKubeApi, KubeError, KubernetesExecutionBackend, buildPod } from "@overlord/kubernetes";
 import { executionBackendContract, type BackendFixture } from "./fixtures/backend-contract.js";
@@ -50,6 +51,8 @@ async function fixture(
       api: new HttpKubeApi(apiConfig),
       serviceAccount: env("OVERLORD_K8S_SERVICE_ACCOUNT"),
       workSecret,
+      // The 2 CPU / 4Gi default would not let the suite's Pods fit a small kind node.
+      defaults: { cpus: "250m", memory: "256Mi" },
     }),
     backendKey: "kubernetes",
     image: env("OVERLORD_K8S_IMAGE"),
@@ -257,6 +260,90 @@ test("Kubernetes: Work Secret reaches the command as environment", { skip: !enab
     await cleanup(f);
   }
 });
+
+test(
+  "Kubernetes: requests above the ResourceQuota are policy_denied, never retried",
+  { skip: !enabled },
+  async () => {
+    const f = await fixture();
+    kubectl(
+      ["apply", "-n", namespace, "-f", "-"],
+      JSON.stringify({
+        apiVersion: "v1",
+        kind: "ResourceQuota",
+        metadata: { name: "tiny" },
+        spec: { hard: { "requests.cpu": "100m" } },
+      }),
+    );
+    try {
+      await assert.rejects(
+        f.backend.provision(spec(f), signal()),
+        (error) => error instanceof EnvironmentError && error.code === "policy_denied",
+      );
+    } finally {
+      kubectl(["delete", "resourcequota", "tiny", "-n", namespace, "--ignore-not-found"]);
+      await cleanup(f);
+    }
+  },
+);
+
+test(
+  "Kubernetes: impossible resources time out as infrastructure with the scheduler message",
+  { skip: !enabled },
+  async () => {
+    const f = await fixture();
+    const backend = new KubernetesExecutionBackend(owner, {
+      api: new HttpKubeApi(config()),
+      serviceAccount: env("OVERLORD_K8S_SERVICE_ACCOUNT"),
+      readyTimeoutMs: 15_000,
+    });
+    try {
+      const request = spec(f);
+      request.definition.blueprint!.cpus = "1000";
+      await assert.rejects(
+        backend.provision(request, signal()),
+        (error) =>
+          error instanceof EnvironmentError &&
+          error.code === "infrastructure" &&
+          /Unschedulable/.test(error.message) &&
+          /Insufficient cpu/.test(error.message),
+      );
+    } finally {
+      await cleanup(f);
+    }
+  },
+);
+
+test(
+  "Kubernetes: an OOM-killed environment says to raise blueprint.memory",
+  { skip: !enabled },
+  async () => {
+    const f = await fixture();
+    try {
+      const request = spec(f);
+      request.definition.blueprint!.memory = "64m";
+      const instance = await f.backend.provision(request, signal());
+      await assert.rejects(
+        f.backend.exec(
+          instance,
+          {
+            executable: "node",
+            args: ["-e", "const a=[];for(;;)a.push(Buffer.alloc(1e7,1))"],
+            cwd: "/workspace",
+            environment: {},
+          },
+          signal(),
+        ),
+        (error) =>
+          error instanceof EnvironmentError &&
+          error.code === "infrastructure" &&
+          /blueprint\.memory/.test(error.message),
+      );
+    } finally {
+      await cleanup(f);
+    }
+  },
+);
 
 test("Kubernetes: the Role of the chart is all the backend has", { skip: !enabled }, async () => {
   const api = new HttpKubeApi({ ...config(), namespace: "default" });

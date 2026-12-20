@@ -24,6 +24,12 @@ export interface SecretManifest {
   data?: Record<string, string>;
 }
 
+/** The `hard` limits of a ResourceQuota of the agents namespace, as Kubernetes quantities. */
+export interface ResourceQuotaManifest {
+  metadata: { name: string };
+  spec?: { hard?: Record<string, string> };
+}
+
 export type ExecOutcome =
   /** The remote command ended; `code` is its exit code. */
   | { kind: "exit"; code: number }
@@ -56,5 +62,7 @@ export interface KubeApi {
   ): Promise<void>;
   listSecrets(labelSelector: string, signal: AbortSignal): Promise<SecretManifest[]>;
   deleteSecret(name: string, signal: AbortSignal): Promise<void>;
+  /** Needs `get`/`list` on resourcequotas (ADR 0012). */
+  listResourceQuotas(signal: AbortSignal): Promise<ResourceQuotaManifest[]>;
   exec(request: ExecRequest): Promise<ExecOutcome>;
 }

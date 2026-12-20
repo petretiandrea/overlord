@@ -44,8 +44,31 @@ test("chart: the Role grants exactly what the backend uses", { skip: !hasHelm },
     role,
     /resources: \["secrets"\]\s+verbs: \["create", "get", "list", "patch", "delete"\]/,
   );
+  assert.match(role, /resources: \["resourcequotas"\]\s+verbs: \["get", "list"\]/);
   assert.ok(!/persistentvolumeclaims|"\*"/.test(role), "no PVC access, no wildcards");
 });
+
+test(
+  "chart: the ResourceQuota is optional and caps requests, pods and storage",
+  { skip: !hasHelm },
+  () => {
+    const off = spawnSync(
+      "helm",
+      ["template", "o", "charts/overlord", "--show-only", "templates/agents-resourcequota.yaml"],
+      { encoding: "utf8" },
+    );
+    assert.notEqual(off.status, 0, "disabled by default: nothing to render");
+    const quota = render(
+      "agents-resourcequota.yaml",
+      "agents.quota.enabled=true",
+      "agents.quota.cpu=8",
+    );
+    assert.match(quota, /kind: ResourceQuota/);
+    assert.match(quota, /requests\.cpu: "8"/);
+    for (const key of ["requests.memory", "pods", "persistentvolumeclaims", "requests.storage"])
+      assert.ok(quota.includes(key + ":"), key);
+  },
+);
 
 test("chart: the RoleBinding targets the controller ServiceAccount", { skip: !hasHelm }, () => {
   const binding = render("agents-rolebinding.yaml", "controllerServiceAccount.name=runner");
