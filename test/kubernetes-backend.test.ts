@@ -333,7 +333,7 @@ test("capabilities, configurationKey and validateDefinition", () => {
 });
 
 test("validateDefinition rejects initialize and maxAgeHours, pointing at an image of their own in base", () => {
-  const { backend } = setup();
+  const { backend } = setup({ networkPolicies: true });
   const definition = spec().definition;
   const blueprint = definition.blueprint!;
   const withSteps = backend.validateDefinition({
