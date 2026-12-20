@@ -397,9 +397,20 @@ if (activeSettings.execution.enabled) {
   }
 }
 const providerRoutes = await providers.httpExtensions(providerHost);
-const { server, close } = createOverlordServer(
+const executionPort = process.env.OVERLORD_EXECUTION_PORT
+  ? Number(process.env.OVERLORD_EXECUTION_PORT)
+  : undefined;
+if (
+  executionPort !== undefined &&
+  (!Number.isInteger(executionPort) || executionPort < 1 || executionPort > 65535)
+)
+  throw new Error("Invalid OVERLORD_EXECUTION_PORT");
+const { server, executionServer, close } = createOverlordServer(
   store,
-  { apiToken: process.env.OVERLORD_API_TOKEN ?? "" },
+  {
+    apiToken: process.env.OVERLORD_API_TOKEN ?? "",
+    ...(executionPort === undefined ? {} : { executionPort }),
+  },
   [
     {
       protectedRouter: unifiedWorkHttp(
@@ -484,6 +495,11 @@ if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Invali
 server.listen(port, host, () =>
   console.log("Overlord single v2 engine listening on http://" + host + ":" + port),
 );
+if (executionServer && executionPort !== undefined)
+  // Same host as the main listener unless overridden: in a cluster agents reach it via the Service.
+  executionServer.listen(executionPort, process.env.OVERLORD_EXECUTION_HOST ?? host, () =>
+    console.log("Overlord execution endpoint listening on port " + executionPort),
+  );
 async function shutdown() {
   stopProviders();
   await close();

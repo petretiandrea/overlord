@@ -7,6 +7,8 @@ import { EnvironmentError } from "@overlord/core/domain";
 import { z } from "zod";
 export interface ServerConfig {
   apiToken: string;
+  /** When set, execution routes live on a second listener (ADR 0010); the caller listens on it. */
+  executionPort?: number;
 }
 export interface HttpExtension {
   beforeDeleteAgent?(id: string): void;
@@ -14,6 +16,8 @@ export interface HttpExtension {
   /** Counters for /health; throw to report the service as unhealthy. */
   health?(): Record<string, number>;
   publicRouter?: Router;
+  /** Agent-facing routes (tools, Linear, GitHub credentials), authenticated by the execution token. */
+  executionRouter?: Router;
   protectedRouter?: Router;
   close(): Promise<void>;
 }
@@ -40,7 +44,7 @@ export function createOverlordServer(
   store: AgentStore,
   config: ServerConfig,
   extensions: HttpExtension[] = [],
-): { server: Server; close: () => Promise<void> } {
+): { server: Server; executionServer?: Server; close: () => Promise<void> } {
   if (!config.apiToken) throw new Error("OVERLORD_API_TOKEN required");
   const app = express();
   const uiRoot = join(import.meta.dirname, "..", "dist", "ui");
@@ -58,6 +62,19 @@ export function createOverlordServer(
     }
   });
   for (const extension of extensions) if (extension.publicRouter) app.use(extension.publicRouter);
+  const executionApp = config.executionPort === undefined ? undefined : express();
+  for (const extension of extensions)
+    if (extension.executionRouter) (executionApp ?? app).use(extension.executionRouter);
+  if (executionApp)
+    // Answer 404 on the main port before the API-token check, so agents see the route is not here.
+    for (const extension of extensions)
+      for (const layer of (
+        extension.executionRouter as unknown as
+          { stack: { route?: { path: string } }[] } | undefined
+      )?.stack ?? [])
+        if (layer.route)
+          app.all(layer.route.path, (_req, res) => res.status(404).json({ error: "Not found" }));
+  executionApp?.use((_req, res) => res.status(404).json({ error: "Not found" }));
   app.use(express.json({ limit: "1mb" }));
   app.use((req, res, next) => {
     const provided = Buffer.from(req.headers.authorization?.replace(/^Bearer /i, "") ?? "");
@@ -141,16 +158,19 @@ export function createOverlordServer(
   };
   app.use(errors);
   const server = createServer(app);
+  const executionServer = executionApp && createServer(executionApp);
   return {
     server,
+    ...(executionServer ? { executionServer } : {}),
     close: async () => {
-      await new Promise<void>((resolve, reject) =>
-        server.close((error) =>
-          error && (error as NodeJS.ErrnoException).code !== "ERR_SERVER_NOT_RUNNING"
-            ? reject(error)
-            : resolve(),
-        ),
-      );
+      for (const listener of executionServer ? [server, executionServer] : [server])
+        await new Promise<void>((resolve, reject) =>
+          listener.close((error) =>
+            error && (error as NodeJS.ErrnoException).code !== "ERR_SERVER_NOT_RUNNING"
+              ? reject(error)
+              : resolve(),
+          ),
+        );
       await Promise.all(extensions.map((extension) => extension.close()));
     },
   };
