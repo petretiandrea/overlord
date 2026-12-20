@@ -133,6 +133,12 @@ let providerHost!: ProviderHost;
       sharedPathProbe: workerDocker
         ? (signal) => probeSharedPaths(dataDir, workerDocker, signal)
         : undefined,
+      // Execution may be enabled after startup, so the startup prebuild cannot be relied on.
+      prepareBase: (blueprint) =>
+        prepareExecutionImages(
+          [{ backend: "docker", blueprint }],
+          workerDocker ?? ((args: string[], s: AbortSignal) => run("docker", args, { signal: s })),
+        ),
     });
     const backends = new Map<string, ExecutionBackend>([["docker", localDocker]]);
     // Image ports registered per backend key beside the backend (ADR 0007, punto 2).
