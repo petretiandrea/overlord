@@ -79,6 +79,11 @@ jobs:
             node_image: ""
     name: kubernetes (${{ matrix.name }})
     steps:
+      # Two kind nodes, three images and node_modules: the runner's disk is otherwise too small.
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -h /
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
