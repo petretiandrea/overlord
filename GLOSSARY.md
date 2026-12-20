@@ -26,6 +26,14 @@ _Avoid_: preset (sono i passi di installazione, non l'immagine)
 **Abbinamento workspace↔backend**:
 Il provider di workspace che un backend usa, fissato quando il backend viene registrato.
 
+**Endpoint d'esecuzione**:
+La superficie del controller che un agente chiama durante un'esecuzione (strumenti, Linear, credenziali GitHub), autorizzata dal token d'esecuzione.
+_Avoid_: tools URL, API strumenti
+
+**Token d'esecuzione**:
+La credenziale che il controller rilascia a una singola esecuzione per usare l'endpoint d'esecuzione; vale finché l'esecuzione è attiva.
+_Avoid_: token del Work, repository tools token
+
 **Readiness check**:
 Una singola verifica di ciò che serve perché un agente possa partire, con l'esito e il rimedio.
 _Avoid_: spawn check, preflight check
