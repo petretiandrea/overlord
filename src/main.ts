@@ -30,6 +30,7 @@ import {
 } from "./builtin-providers.js";
 import { KnowledgeInstructions, KnowledgeStore, knowledgeHttp } from "./knowledge.js";
 import { prepareExecutionImages } from "./images.js";
+import { BackendCatalog } from "./backend-catalog.js";
 import { spawnCheckHttp } from "./spawn-check.js";
 import { githubToolchainDetector } from "./toolchain.js";
 import { routingHttp } from "./routing-http.js";
@@ -64,6 +65,7 @@ const dataDir = resolve(process.env.OVERLORD_DATA_DIR ?? ".overlord");
 await mkdir(dataDir, { recursive: true, mode: 0o700 });
 const workerDocker = await verifyRuntimeWorker(dataDir);
 const dockerBackends = new Map<string, DockerExecutionBackend>();
+const backendCatalog = new BackendCatalog();
 
 const codexCredentials = new CodexChatGptCredentials(dataDir);
 const claudeCredentials = new ClaudeCredentials(dataDir);
@@ -131,6 +133,8 @@ let providerHost!: ProviderHost;
         }),
       ],
     ]);
+    // Backend key → workspace provider key, declared where each backend is registered.
+    const backendWorkspaces = new Map<string, string>([["docker", "directory"]]);
     const workspaceProviders = new Map<string, WorkspaceManager>([
       ["directory", new DirectoryWorkspaces(workspaceRoot, join(dataDir, "v2-archives"))],
     ]);
@@ -164,6 +168,7 @@ let providerHost!: ProviderHost;
       const remoteOwner = createHash("sha256").update(`${owner}:${remote.id}`).digest("hex");
       const workspaces = new SshWorkspaces(transport, remote.workspaceRoot, remoteOwner);
       workspaceProviders.set(remote.id, workspaces);
+      backendWorkspaces.set(remote.id, remote.id);
       backends.set(
         remote.id,
         new DockerExecutionBackend(
@@ -178,6 +183,13 @@ let providerHost!: ProviderHost;
         ),
       );
     }
+    // Each backend declares at registration which workspace provider it works with.
+    for (const [key, backend] of backends)
+      backendCatalog.register({
+        key,
+        capabilities: backend.capabilities(),
+        workspaceProvider: backendWorkspaces.get(key) ?? key,
+      });
     for (const [key, backend] of backends)
       if (backend instanceof DockerExecutionBackend) dockerBackends.set(key, backend);
     resources = new EnvironmentService(
@@ -378,6 +390,7 @@ const work = new UnifiedWorkService(
   githubToolchainDetector((repository) =>
     githubAuth.lease(repository, { permissions: { contents: "read" } }),
   ),
+  backendCatalog,
 );
 if (activeSettings.execution.enabled) {
   const environments = configuration.peek().environments;
@@ -421,7 +434,7 @@ const { server, executionServer, close } = createOverlordServer(
       close: async () => {},
     },
     {
-      protectedRouter: routingHttp(configuration, environmentRepository, scheduler),
+      protectedRouter: routingHttp(configuration, environmentRepository, scheduler, backendCatalog),
       health: () => {
         const executions = environmentRepository.listExecutions();
         const count = (status: string) => executions.filter((e) => e.status === status).length;
@@ -440,6 +453,7 @@ const { server, executionServer, close } = createOverlordServer(
     createSetupIntegration(dataDir),
     claudeCredentialsHttp(claudeCredentials),
     spawnCheckHttp({
+      backends: backendCatalog,
       environment: (id) =>
         configuration.peek().environments.find((entry) => entry.id === id) ?? null,
       agents: () =>

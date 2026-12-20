@@ -1,6 +1,7 @@
 import express from "express";
 import { EnvironmentError } from "@overlord/core/domain";
 import type { SqliteExecutionRepository } from "@overlord/core/adapters/sqlite-executions";
+import type { BackendCatalog } from "./backend-catalog.js";
 import type { FileBindingConfigurationStore } from "./orchestration-config-store.js";
 
 export interface EngineControl {
@@ -12,8 +13,12 @@ export function routingHttp(
   configuration: FileBindingConfigurationStore,
   repository: SqliteExecutionRepository,
   control?: EngineControl,
+  backends?: BackendCatalog,
 ) {
   const router = express.Router();
+  router.get("/backends", (_request, response) => {
+    response.json(backends?.list() ?? []);
+  });
   for (const method of ["put", "delete"] as const)
     router[method]("/definitions/:collection/:id", async (request, response) => {
       const collection = String(request.params.collection);
@@ -37,14 +42,14 @@ export function routingHttp(
           const definition = request.body.definition;
           if (!definition || definition.id !== id)
             throw new EnvironmentError("policy_denied", "ID definizione non corrisponde");
-          if (collection === "environments" && definition.backend === "docker") {
+          if (collection === "environments" && backends?.requiresBlueprint(definition.backend)) {
             const extra = Object.keys(definition.configuration ?? {}).filter(
               (key) => key !== "user",
             );
             if (!definition.blueprint)
               throw new EnvironmentError(
                 "policy_denied",
-                "Un ambiente Docker si definisce con il suo blueprint (immagine di base, installazione, setup, verifica).",
+                "Questo ambiente si definisce con il suo blueprint (immagine di base, installazione, setup, verifica).",
               );
             if (extra.length)
               throw new EnvironmentError(

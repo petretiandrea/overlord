@@ -10,6 +10,16 @@ export interface AgentDefinition {
   updatedAt: string;
 }
 
+/** What `GET /backends` says about a registered backend (ADR 0007). */
+export interface BackendInfo {
+  key: string;
+  capabilities: { blueprint: "required" | "unsupported" };
+  workspaceProvider: string;
+}
+/** Whether the backend declares that its environments are defined by a blueprint. */
+export const needsBlueprint = (backends: BackendInfo[], key: string) =>
+  backends.find((backend) => backend.key === key)?.capabilities.blueprint === "required";
+
 export class ApiError extends Error {
   constructor(
     message: string,

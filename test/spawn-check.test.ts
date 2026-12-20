@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { DockerExecutionBackend } from "../packages/docker/src/execution-backend.js";
+import { BackendCatalog } from "../src/backend-catalog.js";
 import { spawnCheck, type SpawnCheckDeps } from "../src/spawn-check.js";
 
 const blueprint = {
@@ -16,6 +17,18 @@ const signal = () => AbortSignal.timeout(5000);
 
 function deps(overrides: Partial<SpawnCheckDeps> = {}): SpawnCheckDeps {
   return {
+    backends: new BackendCatalog([
+      {
+        key: "docker",
+        capabilities: {
+          exec: true,
+          blueprint: "required",
+          persistentVolume: true,
+          cancellation: true,
+        },
+        workspaceProvider: "directory",
+      },
+    ]),
     environment: (id) =>
       id === "env"
         ? { id, backend: "docker", blueprint, configuration: { user: "1000:1000" } }
