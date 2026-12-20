@@ -24,14 +24,8 @@ export interface SpawnCheckDeps {
   claudeConfigured(): Promise<boolean>;
   codexLoggedIn(): Promise<boolean>;
   githubConfigured(): boolean;
-  /** Read-only image look; absent for backends without an image concept. */
-  image?(
-    environmentId: string,
-    blueprint: EnvironmentBlueprint,
-    tools: string[],
-    build: boolean,
-    signal: AbortSignal,
-  ): Promise<{ state: "missing" | "stale" | "building" | "ready"; missing: string[] }>;
+  /** Where a failed background image build is reported. */
+  onImageBuildError?(error: unknown): void;
 }
 
 const loginCredential: Record<Provider, string> = { codex: "codex.login", claude: "claude.login" };
@@ -138,15 +132,20 @@ export async function spawnCheck(
     });
 
   // 3. The image: built, current, and carrying the tools the agent runs.
-  if (blueprintRequired && environment.blueprint && deps.image) {
+  const images = deps.backends.imagesOf(environment.backend);
+  if (blueprintRequired && environment.blueprint && images) {
     const tools = ["git", "gh", "node", ...providers];
-    const image = await deps.image(
-      environment.id,
-      environment.blueprint,
-      tools,
-      input.build ?? false,
-      signal,
-    );
+    let image = await images.check(environment.blueprint, tools, signal);
+    if (input.build && (image.state === "missing" || image.state === "stale")) {
+      // Background: the build can take minutes and outlives this request.
+      images
+        .prepare(environment.blueprint, AbortSignal.timeout(3_600_000))
+        .catch(
+          deps.onImageBuildError ??
+            ((error) => console.error("Environment image build failed:", error)),
+        );
+      image = { state: "building", missing: [] };
+    }
     if (image.state === "building")
       add({
         id: "image",

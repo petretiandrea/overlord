@@ -10,6 +10,7 @@ import {
   type AgentRuntime,
   type Command,
   type ExternalActionPublisher,
+  type EnvironmentImages,
   type ExecutionBackend,
   type WorkspaceManager,
 } from "@overlord/core/application";
@@ -65,7 +66,6 @@ const dataDir = resolve(process.env.OVERLORD_DATA_DIR ?? ".overlord");
 
 await mkdir(dataDir, { recursive: true, mode: 0o700 });
 const workerDocker = await verifyRuntimeWorker(dataDir);
-const dockerBackends = new Map<string, DockerExecutionBackend>();
 const backendCatalog = new BackendCatalog();
 
 const codexCredentials = new CodexChatGptCredentials(dataDir);
@@ -127,15 +127,29 @@ let providerHost!: ProviderHost;
     };
     const workspaceRoot = join(dataDir, "v2-workspaces");
     const owner = createHash("sha256").update(dataDir).digest("hex");
-    const backends = new Map<string, ExecutionBackend>([
+    const localDocker = new DockerExecutionBackend(owner, workspaceRoot, workerDocker, {
+      allowNetworkEgress: settings.execution.enabled && settings.execution.allowNetworkEgress,
+      sharedPathProbe: workerDocker
+        ? (signal) => probeSharedPaths(dataDir, workerDocker, signal)
+        : undefined,
+    });
+    const backends = new Map<string, ExecutionBackend>([["docker", localDocker]]);
+    // Image ports registered per backend key beside the backend (ADR 0007, punto 2).
+    const backendImages = new Map<string, EnvironmentImages>([
       [
         "docker",
-        new DockerExecutionBackend(owner, workspaceRoot, workerDocker, {
-          allowNetworkEgress: settings.execution.enabled && settings.execution.allowNetworkEgress,
-          sharedPathProbe: workerDocker
-            ? (signal) => probeSharedPaths(dataDir, workerDocker, signal)
-            : undefined,
-        }),
+        {
+          check: (blueprint, tools, signal) => localDocker.checkImage(blueprint, tools, signal),
+          prepare: async (blueprint, signal, options) => {
+            // The bundled base image is built by the controller's own Docker.
+            await prepareExecutionImages(
+              [{ backend: "docker", blueprint }],
+              workerDocker ??
+                ((args: string[], s: AbortSignal) => run("docker", args, { signal: s })),
+            );
+            await localDocker.prepareImage(blueprint, signal, options);
+          },
+        },
       ],
     ]);
     // Backend key → workspace provider key, declared where each backend is registered.
@@ -174,19 +188,22 @@ let providerHost!: ProviderHost;
       const workspaces = new SshWorkspaces(transport, remote.workspaceRoot, remoteOwner);
       workspaceProviders.set(remote.id, workspaces);
       backendWorkspaces.set(remote.id, remote.id);
-      backends.set(
-        remote.id,
-        new DockerExecutionBackend(
-          remoteOwner,
-          workspaces.root,
-          transport.docker(remote.dockerSocket),
-          {
-            backendKey: remote.id,
-            allowNetworkEgress: settings.execution.enabled && settings.execution.allowNetworkEgress,
-            mountResolver: (workspace, signal) => workspaces.mountPath(workspace, signal),
-          },
-        ),
+      const remoteDocker = new DockerExecutionBackend(
+        remoteOwner,
+        workspaces.root,
+        transport.docker(remote.dockerSocket),
+        {
+          backendKey: remote.id,
+          allowNetworkEgress: settings.execution.enabled && settings.execution.allowNetworkEgress,
+          mountResolver: (workspace, signal) => workspaces.mountPath(workspace, signal),
+        },
       );
+      backends.set(remote.id, remoteDocker);
+      backendImages.set(remote.id, {
+        check: (blueprint, tools, signal) => remoteDocker.checkImage(blueprint, tools, signal),
+        prepare: (blueprint, signal, options) =>
+          remoteDocker.prepareImage(blueprint, signal, options),
+      });
     }
     // Each backend declares at registration which workspace provider it works with.
     for (const [key, backend] of backends)
@@ -196,13 +213,12 @@ let providerHost!: ProviderHost;
         workspaceProvider: backendWorkspaces.get(key) ?? key,
         validateDefinition: backend.validateDefinition?.bind(backend),
         preflight: backend.preflight?.bind(backend),
+        ...(backendImages.has(key) ? { images: backendImages.get(key)! } : {}),
       });
     // Problems found at startup are logged and shown in "Verifica ambiente"; they never stop the controller.
     void backendCatalog
       .runPreflights(AbortSignal.timeout(300_000), (line) => console.warn(line))
       .catch((error) => console.error("Backend preflight failed:", error));
-    for (const [key, backend] of backends)
-      if (backend instanceof DockerExecutionBackend) dockerBackends.set(key, backend);
     resources = new EnvironmentService(
       environmentRepository,
       backends,
@@ -410,18 +426,14 @@ const work = new UnifiedWorkService(
 );
 if (activeSettings.execution.enabled) {
   const environments = configuration.peek().environments;
-  await prepareExecutionImages(
-    environments,
-    workerDocker ?? ((args: string[], signal: AbortSignal) => run("docker", args, { signal })),
-  );
   // Prebuild (and refresh stale) environment images so the first Work does not wait for a build.
   for (const environment of environments) {
-    const backend = dockerBackends.get(environment.backend);
-    if (backend && environment.blueprint)
+    const images = backendCatalog.imagesOf(environment.backend);
+    if (images && environment.blueprint)
       // A failed prebuild must not keep the controller down: the first Work retries the build and
       // "Verifica ambiente" reports the missing image.
-      await backend
-        .prepareImage(environment.blueprint, AbortSignal.timeout(3_600_000), { refresh: true })
+      await images
+        .prepare(environment.blueprint, AbortSignal.timeout(3_600_000), { refresh: true })
         .catch((error) => console.error(`Image prebuild failed for ${environment.id}:`, error));
   }
 }
@@ -496,27 +508,6 @@ const { server, executionServer, close } = createOverlordServer(
           () => false,
         )),
       githubConfigured: () => githubAuth.status().configured,
-      image: async (environmentId, blueprint, tools, build, signal) => {
-        const environment = configuration
-          .peek()
-          .environments.find((entry) => entry.id === environmentId);
-        const backend = environment && dockerBackends.get(environment.backend);
-        if (!backend) return { state: "ready", missing: [] };
-        const current = await backend.checkImage(blueprint, tools, signal);
-        if (build && (current.state === "missing" || current.state === "stale")) {
-          // Background: the build can take minutes and outlives this request.
-          void (async () => {
-            await prepareExecutionImages(
-              [{ backend: environment.backend, blueprint }],
-              workerDocker ??
-                ((args: string[], signal: AbortSignal) => run("docker", args, { signal })),
-            );
-            await backend.prepareImage(blueprint, AbortSignal.timeout(3_600_000));
-          })().catch((error) => console.error("Environment image build failed:", error));
-          return { state: "building", missing: [] };
-        }
-        return current;
-      },
     }),
     createAgentSettingsIntegration(dataDir),
     knowledgeHttp(knowledge),

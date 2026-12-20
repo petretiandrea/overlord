@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import type { EnvironmentImages, ImageStatus } from "@overlord/core/application";
 import { DockerExecutionBackend } from "../packages/docker/src/execution-backend.js";
 import { BackendCatalog } from "../src/backend-catalog.js";
 import { spawnCheck, type SpawnCheckDeps } from "../src/spawn-check.js";
@@ -15,6 +16,25 @@ const blueprint = {
 };
 const signal = () => AbortSignal.timeout(5000);
 
+const fakeImages = (
+  check: EnvironmentImages["check"] = async () => ({ state: "ready", missing: [] }),
+  prepare: EnvironmentImages["prepare"] = async () => {},
+): EnvironmentImages => ({ check, prepare });
+const catalog = (images?: EnvironmentImages) =>
+  new BackendCatalog([
+    {
+      key: "docker",
+      capabilities: {
+        exec: true,
+        blueprint: "required",
+        persistentVolume: true,
+        cancellation: true,
+      },
+      workspaceProvider: "directory",
+      ...(images ? { images } : {}),
+    },
+  ]);
+
 function deps(overrides: Partial<SpawnCheckDeps> = {}): SpawnCheckDeps {
   return {
     backends: new BackendCatalog([
@@ -27,6 +47,7 @@ function deps(overrides: Partial<SpawnCheckDeps> = {}): SpawnCheckDeps {
           cancellation: true,
         },
         workspaceProvider: "directory",
+        images: fakeImages(),
       },
     ]),
     environment: (id) =>
@@ -41,7 +62,6 @@ function deps(overrides: Partial<SpawnCheckDeps> = {}): SpawnCheckDeps {
     claudeConfigured: async () => true,
     codexLoggedIn: async () => true,
     githubConfigured: () => true,
-    image: async () => ({ state: "ready", missing: [] }),
     ...overrides,
   };
 }
@@ -92,8 +112,8 @@ test("an unknown environment or agent is reported, not thrown", async () => {
 });
 
 test("image states: missing and stale block, missing tools block, building does not", async () => {
-  const run = (image: SpawnCheckDeps["image"]) =>
-    spawnCheck(deps({ image }), { environmentId: "env" }, signal());
+  const run = (check: () => Promise<ImageStatus>) =>
+    spawnCheck(deps({ backends: catalog(fakeImages(check)) }), { environmentId: "env" }, signal());
   assert.equal((await run(async () => ({ state: "missing", missing: [] }))).ready, false);
   assert.equal((await run(async () => ({ state: "stale", missing: [] }))).ready, false);
   const tools = await run(async () => ({ state: "ready", missing: ["claude"] }));
@@ -116,15 +136,49 @@ test("the tools probed are git, gh, node and the runtime of the agents in use", 
         { id: "b", name: "B", enabled: true, provider: "codex" },
         { id: "c", name: "C", enabled: false, provider: "codex" },
       ],
-      image: async (_id, _blueprint, tools) => {
-        probed = tools;
-        return { state: "ready", missing: [] };
-      },
+      backends: catalog(
+        fakeImages(async (_blueprint, tools) => {
+          probed = [...tools];
+          return { state: "ready", missing: [] };
+        }),
+      ),
     }),
     { environmentId: "env" },
     signal(),
   );
   assert.deepEqual(probed, ["git", "gh", "node", "claude", "codex"]);
+});
+
+test("a backend without an image port skips the image check", async () => {
+  const result = await spawnCheck(
+    deps({ backends: catalog() }),
+    { environmentId: "env" },
+    signal(),
+  );
+  assert.equal(result.ready, true);
+  assert.equal(find(result, "image").length, 0);
+});
+
+test("build starts the preparation in the background only when the image is missing or stale", async () => {
+  const prepared: unknown[] = [];
+  const images = (state: ImageStatus["state"]) =>
+    fakeImages(
+      async () => ({ state, missing: [] }),
+      async (bp, _signal, options) => {
+        prepared.push([bp, options]);
+      },
+    );
+  const run = (state: ImageStatus["state"]) =>
+    spawnCheck(
+      deps({ backends: catalog(images(state)) }),
+      { environmentId: "env", build: true },
+      signal(),
+    );
+  const missing = await run("missing");
+  assert.equal(find(missing, "image")[0].status, "building");
+  assert.equal(prepared.length, 1);
+  await run("ready");
+  assert.equal(prepared.length, 1);
 });
 
 test("checkImage is read-only: it never builds and reports what is missing", async () => {
