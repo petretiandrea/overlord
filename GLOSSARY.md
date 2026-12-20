@@ -34,6 +34,14 @@ _Avoid_: tools URL, API strumenti
 La credenziale che il controller rilascia a una singola esecuzione per usare l'endpoint d'esecuzione; vale finché l'esecuzione è attiva.
 _Avoid_: token del Work, repository tools token
 
+**Rete isolata** (`isolated`):
+Un ambiente senza alcuna rete: né internet, né il controller, né DNS. Nessun agente può usarla, perché ogni agente chiede `egress`.
+_Avoid_: rete solo-controller
+
+**Rete in uscita** (`egress`):
+Un ambiente con accesso a internet e all'endpoint d'esecuzione del controller; la rete interna dell'installazione può restare esclusa.
+_Avoid_: rete aperta, bridge
+
 **Readiness check**:
 Una singola verifica di ciò che serve perché un agente possa partire, con l'esito e il rimedio.
 _Avoid_: spawn check, preflight check
