@@ -5,3 +5,16 @@ type: application
 version: 0.1.0
 appVersion: "0.1.0"
 kubeVersion: ">=1.30.0-0"
+dependencies:
+  # Vendored: charts/overlord/charts/application-*.tgz and Chart.lock are committed (ADR 0014), so
+  # `helm install ./charts/overlord` needs no `helm dependency build`. Update on purpose with
+  # `helm dependency update charts/overlord`.
+  - name: application
+    alias: controller
+    version: "~9.3"
+    repository: https://stakater.github.io/stakater-charts
+  - name: application
+    alias: cloudflared
+    version: "~9.3"
+    repository: https://stakater.github.io/stakater-charts
+    condition: cloudflared.enabled

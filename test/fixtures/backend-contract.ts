@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import { EnvironmentError } from "@overlord/core/domain";
@@ -219,6 +219,29 @@ export function executionBackendContract(
 }
 
 /**
+ * Windows has no process groups, and `taskkill /T` follows Windows parent links, which MSYS (the
+ * sh of Git for Windows) breaks: a forked child can be re-parented to a dead intermediate process,
+ * so `sleep` escaped the kill and kept the stdio pipes open (the cancel then hung until it ended).
+ * MSYS keeps real POSIX process groups assigned at fork, so we resolve the MSYS pid of the leader
+ * from its Windows pid and kill the whole group; taskkill stays as a fallback for the tree.
+ */
+function killWindowsProcessGroup(winpid: number, knownGroup?: string): string | undefined {
+  let group = knownGroup;
+  if (!group) {
+    // Resolved on the first kill and then remembered: once the leader is dead it is no longer listed.
+    const table = spawnSync("ps", ["-W"], { encoding: "utf8" });
+    const row = table.stdout
+      ?.split("\n")
+      .map((line) => line.trim().split(/\s+/))
+      .find((columns) => columns[3] === String(winpid));
+    if (row?.[0] && /^\d+$/.test(row[0])) group = row[0];
+  }
+  if (group) spawnSync("sh", ["-c", 'kill -9 -- "-$1"', "kill-group", group], { stdio: "ignore" });
+  spawnSync("taskkill", ["/pid", String(winpid), "/T", "/F"], { stdio: "ignore" });
+  return group;
+}
+
+/**
  * Fake backend whose exec really runs the command (in its own process group) on the host, with
  * /workspace mapped to the folder in the spec, so the shared exec cases are meaningful on it.
  */
@@ -242,10 +265,10 @@ export class ProcessFakeBackend extends FakeBackend {
         detached: true,
         stdio: ["pipe", "pipe", "pipe"],
       });
+      let group: string | undefined;
       const kill = () => {
         if (child.pid === undefined) return;
-        if (process.platform === "win32")
-          spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore" });
+        if (process.platform === "win32") group = killWindowsProcessGroup(child.pid, group);
         else process.kill(-child.pid, "SIGKILL");
       };
       let output = "";
@@ -261,12 +284,18 @@ export class ProcessFakeBackend extends FakeBackend {
       child.stdout.on("data", collect);
       child.stderr.on("data", collect);
       child.on("error", reject);
+      let killer: NodeJS.Timeout | undefined;
       child.on("close", (code) => {
+        clearInterval(killer);
         signal.removeEventListener("abort", onAbort);
         if (signal.aborted) reject(signal.reason);
         else resolve({ exitCode: code ?? 1, output });
       });
-      const onAbort = () => kill();
+      const onAbort = () => {
+        kill();
+        // A child forked while the group was being killed can slip past: keep killing until closed.
+        killer = setInterval(kill, 250);
+      };
       signal.addEventListener("abort", onAbort, { once: true });
       if (command.input !== undefined) child.stdin.end(command.input);
       else child.stdin.end();
