@@ -237,3 +237,25 @@ jobs:
         run: |
           source "$RUNNER_TEMP/k8s.env"
           node --import tsx --test --test-reporter=spec test/kubernetes-network-kind.test.ts
+      # The only clash that remains: the agents Namespace is cluster-scoped and remembers the
+      # namespace of the release that created it. Same name, another namespace: Helm refuses
+      # until the annotation is moved (documented in docs/guida/kubernetes.md).
+      - name: Install under the same name in another namespace needs the adoption step
+        run: |
+          helm uninstall ovl --namespace overlord-ci --wait
+          kubectl create namespace overlord-ci2
+          if helm install ovl charts/overlord --namespace overlord-ci2 $CHART_SET > "$RUNNER_TEMP/adopt.log" 2>&1; then
+            cat "$RUNNER_TEMP/adopt.log"; exit 1
+          fi
+          cat "$RUNNER_TEMP/adopt.log"
+          grep -q "invalid ownership metadata" "$RUNNER_TEMP/adopt.log"
+          kubectl annotate namespace ovl-agents meta.helm.sh/release-namespace=overlord-ci2 --overwrite
+          helm install ovl charts/overlord --namespace overlord-ci2 $CHART_SET --wait --timeout 8m
+        env:
+          CHART_SET: >-
+            --set controller.deployment.image.repository=overlord
+            --set controller.deployment.image.tag=ci
+            --set controller.deployment.image.pullPolicy=Never
+            --set agents.image.repository=overlord-agent-test
+            --set agents.image.tag=ci
+            --set networkPolicy.enabled=true

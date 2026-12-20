@@ -203,7 +203,31 @@ rilegge le ConfigMap. La strategia è `Recreate`. Anche l'eliminazione semplice 
 (`preStop`, fino a circa 100 secondi, `terminationGracePeriodSeconds: 120`): i Work più lunghi sono
 interrotti. `helm upgrade` evita questo limite.
 
-`helm uninstall` lascia il PVC del controller, il Secret generato e il namespace agenti.
+`helm uninstall` lascia il PVC del controller, il Secret generato e il namespace agenti
+(`helm.sh/resource-policy: keep`).
+
+### Disinstallare e reinstallare
+
+- **Stesso nome di release, stesso namespace** (provato in CI): `helm install` riadotta da solo il
+  namespace agenti, il Secret (stesso token API) e il PVC (stessi dati).
+- **Stesso nome di release, namespace diverso del controller**: Helm rifiuta con `invalid ownership
+  metadata` sul Namespace `<release>-agents`, che è cluster-scoped e ricorda il namespace della release
+  che lo ha creato. Sposta l'annotazione e reinstalla (provato in CI):
+
+  ```sh
+  kubectl annotate namespace <release>-agents meta.helm.sh/release-namespace=<nuovo-namespace> --overwrite
+  helm install <release> ./charts/overlord --namespace <nuovo-namespace>
+  ```
+
+  Il Secret e il PVC stanno nel namespace del controller: nel nuovo namespace ne nascono di nuovi
+  (token nuovo, dati vuoti). Per tenere i vecchi, ricreali nel nuovo namespace prima dell'install.
+- **Rimozione completa**: dopo `helm uninstall` cancella a mano ciò che resta (i PVC dei Work
+  archiviati sono nel namespace agenti e se ne vanno con lui):
+
+  ```sh
+  kubectl delete namespace <release>-agents
+  kubectl -n <namespace> delete secret <release>-secrets pvc <release>-data
+  ```
 
 ## Pulizia dei PVC archiviati
 
