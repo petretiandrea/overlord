@@ -172,7 +172,7 @@ test("Claude Code runtime fails closed on errors, bad settings and ambiguous cre
   await assert.rejects(both.start(request(), signal()), /CLAUDE_CODE_OAUTH_TOKEN/);
   const missingCli = new ClaudeCodeRuntime(
     async (_r, command) => ({ exitCode: command.executable === "claude" ? 127 : 0, output: "" }),
-    async () => ({ env: { ANTHROPIC_API_KEY: "a" } }),
+    async () => ({ env: { CLAUDE_CODE_OAUTH_TOKEN: "a" } }),
   );
   await assert.rejects(missingCli.start(request(), signal()), /does not provide Claude Code CLI/);
 });
