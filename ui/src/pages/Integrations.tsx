@@ -22,8 +22,13 @@ interface ClaudeStatus {
   kind: "oauth" | "api_key" | null;
 }
 
+type CodexLogin = {
+  state: "active" | "in_use" | "login_required";
+  workId: string | null;
+};
 export function IntegrationsPage() {
   const [codex, setCodex] = useState(false);
+  const [codexLogin, setCodexLogin] = useState<CodexLogin | null>(null);
   const [claude, setClaude] = useState<ClaudeStatus>({
     configured: false,
     source: null,
@@ -54,7 +59,7 @@ export function IntegrationsPage() {
     try {
       const [codexState, claudeState, loginJob, githubState, linearState, config] =
         await Promise.all([
-          api<{ codex: boolean }>("/setup/status"),
+          api<{ codex: boolean; login?: CodexLogin }>("/setup/status"),
           api<ClaudeStatus>("/setup/claude"),
           api<LoginJob | null>("/setup/job"),
           api<{ configured: boolean; slug?: string }>("/github/app/status"),
@@ -62,6 +67,7 @@ export function IntegrationsPage() {
           api<LinearConfig>("/linear/config"),
         ]);
       setCodex(codexState.codex);
+      setCodexLogin(codexState.login ?? null);
       setClaude(claudeState);
       setJob(loginJob);
       setGithub(githubState);
@@ -159,11 +165,30 @@ export function IntegrationsPage() {
       <div className="integration-grid">
         <Panel
           title="Codex ChatGPT"
-          action={<Badge value={codex ? "Connesso" : "Da connettere"} />}
+          action={
+            <Badge
+              value={
+                codexLogin?.state === "login_required"
+                  ? "Login richiesto"
+                  : codex
+                    ? "Connesso"
+                    : "Da connettere"
+              }
+            />
+          }
         >
           <p className="panel-description">
             Usa il tuo abbonamento ChatGPT. Il login è condiviso tra i workspace Overlord.
           </p>
+          {codexLogin && (
+            <p className="panel-description">
+              {codexLogin.state === "login_required"
+                ? "Login richiesto: il login salvato non è più valido, rinnovalo."
+                : codexLogin.state === "in_use"
+                  ? `In uso dal Work ${codexLogin.workId ?? ""}. Gli altri Work Codex restano in coda.`
+                  : "Login attivo: libero per la prossima esecuzione."}
+            </p>
+          )}
           <div className="actions-row">
             <button
               className="button button-primary"
