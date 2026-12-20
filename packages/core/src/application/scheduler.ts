@@ -20,6 +20,7 @@ import {
   type ScheduledExecution,
   type SessionContinuityPolicy,
 } from "../domain/execution-policy.js";
+import { AgentLoginLease } from "./login-lease.js";
 import { EnvironmentError } from "../domain/environment-policy.js";
 import { SessionUnavailable, budgetExceeded } from "../domain/execution-policy.js";
 import type { WorkMigrationRecord } from "../domain/execution-policy.js";
@@ -57,6 +58,7 @@ export interface ExecutionRepository {
     until: number,
     capacity: number,
     expired: boolean,
+    eligible?: (execution: ScheduledExecution) => boolean,
   ): ScheduledExecution | null;
   renewExecution(id: string, owner: string, now: number, until: number): boolean;
   withExecutionClaim(id: string, owner: string, now: number, operation: () => void): boolean;
@@ -112,6 +114,7 @@ export class ExecutionScheduler {
       postExecution: new ConfiguredPostExecution(),
       concurrency: new SerialWorkConcurrency(),
     },
+    private readonly loginLeases: readonly AgentLoginLease[] = [],
   ) {
     this.config = structuredClone(config);
     this.outboxDelivery = new OutboxDelivery({
@@ -128,7 +131,34 @@ export class ExecutionScheduler {
   }
 
   status() {
-    return { active: this.jobs.size, lastError: this.lastError };
+    return {
+      active: this.jobs.size,
+      lastError: this.lastError,
+      logins: this.loginLeases.map((lease) => {
+        const { state, heldBy } = lease.status();
+        return {
+          runtime: lease.runtime,
+          state,
+          workId: heldBy ? (this.repository.getExecution(heldBy)?.workId ?? null) : null,
+        };
+      }),
+    };
+  }
+  private leaseFor(execution: ScheduledExecution): AgentLoginLease | undefined {
+    const runtime = this.repository.getWork(execution.workId)?.route.agent.runtime;
+    return this.loginLeases.find((lease) => lease.runtime === runtime);
+  }
+  /** Queued executions that need a held login lease stay queued, with a visible reason. */
+  private markLeaseWaits(): void {
+    for (const execution of this.repository.listExecutions()) {
+      if (execution.status !== "queued") continue;
+      const lease = this.leaseFor(execution);
+      const reason = lease && !lease.available() ? lease.waitingReason : null;
+      if (reason ? execution.decision !== reason : execution.decision === lease?.waitingReason) {
+        execution.decision = reason;
+        this.repository.saveExecution(execution);
+      }
+    }
   }
   executions(workId?: string) {
     return this.repository.listExecutions(workId);
@@ -290,8 +320,10 @@ export class ExecutionScheduler {
               this.clock() + this.config.leaseMs,
               this.config.maxConcurrent,
               false,
+              (candidate) => this.leaseFor(candidate)?.available() ?? true,
             );
         if (execution) {
+          this.leaseFor(execution)?.acquire(execution.id);
           this.launch(this.execute(execution, owner, false));
           continue;
         }
@@ -306,6 +338,7 @@ export class ExecutionScheduler {
         }
         break;
       }
+      this.markLeaseWaits();
       // Failed archival/finalization must not starve runnable executions or deliveries.
       for (const work of this.repository.listWorks()) {
         if (this.jobs.size >= this.config.maxConcurrent) break;
@@ -733,6 +766,8 @@ export class ExecutionScheduler {
       });
     } finally {
       clearInterval(heartbeat);
+      // The runtime has already written the refreshed login back; only now can another run start.
+      this.leaseFor(execution)?.release(execution.id);
       signal.removeEventListener("abort", abortRuntime);
       if (allocated)
         await this.resources

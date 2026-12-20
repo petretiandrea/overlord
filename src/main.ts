@@ -50,6 +50,7 @@ import { createOverlordServer } from "./server.js";
 import { DockerExecutionBackend } from "@overlord/docker";
 import { ClaudeCodeRuntime } from "@overlord/claude";
 import { CodexChatGptCredentials, CodexRuntime } from "@overlord/codex";
+import { AgentLoginLease } from "@overlord/core/application";
 import { GitHubAppAuth, GitHubAppApiError, type GitHubPermissions } from "@overlord/github";
 import { LinearStore } from "@overlord/linear";
 import { createSetupIntegration } from "./setup.js";
@@ -66,6 +67,7 @@ const workerDocker = await verifyRuntimeWorker(dataDir);
 const dockerBackends = new Map<string, DockerExecutionBackend>();
 
 const codexCredentials = new CodexChatGptCredentials(dataDir);
+const codexLease = new AgentLoginLease("codex");
 const claudeCredentials = new ClaudeCredentials(dataDir);
 const knowledge = new KnowledgeStore(dataDir);
 const githubAuth = new GitHubAppAuth(dataDir);
@@ -324,10 +326,12 @@ let providerHost!: ProviderHost;
       };
       const runtime = new CodexRuntime(runOnBackend, async (request) => {
         credentials.authorize("codex.login", settings.execution);
-        const prepared = await codexCredentials.prepare();
-        const authJson = await readFile(join(prepared.source, "auth.json"), "utf8");
         return {
-          authJson,
+          authJson: await codexCredentials.fresh(),
+          writeBack: async (authJson) => {
+            await codexCredentials.writeBack(authJson);
+          },
+          authFailed: () => codexCredentials.markLoginRequired(),
           gitIdentity: await botIdentity(),
           tools: tools.issue(request.executionId),
         };
@@ -358,6 +362,9 @@ let providerHost!: ProviderHost;
         ),
         randomUUID,
         settings.execution,
+        undefined,
+        undefined,
+        [codexLease],
       );
     }
   }
@@ -426,7 +433,15 @@ const { server, close } = createOverlordServer(
     },
     orchestration!,
     tools,
-    createSetupIntegration(dataDir),
+    createSetupIntegration(dataDir, async () => {
+      if ((await codexCredentials.status()) === "login_required")
+        return { state: "login_required", workId: null };
+      const { state, heldBy } = codexLease.status();
+      return {
+        state,
+        workId: heldBy ? (environmentRepository.getExecution(heldBy)?.workId ?? null) : null,
+      };
+    }),
     claudeCredentialsHttp(claudeCredentials),
     spawnCheckHttp({
       environment: (id) =>
@@ -440,11 +455,12 @@ const { server, close } = createOverlordServer(
         })),
       execution: () => configuration.peek().execution,
       claudeConfigured: async () => (await claudeCredentials.status()).configured,
-      codexLoggedIn: () =>
-        access(join(dataDir, "codex-home", "auth.json")).then(
+      codexLoggedIn: async () =>
+        (await codexCredentials.status()) === "active" &&
+        (await access(join(dataDir, "codex-home", "auth.json")).then(
           () => true,
           () => false,
-        ),
+        )),
       githubConfigured: () => githubAuth.status().configured,
       image: async (environmentId, blueprint, tools, build, signal) => {
         const environment = configuration
