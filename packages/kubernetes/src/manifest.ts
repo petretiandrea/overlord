@@ -36,6 +36,7 @@ export interface PodManifest {
     activeDeadlineSeconds: number;
     serviceAccountName: string;
     automountServiceAccountToken: false;
+    imagePullSecrets?: { name: string }[];
     enableServiceLinks: false;
     securityContext: {
       runAsNonRoot: true;
@@ -89,6 +90,7 @@ export interface PodSpecInput {
   cache: boolean;
   network: "isolated" | "egress";
   secretName?: string;
+  imagePullSecrets?: readonly string[];
   cpus?: string;
   memory?: string;
   /** Sizes of the emptyDir volumes and the log margin; they add up to the ephemeral storage. */
@@ -167,6 +169,9 @@ export function buildPod(input: PodSpecInput): PodManifest {
       activeDeadlineSeconds: deadline,
       serviceAccountName: input.serviceAccount,
       automountServiceAccountToken: false,
+      ...(input.imagePullSecrets?.length
+        ? { imagePullSecrets: input.imagePullSecrets.map((name) => ({ name })) }
+        : {}),
       enableServiceLinks: false,
       // `restricted` without a fixed UID: OpenShift assigns one, other clusters use the image's.
       securityContext: { runAsNonRoot: true, seccompProfile: { type: "RuntimeDefault" } },

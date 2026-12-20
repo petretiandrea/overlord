@@ -20,7 +20,12 @@ import {
 import type { SqliteExecutionRepository } from "@overlord/core/adapters/sqlite-executions";
 import { BackendCatalog, providerOf } from "./backend-catalog.js";
 import type { BindingConfigurationStore } from "./orchestration-config-store.js";
-import { repositoriesIn, withToolchains, type DetectedToolchain } from "./toolchain.js";
+import {
+  repositoriesIn,
+  withToolchains,
+  withToolchainVariant,
+  type DetectedToolchain,
+} from "./toolchain.js";
 
 const createWorkRequest = z.strictObject({
   prompt: z.string().trim().min(1).max(100000),
@@ -80,7 +85,16 @@ export class UnifiedWorkService {
       ...config,
       environments: config.environments.map((environment) =>
         this.backends.requiresBlueprint(environment.backend) && environment.blueprint
-          ? { ...environment, blueprint: withToolchains(environment.blueprint, detected) }
+          ? {
+              ...environment,
+              blueprint: this.backends.get(environment.backend)?.toolchainVariants
+                ? withToolchainVariant(
+                    environment.blueprint,
+                    detected,
+                    this.backends.get(environment.backend)!.toolchainVariants!.agentImage,
+                  )
+                : withToolchains(environment.blueprint, detected),
+            }
           : environment,
       ),
     };

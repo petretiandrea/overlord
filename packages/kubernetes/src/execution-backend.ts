@@ -37,6 +37,8 @@ export interface KubernetesBackendOptions {
   /** ServiceAccount of the agents (no token mounted). */
   serviceAccount: string;
   backendKey?: string;
+  /** Secrets (dockerconfigjson) of the agents namespace used to pull images (ADR 0007, 0008). */
+  imagePullSecrets?: string[];
   /** Stable credentials of the Work (ADR 0010): become the Secret mounted with envFrom. */
   workSecret?: (spec: EnvironmentSpec) => Record<string, string>;
   /** Resources of a Pod whose blueprint does not say (chart `agents.resources`, ADR 0012). */
@@ -114,15 +116,25 @@ export class KubernetesExecutionBackend implements ExecutionBackend {
   }
 
   validateDefinition(definition: EnvironmentDefinition): string[] {
+    const problems: string[] = [];
     const extra = Object.keys(definition.configuration ?? {});
-    const errors = extra.length
-      ? [`Impostazioni non supportate dal backend Kubernetes: ${extra.join(", ")}.`]
-      : [];
+    if (extra.length)
+      problems.push(`Impostazioni non supportate dal backend Kubernetes: ${extra.join(", ")}.`);
+    const blueprint = definition.blueprint;
+    // Kubernetes never builds: the image is ready-made, so build-time settings have no meaning.
+    if (blueprint?.initialize.length)
+      problems.push(
+        "`initialize` non è supportato dal backend Kubernetes, che non costruisce immagini: indica in `base` un'immagine propria che contenga già quei passi.",
+      );
+    if (blueprint?.maxAgeHours !== undefined)
+      problems.push(
+        "`maxAgeHours` non è supportato dal backend Kubernetes, che non ricostruisce immagini: usa un'immagine propria in `base` e aggiorna il tag.",
+      );
     if ((definition.network ?? "isolated") === "isolated" && !this.options.networkPolicies)
-      errors.push(
+      problems.push(
         "La rete 'isolated' richiede le NetworkPolicy del chart (networkPolicy.enabled=true): senza, Kubernetes non può isolare l'agente. Usa 'egress' o abilitale.",
       );
-    return errors;
+    return problems;
   }
 
   configurationKey(definition: EnvironmentDefinition): string {
@@ -316,6 +328,7 @@ export class KubernetesExecutionBackend implements ExecutionBackend {
         memory: definition.memory ?? this.options.defaults?.memory,
         storage: this.options.defaults?.storage,
         secretName: hasSecret ? name : undefined,
+        imagePullSecrets: this.options.imagePullSecrets,
       });
       if (hasSecret)
         manifest.metadata.annotations[secretKeysAnnotation] = JSON.stringify(

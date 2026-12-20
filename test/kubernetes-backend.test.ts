@@ -442,6 +442,39 @@ test("provision: a Pod never outlives expiresAt, Pending time included", async (
   assert.ok(deadline >= 85 && deadline <= 90, `deadline ${deadline}`);
 });
 
+test("validateDefinition rejects initialize and maxAgeHours, pointing at an image of their own in base", () => {
+  const { backend } = setup({ networkPolicies: true });
+  const definition = spec().definition;
+  const blueprint = definition.blueprint!;
+  const withSteps = backend.validateDefinition({
+    ...definition,
+    blueprint: { ...blueprint, initialize: ["apt-get install go"] },
+  });
+  assert.equal(withSteps.length, 1);
+  assert.match(withSteps[0], /initialize/);
+  assert.match(withSteps[0], /base/);
+  const withAge = backend.validateDefinition({
+    ...definition,
+    blueprint: { ...blueprint, maxAgeHours: 24 },
+  });
+  assert.equal(withAge.length, 1);
+  assert.match(withAge[0], /maxAgeHours/);
+  assert.match(withAge[0], /base/);
+});
+
+test("provision: imagePullSecrets from the configuration land on the Pod", async () => {
+  const { kube, backend } = setup({ imagePullSecrets: ["registry-a", "registry-b"] });
+  const request = spec();
+  const instance = await backend.provision(request, signal());
+  assert.deepEqual(kube.pods.get(instance.providerResourceId)!.spec.imagePullSecrets, [
+    { name: "registry-a" },
+    { name: "registry-b" },
+  ]);
+  const plain = setup();
+  const other = await plain.backend.provision(spec(), signal());
+  assert.equal(plain.kube.pods.get(other.providerResourceId)!.spec.imagePullSecrets, undefined);
+});
+
 test("isolated is refused without NetworkPolicies and accepted with them (ADR 0011)", () => {
   const definition = spec().definition; // no network declared means isolated
   const refused = setup().backend.validateDefinition(definition);
