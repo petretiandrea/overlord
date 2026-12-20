@@ -328,7 +328,7 @@ test("capabilities, configurationKey and validateDefinition", () => {
   assert.ok(backend.validateDefinition({ ...definition, configuration: { nope: "x" } }).length > 0);
   assert.notEqual(
     backend.configurationKey(definition),
-    backend.configurationKey({ ...definition, network: "egress" }),
+    backend.configurationKey({ ...definition, network: "isolated" }),
   );
 });
 
