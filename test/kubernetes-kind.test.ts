@@ -360,6 +360,8 @@ test(
       serviceAccount: env("OVERLORD_K8S_SERVICE_ACCOUNT"),
       fsGroup: 2000,
       readyTimeoutMs: 60_000,
+      // The 2 CPU / 4Gi default does not fit a kind node (Unschedulable: Insufficient cpu).
+      defaults: { cpus: "250m", memory: "256Mi" },
     });
     const claim = claimName(work.id);
     try {
