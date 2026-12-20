@@ -5,6 +5,8 @@ export const ownerLabel = "overlord.io/owner";
 export const instanceLabel = "overlord.io/instance";
 export const instanceAnnotation = "overlord.io/instance";
 export const ownerAnnotation = "overlord.io/owner";
+/** Network mode of the Pod; the chart's NetworkPolicies select on it (ADR 0011). */
+export const networkLabel = "overlord.io/network";
 export const containerName = "environment";
 
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
@@ -84,8 +86,12 @@ export interface PodSpecInput {
   workspaceClaim: string;
   env: Readonly<Record<string, string>>;
   cache: boolean;
+<<<<<<< HEAD
   /** Group that owns the workspace volume; the agent needs no fixed UID. Omitted: the platform picks. */
   fsGroup?: number;
+=======
+  network: "isolated" | "egress";
+>>>>>>> origin/spec/kubernetes-backend
   secretName?: string;
   cpus?: string;
   memory?: string;
@@ -135,6 +141,7 @@ export function buildPod(input: PodSpecInput): PodManifest {
       labels: {
         [ownerLabel]: ownerHash(input.owner),
         [instanceLabel]: instanceHash(instance.id),
+        [networkLabel]: input.network,
       },
       annotations: {
         [ownerAnnotation]: input.owner,
