@@ -156,7 +156,7 @@ export function buildPod(input: PodSpecInput): PodManifest {
             "-c",
             'remaining=$(($1 - $(date +%s))); [ "$remaining" -gt 0 ] && exec sleep "$remaining"',
             "overlord",
-            String(expires / 1000),
+            String(Math.ceil(expires / 1000)), // integer: dash arithmetic rejects fractions
           ],
           workingDir: "/workspace",
           env: Object.entries(env).map(([name, value]) => ({ name, value })),
