@@ -50,6 +50,11 @@ export interface ExecutionBackend {
   validateDefinition?(definition: EnvironmentDefinition): string[];
   /** Startup readiness probes. Problems are reported, never thrown: the controller keeps running. */
   preflight?(signal: AbortSignal): Promise<ReadinessCheck[]>;
+  /** Per-environment probe run before a spawn (e.g. a server-side dry-run); same contract as preflight. */
+  preflightEnvironment?(
+    blueprint: EnvironmentBlueprint,
+    signal: AbortSignal,
+  ): Promise<ReadinessCheck[]>;
   /** Return only resources owned by this configured backend/installation. */
   listManaged(signal: AbortSignal): Promise<EnvironmentInstance[]>;
 }

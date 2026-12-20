@@ -100,6 +100,15 @@ export async function spawnCheck(
   // What the backend's own startup preflight found (shared filesystem, cluster access...).
   for (const check of deps.backends.readinessOf(environment.backend)) add(check);
 
+  // Per-environment probe of the backend (e.g. Kubernetes admission dry-run).
+  if (environment.blueprint)
+    for (const check of await deps.backends.checkEnvironment(
+      environment.backend,
+      environment.blueprint,
+      signal,
+    ))
+      add(check);
+
   // 2. The agent credentials: allowed by policy, and actually present.
   const policy = deps.execution();
   for (const provider of providers) {
