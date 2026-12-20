@@ -13,3 +13,4 @@ Una pagina breve per decisione: contesto, scelta, conseguenze. Nuove decisioni: 
 - [0009 Login Codex in lease: una sola esecuzione Codex alla volta](0009-login-codex-in-lease.md)
 - [0010 Endpoint d'esecuzione su Kubernetes](0010-endpoint-esecuzione-kubernetes.md)
 - [0011 Rete degli agenti su Kubernetes: internet sì, rete del cluster no](0011-rete-agenti-kubernetes.md)
+- [0012 Risorse e quote dei Work su Kubernetes: Guaranteed, "mai" contro "ora"](0012-risorse-quote-kubernetes.md)
