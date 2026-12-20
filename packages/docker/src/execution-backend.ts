@@ -8,6 +8,7 @@ import {
   type EnvironmentInstance,
   type EnvironmentBlueprint,
   type EnvironmentDefinition,
+  type ReadinessCheck,
   type WorkspaceInstance,
 } from "@overlord/core/domain";
 import type { Command, EnvironmentSpec, ExecutionBackend } from "@overlord/core/application";
@@ -21,6 +22,8 @@ export type DockerCommand = (
 export interface DockerBackendOptions {
   allowNetworkEgress?: boolean;
   backendKey?: string;
+  /** Proves the daemon sees the paths Overlord mounts (remote worker); becomes the backend preflight. */
+  sharedPathProbe?: (signal: AbortSignal) => Promise<ReadinessCheck[]>;
   mountResolver?: (workspace: WorkspaceInstance, signal: AbortSignal) => Promise<string>;
 }
 interface InspectedContainer {
@@ -35,6 +38,7 @@ const metadataLabel = "io.overlord.v2.instance";
 export class DockerExecutionBackend implements ExecutionBackend {
   private readonly command: DockerCommand;
   private readonly native: boolean;
+  readonly preflight?: (signal: AbortSignal) => Promise<ReadinessCheck[]>;
   constructor(
     private readonly owner: string,
     private readonly workspaceRoot: string,
@@ -44,8 +48,17 @@ export class DockerExecutionBackend implements ExecutionBackend {
     this.command =
       command ?? ((args, signal, input, onLine) => run("docker", args, { signal, input, onLine }));
     this.native = command === undefined;
+    this.preflight = optionsPolicy.sharedPathProbe;
     if (!owner || /[\r\n\0]/.test(owner))
       throw new EnvironmentError("policy_denied", "Backend owner required");
+  }
+  validateDefinition(definition: EnvironmentDefinition): string[] {
+    const extra = Object.keys(definition.configuration ?? {}).filter((key) => key !== "user");
+    return extra.length
+      ? [
+          `Impostazioni non più supportate: ${extra.join(", ")}. L'immagine va nel blueprint; in configuration resta solo user.`,
+        ]
+      : [];
   }
   private readonly builds = new Map<string, Promise<void>>();
   /**

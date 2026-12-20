@@ -17,7 +17,13 @@ export function routingHttp(
 ) {
   const router = express.Router();
   router.get("/backends", (_request, response) => {
-    response.json(backends?.list() ?? []);
+    response.json(
+      (backends?.list() ?? []).map(({ key, capabilities, workspaceProvider }) => ({
+        key,
+        capabilities,
+        workspaceProvider,
+      })),
+    );
   });
   for (const method of ["put", "delete"] as const)
     router[method]("/definitions/:collection/:id", async (request, response) => {
@@ -43,19 +49,15 @@ export function routingHttp(
           if (!definition || definition.id !== id)
             throw new EnvironmentError("policy_denied", "ID definizione non corrisponde");
           if (collection === "environments" && backends?.requiresBlueprint(definition.backend)) {
-            const extra = Object.keys(definition.configuration ?? {}).filter(
-              (key) => key !== "user",
-            );
             if (!definition.blueprint)
               throw new EnvironmentError(
                 "policy_denied",
                 "Questo ambiente si definisce con il suo blueprint (immagine di base, installazione, setup, verifica).",
               );
-            if (extra.length)
-              throw new EnvironmentError(
-                "policy_denied",
-                `Impostazioni non più supportate: ${extra.join(", ")}. L'immagine va nel blueprint; in configuration resta solo user.`,
-              );
+          }
+          if (collection === "environments") {
+            const problems = backends?.get(definition.backend)?.validateDefinition?.(definition);
+            if (problems?.length) throw new EnvironmentError("policy_denied", problems.join("; "));
           }
           if (collection === "workspaces")
             config.workspaces = [

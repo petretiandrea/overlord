@@ -1,17 +1,9 @@
 import express from "express";
-import type { EnvironmentBlueprint } from "@overlord/core/domain";
+import type { EnvironmentBlueprint, ReadinessCheck } from "@overlord/core/domain";
 import type { BackendCatalog } from "./backend-catalog.js";
 
-export type CheckStatus = "ok" | "problem" | "warning" | "building";
-export interface SpawnCheck {
-  id: string;
-  label: string;
-  status: CheckStatus;
-  /** What was found, in plain words. */
-  detail: string;
-  /** What the person can do about it, when there is something to do. */
-  fix?: string;
-}
+export type CheckStatus = ReadinessCheck["status"];
+export type SpawnCheck = ReadinessCheck;
 export interface SpawnCheckResult {
   /** True when an agent could start: no check is a problem (warnings and building do not block). */
   ready: boolean;
@@ -110,6 +102,9 @@ export async function spawnCheck(
       status: "ok",
       detail: `«${environment.id}» ha una definizione valida.`,
     });
+
+  // What the backend's own startup preflight found (shared filesystem, cluster access...).
+  for (const check of deps.backends.readinessOf(environment.backend)) add(check);
 
   // 2. The agent credentials: allowed by policy, and actually present.
   const policy = deps.execution();
