@@ -37,6 +37,11 @@ export interface KubernetesBackendOptions {
   backendKey?: string;
   /** Stable credentials of the Work (ADR 0010): become the Secret mounted with envFrom. */
   workSecret?: (spec: EnvironmentSpec) => Record<string, string>;
+  /**
+   * The chart generates NetworkPolicies (`networkPolicy.enabled`, ADR 0011). Without them
+   * `isolated` cannot be enforced and is refused. Default false.
+   */
+  networkPolicies?: boolean;
   /** How long a Pending Pod may stay Unschedulable inside `provision`. */
   readyTimeoutMs?: number;
   pollMs?: number;
@@ -106,9 +111,14 @@ export class KubernetesExecutionBackend implements ExecutionBackend {
 
   validateDefinition(definition: EnvironmentDefinition): string[] {
     const extra = Object.keys(definition.configuration ?? {});
-    return extra.length
+    const errors = extra.length
       ? [`Impostazioni non supportate dal backend Kubernetes: ${extra.join(", ")}.`]
       : [];
+    if ((definition.network ?? "isolated") === "isolated" && !this.options.networkPolicies)
+      errors.push(
+        "La rete 'isolated' richiede le NetworkPolicy del chart (networkPolicy.enabled=true): senza, Kubernetes non può isolare l'agente. Usa 'egress' o abilitale.",
+      );
+    return errors;
   }
 
   configurationKey(definition: EnvironmentDefinition): string {
@@ -297,6 +307,7 @@ export class KubernetesExecutionBackend implements ExecutionBackend {
         workspaceClaim: spec.workspace.location,
         env: definition.env,
         cache: definition.cache,
+        network: definition.network,
         cpus: definition.cpus,
         memory: definition.memory,
         secretName: hasSecret ? name : undefined,

@@ -15,10 +15,14 @@ kubectl create serviceaccount "$runner" -n "$runner_namespace" --dry-run=client 
 helm template "$release" charts/overlord --kube-version 1.31.0 \
   --set controllerServiceAccount.name="$runner" \
   --set controllerServiceAccount.namespace="$runner_namespace" \
+  --set networkPolicy.enabled=true \
+  --set executionPort=8081 \
   --show-only templates/agents-namespace.yaml \
   --show-only templates/agents-serviceaccount.yaml \
   --show-only templates/agents-role.yaml \
-  --show-only templates/agents-rolebinding.yaml | kubectl apply -f - >&2
+  --show-only templates/agents-rolebinding.yaml \
+  --show-only templates/agents-networkpolicy.yaml \
+  --show-only templates/controller-networkpolicy.yaml | kubectl apply -f - >&2
 
 server=$(kubectl config view --raw --minify -o jsonpath='{.clusters[0].cluster.server}')
 ca_file=$(mktemp)
@@ -30,5 +34,6 @@ echo "export OVERLORD_K8S_SERVER='$server'"
 echo "export OVERLORD_K8S_CA_FILE='$ca_file'"
 echo "export OVERLORD_K8S_TOKEN='$token'"
 echo "export OVERLORD_K8S_NAMESPACE='${release}-agents'"
+echo "export OVERLORD_K8S_NETWORK=1"
 echo "export OVERLORD_K8S_SERVICE_ACCOUNT=overlord-agents"
 echo "export OVERLORD_K8S_IMAGE=overlord-agent-test:ci"

@@ -9,3 +9,12 @@
 {{- define "overlord.controllerNamespace" -}}
 {{- default .Release.Namespace .Values.controllerServiceAccount.namespace -}}
 {{- end -}}
+
+{{/* Labels selecting the controller Pods; default is the release instance label. */}}
+{{- define "overlord.controllerPodLabels" -}}
+{{- if .Values.networkPolicy.controller.podLabels -}}
+{{- toYaml .Values.networkPolicy.controller.podLabels -}}
+{{- else -}}
+app.kubernetes.io/instance: {{ .Release.Name }}
+{{- end -}}
+{{- end -}}
