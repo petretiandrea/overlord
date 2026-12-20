@@ -228,6 +228,7 @@ let providerHost!: ProviderHost;
         workspaceProvider: backendWorkspaces.get(key) ?? key,
         validateDefinition: backend.validateDefinition?.bind(backend),
         preflight: backend.preflight?.bind(backend),
+        preflightEnvironment: backend.preflightEnvironment?.bind(backend),
         ...(backendImages.has(key) ? { images: backendImages.get(key)! } : {}),
       });
     // Problems found at startup are logged and shown in "Verifica ambiente"; they never stop the controller.

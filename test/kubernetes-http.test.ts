@@ -92,6 +92,54 @@ test("REST: errors carry the API message and status; delete of a missing object 
   }
 });
 
+test("REST: access review posts a SelfSubjectAccessReview for the namespace and reads allowed", async () => {
+  const fake = await server((request, body) => {
+    const attributes = JSON.parse(body).spec.resourceAttributes;
+    assert.equal(request.url, "/apis/authorization.k8s.io/v1/selfsubjectaccessreviews");
+    return { status: 201, body: { status: { allowed: attributes.verb === "get" } } };
+  });
+  try {
+    assert.equal(await fake.api.reviewAccess({ verb: "get", resource: "pods" }, signal()), true);
+    assert.equal(
+      await fake.api.reviewAccess(
+        { verb: "create", resource: "pods", subresource: "exec" },
+        signal(),
+      ),
+      false,
+    );
+    assert.deepEqual(JSON.parse(fake.requests[1].body).spec.resourceAttributes, {
+      namespace: "agents",
+      verb: "create",
+      resource: "pods",
+      subresource: "exec",
+    });
+  } finally {
+    fake.close();
+  }
+});
+
+test("REST: dry-run create posts to the kind's collection with dryRun=All and surfaces the rejection", async () => {
+  const fake = await server((request) =>
+    request.url!.includes("/secrets")
+      ? { status: 403, body: { message: "exceeded quota: agents" } }
+      : { status: 201 },
+  );
+  try {
+    await fake.api.dryRunCreate(buildPodStub(), signal());
+    assert.equal(fake.requests[0].url, "/api/v1/namespaces/agents/pods?dryRun=All");
+    await assert.rejects(
+      fake.api.dryRunCreate(
+        { apiVersion: "v1", kind: "Secret", metadata: { name: "s", labels: {} }, type: "Opaque" },
+        signal(),
+      ),
+      (error) => error instanceof KubeError && /exceeded quota/.test(error.message),
+    );
+    assert.equal(fake.requests[1].url, "/api/v1/namespaces/agents/secrets?dryRun=All");
+  } finally {
+    fake.close();
+  }
+});
+
 const frame = (channel: number, text: string) =>
   Buffer.concat([Buffer.from([channel]), Buffer.from(text)]);
 
