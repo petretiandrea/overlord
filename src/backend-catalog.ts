@@ -1,5 +1,9 @@
 import type { EnvironmentImages, ExecutionBackend } from "@overlord/core/application";
-import type { BackendCapabilities, ReadinessCheck } from "@overlord/core/domain";
+import type {
+  BackendCapabilities,
+  EnvironmentBlueprint,
+  ReadinessCheck,
+} from "@overlord/core/domain";
 
 /** What the controller and the UI know about a registered backend (ADR 0007, punti 1, 4 e 6). */
 export interface BackendEntry {
@@ -10,6 +14,7 @@ export interface BackendEntry {
   /** The backend's own optional ports (ADR 0007, punti 3 e 5); absent = nothing to validate or probe. */
   validateDefinition?: ExecutionBackend["validateDefinition"];
   preflight?: ExecutionBackend["preflight"];
+  preflightEnvironment?: ExecutionBackend["preflightEnvironment"];
   /** Image check/preparation; absent when the backend has no image concept (ADR 0007, punto 2). */
   images?: EnvironmentImages;
   /**
@@ -66,6 +71,27 @@ export class BackendCatalog {
   /** What the last preflight found for this backend. */
   readinessOf(key: string): ReadinessCheck[] {
     return this.readiness.get(key) ?? [];
+  }
+  /** The backend's per-environment probe, run before a spawn; never throws. */
+  async checkEnvironment(
+    key: string,
+    blueprint: EnvironmentBlueprint,
+    signal: AbortSignal,
+  ): Promise<ReadinessCheck[]> {
+    const probe = this.entries.get(key)?.preflightEnvironment;
+    if (!probe) return [];
+    try {
+      return await probe(blueprint, signal);
+    } catch (error) {
+      return [
+        {
+          id: "environment-probe",
+          label: "Verifica dell'ambiente sul backend",
+          status: "warning",
+          detail: `La verifica non è riuscita: ${error instanceof Error ? error.message : String(error)}`,
+        },
+      ];
+    }
   }
   /** True when the backend is registered and declares that its environments need a blueprint. */
   requiresBlueprint(key: string): boolean {
