@@ -124,3 +124,13 @@ test("podState maps Pod status to environment states", () => {
     "terminating",
   );
 });
+
+test("buildPod: fsGroup makes the PVC writable without a fixed UID", () => {
+  const pod = buildPod({ ...input, fsGroup: 2000 });
+  assert.equal(pod.spec.securityContext.fsGroup, 2000);
+  assert.equal(pod.spec.securityContext.fsGroupChangePolicy, "OnRootMismatch");
+  assert.equal(pod.spec.securityContext.runAsNonRoot, true);
+  assert.equal("runAsUser" in pod.spec.securityContext, false);
+  // Left out, the platform decides (OpenShift assigns a group from the namespace range).
+  assert.equal("fsGroup" in buildPod(input).spec.securityContext, false);
+});

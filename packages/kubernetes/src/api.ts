@@ -24,6 +24,22 @@ export interface SecretManifest {
   data?: Record<string, string>;
 }
 
+export interface PvcManifest {
+  apiVersion: "v1";
+  kind: "PersistentVolumeClaim";
+  metadata: {
+    name: string;
+    labels: Record<string, string>;
+    annotations: Record<string, string>;
+    creationTimestamp?: string;
+  };
+  spec: {
+    accessModes: string[];
+    storageClassName?: string;
+    resources: { requests: { storage: string } };
+  };
+}
+
 export type ExecOutcome =
   /** The remote command ended; `code` is its exit code. */
   | { kind: "exit"; code: number }
@@ -56,5 +72,13 @@ export interface KubeApi {
   ): Promise<void>;
   listSecrets(labelSelector: string, signal: AbortSignal): Promise<SecretManifest[]>;
   deleteSecret(name: string, signal: AbortSignal): Promise<void>;
+  createPvc(pvc: PvcManifest, signal: AbortSignal): Promise<PvcManifest>;
+  getPvc(name: string, signal: AbortSignal): Promise<PvcManifest | undefined>;
+  /** Merge-patch of the labels; a `null` value removes the label. Never deletes the claim. */
+  patchPvcLabels(
+    name: string,
+    labels: Record<string, string | null>,
+    signal: AbortSignal,
+  ): Promise<void>;
   exec(request: ExecRequest): Promise<ExecOutcome>;
 }

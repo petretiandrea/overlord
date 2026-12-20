@@ -205,3 +205,33 @@ function buildPodStub() {
     cache: false,
   });
 }
+
+test("REST: PVCs are created, read and only relabelled, never deleted", async () => {
+  const fake = await server((request) => {
+    if (request.method === "GET" && request.url!.includes("/persistentvolumeclaims/missing"))
+      return { status: 404 };
+    if (request.method === "POST") return { status: 201, body: { metadata: { name: "claim" } } };
+    return { status: 200, body: { metadata: { name: "claim" } } };
+  });
+  try {
+    const { api, requests } = fake;
+    assert.equal(await api.getPvc("missing", signal()), undefined);
+    const pvc = { apiVersion: "v1", kind: "PersistentVolumeClaim" } as never;
+    assert.equal((await api.createPvc(pvc, signal())).metadata.name, "claim");
+    await api.patchPvcLabels("claim", { "overlord.io/archived": "true", gone: null }, signal());
+    assert.deepEqual(
+      requests.map((r) => `${r.method} ${r.url}`),
+      [
+        "GET /api/v1/namespaces/agents/persistentvolumeclaims/missing",
+        "POST /api/v1/namespaces/agents/persistentvolumeclaims",
+        "PATCH /api/v1/namespaces/agents/persistentvolumeclaims/claim",
+      ],
+    );
+    assert.equal(requests[2].headers["content-type"], "application/merge-patch+json");
+    assert.deepEqual(JSON.parse(requests[2].body), {
+      metadata: { labels: { "overlord.io/archived": "true", gone: null } },
+    });
+  } finally {
+    fake.close();
+  }
+});

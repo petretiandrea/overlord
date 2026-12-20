@@ -38,6 +38,8 @@ export interface PodManifest {
     securityContext: {
       runAsNonRoot: true;
       seccompProfile: { type: "RuntimeDefault" };
+      fsGroup?: number;
+      fsGroupChangePolicy?: "OnRootMismatch";
     };
     containers: {
       name: string;
@@ -82,6 +84,8 @@ export interface PodSpecInput {
   workspaceClaim: string;
   env: Readonly<Record<string, string>>;
   cache: boolean;
+  /** Group that owns the workspace volume; the agent needs no fixed UID. Omitted: the platform picks. */
+  fsGroup?: number;
   secretName?: string;
   cpus?: string;
   memory?: string;
@@ -144,7 +148,13 @@ export function buildPod(input: PodSpecInput): PodManifest {
       automountServiceAccountToken: false,
       enableServiceLinks: false,
       // `restricted` without a fixed UID: OpenShift assigns one, other clusters use the image's.
-      securityContext: { runAsNonRoot: true, seccompProfile: { type: "RuntimeDefault" } },
+      securityContext: {
+        runAsNonRoot: true,
+        seccompProfile: { type: "RuntimeDefault" },
+        ...(input.fsGroup === undefined
+          ? {}
+          : { fsGroup: input.fsGroup, fsGroupChangePolicy: "OnRootMismatch" as const }),
+      },
       containers: [
         {
           name: containerName,

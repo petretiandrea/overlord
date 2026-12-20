@@ -44,7 +44,12 @@ test("chart: the Role grants exactly what the backend uses", { skip: !hasHelm },
     role,
     /resources: \["secrets"\]\s+verbs: \["create", "get", "list", "patch", "delete"\]/,
   );
-  assert.ok(!/persistentvolumeclaims|"\*"/.test(role), "no PVC access, no wildcards");
+  // Workspaces live on PVCs the controller creates and labels, but never lists or deletes (ADR 0012).
+  assert.match(
+    role,
+    /resources: \["persistentvolumeclaims"\]\s+verbs: \["create", "get", "patch"\]/,
+  );
+  assert.ok(!/"\*"/.test(role), "no wildcards");
 });
 
 test("chart: the RoleBinding targets the controller ServiceAccount", { skip: !hasHelm }, () => {
