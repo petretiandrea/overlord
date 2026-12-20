@@ -15,6 +15,14 @@ Ciò che un backend dichiara di saper fare; il controller decide in base a essa,
 La ricetta da cui si ottiene l'immagine di un ambiente: immagine di base, installazione, setup, verifica.
 _Avoid_: Dockerfile
 
+**Immagine agente**:
+L'immagine ufficiale pubblicata con ogni versione di Overlord, con gli strumenti che usano gli agenti; base predefinita di ogni ambiente.
+_Avoid_: immagine bundled, base image
+
+**Variante toolchain**:
+Un'immagine agente con una combinazione fissa di toolchain già installate, scelta dal rilevamento della toolchain al posto di installarla nell'ambiente.
+_Avoid_: preset (sono i passi di installazione, non l'immagine)
+
 **Abbinamento workspace↔backend**:
 Il provider di workspace che un backend usa, fissato quando il backend viene registrato.
 
