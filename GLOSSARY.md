@@ -29,3 +29,13 @@ Il provider di workspace che un backend usa, fissato quando il backend viene reg
 **Readiness check**:
 Una singola verifica di ciò che serve perché un agente possa partire, con l'esito e il rimedio.
 _Avoid_: spawn check, preflight check
+
+## Credenziali
+
+**Login dell'agente**:
+La credenziale con cui un agente si autentica presso il proprio fornitore: login ChatGPT per Codex, token OAuth per Claude. Uno solo per agente.
+_Avoid_: API key, access token
+
+**Lease del login Codex**:
+Il diritto esclusivo, per una sola esecuzione Codex alla volta, di usare e rinnovare il login ChatGPT.
+_Avoid_: lock, mutex
