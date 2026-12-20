@@ -16,7 +16,7 @@ test("smoke: HTTP request runs to completion, resumes after failure, and /health
       close: async () => {},
     },
     {
-      protectedRouter: routingHttp(f.configuration, f.repository),
+      protectedRouter: routingHttp(f.configuration, f.repository, undefined, f.backends),
       health: () => ({
         queued: f.repository.listExecutions().filter((e) => e.status === "queued").length,
         running: f.repository.listExecutions().filter((e) => e.status === "running").length,
@@ -108,7 +108,7 @@ test("smoke: drain stops new executions, reports idle, and resume runs the queue
   const f = await fixture();
   const server = createOverlordServer(f.store, { apiToken: "smoke" }, [
     {
-      protectedRouter: routingHttp(f.configuration, f.repository, f.scheduler),
+      protectedRouter: routingHttp(f.configuration, f.repository, f.scheduler, f.backends),
       close: async () => {},
     },
     {

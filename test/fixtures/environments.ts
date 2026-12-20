@@ -27,7 +27,12 @@ export class FakeBackend implements ExecutionBackend {
   provisionGate?: (signal: AbortSignal) => Promise<void>;
   constructor(private readonly key = "compute-x") {}
   capabilities() {
-    return { exec: true, persistentVolume: true, cancellation: true };
+    return {
+      exec: true,
+      blueprint: "unsupported" as const,
+      persistentVolume: true,
+      cancellation: true,
+    };
   }
   configurationKey(definition: EnvironmentDefinition) {
     return JSON.stringify(definition.configuration);

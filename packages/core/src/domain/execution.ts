@@ -2,6 +2,8 @@ export interface BackendCapabilities {
   /** Backend can run images that provide a headless browser (the runtime verifies the image). */
   browser?: boolean;
   exec: boolean;
+  /** Whether environments of this backend are defined by a blueprint (image, setup, verify). */
+  blueprint: "required" | "unsupported";
   persistentVolume: boolean;
   cancellation: boolean;
 }

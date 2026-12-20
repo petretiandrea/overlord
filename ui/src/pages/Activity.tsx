@@ -1,17 +1,19 @@
 import { useEffect, useRef, useState } from "react";
 import type { Work, OrchestrationConfig } from "@overlord/core/domain";
-import { api, stream } from "../api";
+import { api, stream, type BackendInfo } from "../api";
 import { Badge, Empty, Notice, PageHeader, Panel } from "../components";
 import { WorkDetailView, type WorkDetail } from "./WorkDetail";
 import { GettingStarted } from "./GettingStarted";
 
 type Row = Work & { title: string; executions: number; pendingInputs: number };
 const fromUrl = () => new URLSearchParams(location.search).get("work") ?? "";
-const matchesBackend = (provider: string | undefined, backend: string) =>
-  backend === "docker" ? !provider || provider === "directory" : provider === backend;
+const matchesBackend = (backends: BackendInfo[], provider: string | undefined, backend: string) =>
+  (provider ?? "directory") ===
+  (backends.find((entry) => entry.key === backend)?.workspaceProvider ?? backend);
 export function ActivityPage() {
   const [rows, setRows] = useState<Row[]>([]),
-    [catalog, setCatalog] = useState<OrchestrationConfig>();
+    [catalog, setCatalog] = useState<OrchestrationConfig>(),
+    [backends, setBackends] = useState<BackendInfo[]>([]);
   const [selected, setSelected] = useState(fromUrl),
     [detail, setDetail] = useState<WorkDetail>();
   const [agentId, setAgent] = useState(""),
@@ -27,11 +29,13 @@ export function ActivityPage() {
   const currentSelection = useRef(selected);
   currentSelection.current = selected;
   async function refresh() {
-    const [works, envelope, status] = await Promise.all([
+    const [works, envelope, status, registered] = await Promise.all([
       api<Row[]>("/work"),
       api<{ configuration: OrchestrationConfig }>("/orchestration/configuration"),
       api<{ enabled: boolean }>("/engine/status"),
+      api<BackendInfo[]>("/backends"),
     ]);
+    setBackends(registered);
     setRows(works);
     setCatalog(envelope.configuration);
     setEnabled(status.enabled);
@@ -133,7 +137,7 @@ export function ActivityPage() {
   const environment = catalog?.environments.find((item) => item.id === environmentId);
   const workspaces =
     catalog?.workspaces.filter(
-      (item) => environment && matchesBackend(item.provider, environment.backend),
+      (item) => environment && matchesBackend(backends, item.provider, environment.backend),
     ) ?? [];
   const chosenWorkspace = workspaces.find((item) => item.id === workspaceId) ?? workspaces[0];
   const visible = rows.filter((row) =>

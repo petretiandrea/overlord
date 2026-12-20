@@ -160,7 +160,13 @@ export class DockerExecutionBackend implements ExecutionBackend {
     };
   }
   capabilities() {
-    return { exec: true, persistentVolume: true, cancellation: true, browser: true };
+    return {
+      exec: true,
+      blueprint: "required" as const,
+      persistentVolume: true,
+      cancellation: true,
+      browser: true,
+    };
   }
   configurationKey(definition: EnvironmentDefinition): string {
     return JSON.stringify({ enforcementVersion: 3, ...this.options(definition) });

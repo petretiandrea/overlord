@@ -7,7 +7,10 @@ import { fixture } from "./fixtures/engine.js";
 test("saving a Docker environment rejects legacy configuration and a missing blueprint", async () => {
   const f = await fixture();
   const server = createOverlordServer(f.store, { apiToken: "t" }, [
-    { protectedRouter: routingHttp(f.configuration, f.repository), close: async () => {} },
+    {
+      protectedRouter: routingHttp(f.configuration, f.repository, undefined, f.backends),
+      close: async () => {},
+    },
   ]);
   await new Promise<void>((resolve) => server.server.listen(0, "127.0.0.1", resolve));
   const address = server.server.address();
