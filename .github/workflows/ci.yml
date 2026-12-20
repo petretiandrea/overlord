@@ -91,6 +91,7 @@ jobs:
         with:
           version: v0.29.0
           cluster_name: kind
+          config: test/kubernetes/kind-config.yaml
           node_image: ${{ matrix.node_image }}
       - run: npm ci
       - run: npm run build
@@ -110,12 +111,6 @@ jobs:
         run: |
           source "$RUNNER_TEMP/k8s.env"
           node --import tsx --test --test-reporter=spec test/kubernetes-kind.test.ts
-      # Isolation of agent Pods (ADR 0011): needs the NetworkPolicies prepare.sh installed and
-      # OVERLORD_K8S_NETWORK=1, which the env file exports.
-      - name: Network isolation suite
-        run: |
-          source "$RUNNER_TEMP/k8s.env"
-          node --import tsx --test --test-reporter=spec test/kubernetes-network-kind.test.ts
       # The chart on a real cluster (ADR 0014). The release is called `ovl` so that its agents
       # namespace (ovl-agents) does not clash with the one the contract suite fixture created.
       - name: Controller image, loaded into kind
@@ -231,3 +226,9 @@ jobs:
             --set agents.image.repository=overlord-agent-test
             --set agents.image.tag=ci
             --set networkPolicy.enabled=true
+      # Isolation of agent Pods (ADR 0011): needs the NetworkPolicies prepare.sh installed and
+      # OVERLORD_K8S_NETWORK=1, which the env file exports.
+      - name: Network isolation suite
+        run: |
+          source "$RUNNER_TEMP/k8s.env"
+          node --import tsx --test --test-reporter=spec test/kubernetes-network-kind.test.ts

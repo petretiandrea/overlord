@@ -1,0 +1,9 @@
+# One control-plane node and one worker. Agent Pods land on the worker (the control plane is
+# tainted), so a Pod reaching the API server crosses to another node and NetworkPolicy applies:
+# on a single node kindnet cannot filter traffic a Pod sends to its own node (the API server's
+# endpoint), which would hide a real isolation failure.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+nodes:
+  - role: control-plane
+  - role: worker
