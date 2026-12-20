@@ -6,7 +6,10 @@ import {
   KubeError,
   type ExecOutcome,
   type ExecRequest,
+  type AccessAttributes,
   type KubeApi,
+  type ResourceQuotaManifest,
+  type PvcManifest,
   type SecretManifest,
 } from "./api.js";
 import { closeStdinFrame, parseExecFrame, statusExitCode, stdinFrame } from "./exec.js";
@@ -173,6 +176,65 @@ export class HttpKubeApi implements KubeApi {
   }
   async deleteSecret(name: string, signal: AbortSignal) {
     await this.call("DELETE", this.path("secrets", name), signal, undefined, undefined, [404]);
+  }
+
+  async createPvc(pvc: PvcManifest, signal: AbortSignal) {
+    return (await this.call("POST", this.path("persistentvolumeclaims"), signal, pvc))
+      .body as PvcManifest;
+  }
+  async getPvc(name: string, signal: AbortSignal) {
+    const result = await this.call(
+      "GET",
+      this.path("persistentvolumeclaims", name),
+      signal,
+      undefined,
+      undefined,
+      [404],
+    );
+    return result.status === 404 ? undefined : (result.body as PvcManifest);
+  }
+  async patchPvcLabels(name: string, labels: Record<string, string | null>, signal: AbortSignal) {
+    await this.call(
+      "PATCH",
+      this.path("persistentvolumeclaims", name),
+      signal,
+      { metadata: { labels } },
+      "application/merge-patch+json",
+    );
+  }
+  async listResourceQuotas(signal: AbortSignal) {
+    const result = await this.call("GET", this.path("resourcequotas"), signal);
+    return (result.body.items ?? []) as ResourceQuotaManifest[];
+  }
+
+  async reviewAccess(attributes: AccessAttributes, signal: AbortSignal) {
+    const result = await this.call(
+      "POST",
+      "/apis/authorization.k8s.io/v1/selfsubjectaccessreviews",
+      signal,
+      {
+        apiVersion: "authorization.k8s.io/v1",
+        kind: "SelfSubjectAccessReview",
+        spec: {
+          resourceAttributes: {
+            namespace: this.config.namespace,
+            verb: attributes.verb,
+            resource: attributes.resource,
+            ...(attributes.subresource ? { subresource: attributes.subresource } : {}),
+          },
+        },
+      },
+    );
+    return result.body?.status?.allowed === true;
+  }
+  async dryRunCreate(manifest: PodManifest | SecretManifest | PvcManifest, signal: AbortSignal) {
+    const kind =
+      manifest.kind === "Pod"
+        ? "pods"
+        : manifest.kind === "Secret"
+          ? "secrets"
+          : "persistentvolumeclaims";
+    await this.call("POST", `${this.path(kind)}?dryRun=All`, signal, manifest);
   }
 
   /** `pods/exec` over WebSocket `v5.channel.k8s.io` (Kubernetes >= 1.30 supports stdin EOF). */

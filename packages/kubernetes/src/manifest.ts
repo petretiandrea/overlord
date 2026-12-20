@@ -36,10 +36,13 @@ export interface PodManifest {
     activeDeadlineSeconds: number;
     serviceAccountName: string;
     automountServiceAccountToken: false;
+    imagePullSecrets?: { name: string }[];
     enableServiceLinks: false;
     securityContext: {
       runAsNonRoot: true;
       seccompProfile: { type: "RuntimeDefault" };
+      fsGroup?: number;
+      fsGroupChangePolicy?: "OnRootMismatch";
     };
     containers: {
       name: string;
@@ -49,7 +52,7 @@ export interface PodManifest {
       workingDir: string;
       env: { name: string; value: string }[];
       envFrom?: { secretRef: { name: string } }[];
-      resources?: { limits: Record<string, string> };
+      resources: { requests: Record<string, string>; limits: Record<string, string> };
       securityContext: {
         allowPrivilegeEscalation: false;
         capabilities: { drop: string[] };
@@ -58,12 +61,15 @@ export interface PodManifest {
     }[];
     volumes: {
       name: string;
-      emptyDir?: Record<string, unknown>;
+      emptyDir?: { sizeLimit?: string };
       persistentVolumeClaim?: { claimName: string };
     }[];
   };
   status?: {
     phase?: string;
+    /** Set by the kubelet on Failed Pods, e.g. Evicted or DeadlineExceeded. */
+    reason?: string;
+    message?: string;
     conditions?: { type: string; status: string; reason?: string; message?: string }[];
     containerStatuses?: {
       state?: {
@@ -84,12 +90,29 @@ export interface PodSpecInput {
   workspaceClaim: string;
   env: Readonly<Record<string, string>>;
   cache: boolean;
+  /** Group that owns the workspace volume; the agent needs no fixed UID. Omitted: the platform picks. */
+  fsGroup?: number;
   network: "isolated" | "egress";
   secretName?: string;
+  imagePullSecrets?: readonly string[];
   cpus?: string;
   memory?: string;
+  /** Sizes of the emptyDir volumes and the log margin; they add up to the ephemeral storage. */
+  storage?: Partial<EphemeralStorage>;
   now?: number;
 }
+
+export interface EphemeralStorage {
+  tmpMi: number;
+  cacheMi: number;
+  /** Room for container logs, on top of the volumes (ADR 0012, punto 2). */
+  marginMi: number;
+}
+
+/** Same defaults as the Docker backend (ADR 0012, punto 1). */
+export const defaultCpus = "2";
+export const defaultMemory = "4g";
+export const defaultStorage: EphemeralStorage = { tmpMi: 1024, cacheMi: 4096, marginMi: 512 };
 
 /** Package-manager caches pointed at the per-environment /cache volume (ADR 0008). */
 const cacheEnvironment: Record<string, string> = {
@@ -117,9 +140,13 @@ export function buildPod(input: PodSpecInput): PodManifest {
   const expires = Date.parse(instance.expiresAt);
   const deadline = Math.max(1, Math.ceil((expires - (input.now ?? Date.now())) / 1000));
   const env = { ...(input.cache ? cacheEnvironment : {}), ...input.env, HOME: "/home/overlord" };
-  const limits: Record<string, string> = {};
-  if (input.cpus) limits.cpu = input.cpus;
-  if (input.memory) limits.memory = memoryQuantity(input.memory);
+  const storage = { ...defaultStorage, ...input.storage };
+  // Guaranteed QoS: requests equal limits (ADR 0012). Filling the disk evicts only this Pod.
+  const limits: Record<string, string> = {
+    cpu: input.cpus || defaultCpus,
+    memory: memoryQuantity(input.memory || defaultMemory),
+    "ephemeral-storage": `${storage.tmpMi + (input.cache ? storage.cacheMi : 0) + storage.marginMi}Mi`,
+  };
   const mounts = [
     { name: "workspace", mountPath: "/workspace" },
     { name: "tmp", mountPath: "/tmp" },
@@ -146,9 +173,18 @@ export function buildPod(input: PodSpecInput): PodManifest {
       activeDeadlineSeconds: deadline,
       serviceAccountName: input.serviceAccount,
       automountServiceAccountToken: false,
+      ...(input.imagePullSecrets?.length
+        ? { imagePullSecrets: input.imagePullSecrets.map((name) => ({ name })) }
+        : {}),
       enableServiceLinks: false,
       // `restricted` without a fixed UID: OpenShift assigns one, other clusters use the image's.
-      securityContext: { runAsNonRoot: true, seccompProfile: { type: "RuntimeDefault" } },
+      securityContext: {
+        runAsNonRoot: true,
+        seccompProfile: { type: "RuntimeDefault" },
+        ...(input.fsGroup === undefined
+          ? {}
+          : { fsGroup: input.fsGroup, fsGroupChangePolicy: "OnRootMismatch" as const }),
+      },
       containers: [
         {
           name: containerName,
@@ -165,16 +201,18 @@ export function buildPod(input: PodSpecInput): PodManifest {
           workingDir: "/workspace",
           env: Object.entries(env).map(([name, value]) => ({ name, value })),
           ...(input.secretName ? { envFrom: [{ secretRef: { name: input.secretName } }] } : {}),
-          ...(Object.keys(limits).length ? { resources: { limits } } : {}),
+          resources: { requests: { ...limits }, limits },
           securityContext: { allowPrivilegeEscalation: false, capabilities: { drop: ["ALL"] } },
           volumeMounts: mounts,
         },
       ],
       volumes: [
         { name: "workspace", persistentVolumeClaim: { claimName: input.workspaceClaim } },
-        { name: "tmp", emptyDir: {} },
+        { name: "tmp", emptyDir: { sizeLimit: `${storage.tmpMi}Mi` } },
         { name: "home", emptyDir: {} },
-        ...(input.cache ? [{ name: "cache", emptyDir: {} }] : []),
+        ...(input.cache
+          ? [{ name: "cache", emptyDir: { sizeLimit: `${storage.cacheMi}Mi` } }]
+          : []),
       ],
     },
   };

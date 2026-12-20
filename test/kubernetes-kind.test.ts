@@ -4,8 +4,17 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { createServer, connect, type Server, type Socket } from "node:net";
 import { randomUUID } from "node:crypto";
+import { EnvironmentError } from "@overlord/core/domain";
 import type { EnvironmentSpec } from "@overlord/core/application";
-import { HttpKubeApi, KubeError, KubernetesExecutionBackend, buildPod } from "@overlord/kubernetes";
+import {
+  HttpKubeApi,
+  KubeError,
+  KubernetesExecutionBackend,
+  KubernetesWorkspaces,
+  buildPod,
+  claimName,
+} from "@overlord/kubernetes";
+import type { Work, WorkspaceDefinition } from "@overlord/core/domain";
 import { executionBackendContract, type BackendFixture } from "./fixtures/backend-contract.js";
 
 /**
@@ -49,7 +58,10 @@ async function fixture(
     backend: new KubernetesExecutionBackend(owner, {
       api: new HttpKubeApi(apiConfig),
       serviceAccount: env("OVERLORD_K8S_SERVICE_ACCOUNT"),
+      networkPolicies: true, // prepare.sh installs the chart policies
       workSecret,
+      // The 2 CPU / 4Gi default would not let the suite's Pods fit a small kind node.
+      defaults: { cpus: "250m", memory: "256Mi" },
     }),
     backendKey: "kubernetes",
     image: env("OVERLORD_K8S_IMAGE"),
@@ -142,11 +154,69 @@ test(
         env: {},
         cache: false,
       });
+      // privileged with allowPrivilegeEscalation=false is rejected by API validation (422) before Pod Security
+      (pod.spec.containers[0].securityContext as Record<string, unknown>).allowPrivilegeEscalation =
+        true;
       (pod.spec.containers[0].securityContext as Record<string, unknown>).privileged = true;
       await assert.rejects(
         new HttpKubeApi(config()).createPod(pod, signal()),
         (error) =>
           error instanceof KubeError && error.status === 403 && /PodSecurity/.test(error.message),
+      );
+    } finally {
+      await cleanup(f);
+    }
+  },
+);
+
+// Cases below need a real cluster (ADR 0013): not run where kind is unavailable.
+test(
+  "Kubernetes: preflight with the chart Role is ok, with a reduced Role lists the missing verbs",
+  { skip: !enabled },
+  async () => {
+    const f = await fixture();
+    try {
+      const [complete] = await f.backend.preflight!(signal());
+      assert.equal(complete!.status, "ok", complete!.detail);
+      // A bare ServiceAccount has no Role at all: every verb must be reported missing.
+      const bare = `bare-${randomUUID().slice(0, 8)}`;
+      kubectl(["create", "serviceaccount", bare, "-n", namespace]);
+      try {
+        const token = kubectl(["create", "token", bare, "-n", namespace]).trim();
+        const incomplete = new KubernetesExecutionBackend(owner, {
+          api: new HttpKubeApi({ ...config(), token }),
+          serviceAccount: env("OVERLORD_K8S_SERVICE_ACCOUNT"),
+        });
+        const [check] = await incomplete.preflight(signal());
+        assert.equal(check!.status, "problem");
+        assert.match(check!.detail, /create pods\/exec/);
+        assert.match(check!.detail, /patch secrets/);
+      } finally {
+        kubectl(["delete", "serviceaccount", bare, "-n", namespace, "--ignore-not-found"]);
+      }
+    } finally {
+      await cleanup(f);
+    }
+  },
+);
+
+test(
+  "Kubernetes: dry-run of the environment is accepted and persists nothing",
+  { skip: !enabled },
+  async () => {
+    const f = await fixture();
+    try {
+      const [check] = await f.backend.preflightEnvironment!(
+        spec(f).definition.blueprint!,
+        signal(),
+      );
+      assert.equal(check!.status, "ok", check!.detail);
+      const pods = JSON.parse(kubectl(["get", "pods", "-n", namespace, "-o", "json"])).items;
+      assert.equal(
+        pods.filter((pod: { metadata: { name: string } }) =>
+          pod.metadata.name.startsWith("overlord-"),
+        ).length,
+        0,
       );
     } finally {
       await cleanup(f);
@@ -258,6 +328,145 @@ test("Kubernetes: Work Secret reaches the command as environment", { skip: !enab
   }
 });
 
+test(
+  "Kubernetes: the workspace PVC survives a new Pod, is writable by the non-root agent, archive keeps it",
+  { skip: !enabled },
+  async () => {
+    const api = new HttpKubeApi(config());
+    const definition = { id: "repo", provider: "kubernetes" } as WorkspaceDefinition;
+    const work = {
+      id: `work-${randomUUID()}`,
+      route: { workspace: definition },
+    } as unknown as Work;
+    const workspaces = new KubernetesWorkspaces(api, owner, {
+      size: "64Mi",
+      accessMode: "ReadWriteOnce",
+    });
+    const backend = new KubernetesExecutionBackend(owner, {
+      api,
+      serviceAccount: env("OVERLORD_K8S_SERVICE_ACCOUNT"),
+      fsGroup: 2000,
+    });
+    const claim = claimName(work.id);
+    try {
+      const workspace = await workspaces.materialize(work, definition, signal());
+      const base = spec({ image: env("OVERLORD_K8S_IMAGE"), workspace } as BackendFixture);
+      const first = await backend.provision(base, signal());
+      const written = await backend.exec(
+        first,
+        {
+          executable: "sh",
+          args: ["-c", "id -u && echo kept > /workspace/proof.txt"],
+          cwd: "/workspace",
+          environment: {},
+        },
+        signal(),
+      );
+      assert.equal(written.exitCode, 0, written.output);
+      assert.notEqual(written.output.trim().split("\n")[0], "0");
+      await backend.destroy(first, signal());
+      const second = await backend.provision({ ...base, instanceId: randomUUID() }, signal());
+      const read = await backend.exec(
+        second,
+        { executable: "cat", args: ["/workspace/proof.txt"], cwd: "/workspace", environment: {} },
+        signal(),
+      );
+      assert.equal(read.output.trim(), "kept");
+      await backend.destroy(second, signal());
+      await workspaces.archive(work, workspace, signal());
+      const pvc = JSON.parse(kubectl(["get", "pvc", claim, "-n", namespace, "-o", "json"]));
+      assert.equal(pvc.metadata.labels["overlord.io/archived"], "true");
+      assert.deepEqual(await backend.listManaged(signal()), []);
+    } finally {
+      kubectl(["delete", "pvc", claim, "-n", namespace, "--wait=false", "--ignore-not-found"]);
+    }
+  },
+);
+
+test(
+  "Kubernetes: requests above the ResourceQuota are policy_denied, never retried",
+  { skip: !enabled },
+  async () => {
+    const f = await fixture();
+    kubectl(
+      ["apply", "-n", namespace, "-f", "-"],
+      JSON.stringify({
+        apiVersion: "v1",
+        kind: "ResourceQuota",
+        metadata: { name: "tiny" },
+        spec: { hard: { "requests.cpu": "100m" } },
+      }),
+    );
+    try {
+      await assert.rejects(
+        f.backend.provision(spec(f), signal()),
+        (error) => error instanceof EnvironmentError && error.code === "policy_denied",
+      );
+    } finally {
+      kubectl(["delete", "resourcequota", "tiny", "-n", namespace, "--ignore-not-found"]);
+      await cleanup(f);
+    }
+  },
+);
+
+test(
+  "Kubernetes: impossible resources time out as infrastructure with the scheduler message",
+  { skip: !enabled },
+  async () => {
+    const f = await fixture();
+    const backend = new KubernetesExecutionBackend(owner, {
+      api: new HttpKubeApi(config()),
+      serviceAccount: env("OVERLORD_K8S_SERVICE_ACCOUNT"),
+      readyTimeoutMs: 15_000,
+    });
+    try {
+      const request = spec(f);
+      request.definition.blueprint!.cpus = "1000";
+      await assert.rejects(
+        backend.provision(request, signal()),
+        (error) =>
+          error instanceof EnvironmentError &&
+          error.code === "infrastructure" &&
+          /Unschedulable/.test(error.message) &&
+          /Insufficient cpu/.test(error.message),
+      );
+    } finally {
+      await cleanup(f);
+    }
+  },
+);
+
+test(
+  "Kubernetes: an OOM-killed environment says to raise blueprint.memory",
+  { skip: !enabled },
+  async () => {
+    const f = await fixture();
+    try {
+      const request = spec(f);
+      request.definition.blueprint!.memory = "64m";
+      const instance = await f.backend.provision(request, signal());
+      await assert.rejects(
+        f.backend.exec(
+          instance,
+          {
+            executable: "node",
+            args: ["-e", "const a=[];for(;;)a.push(Buffer.alloc(1e7,1))"],
+            cwd: "/workspace",
+            environment: {},
+          },
+          signal(),
+        ),
+        (error) =>
+          error instanceof EnvironmentError &&
+          error.code === "infrastructure" &&
+          /blueprint\.memory/.test(error.message),
+      );
+    } finally {
+      await cleanup(f);
+    }
+  },
+);
+
 test("Kubernetes: the Role of the chart is all the backend has", { skip: !enabled }, async () => {
   const api = new HttpKubeApi({ ...config(), namespace: "default" });
   await assert.rejects(
@@ -265,6 +474,29 @@ test("Kubernetes: the Role of the chart is all the backend has", { skip: !enable
     (error) => error instanceof KubeError && error.status === 403,
   );
 });
+
+test(
+  "Kubernetes: a tag that does not exist fails provision at once as infrastructure",
+  { skip: !enabled },
+  async () => {
+    const f = await fixture();
+    try {
+      const request = spec(f);
+      request.definition.blueprint!.base = "overlord-agent:no-such-tag-ever";
+      const started = Date.now();
+      await assert.rejects(
+        f.backend.provision(request, signal()),
+        (error) =>
+          error instanceof EnvironmentError &&
+          error.code === "infrastructure" &&
+          /ErrImagePull|ImagePullBackOff|ErrImageNeverPull/.test(error.message),
+      );
+      assert.ok(Date.now() - started < 60_000, "no wait for the 5 minute ready timeout");
+    } finally {
+      await cleanup(f);
+    }
+  },
+);
 
 /** TCP proxy in front of the API server whose connections the test can cut at will. */
 async function cuttingProxy(target: string) {

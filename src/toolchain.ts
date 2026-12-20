@@ -111,6 +111,24 @@ export function withToolchains(
 }
 
 /**
+ * For backends that never install (Kubernetes): the published variant of the agent image that
+ * already carries the detected toolchains (`-go`, `-python`, `-go-python`). Only the agent image
+ * itself is swapped; an image of the administrator's own is left alone.
+ */
+export function withToolchainVariant(
+  blueprint: EnvironmentBlueprint,
+  toolchains: readonly DetectedToolchain[],
+  agentImage: string,
+): EnvironmentBlueprint {
+  if (blueprint.base !== agentImage) return blueprint;
+  const suffix = (["go", "python"] as const)
+    .filter((language) => toolchains.some((toolchain) => toolchain.language === language))
+    .map((language) => `-${language}`)
+    .join("");
+  return suffix ? { ...blueprint, base: `${agentImage}${suffix}` } : blueprint;
+}
+
+/**
  * `owner/name` of the GitHub repositories a request points at, first three. Free text only counts
  * when it holds a github.com URL (a bare `word/word` is usually a path or a branch); explicit
  * repository hints may also be written `owner/name`.

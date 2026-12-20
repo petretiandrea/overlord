@@ -6,8 +6,11 @@ import {
   KubeError,
   type ExecOutcome,
   type ExecRequest,
+  type AccessAttributes,
   type KubeApi,
   type PodManifest,
+  type PvcManifest,
+  type ResourceQuotaManifest,
   type SecretManifest,
 } from "@overlord/kubernetes";
 
@@ -28,6 +31,7 @@ export interface FakeExecution {
 export class FakeKube implements KubeApi {
   readonly pods = new Map<string, PodManifest>();
   readonly secrets = new Map<string, SecretManifest>();
+  readonly pvcs = new Map<string, PvcManifest>();
   readonly executions = new Map<string, FakeExecution>();
   readonly calls: string[] = [];
   readonly argvLog: string[][] = [];
@@ -37,6 +41,12 @@ export class FakeKube implements KubeApi {
   cuts: number[] = [];
   streamOffsets: number[] = [];
   killFails = false;
+  quotas: ResourceQuotaManifest[] = [];
+  /** Verbs the identity lacks, as "verb resource[/subresource]". */
+  readonly denied = new Set<string>();
+  /** Kinds of the manifests that went through a dry-run, in order. */
+  readonly dryRuns: string[] = [];
+  readonly rejectDryRun = new Map<string, { status: number; message: string }>();
   rejectPods?: { status: number; message: string };
   /** Applied to a Pod right after creation. */
   podStatus: PodManifest["status"] = {
@@ -95,6 +105,40 @@ export class FakeKube implements KubeApi {
   async deleteSecret(name: string) {
     this.calls.push("deleteSecret");
     this.secrets.delete(name);
+  }
+
+  async createPvc(pvc: PvcManifest) {
+    this.calls.push("createPvc");
+    if (this.pvcs.has(pvc.metadata.name)) throw new KubeError(409, "AlreadyExists");
+    const stored = {
+      ...pvc,
+      metadata: { ...pvc.metadata, creationTimestamp: new Date().toISOString() },
+    };
+    this.pvcs.set(pvc.metadata.name, stored);
+    return stored;
+  }
+  async getPvc(name: string) {
+    return this.pvcs.get(name);
+  }
+  async patchPvcLabels(name: string, labels: Record<string, string | null>) {
+    this.calls.push("patchPvcLabels");
+    const pvc = this.pvcs.get(name);
+    if (!pvc) throw new KubeError(404, "NotFound");
+    for (const [key, value] of Object.entries(labels))
+      if (value === null) delete pvc.metadata.labels[key];
+      else pvc.metadata.labels[key] = value;
+  }
+  async listResourceQuotas() {
+    return this.quotas;
+  }
+
+  async reviewAccess({ verb, resource, subresource }: AccessAttributes) {
+    return !this.denied.has(`${verb} ${resource}${subresource ? `/${subresource}` : ""}`);
+  }
+  async dryRunCreate(manifest: PodManifest | SecretManifest | PvcManifest) {
+    this.dryRuns.push(manifest.kind);
+    const rejected = this.rejectDryRun.get(manifest.kind);
+    if (rejected) throw new KubeError(rejected.status, rejected.message);
   }
 
   async exec(request: ExecRequest): Promise<ExecOutcome> {

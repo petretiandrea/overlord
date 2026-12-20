@@ -92,6 +92,54 @@ test("REST: errors carry the API message and status; delete of a missing object 
   }
 });
 
+test("REST: access review posts a SelfSubjectAccessReview for the namespace and reads allowed", async () => {
+  const fake = await server((request, body) => {
+    const attributes = JSON.parse(body).spec.resourceAttributes;
+    assert.equal(request.url, "/apis/authorization.k8s.io/v1/selfsubjectaccessreviews");
+    return { status: 201, body: { status: { allowed: attributes.verb === "get" } } };
+  });
+  try {
+    assert.equal(await fake.api.reviewAccess({ verb: "get", resource: "pods" }, signal()), true);
+    assert.equal(
+      await fake.api.reviewAccess(
+        { verb: "create", resource: "pods", subresource: "exec" },
+        signal(),
+      ),
+      false,
+    );
+    assert.deepEqual(JSON.parse(fake.requests[1].body).spec.resourceAttributes, {
+      namespace: "agents",
+      verb: "create",
+      resource: "pods",
+      subresource: "exec",
+    });
+  } finally {
+    fake.close();
+  }
+});
+
+test("REST: dry-run create posts to the kind's collection with dryRun=All and surfaces the rejection", async () => {
+  const fake = await server((request) =>
+    request.url!.includes("/secrets")
+      ? { status: 403, body: { message: "exceeded quota: agents" } }
+      : { status: 201 },
+  );
+  try {
+    await fake.api.dryRunCreate(buildPodStub(), signal());
+    assert.equal(fake.requests[0].url, "/api/v1/namespaces/agents/pods?dryRun=All");
+    await assert.rejects(
+      fake.api.dryRunCreate(
+        { apiVersion: "v1", kind: "Secret", metadata: { name: "s", labels: {} }, type: "Opaque" },
+        signal(),
+      ),
+      (error) => error instanceof KubeError && /exceeded quota/.test(error.message),
+    );
+    assert.equal(fake.requests[1].url, "/api/v1/namespaces/agents/secrets?dryRun=All");
+  } finally {
+    fake.close();
+  }
+});
+
 const frame = (channel: number, text: string) =>
   Buffer.concat([Buffer.from([channel]), Buffer.from(text)]);
 
@@ -205,3 +253,33 @@ function buildPodStub() {
     cache: false,
   });
 }
+
+test("REST: PVCs are created, read and only relabelled, never deleted", async () => {
+  const fake = await server((request) => {
+    if (request.method === "GET" && request.url!.includes("/persistentvolumeclaims/missing"))
+      return { status: 404 };
+    if (request.method === "POST") return { status: 201, body: { metadata: { name: "claim" } } };
+    return { status: 200, body: { metadata: { name: "claim" } } };
+  });
+  try {
+    const { api, requests } = fake;
+    assert.equal(await api.getPvc("missing", signal()), undefined);
+    const pvc = { apiVersion: "v1", kind: "PersistentVolumeClaim" } as never;
+    assert.equal((await api.createPvc(pvc, signal())).metadata.name, "claim");
+    await api.patchPvcLabels("claim", { "overlord.io/archived": "true", gone: null }, signal());
+    assert.deepEqual(
+      requests.map((r) => `${r.method} ${r.url}`),
+      [
+        "GET /api/v1/namespaces/agents/persistentvolumeclaims/missing",
+        "POST /api/v1/namespaces/agents/persistentvolumeclaims",
+        "PATCH /api/v1/namespaces/agents/persistentvolumeclaims/claim",
+      ],
+    );
+    assert.equal(requests[2].headers["content-type"], "application/merge-patch+json");
+    assert.deepEqual(JSON.parse(requests[2].body), {
+      metadata: { labels: { "overlord.io/archived": "true", gone: null } },
+    });
+  } finally {
+    fake.close();
+  }
+});

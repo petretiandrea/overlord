@@ -39,6 +39,7 @@ import { automationHttp } from "./automation-http.js";
 import { automationKeys } from "./orchestration-config.js";
 import { WorkspaceRegistry } from "@overlord/core/adapters/workspace-registry";
 import { SshTransport, SshWorkspaces } from "@overlord/ssh";
+import { createKubernetes, parseKubernetesConfig } from "@overlord/kubernetes";
 import { FileBindingConfigurationStore } from "./orchestration-config-store.js";
 import { SqliteExecutionRepository } from "@overlord/core/adapters/sqlite-executions";
 import { SharedAgentCatalog } from "@overlord/core/adapters/shared-agents";
@@ -205,6 +206,20 @@ let providerHost!: ProviderHost;
           remoteDocker.prepareImage(blueprint, signal, options),
       });
     }
+    // Kubernetes is opt-in: it exists only with a valid kubernetes.json, read at every start (ADR 0014).
+    const kubernetesConfig = await readFile(join(dataDir, "kubernetes.json"), "utf8").then(
+      (text) => parseKubernetesConfig(JSON.parse(text)),
+      (error: NodeJS.ErrnoException) => {
+        if (error.code === "ENOENT") return undefined;
+        throw error;
+      },
+    );
+    if (kubernetesConfig) {
+      const kubernetes = createKubernetes(kubernetesConfig, { owner });
+      backends.set(kubernetes.key, kubernetes.backend);
+      workspaceProviders.set(kubernetes.workspaceProvider, kubernetes.workspaces);
+      backendWorkspaces.set(kubernetes.key, kubernetes.workspaceProvider);
+    }
     // Each backend declares at registration which workspace provider it works with.
     for (const [key, backend] of backends)
       backendCatalog.register({
@@ -213,6 +228,7 @@ let providerHost!: ProviderHost;
         workspaceProvider: backendWorkspaces.get(key) ?? key,
         validateDefinition: backend.validateDefinition?.bind(backend),
         preflight: backend.preflight?.bind(backend),
+        preflightEnvironment: backend.preflightEnvironment?.bind(backend),
         ...(backendImages.has(key) ? { images: backendImages.get(key)! } : {}),
       });
     // Problems found at startup are logged and shown in "Verifica ambiente"; they never stop the controller.

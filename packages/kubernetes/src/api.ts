@@ -24,6 +24,35 @@ export interface SecretManifest {
   data?: Record<string, string>;
 }
 
+/** The `hard` limits of a ResourceQuota of the agents namespace, as Kubernetes quantities. */
+export interface ResourceQuotaManifest {
+  metadata: { name: string };
+  spec?: { hard?: Record<string, string> };
+}
+
+export interface PvcManifest {
+  apiVersion: "v1";
+  kind: "PersistentVolumeClaim";
+  metadata: {
+    name: string;
+    labels: Record<string, string>;
+    annotations: Record<string, string>;
+    creationTimestamp?: string;
+  };
+  spec: {
+    accessModes: string[];
+    storageClassName?: string;
+    resources: { requests: { storage: string } };
+  };
+}
+
+/** One verb on one resource (`pods/exec` is resource `pods`, subresource `exec`) in the agents namespace. */
+export interface AccessAttributes {
+  verb: string;
+  resource: string;
+  subresource?: string;
+}
+
 export type ExecOutcome =
   /** The remote command ended; `code` is its exit code. */
   | { kind: "exit"; code: number }
@@ -56,5 +85,25 @@ export interface KubeApi {
   ): Promise<void>;
   listSecrets(labelSelector: string, signal: AbortSignal): Promise<SecretManifest[]>;
   deleteSecret(name: string, signal: AbortSignal): Promise<void>;
+  createPvc(pvc: PvcManifest, signal: AbortSignal): Promise<PvcManifest>;
+  getPvc(name: string, signal: AbortSignal): Promise<PvcManifest | undefined>;
+  /** Merge-patch of the labels; a `null` value removes the label. Never deletes the claim. */
+  patchPvcLabels(
+    name: string,
+    labels: Record<string, string | null>,
+    signal: AbortSignal,
+  ): Promise<void>;
+  /** Needs `get`/`list` on resourcequotas (ADR 0012). */
+  listResourceQuotas(signal: AbortSignal): Promise<ResourceQuotaManifest[]>;
   exec(request: ExecRequest): Promise<ExecOutcome>;
+  /** SelfSubjectAccessReview: may the backend's own identity do this in the agents namespace? */
+  reviewAccess(attributes: AccessAttributes, signal: AbortSignal): Promise<boolean>;
+  /**
+   * Server-side dry-run create (`?dryRun=All`): runs admission (Pod Security, quota) and persists
+   * nothing. Rejection is a `KubeError` carrying the API server's message.
+   */
+  dryRunCreate(
+    manifest: PodManifest | SecretManifest | PvcManifest,
+    signal: AbortSignal,
+  ): Promise<void>;
 }
