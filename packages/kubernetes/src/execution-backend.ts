@@ -27,6 +27,8 @@ export interface KubernetesBackendOptions {
   /** ServiceAccount of the agents (no token mounted). */
   serviceAccount: string;
   backendKey?: string;
+  /** Group owning the workspace PVC (see `PodSpecInput.fsGroup`). */
+  fsGroup?: number;
   /** Stable credentials of the Work (ADR 0010): become the Secret mounted with envFrom. */
   workSecret?: (spec: EnvironmentSpec) => Record<string, string>;
   /** How long a Pending Pod may stay Unschedulable inside `provision`. */
@@ -155,6 +157,7 @@ export class KubernetesExecutionBackend implements ExecutionBackend {
         workspaceClaim: spec.workspace.location,
         env: definition.env,
         cache: definition.cache,
+        fsGroup: this.options.fsGroup,
         cpus: definition.cpus,
         memory: definition.memory,
         secretName: hasSecret ? name : undefined,

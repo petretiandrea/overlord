@@ -331,3 +331,9 @@ test("capabilities, configurationKey and validateDefinition", () => {
     backend.configurationKey({ ...definition, network: "egress" }),
   );
 });
+
+test("provision gives the Pod the configured fsGroup for the workspace volume", async () => {
+  const { kube, backend } = setup({ fsGroup: 2000 });
+  const instance = await backend.provision(spec(), signal());
+  assert.equal(kube.pods.get(instance.providerResourceId)!.spec.securityContext.fsGroup, 2000);
+});

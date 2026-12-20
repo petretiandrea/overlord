@@ -5,7 +5,15 @@ import { readFileSync } from "node:fs";
 import { createServer, connect, type Server, type Socket } from "node:net";
 import { randomUUID } from "node:crypto";
 import type { EnvironmentSpec } from "@overlord/core/application";
-import { HttpKubeApi, KubeError, KubernetesExecutionBackend, buildPod } from "@overlord/kubernetes";
+import {
+  HttpKubeApi,
+  KubeError,
+  KubernetesExecutionBackend,
+  KubernetesWorkspaces,
+  buildPod,
+  claimName,
+} from "@overlord/kubernetes";
+import type { Work, WorkspaceDefinition } from "@overlord/core/domain";
 import { executionBackendContract, type BackendFixture } from "./fixtures/backend-contract.js";
 
 /**
@@ -257,6 +265,61 @@ test("Kubernetes: Work Secret reaches the command as environment", { skip: !enab
     await cleanup(f);
   }
 });
+
+test(
+  "Kubernetes: the workspace PVC survives a new Pod, is writable by the non-root agent, archive keeps it",
+  { skip: !enabled },
+  async () => {
+    const api = new HttpKubeApi(config());
+    const definition = { id: "repo", provider: "kubernetes" } as WorkspaceDefinition;
+    const work = {
+      id: `work-${randomUUID()}`,
+      route: { workspace: definition },
+    } as unknown as Work;
+    const workspaces = new KubernetesWorkspaces(api, owner, {
+      size: "64Mi",
+      accessMode: "ReadWriteOnce",
+    });
+    const backend = new KubernetesExecutionBackend(owner, {
+      api,
+      serviceAccount: env("OVERLORD_K8S_SERVICE_ACCOUNT"),
+      fsGroup: 2000,
+    });
+    const claim = claimName(work.id);
+    try {
+      const workspace = await workspaces.materialize(work, definition, signal());
+      const base = spec({ image: env("OVERLORD_K8S_IMAGE"), workspace } as BackendFixture);
+      const first = await backend.provision(base, signal());
+      const written = await backend.exec(
+        first,
+        {
+          executable: "sh",
+          args: ["-c", "id -u && echo kept > /workspace/proof.txt"],
+          cwd: "/workspace",
+          environment: {},
+        },
+        signal(),
+      );
+      assert.equal(written.exitCode, 0, written.output);
+      assert.notEqual(written.output.trim().split("\n")[0], "0");
+      await backend.destroy(first, signal());
+      const second = await backend.provision({ ...base, instanceId: randomUUID() }, signal());
+      const read = await backend.exec(
+        second,
+        { executable: "cat", args: ["/workspace/proof.txt"], cwd: "/workspace", environment: {} },
+        signal(),
+      );
+      assert.equal(read.output.trim(), "kept");
+      await backend.destroy(second, signal());
+      await workspaces.archive(work, workspace, signal());
+      const pvc = JSON.parse(kubectl(["get", "pvc", claim, "-n", namespace, "-o", "json"]));
+      assert.equal(pvc.metadata.labels["overlord.io/archived"], "true");
+      assert.deepEqual(await backend.listManaged(signal()), []);
+    } finally {
+      kubectl(["delete", "pvc", claim, "-n", namespace, "--wait=false", "--ignore-not-found"]);
+    }
+  },
+);
 
 test("Kubernetes: the Role of the chart is all the backend has", { skip: !enabled }, async () => {
   const api = new HttpKubeApi({ ...config(), namespace: "default" });
