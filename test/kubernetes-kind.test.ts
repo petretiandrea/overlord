@@ -4,6 +4,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { createServer, connect, type Server, type Socket } from "node:net";
 import { randomUUID } from "node:crypto";
+import { EnvironmentError } from "@overlord/core/domain";
 import type { EnvironmentSpec } from "@overlord/core/application";
 import { HttpKubeApi, KubeError, KubernetesExecutionBackend, buildPod } from "@overlord/kubernetes";
 import { executionBackendContract, type BackendFixture } from "./fixtures/backend-contract.js";
@@ -265,6 +266,29 @@ test("Kubernetes: the Role of the chart is all the backend has", { skip: !enable
     (error) => error instanceof KubeError && error.status === 403,
   );
 });
+
+test(
+  "Kubernetes: a tag that does not exist fails provision at once as infrastructure",
+  { skip: !enabled },
+  async () => {
+    const f = await fixture();
+    try {
+      const request = spec(f);
+      request.definition.blueprint!.base = "overlord-agent:no-such-tag-ever";
+      const started = Date.now();
+      await assert.rejects(
+        f.backend.provision(request, signal()),
+        (error) =>
+          error instanceof EnvironmentError &&
+          error.code === "infrastructure" &&
+          /ErrImagePull|ImagePullBackOff|ErrImageNeverPull/.test(error.message),
+      );
+      assert.ok(Date.now() - started < 60_000, "no wait for the 5 minute ready timeout");
+    } finally {
+      await cleanup(f);
+    }
+  },
+);
 
 /** TCP proxy in front of the API server whose connections the test can cut at will. */
 async function cuttingProxy(target: string) {

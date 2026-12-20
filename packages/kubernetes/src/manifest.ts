@@ -34,6 +34,7 @@ export interface PodManifest {
     activeDeadlineSeconds: number;
     serviceAccountName: string;
     automountServiceAccountToken: false;
+    imagePullSecrets?: { name: string }[];
     enableServiceLinks: false;
     securityContext: {
       runAsNonRoot: true;
@@ -83,6 +84,7 @@ export interface PodSpecInput {
   env: Readonly<Record<string, string>>;
   cache: boolean;
   secretName?: string;
+  imagePullSecrets?: readonly string[];
   cpus?: string;
   memory?: string;
   now?: number;
@@ -142,6 +144,9 @@ export function buildPod(input: PodSpecInput): PodManifest {
       activeDeadlineSeconds: deadline,
       serviceAccountName: input.serviceAccount,
       automountServiceAccountToken: false,
+      ...(input.imagePullSecrets?.length
+        ? { imagePullSecrets: input.imagePullSecrets.map((name) => ({ name })) }
+        : {}),
       enableServiceLinks: false,
       // `restricted` without a fixed UID: OpenShift assigns one, other clusters use the image's.
       securityContext: { runAsNonRoot: true, seccompProfile: { type: "RuntimeDefault" } },
