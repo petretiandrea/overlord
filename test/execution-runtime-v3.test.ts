@@ -475,3 +475,46 @@ test("an authentication error marks the login as required and fails as policy_de
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+test("task text that mentions 401 or a login does not mark the global login as required", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "overlord-codex-login-"));
+  let authFailures = 0;
+  try {
+    const runtime = loginRuntime(directory, {
+      codex: () => ({
+        exitCode: 1,
+        output: [
+          '{"type":"item.completed","item":{"type":"agent_message","text":"The API answered 401 Unauthorized; the user is not logged in there, log in again."}}',
+          '{"type":"item.completed","item":{"type":"command_execution","aggregated_output":"curl: 401 Unauthorized invalid_grant"}}',
+        ].join("\n"),
+      }),
+      onAuthFailure: () => authFailures++,
+    });
+    await assert.rejects(
+      () => runtime.start(request(), AbortSignal.timeout(5000)),
+      (error: unknown) => error instanceof ExecutionFailure && error.failureClass === "task",
+    );
+    assert.equal(authFailures, 0);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("a login failure printed outside the JSON events still marks the login as required", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "overlord-codex-login-"));
+  let authFailures = 0;
+  try {
+    const runtime = loginRuntime(directory, {
+      codex: () => ({ exitCode: 1, output: "Error: refresh_token_reused" }),
+      onAuthFailure: () => authFailures++,
+    });
+    await assert.rejects(
+      () => runtime.start(request(), AbortSignal.timeout(5000)),
+      (error: unknown) =>
+        error instanceof ExecutionFailure && error.failureClass === "policy_denied",
+    );
+    assert.equal(authFailures, 1);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});

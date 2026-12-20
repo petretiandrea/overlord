@@ -13,3 +13,6 @@ RUN if [ "$GO" = "1" ]; then \
 RUN if [ "$PYTHON" = "1" ]; then \
       apt-get update && apt-get install -y python3 python3-pip python3-venv && rm -rf /var/lib/apt/lists/*; \
     fi
+
+# Back to the unprivileged user of the base image (see packages/codex/default/Dockerfile).
+USER 1000:1000

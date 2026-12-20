@@ -269,7 +269,8 @@ export class HttpKubeApi implements KubeApi {
       });
       socket.on("message", (data) => {
         const { channel, data: payload } = parseExecFrame(Buffer.from(data as Buffer));
-        if (channel === "stdout" || channel === "stderr") request.onStdout(payload);
+        if (channel === "stdout") request.onStdout(payload);
+        else if (channel === "stderr") request.onStderr?.(payload);
         else if (channel === "status") {
           const code = statusExitCode(payload.toString("utf8"));
           if (code !== undefined) outcome = { kind: "exit", code };

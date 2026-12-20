@@ -1,5 +1,8 @@
 {{- /* First-run orchestration.json (deploy/bootstrap-orchestration.mjs copies it once into the data
 volume; the UI owns it afterwards). Only the `kubernetes` backend; no DinD (ADR 0014). */}}
+{{- if and (eq (toString .Values.orchestration.network) "isolated") (not .Values.networkPolicy.enabled) }}
+{{- fail "orchestration.network=isolated needs networkPolicy.enabled=true: without the NetworkPolicies Kubernetes cannot isolate the agent (leave orchestration.network empty for egress)" }}
+{{- end }}
 {{- $seed := dict
   "version" 1
   "revision" 1

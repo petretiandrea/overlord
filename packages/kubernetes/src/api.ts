@@ -66,8 +66,10 @@ export interface ExecRequest {
   /** Written to stdin, then EOF is signalled. */
   stdin?: string;
   signal: AbortSignal;
-  /** Combined stdout and stderr, in arrival order. */
+  /** Stdout only: callers count these bytes (the offset in the remote log), so stderr is kept apart. */
   onStdout(chunk: Buffer): void;
+  /** Diagnostics of the exec itself; dropped when absent. */
+  onStderr?(chunk: Buffer): void;
 }
 
 /** The slice of the Kubernetes API the backend uses, within the agents namespace. */

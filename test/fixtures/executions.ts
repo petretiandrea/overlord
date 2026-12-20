@@ -110,7 +110,8 @@ export class MemoryExecutionRepository
     const execution = this.listExecutions().find((entry) =>
       expired
         ? ["provisioning", "running"].includes(entry.status) &&
-          Boolean(entry.lease && Date.parse(entry.lease.expiresAt) <= now)
+          Boolean(entry.lease && Date.parse(entry.lease.expiresAt) <= now) &&
+          eligible(entry)
         : entry.status === "queued" && entry.availableAt <= now && eligible(entry),
     );
     if (!execution) return null;

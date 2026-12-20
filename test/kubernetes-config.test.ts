@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { BackendCatalog } from "../src/backend-catalog.js";
+import { BackendCatalog, backendEntry } from "../src/backend-catalog.js";
 import { createKubernetes, parseKubernetesConfig } from "@overlord/kubernetes";
 import { FakeKube } from "./fixtures/kube-fake.js";
 
@@ -28,7 +28,8 @@ test("kubernetes.json: every documented key is read", () => {
   });
   assert.equal(config.pvc.storageClass, "fast");
   assert.equal(config.pvc.fsGroup, 2000);
-  assert.deepEqual(config.resources, { cpus: "4", memory: "8g" });
+  assert.equal(config.resources.cpus, "4");
+  assert.equal(config.resources.memory, "8g");
   assert.equal(config.networkPolicy.enabled, true);
   assert.deepEqual(config.imagePullSecrets, ["regcred"]);
 });
@@ -62,4 +63,101 @@ test("registration pairs the kubernetes backend with its PVC workspace provider"
     [["kubernetes", "kubernetes"]],
   );
   assert.ok(wiring.workspaces);
+});
+
+test("kubernetes.json: ephemeral storage sizes reach the Pod of an environment", async () => {
+  const config = parseKubernetesConfig({
+    namespace: "agents",
+    resources: { tmpSizeLimit: "2Gi", cacheSizeLimit: "3Gi", logMargin: "256Mi" },
+    networkPolicy: { enabled: true },
+  });
+  assert.equal(config.resources.tmpSizeLimit, "2Gi");
+  const kube = new FakeKube();
+  const wiring = createKubernetes(config, { owner: "owner-a", api: kube });
+  const definition = {
+    id: "node",
+    version: 1,
+    backend: "kubernetes",
+    capabilities: ["exec"],
+    configuration: {},
+    blueprint: {
+      base: "agent:1",
+      initialize: [],
+      setup: [],
+      verify: [],
+      timeoutMs: 1000,
+      env: {},
+      cache: true,
+    },
+  };
+  await wiring.backend.provision(
+    {
+      instanceId: "00000000-0000-4000-8000-000000000001",
+      definition,
+      scope: { kind: "work", key: "work-1", tenantId: "tenant" },
+      fingerprint: "v1",
+      expiresAt: new Date(Date.now() + 120000).toISOString(),
+      workspace: {
+        id: "w",
+        workId: "work-1",
+        definitionId: "repo",
+        location: "pvc-1",
+        artifactRef: null,
+      },
+    } as never,
+    AbortSignal.timeout(5000),
+  );
+  const pod = [...kube.pods.values()][0];
+  const sizes = Object.fromEntries(pod.spec.volumes.map((v) => [v.name, v.emptyDir?.sizeLimit]));
+  assert.equal(sizes.tmp, "2048Mi");
+  assert.equal(sizes.cache, "3072Mi");
+  assert.equal(
+    pod.spec.containers[0].resources.limits["ephemeral-storage"],
+    `${2048 + 3072 + 256}Mi`,
+  );
+});
+
+test("kubernetes.json: invalid storage sizes are refused", () => {
+  assert.throws(
+    () => parseKubernetesConfig({ namespace: "agents", resources: { tmpSizeLimit: "big" } }),
+    /tmpSizeLimit/,
+  );
+});
+
+test("registration brings the image port and the toolchain variants of the agent image", () => {
+  const wiring = createKubernetes(
+    parseKubernetesConfig({ namespace: "agents", agentImage: "ghcr.io/acme/agent:1.0.0" }),
+    { owner: "owner-a", api: new FakeKube() },
+  );
+  assert.ok(wiring.images, "image port");
+  assert.deepEqual(wiring.toolchainVariants, { agentImage: "ghcr.io/acme/agent:1.0.0" });
+  const without = createKubernetes(parseKubernetesConfig({ namespace: "agents" }), {
+    owner: "owner-a",
+    api: new FakeKube(),
+  });
+  assert.ok(without.images);
+  assert.equal(without.toolchainVariants, undefined);
+});
+
+test("the catalog entry of the kubernetes backend carries the image port and the variants", () => {
+  const wiring = createKubernetes(
+    parseKubernetesConfig({ namespace: "agents", agentImage: "ghcr.io/acme/agent:1.0.0" }),
+    { owner: "owner-a", api: new FakeKube() },
+  );
+  const entry = backendEntry(wiring.key, wiring.backend, {
+    workspaceProvider: wiring.workspaceProvider,
+    images: wiring.images,
+    toolchainVariants: wiring.toolchainVariants,
+  });
+  assert.equal(entry.images, wiring.images);
+  assert.deepEqual(entry.toolchainVariants, { agentImage: "ghcr.io/acme/agent:1.0.0" });
+  assert.equal(entry.workspaceProvider, "kubernetes");
+});
+
+test("main registers the image port and the variants of the kubernetes backend", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const main = await readFile(new URL("../src/main.ts", import.meta.url), "utf8");
+  assert.match(main, /backendImages\.set\(kubernetes\.key, kubernetes\.images\)/);
+  assert.match(main, /backendToolchainVariants\.set\(kubernetes\.key, /);
+  assert.match(main, /backendEntry\(key, backend,/);
 });

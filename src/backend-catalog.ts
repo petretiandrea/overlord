@@ -109,3 +109,21 @@ export class BackendCatalog {
 
 /** A workspace without an explicit provider is a local directory. */
 export const providerOf = (workspace: { provider?: string }) => workspace.provider ?? "directory";
+
+/** The catalog entry of a backend: its own optional ports plus what it declares at registration. */
+export function backendEntry(
+  key: string,
+  backend: ExecutionBackend,
+  declared: Pick<BackendEntry, "workspaceProvider" | "images" | "toolchainVariants">,
+): BackendEntry {
+  return {
+    key,
+    capabilities: backend.capabilities(),
+    workspaceProvider: declared.workspaceProvider,
+    validateDefinition: backend.validateDefinition?.bind(backend),
+    preflight: backend.preflight?.bind(backend),
+    preflightEnvironment: backend.preflightEnvironment?.bind(backend),
+    ...(declared.images ? { images: declared.images } : {}),
+    ...(declared.toolchainVariants ? { toolchainVariants: declared.toolchainVariants } : {}),
+  };
+}

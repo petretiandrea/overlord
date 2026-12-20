@@ -16,6 +16,10 @@ export class AgentLoginLease {
   available(): boolean {
     return this.holder === null;
   }
+  /** Free, or already held by this very execution (a takeover after a restart). */
+  availableTo(executionId: string): boolean {
+    return this.holder === null || this.holder === executionId;
+  }
   acquire(executionId: string): boolean {
     if (this.holder !== null && this.holder !== executionId) return false;
     this.holder = executionId;

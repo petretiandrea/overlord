@@ -98,12 +98,24 @@ jobs:
         run: |
           docker build -t overlord-agent-test:ci test/kubernetes
           kind load docker-image overlord-agent-test:ci
+      # The release agent image (packages/codex/default), not the stand-in above: it must start as a
+      # non-root user under Pod Security restricted, which the stand-in's USER 1000 hides.
+      - name: Release agent image, built and loaded into kind
+        run: |
+          docker build -t overlord-agent:ci packages/codex/default
+          kind load docker-image overlord-agent:ci
       - name: Namespace, Role and token from the chart templates
         run: test/kubernetes/prepare.sh > "$RUNNER_TEMP/k8s.env"
       - name: Contract suite
         run: |
           source "$RUNNER_TEMP/k8s.env"
           node --import tsx --test --test-reporter=spec test/kubernetes-kind.test.ts
+      # Isolation of agent Pods (ADR 0011): needs the NetworkPolicies prepare.sh installed and
+      # OVERLORD_K8S_NETWORK=1, which the env file exports.
+      - name: Network isolation suite
+        run: |
+          source "$RUNNER_TEMP/k8s.env"
+          node --import tsx --test --test-reporter=spec test/kubernetes-network-kind.test.ts
       # The chart on a real cluster (ADR 0014). The release is called `ovl` so that its agents
       # namespace (ovl-agents) does not clash with the one the contract suite fixture created.
       - name: Controller image, loaded into kind
@@ -129,6 +141,37 @@ jobs:
             --set agents.image.repository=overlord-agent-test
             --set agents.image.tag=ci
             --set networkPolicy.enabled=true
+      - name: Release agent image starts in the agents namespace (restricted, runAsNonRoot)
+        run: |
+          # Same securityContext as buildPod (packages/kubernetes/src/manifest.ts): no runAsUser.
+          kubectl apply -n ovl-agents -f - <<'EOF'
+          apiVersion: v1
+          kind: Pod
+          metadata: { name: real-agent-image }
+          spec:
+            restartPolicy: Never
+            automountServiceAccountToken: false
+            securityContext:
+              runAsNonRoot: true
+              seccompProfile: { type: RuntimeDefault }
+            containers:
+              - name: environment
+                image: overlord-agent:ci
+                imagePullPolicy: Never
+                command: ["sh", "-c", "test \"$(id -u)\" != 0 && id -u && codex --version && gh --version | head -1 && git --version"]
+                securityContext:
+                  allowPrivilegeEscalation: false
+                  capabilities: { drop: ["ALL"] }
+          EOF
+          for i in $(seq 1 60); do
+            phase=$(kubectl -n ovl-agents get pod real-agent-image -o jsonpath='{.status.phase}')
+            [ "$phase" = Succeeded ] && break
+            [ "$phase" = Failed ] && break
+            sleep 2
+          done
+          kubectl -n ovl-agents logs real-agent-image || true
+          kubectl -n ovl-agents describe pod real-agent-image | tail -20
+          [ "$phase" = Succeeded ]
       - name: Controller answers /health
         run: |
           kubectl -n overlord-ci port-forward svc/ovl 3000:3000 > "$RUNNER_TEMP/pf.log" 2>&1 &
@@ -164,3 +207,27 @@ jobs:
           fi
           cat "$RUNNER_TEMP/bad.log"
           grep -q 'StorageClass "does-not-exist"' "$RUNNER_TEMP/bad.log"
+      # Uninstall keeps the agents namespace, the generated Secret and the controller PVC
+      # (helm.sh/resource-policy: keep); installing again under the same name must adopt them.
+      - name: Uninstall then install again with the same name
+        run: |
+          token() { kubectl -n overlord-ci get secret ovl-secrets -o jsonpath='{.data.OVERLORD_API_TOKEN}'; }
+          before=$(token)
+          helm uninstall ovl --namespace overlord-ci --wait
+          kubectl get namespace ovl-agents
+          kubectl -n overlord-ci get secret ovl-secrets
+          kubectl -n overlord-ci get pvc
+          if ! helm install ovl charts/overlord --namespace overlord-ci $CHART_SET --wait --timeout 8m; then
+            kubectl -n overlord-ci get pvc -o yaml | grep -A8 "annotations:" || true
+            kubectl get namespace ovl-agents -o yaml | grep -A8 "annotations:" || true
+            exit 1
+          fi
+          [ "$(token)" = "$before" ]
+        env:
+          CHART_SET: >-
+            --set controller.deployment.image.repository=overlord
+            --set controller.deployment.image.tag=ci
+            --set controller.deployment.image.pullPolicy=Never
+            --set agents.image.repository=overlord-agent-test
+            --set agents.image.tag=ci
+            --set networkPolicy.enabled=true

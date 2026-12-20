@@ -3,6 +3,8 @@ import { HttpKubeApi, inClusterConfig } from "./http-api.js";
 import type { KubeApi } from "./api.js";
 import { KubernetesExecutionBackend } from "./execution-backend.js";
 import { KubernetesWorkspaces } from "./workspaces.js";
+import { KubernetesEnvironmentImages } from "./images.js";
+import { parseQuantity } from "./resources.js";
 
 /** Content of `kubernetes.json`, read at every controller start (ADR 0014). */
 export interface KubernetesConfig {
@@ -20,7 +22,16 @@ export interface KubernetesConfig {
     fsGroup?: number;
   };
   /** Default CPU and memory of an environment, overridden by the blueprint (ADR 0012). */
-  resources: { cpus?: string; memory?: string };
+  resources: {
+    cpus?: string;
+    memory?: string;
+    /** Sizes of the /tmp and /cache emptyDirs and of the log margin (ADR 0012, punto 2). */
+    tmpSizeLimit?: string;
+    cacheSizeLimit?: string;
+    logMargin?: string;
+  };
+  /** The published agent image: detected toolchains swap it for its -go/-python variants. */
+  agentImage?: string;
   /** How long a Pod may stay unschedulable inside `provision`. */
   readyTimeoutSeconds: number;
   networkPolicy: { enabled: boolean };
@@ -63,6 +74,7 @@ export function parseKubernetesConfig(raw: unknown): KubernetesConfig {
     "apiServer",
     "pvc",
     "resources",
+    "agentImage",
     "readyTimeoutSeconds",
     "networkPolicy",
     "imagePullSecrets",
@@ -78,7 +90,15 @@ export function parseKubernetesConfig(raw: unknown): KubernetesConfig {
     (typeof pvc.fsGroup !== "number" || !Number.isInteger(pvc.fsGroup) || pvc.fsGroup < 1)
   )
     fail("pvc.fsGroup must be a positive integer");
-  const resources = section(root.resources, "resources", ["cpus", "memory"]);
+  const resources = section(root.resources, "resources", [
+    "cpus",
+    "memory",
+    "tmpSizeLimit",
+    "cacheSizeLimit",
+    "logMargin",
+  ]);
+  const size = (key: string) =>
+    text(resources[key], `resources.${key}`, quantity, "a quantity such as 1Gi");
   const timeout = root.readyTimeoutSeconds ?? 300;
   if (typeof timeout !== "number" || !Number.isInteger(timeout) || timeout < 1)
     fail("readyTimeoutSeconds must be a positive integer");
@@ -120,7 +140,11 @@ export function parseKubernetesConfig(raw: unknown): KubernetesConfig {
     resources: {
       cpus: text(resources.cpus, "resources.cpus", quantity, "a CPU quantity such as 2"),
       memory: text(resources.memory, "resources.memory", memory, "a memory size such as 4g"),
+      tmpSizeLimit: size("tmpSizeLimit"),
+      cacheSizeLimit: size("cacheSizeLimit"),
+      logMargin: size("logMargin"),
     },
+    agentImage: text(root.agentImage, "agentImage", /^\S+$/, "an image reference"),
     readyTimeoutSeconds: timeout as number,
     networkPolicy: { enabled: network.enabled === true },
     imagePullSecrets: secrets as string[],
@@ -133,7 +157,15 @@ export interface KubernetesWiring {
   workspaceProvider: string;
   backend: KubernetesExecutionBackend;
   workspaces: KubernetesWorkspaces;
+  /** Image port: registered in the catalog beside the backend. */
+  images: KubernetesEnvironmentImages;
+  /** Present when the agent image is known: Kubernetes never installs toolchains. */
+  toolchainVariants?: { agentImage: string };
 }
+
+/** Quantity of bytes to whole Mi, rounded up; a size the parser accepted always converts. */
+const mebibytes = (quantity: string | undefined): number | undefined =>
+  quantity === undefined ? undefined : Math.ceil(parseQuantity(quantity) / 1024 ** 2);
 
 export interface KubernetesWiringOptions {
   owner: string;
@@ -170,7 +202,17 @@ export function createKubernetes(
       fsGroup: config.pvc.fsGroup,
       networkPolicies: config.networkPolicy.enabled,
       imagePullSecrets: config.imagePullSecrets,
-      defaults: { cpus: config.resources.cpus, memory: config.resources.memory },
+      defaults: {
+        cpus: config.resources.cpus,
+        memory: config.resources.memory,
+        storage: Object.fromEntries(
+          Object.entries({
+            tmpMi: mebibytes(config.resources.tmpSizeLimit),
+            cacheMi: mebibytes(config.resources.cacheSizeLimit),
+            marginMi: mebibytes(config.resources.logMargin),
+          }).filter(([, value]) => value !== undefined),
+        ),
+      },
       readyTimeoutMs: config.readyTimeoutSeconds * 1000,
       workSecret: options.workSecret,
     }),
@@ -179,5 +221,10 @@ export function createKubernetes(
       accessMode: config.pvc.accessMode,
       storageClass: config.pvc.storageClass,
     }),
+    images: new KubernetesEnvironmentImages({
+      api,
+      imagePullSecrets: config.imagePullSecrets,
+    }),
+    ...(config.agentImage ? { toolchainVariants: { agentImage: config.agentImage } } : {}),
   };
 }

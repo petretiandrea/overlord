@@ -47,6 +47,7 @@ function setup(options: Partial<ConstructorParameters<typeof KubernetesExecution
     pollMs: 1,
     readyTimeoutMs: 200,
     retryDelayMs: 1,
+    networkPolicies: true,
     ...options,
   });
   return { kube, backend };
@@ -175,6 +176,7 @@ test("listManaged lists this owner's Pods and sweeps only orphan Secrets", async
     api: kube,
     serviceAccount: "agents",
     pollMs: 1,
+    networkPolicies: true,
   });
   await foreign.provision(spec(), signal());
   kube.secrets.set("orphan", {
@@ -483,11 +485,16 @@ test("provision: imagePullSecrets from the configuration land on the Pod", async
 
 test("isolated is refused without NetworkPolicies and accepted with them (ADR 0011)", () => {
   const definition = spec().definition; // no network declared means isolated
-  const refused = setup().backend.validateDefinition(definition);
+  const refused = setup({ networkPolicies: false }).backend.validateDefinition(definition);
   assert.equal(refused.length, 1);
   assert.match(refused[0], /isolated/);
   assert.match(refused[0], /networkPolicy\.enabled/);
-  assert.ok(setup().backend.validateDefinition({ ...definition, network: "isolated" }).length > 0);
+  assert.ok(
+    setup({ networkPolicies: false }).backend.validateDefinition({
+      ...definition,
+      network: "isolated",
+    }).length > 0,
+  );
   const enabled = setup({ networkPolicies: true }).backend;
   assert.deepEqual(enabled.validateDefinition(definition), []);
   assert.deepEqual(enabled.validateDefinition({ ...definition, network: "egress" }), []);
@@ -504,4 +511,16 @@ test("provision marks the Pod with the network mode and creates no NetworkPolicy
   const other = setup({ networkPolicies: true });
   await other.backend.provision(spec(), signal());
   assert.equal([...other.kube.pods.values()][0].metadata.labels["overlord.io/network"], "isolated");
+});
+
+test("provision refuses an isolated environment when NetworkPolicies are off", async () => {
+  const { kube, backend } = setup({ networkPolicies: false }); // spec() declares no network: isolated
+  await assert.rejects(
+    backend.provision(spec(), signal()),
+    (error: unknown) =>
+      error instanceof EnvironmentError &&
+      error.code === "policy_denied" &&
+      /networkPolicy\.enabled/.test(error.message),
+  );
+  assert.equal(kube.pods.size, 0, "no Pod without the policy that isolates it");
 });

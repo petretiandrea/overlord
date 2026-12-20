@@ -35,6 +35,7 @@ const listener = (port: number, ms: number) =>
   `require("net").createServer(c=>c.end()).listen(${port});setTimeout(()=>process.exit(),${ms});`;
 
 let controllerIp = "";
+let apiServiceIp = "";
 const standIn = `controller-standin-${randomUUID().slice(0, 6)}`;
 
 function startController() {
@@ -66,6 +67,16 @@ function startController() {
     "-n",
     controllerNamespace,
     "--timeout=120s",
+  ]);
+  // Not hard-coded: the Service CIDR is the cluster's choice.
+  apiServiceIp = kubectl([
+    "get",
+    "service",
+    "kubernetes",
+    "-n",
+    "default",
+    "-o",
+    "jsonpath={.spec.clusterIP}",
   ]);
   controllerIp = kubectl([
     "get",
@@ -103,6 +114,9 @@ async function withAgent(
     }),
     serviceAccount: env("OVERLORD_K8S_SERVICE_ACCOUNT"),
     networkPolicies: true,
+    readyTimeoutMs: 90_000,
+    // The 2 CPU / 4Gi default does not fit a kind node (Unschedulable: Insufficient cpu).
+    defaults: { cpus: "250m", memory: "256Mi" },
   });
   const spec: EnvironmentSpec = {
     instanceId: randomUUID(),
@@ -166,7 +180,7 @@ test(
       assert.equal(await run(probeScript(controllerIp, executionPort)), "open", "execution port");
       assert.equal(await run(probeScript(controllerIp, mainPort)), "closed", "main port");
       assert.equal(await run(probeScript("169.254.169.254", 80)), "closed", "cloud metadata");
-      assert.equal(await run(probeScript("10.96.0.1", 443)), "closed", "API server service");
+      assert.equal(await run(probeScript(apiServiceIp, 443)), "closed", "API server service");
     });
   },
 );

@@ -7,7 +7,8 @@ are errors there. Mounted over the data volume as /overlord/data/kubernetes.json
   "namespace" (include "overlord.agentsNamespace" .)
   "serviceAccount" .Values.agents.serviceAccount.name
   "pvc" $pvc
-  "resources" (dict "cpus" (toString .Values.agents.resources.cpus) "memory" (toString .Values.agents.resources.memory))
+  "resources" (dict "cpus" (toString .Values.agents.resources.cpus) "memory" (toString .Values.agents.resources.memory) "tmpSizeLimit" (toString .Values.agents.resources.tmpSizeLimit) "cacheSizeLimit" (toString .Values.agents.resources.cacheSizeLimit) "logMargin" (toString .Values.agents.resources.logMargin))
+  "agentImage" (include "overlord.agentImage" .)
   "readyTimeoutSeconds" (int .Values.agents.readyTimeoutSeconds)
   "networkPolicy" (dict "enabled" (.Values.networkPolicy.enabled | default false))
   "imagePullSecrets" (.Values.agents.imagePullSecrets | default list) }}

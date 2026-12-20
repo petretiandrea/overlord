@@ -119,3 +119,37 @@ test("the lease is released when the execution fails", async () => {
     await f.close();
   }
 });
+
+test("an expired execution is taken over only when the login lease is free", async () => {
+  const f = fixture();
+  f.lease.acquire("someone-else");
+  try {
+    await f.scheduler.tick(); // claude runs; both Codex executions stay queued behind the lease
+    await f.scheduler.drain();
+    const [stale] = f.repository.listExecutions("work-0");
+    // The controller died while this one ran: running, lease long expired.
+    stale.status = "running";
+    stale.lease = { owner: "dead-controller", expiresAt: new Date(0).toISOString() };
+    f.repository.saveExecution(stale);
+
+    await f.scheduler.tick();
+    await f.scheduler.drain();
+    assert.equal(f.runtimes.codex.calls.length, 0, "the lease is held by another execution");
+    assert.equal(f.lease.status().heldBy, "someone-else");
+    const untouched = f.repository.getExecution(stale.id)!;
+    assert.equal(untouched.status, "running", "not taken over while the login is in use");
+    assert.equal(untouched.lease?.owner, "dead-controller");
+
+    f.lease.release("someone-else");
+    await f.scheduler.tick();
+    await f.scheduler.drain();
+    assert.notEqual(
+      f.repository.getExecution(stale.id)!.lease?.owner,
+      "dead-controller",
+      "taken over once the lease is free",
+    );
+    assert.equal(f.lease.status().state, "active");
+  } finally {
+    await f.close();
+  }
+});

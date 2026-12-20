@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -97,6 +97,28 @@ test("the console API reports status without ever returning the secret", async (
   } finally {
     await new Promise<void>((resolve) => server.server.close(() => resolve()));
     await server.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("a stored api_key credential from an older version is reported, not ignored in silence", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "claude-cred-"));
+  try {
+    await writeFile(
+      join(dir, "claude-credentials.json"),
+      JSON.stringify({ kind: "api_key", value: "sk-ant-api-key-000000000000" }),
+    );
+    const status = await new ClaudeCredentials(dir, {}).status();
+    assert.equal(status.configured, false);
+    assert.match(status.remedy ?? "", /CLAUDE_CODE_OAUTH_TOKEN/);
+    assert.deepEqual(await new ClaudeCredentials(dir, {}).env(), {});
+    // An operator token in the environment still works, and then there is nothing to fix.
+    const withEnvironment = await new ClaudeCredentials(dir, {
+      CLAUDE_CODE_OAUTH_TOKEN: "oauth-env-token-00000000",
+    }).status();
+    assert.equal(withEnvironment.configured, true);
+    assert.equal(withEnvironment.remedy, null);
+  } finally {
     await rm(dir, { recursive: true, force: true });
   }
 });

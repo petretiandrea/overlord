@@ -285,6 +285,7 @@ test(
         api: new HttpKubeApi({ ...config(), server: proxy.url }),
         serviceAccount: env("OVERLORD_K8S_SERVICE_ACCOUNT"),
         retryDelayMs: 200,
+        networkPolicies: true,
       });
       const lines: string[] = [];
       const running = viaProxy.exec(
@@ -359,6 +360,7 @@ test(
       api,
       serviceAccount: env("OVERLORD_K8S_SERVICE_ACCOUNT"),
       fsGroup: 2000,
+      networkPolicies: true,
       readyTimeoutMs: 60_000,
       // The 2 CPU / 4Gi default does not fit a kind node (Unschedulable: Insufficient cpu).
       defaults: { cpus: "250m", memory: "256Mi" },
@@ -437,6 +439,7 @@ test(
       api: new HttpKubeApi(config()),
       serviceAccount: env("OVERLORD_K8S_SERVICE_ACCOUNT"),
       readyTimeoutMs: 15_000,
+      networkPolicies: true,
     });
     try {
       const request = spec(f);

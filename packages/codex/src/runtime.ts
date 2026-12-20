@@ -332,6 +332,9 @@ export class CodexRuntime implements AgentRuntime {
       let completed = false;
       let usage: AgentRunResult["usage"];
       let protocolError: string | undefined;
+      // Lines that are not protocol events (CLI diagnostics): the only free text that may signal a
+      // login failure. Agent and tool output travels inside JSON events and never counts.
+      const strayLines: string[] = [];
       const seenMessages = new Set<string>();
       let pendingMessage: { id: string; text: string } | undefined;
       const notify = (event: RuntimeActivity) => {
@@ -352,6 +355,7 @@ export class CodexRuntime implements AgentRuntime {
         try {
           event = JSON.parse(text) as Record<string, unknown>;
         } catch {
+          if (text.trim()) strayLines.push(text);
           return;
         }
         if (
@@ -438,7 +442,7 @@ export class CodexRuntime implements AgentRuntime {
         throw new SessionUnavailable();
       if (
         (result.exitCode !== 0 || failed || !completed) &&
-        authError.test(protocolError ?? result.output)
+        authError.test(protocolError ?? strayLines.join("\n"))
       ) {
         await credentials.authFailed?.();
         throw new ExecutionFailure("policy_denied", "Codex login required: sign in again");

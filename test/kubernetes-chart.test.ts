@@ -3,7 +3,7 @@ import test from "node:test";
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { parseAllDocuments } from "yaml";
-import { parseKubernetesConfig } from "@overlord/kubernetes";
+import { accessName, parseKubernetesConfig, requiredAccess } from "@overlord/kubernetes";
 import { orchestrationConfigSchema } from "../src/orchestration-config.js";
 
 const hasHelm = spawnSync("helm", ["version", "--short"]).status === 0;
@@ -391,9 +391,14 @@ test(
     assert.equal(config.pvc.fsGroup, 1000);
     assert.equal(config.networkPolicy.enabled, true);
     assert.deepEqual(config.imagePullSecrets, ["regcred"]);
-    assert.deepEqual(config.resources, { cpus: "2", memory: "4Gi" });
+    assert.deepEqual(
+      { ...config.resources },
+      { cpus: "2", memory: "4Gi", tmpSizeLimit: "1Gi", cacheSizeLimit: "4Gi", logMargin: "512Mi" },
+    );
+    assert.match(config.agentImage ?? "", /overlord-agent:/);
     // The parser rejects unknown keys, so equality of key sets proves nothing is dropped or invented.
     assert.deepEqual(Object.keys(JSON.parse(data)).sort(), [
+      "agentImage",
       "imagePullSecrets",
       "namespace",
       "networkPolicy",
@@ -529,6 +534,7 @@ test(
 
 test("chart: invalid values fail with a message", { skip: !hasHelm }, () => {
   for (const [value, message] of [
+    ["orchestration.network=isolated", /networkPolicy\.enabled/],
     ["maxConcurrent=0", /maxConcurrent/],
     ["upgrade.drainTimeout=soon", /drainTimeout/],
   ] as const) {
@@ -543,3 +549,17 @@ test("chart: everything on renders without error", { skip: !hasHelm }, () => {
   for (const kind of ["Ingress", "ResourceQuota", "NetworkPolicy", "Job", "Secret", "Service"])
     assert.ok(kinds.has(kind), kind);
 });
+
+test(
+  "chart: the Role equals the access the backend checks in its preflight",
+  { skip: !hasHelm },
+  () => {
+    const role = pick(docs(), "Role", "overlord-agents-controller")!;
+    const granted = new Set<string>(
+      role.rules.flatMap((rule: { resources: string[]; verbs: string[] }) =>
+        rule.resources.flatMap((resource) => rule.verbs.map((verb) => `${verb} ${resource}`)),
+      ),
+    );
+    assert.deepEqual([...requiredAccess.map(accessName)].sort(), [...granted].sort());
+  },
+);

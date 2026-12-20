@@ -31,7 +31,7 @@ import {
 } from "./builtin-providers.js";
 import { KnowledgeInstructions, KnowledgeStore, knowledgeHttp } from "./knowledge.js";
 import { prepareExecutionImages } from "./images.js";
-import { BackendCatalog } from "./backend-catalog.js";
+import { BackendCatalog, backendEntry } from "./backend-catalog.js";
 import { spawnCheckHttp } from "./spawn-check.js";
 import { githubToolchainDetector } from "./toolchain.js";
 import { routingHttp } from "./routing-http.js";
@@ -155,6 +155,8 @@ let providerHost!: ProviderHost;
     ]);
     // Backend key → workspace provider key, declared where each backend is registered.
     const backendWorkspaces = new Map<string, string>([["docker", "directory"]]);
+    // Backends that cannot install toolchains swap the agent image for its variant instead.
+    const backendToolchainVariants = new Map<string, { agentImage: string }>();
     const workspaceProviders = new Map<string, WorkspaceManager>([
       ["directory", new DirectoryWorkspaces(workspaceRoot, join(dataDir, "v2-archives"))],
     ]);
@@ -219,18 +221,19 @@ let providerHost!: ProviderHost;
       backends.set(kubernetes.key, kubernetes.backend);
       workspaceProviders.set(kubernetes.workspaceProvider, kubernetes.workspaces);
       backendWorkspaces.set(kubernetes.key, kubernetes.workspaceProvider);
+      backendImages.set(kubernetes.key, kubernetes.images);
+      if (kubernetes.toolchainVariants)
+        backendToolchainVariants.set(kubernetes.key, kubernetes.toolchainVariants);
     }
     // Each backend declares at registration which workspace provider it works with.
     for (const [key, backend] of backends)
-      backendCatalog.register({
-        key,
-        capabilities: backend.capabilities(),
-        workspaceProvider: backendWorkspaces.get(key) ?? key,
-        validateDefinition: backend.validateDefinition?.bind(backend),
-        preflight: backend.preflight?.bind(backend),
-        preflightEnvironment: backend.preflightEnvironment?.bind(backend),
-        ...(backendImages.has(key) ? { images: backendImages.get(key)! } : {}),
-      });
+      backendCatalog.register(
+        backendEntry(key, backend, {
+          workspaceProvider: backendWorkspaces.get(key) ?? key,
+          images: backendImages.get(key),
+          toolchainVariants: backendToolchainVariants.get(key),
+        }),
+      );
     // Problems found at startup are logged and shown in "Verifica ambiente"; they never stop the controller.
     void backendCatalog
       .runPreflights(AbortSignal.timeout(300_000), (line) => console.warn(line))

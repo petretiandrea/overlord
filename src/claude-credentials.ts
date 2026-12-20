@@ -22,16 +22,16 @@ export class ClaudeCredentials {
   ) {
     this.path = join(dataDir, "claude-credentials.json");
   }
-  private async stored(): Promise<string | null> {
+  private async read(): Promise<{ kind?: string; value?: string } | null> {
     try {
-      const parsed = JSON.parse(await readFile(this.path, "utf8")) as {
-        kind?: string;
-        value?: string;
-      };
-      return parsed.kind === "oauth" && parsed.value ? parsed.value : null;
+      return JSON.parse(await readFile(this.path, "utf8")) as { kind?: string; value?: string };
     } catch {
       return null;
     }
+  }
+  private async stored(): Promise<string | null> {
+    const parsed = await this.read();
+    return parsed?.kind === "oauth" && parsed.value ? parsed.value : null;
   }
   async status(): Promise<{
     configured: boolean;
@@ -48,7 +48,11 @@ export class ClaudeCredentials {
       configured: false,
       source: null,
       kind: null,
-      remedy: this.environment.ANTHROPIC_API_KEY ? apiKeyRemedy : null,
+      // An api_key saved by an older version is no longer used: say so instead of staying silent.
+      remedy:
+        this.environment.ANTHROPIC_API_KEY || (await this.read())?.kind === "api_key"
+          ? apiKeyRemedy
+          : null,
     };
   }
   async save(kind: ClaudeCredentialKind, value: string): Promise<void> {

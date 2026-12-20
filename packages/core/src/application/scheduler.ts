@@ -306,8 +306,11 @@ export class ExecutionScheduler {
               this.clock() + this.config.leaseMs,
               this.config.maxConcurrent,
               true,
+              // Taking over a dead execution needs the login lease like a fresh start does.
+              (candidate) => this.leaseFor(candidate)?.availableTo(candidate.id) ?? true,
             );
         if (expired) {
+          if (this.leaseFor(expired)?.acquire(expired.id) === false) continue;
           this.launch(this.execute(expired, owner, true));
           continue;
         }
@@ -323,7 +326,9 @@ export class ExecutionScheduler {
               (candidate) => this.leaseFor(candidate)?.available() ?? true,
             );
         if (execution) {
-          this.leaseFor(execution)?.acquire(execution.id);
+          // Eligibility was checked in the same tick: a refusal is only defensive. The claim then
+          // lapses with its lease and the execution is taken over again once the login is free.
+          if (this.leaseFor(execution)?.acquire(execution.id) === false) continue;
           this.launch(this.execute(execution, owner, false));
           continue;
         }

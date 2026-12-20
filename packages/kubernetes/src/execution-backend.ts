@@ -61,12 +61,16 @@ export interface KubernetesBackendOptions {
 }
 
 /** Everything the backend does in the agents namespace; mirrors the chart's agents Role. */
-const requiredAccess: AccessAttributes[] = [
+export const requiredAccess: AccessAttributes[] = [
   ...["create", "get", "list", "delete"].map((verb) => ({ verb, resource: "pods" })),
   ...["create", "get"].map((verb) => ({ verb, resource: "pods", subresource: "exec" })),
   ...["create", "get", "list", "patch", "delete"].map((verb) => ({ verb, resource: "secrets" })),
+  // Workspace PVCs: created and relabelled, never listed or deleted (ADR 0012).
+  ...["create", "get", "patch"].map((verb) => ({ verb, resource: "persistentvolumeclaims" })),
+  // Read-only: tells a Pod that never fits the quota from one that has to wait.
+  ...["get", "list"].map((verb) => ({ verb, resource: "resourcequotas" })),
 ];
-const accessName = ({ verb, resource, subresource }: AccessAttributes) =>
+export const accessName = ({ verb, resource, subresource }: AccessAttributes) =>
   `${verb} ${resource}${subresource ? `/${subresource}` : ""}`;
 
 const waitingFailures = new Set([
@@ -205,7 +209,8 @@ export class KubernetesExecutionBackend implements ExecutionBackend {
     };
     const name = instance.providerResourceId;
     const labels = { [ownerLabel]: ownerHash(this.owner) };
-    // The PVC is only probed when the identity may create PVCs: the Role does not grant it today.
+    // The chart's Role grants it, but a hand-written Role may not: the PVC is then not probed
+    // (preflight() already reports the missing verb) instead of reporting a false admission problem.
     const probePvc = await this.api.reviewAccess(
       { verb: "create", resource: "persistentvolumeclaims" },
       signal,
@@ -300,6 +305,13 @@ export class KubernetesExecutionBackend implements ExecutionBackend {
         "Valid unexpired environment identity and scope required",
       );
     const definition = this.definitionOptions(spec.definition);
+    // validateDefinition only guards the HTTP save: a seeded or older definition reaches here too,
+    // and without the policy the "isolated" Pod would run with open egress (ADR 0011).
+    if (definition.network === "isolated" && !this.options.networkPolicies)
+      throw new EnvironmentError(
+        "policy_denied",
+        "Network 'isolated' needs the chart's NetworkPolicies (networkPolicy.enabled=true): refusing to start the Pod without them",
+      );
     const expected: EnvironmentInstance = {
       id: spec.instanceId,
       backend: this.key,

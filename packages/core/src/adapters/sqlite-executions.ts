@@ -151,7 +151,7 @@ export class SqliteExecutionRepository
       ) as { record: string }[];
       const execution = rows
         .map((row) => JSON.parse(row.record) as ScheduledExecution)
-        .find((candidate) => expired || eligible(candidate));
+        .find((candidate) => eligible(candidate));
       if (!execution) return null;
       const work = this.getWork(execution.workId)!;
       if (!expired) execution.status = "provisioning";

@@ -171,15 +171,19 @@ test("exec over WebSocket v5: command in the query, stdin then EOF, output and e
   );
   try {
     const chunks: Buffer[] = [];
+    const errors: Buffer[] = [];
     const outcome = await fake.api.exec({
       pod: "p1",
       argv: ["/bin/sh", "-c", "echo $1", "overlord", "a b"],
       stdin: "hello",
       signal: signal(),
       onStdout: (chunk) => chunks.push(chunk),
+      onStderr: (chunk) => errors.push(chunk),
     });
     assert.deepEqual(outcome, { kind: "exit", code: 7 });
-    assert.equal(Buffer.concat(chunks).toString(), "out err");
+    // stderr never reaches onStdout: the stream loop counts stdout bytes as the log offset.
+    assert.equal(Buffer.concat(chunks).toString(), "out ");
+    assert.equal(Buffer.concat(errors).toString(), "err");
     assert.match(query, /^\/api\/v1\/namespaces\/agents\/pods\/p1\/exec\?/);
     const params = new URL(`http://x${query}`).searchParams;
     assert.deepEqual(params.getAll("command"), ["/bin/sh", "-c", "echo $1", "overlord", "a b"]);
