@@ -11,26 +11,36 @@ test("a stored Claude credential wins over the environment and is never exposed"
   const dir = await mkdtemp(join(tmpdir(), "claude-cred-"));
   try {
     const none = new ClaudeCredentials(dir, {});
-    assert.deepEqual(await none.status(), { configured: false, source: null, kind: null });
+    assert.deepEqual(await none.status(), {
+      configured: false,
+      source: null,
+      kind: null,
+      remedy: null,
+    });
     assert.deepEqual(await none.env(), {});
 
     const environment = new ClaudeCredentials(dir, {
-      ANTHROPIC_API_KEY: "sk-ant-env-key-0000000000",
+      CLAUDE_CODE_OAUTH_TOKEN: "oauth-env-token-00000000",
     });
     assert.deepEqual(await environment.status(), {
       configured: true,
       source: "environment",
-      kind: "api_key",
+      kind: "oauth",
+      remedy: null,
     });
+    // ADR 0009: ANTHROPIC_API_KEY is neither read nor passed on.
+    const apiKeyOnly = new ClaudeCredentials(dir, {
+      ANTHROPIC_API_KEY: "sk-ant-env-key-0000000000",
+    });
+    const apiKeyStatus = await apiKeyOnly.status();
+    assert.equal(apiKeyStatus.configured, false);
+    assert.match(apiKeyStatus.remedy ?? "", /CLAUDE_CODE_OAUTH_TOKEN/);
+    assert.deepEqual(await apiKeyOnly.env(), {});
     const both = new ClaudeCredentials(dir, {
       CLAUDE_CODE_OAUTH_TOKEN: "oauth-env-token-00000000",
       ANTHROPIC_API_KEY: "sk-ant-env-key-0000000000",
     });
-    assert.deepEqual(
-      Object.keys(await both.env()),
-      ["CLAUDE_CODE_OAUTH_TOKEN"],
-      "never two credentials",
-    );
+    assert.deepEqual(await both.env(), { CLAUDE_CODE_OAUTH_TOKEN: "oauth-env-token-00000000" });
 
     await environment.save("oauth", "  sk-ant-oat-stored-token-123456  ");
     assert.deepEqual(await environment.env(), {
@@ -39,6 +49,10 @@ test("a stored Claude credential wins over the environment and is never exposed"
     assert.equal((await environment.status()).source, "stored");
     if (process.platform !== "win32")
       assert.equal((await stat(join(dir, "claude-credentials.json"))).mode & 0o777, 0o600);
+    await assert.rejects(
+      environment.save("api_key" as "oauth", "sk-ant-api-key-000000000000"),
+      /oauth/,
+    );
     await assert.rejects(environment.save("oauth", "short"), /non valida/);
     await assert.rejects(environment.save("oauth", "has space in it 0000000000"), /non valida/);
 
@@ -69,8 +83,12 @@ test("the console API reports status without ever returning the secret", async (
   };
   try {
     const secret = "sk-ant-oat-very-secret-token-1";
-    assert.equal((await call("GET")).text, '{"configured":false,"source":null,"kind":null}');
+    assert.equal(
+      (await call("GET")).text,
+      '{"configured":false,"source":null,"kind":null,"remedy":null}',
+    );
     assert.equal((await call("PUT", { kind: "other", value: secret })).status, 400);
+    assert.equal((await call("PUT", { kind: "api_key", value: secret })).status, 400);
     const saved = await call("PUT", { kind: "oauth", value: secret });
     assert.equal(saved.status, 200);
     assert.ok(!saved.text.includes(secret));

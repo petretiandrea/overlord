@@ -19,7 +19,8 @@ interface LinearConfig {
 interface ClaudeStatus {
   configured: boolean;
   source: "stored" | "environment" | null;
-  kind: "oauth" | "api_key" | null;
+  kind: "oauth" | null;
+  remedy: string | null;
 }
 
 type CodexLogin = {
@@ -33,8 +34,8 @@ export function IntegrationsPage() {
     configured: false,
     source: null,
     kind: null,
+    remedy: null,
   });
-  const [claudeKind, setClaudeKind] = useState<"oauth" | "api_key">("oauth");
   const [claudeSecret, setClaudeSecret] = useState("");
   const [job, setJob] = useState<LoginJob | null>(null);
   const [github, setGithub] = useState<{ configured: boolean; slug?: string } | null>(null);
@@ -255,13 +256,13 @@ export function IntegrationsPage() {
           action={<Badge value={claude.configured ? "Connesso" : "Da connettere"} />}
         >
           <p className="panel-description">
-            Usa il tuo abbonamento Claude (consigliato) o una chiave API Anthropic. La credenziale
-            resta sul server di Overlord e non viene mai mostrata né passata al repository.
+            Usa il tuo abbonamento Claude tramite il token di setup-token. La credenziale resta sul
+            server di Overlord e non viene mai mostrata né passata al repository.
           </p>
+          {claude.remedy && <p className="helper">{claude.remedy}</p>}
           {claude.configured && (
             <p className="connected-line">
-              <CheckCircle2 size={17} />{" "}
-              {claude.kind === "oauth" ? "Token dell'abbonamento" : "Chiave API"} ·{" "}
+              <CheckCircle2 size={17} /> Token dell'abbonamento ·{" "}
               {claude.source === "stored"
                 ? "salvata da questa pagina"
                 : "letta dall'ambiente del server"}
@@ -275,7 +276,7 @@ export function IntegrationsPage() {
                 setClaude(
                   await api<ClaudeStatus>("/setup/claude", {
                     method: "PUT",
-                    body: JSON.stringify({ kind: claudeKind, value: claudeSecret }),
+                    body: JSON.stringify({ kind: "oauth", value: claudeSecret }),
                   }),
                 );
                 setClaudeSecret("");
@@ -284,17 +285,7 @@ export function IntegrationsPage() {
             }}
           >
             <label>
-              Tipo di credenziale
-              <select
-                value={claudeKind}
-                onChange={(event) => setClaudeKind(event.target.value as "oauth" | "api_key")}
-              >
-                <option value="oauth">Abbonamento Claude (token di setup-token)</option>
-                <option value="api_key">Chiave API Anthropic</option>
-              </select>
-            </label>
-            <label>
-              {claudeKind === "oauth" ? "Token" : "Chiave API"}
+              Token
               <input
                 type="password"
                 autoComplete="off"
@@ -338,9 +329,9 @@ export function IntegrationsPage() {
               <li>Incollalo qui sopra. Per cambiare account, ripeti e sostituisci.</li>
             </ol>
             <p className="helper">
-              Un token salvato qui ha la precedenza su <code>CLAUDE_CODE_OAUTH_TOKEN</code> e{" "}
-              <code>ANTHROPIC_API_KEY</code> dell'ambiente del server. Per usare Claude Code scegli
-              il motore "Claude Code" in <a href="/app/agents">Agenti</a>.
+              Un token salvato qui ha la precedenza su <code>CLAUDE_CODE_OAUTH_TOKEN</code>{" "}
+              dell'ambiente del server. Per usare Claude Code scegli il motore "Claude Code" in{" "}
+              <a href="/app/agents">Agenti</a>.
             </p>
           </details>
         </Panel>

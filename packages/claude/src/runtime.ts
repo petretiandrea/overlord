@@ -18,7 +18,7 @@ import {
 import { createHash } from "node:crypto";
 
 export interface ClaudeRuntimeCredentials {
-  /** Exactly one of CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY. */
+  /** Exactly CLAUDE_CODE_OAUTH_TOKEN (ADR 0009: one login per agent). */
   env: Record<string, string>;
   gitIdentity?: { name: string; email: string } | null;
   tools?: {
@@ -37,7 +37,7 @@ export type RuntimeCommand = (
 ) => Promise<{ exitCode: number; output: string }>;
 
 const home = "/tmp/overlord-claude";
-const authKeys = ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"];
+const authKey = "CLAUDE_CODE_OAUTH_TOKEN";
 const sessionId = /^[A-Za-z0-9-]{1,128}$/;
 // Writes MCP config (private file: bearer token never appears in argv) and the gh/git helper.
 const prepareScript = String.raw`
@@ -154,16 +154,13 @@ export class ClaudeCodeRuntime implements AgentRuntime {
       signal.throwIfAborted();
       const credentials = await this.credentials(request);
       releaseTools = credentials.tools?.release;
-      const present = authKeys.filter((key) => credentials.env[key]);
-      if (
-        present.length !== 1 ||
-        Object.keys(credentials.env).some((key) => !authKeys.includes(key))
-      )
+      const token = credentials.env[authKey];
+      if (!token || Object.keys(credentials.env).some((key) => key !== authKey))
         throw new ExecutionFailure(
           "policy_denied",
-          "Claude Code requires exactly one of CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY",
+          "Claude Code requires CLAUDE_CODE_OAUTH_TOKEN (ANTHROPIC_API_KEY is not accepted)",
         );
-      secrets = [credentials.env[present[0]]];
+      secrets = [token];
       if (credentials.tools) secrets.push(credentials.tools.token);
       const environment: Record<string, string> = {
         ...credentials.env,
