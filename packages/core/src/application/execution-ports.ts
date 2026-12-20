@@ -1,4 +1,5 @@
 import type {
+  EnvironmentBlueprint,
   EnvironmentDefinition,
   Session,
   Work,
@@ -46,6 +47,33 @@ export interface ExecutionBackend {
   destroy(instance: EnvironmentInstance, signal: AbortSignal): Promise<void>;
   /** Return only resources owned by this configured backend/installation. */
   listManaged(signal: AbortSignal): Promise<EnvironmentInstance[]>;
+}
+
+/** Read-only verdict on an environment image. */
+export interface ImageStatus {
+  state: "missing" | "stale" | "building" | "ready";
+  /** Tools the agent needs that the image lacks. */
+  missing: string[];
+}
+
+/**
+ * Image preparation, registered per backend key beside the backend (ADR 0007, punto 2). Separate
+ * from ExecutionBackend because preparing may not go through the backend. A backend without this
+ * port has no image concept; `provision` still ensures the image or fails explicitly.
+ */
+export interface EnvironmentImages {
+  /** Read-only: nothing is built. */
+  check(
+    blueprint: EnvironmentBlueprint,
+    tools: readonly string[],
+    signal: AbortSignal,
+  ): Promise<ImageStatus>;
+  /** Ensures the image exists; with `refresh`, also that it is recent. */
+  prepare(
+    blueprint: EnvironmentBlueprint,
+    signal: AbortSignal,
+    options?: { refresh?: boolean },
+  ): Promise<void>;
 }
 
 /** Administrator-authored procedure the agent loads on demand (never repository content). */

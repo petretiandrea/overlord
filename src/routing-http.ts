@@ -17,7 +17,13 @@ export function routingHttp(
 ) {
   const router = express.Router();
   router.get("/backends", (_request, response) => {
-    response.json(backends?.list() ?? []);
+    response.json(
+      (backends?.list() ?? []).map(({ key, capabilities, workspaceProvider }) => ({
+        key,
+        capabilities,
+        workspaceProvider,
+      })),
+    );
   });
   for (const method of ["put", "delete"] as const)
     router[method]("/definitions/:collection/:id", async (request, response) => {
