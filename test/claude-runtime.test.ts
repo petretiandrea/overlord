@@ -71,7 +71,7 @@ function runtime(
       }
       return { exitCode: 0, output: "" };
     },
-    async () => ({ env: { ANTHROPIC_API_KEY: token } }),
+    async () => ({ env: { CLAUDE_CODE_OAUTH_TOKEN: token } }),
   );
 }
 const happy = [
@@ -114,7 +114,7 @@ test("Claude Code runtime runs a turn, reports activity, stores handle and redac
   assert.ok(!seen.args!.includes("--resume"));
   // Secrets stay in the environment, never argv.
   assert.ok(!seen.args!.join(" ").includes(token));
-  assert.equal(seen.env!.ANTHROPIC_API_KEY, token);
+  assert.equal(seen.env!.CLAUDE_CODE_OAUTH_TOKEN, token);
   assert.deepEqual(
     activity.map((entry) =>
       entry.kind === "tool" ? `${entry.status}:${entry.label}` : entry.kind,
@@ -160,14 +160,19 @@ test("Claude Code runtime fails closed on errors, bad settings and ambiguous cre
     runtime(happy).start(request({ model: "bad model; rm -rf" }), signal()),
     /Invalid Claude Code model/,
   );
+  const apiKey = new ClaudeCodeRuntime(
+    async () => ({ exitCode: 0, output: "" }),
+    async () => ({ env: { ANTHROPIC_API_KEY: "a" } }),
+  );
+  await assert.rejects(apiKey.start(request(), signal()), /CLAUDE_CODE_OAUTH_TOKEN/);
   const both = new ClaudeCodeRuntime(
     async () => ({ exitCode: 0, output: "" }),
     async () => ({ env: { ANTHROPIC_API_KEY: "a", CLAUDE_CODE_OAUTH_TOKEN: "b" } }),
   );
-  await assert.rejects(both.start(request(), signal()), /exactly one of/);
+  await assert.rejects(both.start(request(), signal()), /CLAUDE_CODE_OAUTH_TOKEN/);
   const missingCli = new ClaudeCodeRuntime(
     async (_r, command) => ({ exitCode: command.executable === "claude" ? 127 : 0, output: "" }),
-    async () => ({ env: { ANTHROPIC_API_KEY: "a" } }),
+    async () => ({ env: { CLAUDE_CODE_OAUTH_TOKEN: "a" } }),
   );
   await assert.rejects(missingCli.start(request(), signal()), /does not provide Claude Code CLI/);
 });
@@ -237,7 +242,7 @@ test("browser capability adds the playwright MCP server in Claude Code and Codex
       }
       return { exitCode: 0, output: "" };
     },
-    async () => ({ env: { ANTHROPIC_API_KEY: token } }),
+    async () => ({ env: { CLAUDE_CODE_OAUTH_TOKEN: token } }),
   );
   await claude.start(withBrowser(), signal());
   const payload = JSON.parse(commands.find((c) => c.executable === "node")!.input!);
@@ -262,7 +267,7 @@ test("browser capability adds the playwright MCP server in Claude Code and Codex
       exitCode: command.args.join(" ").includes("command -v playwright-mcp") ? 1 : 0,
       output: "",
     }),
-    async () => ({ env: { ANTHROPIC_API_KEY: token } }),
+    async () => ({ env: { CLAUDE_CODE_OAUTH_TOKEN: token } }),
   );
   await assert.rejects(bare.start(withBrowser(), signal()), /no playwright-mcp/);
   // Codex wires the same server through --config.

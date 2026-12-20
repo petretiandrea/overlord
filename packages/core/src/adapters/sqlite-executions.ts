@@ -125,6 +125,7 @@ export class SqliteExecutionRepository
     until: number,
     capacity: number,
     expired: boolean,
+    eligible: (execution: ScheduledExecution) => boolean = () => true,
   ): ScheduledExecution | null {
     return this.transaction(() => {
       if (!expired) {
@@ -135,21 +136,23 @@ export class SqliteExecutionRepository
           .get() as { count: number };
         if (count.count >= capacity) return null;
       }
-      const row = (
+      const rows = (
         expired
           ? this.db
               .prepare(
-                "SELECT record FROM orchestration_executions WHERE status IN ('provisioning','running') AND lease_until<=? ORDER BY rowid LIMIT 1",
+                "SELECT record FROM orchestration_executions WHERE status IN ('provisioning','running') AND lease_until<=? ORDER BY rowid",
               )
-              .get(now)
+              .all(now)
           : this.db
               .prepare(
-                "SELECT record FROM orchestration_executions WHERE status='queued' AND available_at<=? ORDER BY available_at,rowid LIMIT 1",
+                "SELECT record FROM orchestration_executions WHERE status='queued' AND available_at<=? ORDER BY available_at,rowid",
               )
-              .get(now)
-      ) as { record: string } | undefined;
-      if (!row) return null;
-      const execution = JSON.parse(row.record) as ScheduledExecution;
+              .all(now)
+      ) as { record: string }[];
+      const execution = rows
+        .map((row) => JSON.parse(row.record) as ScheduledExecution)
+        .find((candidate) => expired || eligible(candidate));
+      if (!execution) return null;
       const work = this.getWork(execution.workId)!;
       if (!expired) execution.status = "provisioning";
       execution.lease = { owner, expiresAt: new Date(until).toISOString() };
