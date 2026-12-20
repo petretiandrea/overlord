@@ -8,6 +8,22 @@ agents:
   serviceAccount:
     # ServiceAccount the agent Pods run as. It never gets a token mounted.
     name: overlord-agents
+  # Default resources of an agent Pod; `blueprint.cpus`/`memory` override them. Requests equal
+  # limits (QoS Guaranteed). Ephemeral storage = /tmp + /cache sizeLimit + logMargin (ADR 0012).
+  resources:
+    cpus: "2"
+    memory: 4Gi
+    tmpSizeLimit: 1Gi
+    cacheSizeLimit: 4Gi
+    logMargin: 512Mi
+  # Optional ResourceQuota of the agents namespace. Off by default.
+  quota:
+    enabled: false
+    cpu: "16"
+    memory: 64Gi
+    pods: "20"
+    persistentvolumeclaims: "50"
+    storage: 500Gi
 
 # Identity the controller uses to reach the agents namespace; the RoleBinding points at it.
 controllerServiceAccount:

@@ -15,3 +15,7 @@ rules:
   - apiGroups: [""]
     resources: ["secrets"]
     verbs: ["create", "get", "list", "patch", "delete"]
+  # Read-only: the backend compares a Pod's requests with the quota to tell "never" from "now".
+  - apiGroups: [""]
+    resources: ["resourcequotas"]
+    verbs: ["get", "list"]

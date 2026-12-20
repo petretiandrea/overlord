@@ -7,6 +7,7 @@ import {
   type ExecOutcome,
   type ExecRequest,
   type KubeApi,
+  type ResourceQuotaManifest,
   type SecretManifest,
 } from "./api.js";
 import { closeStdinFrame, parseExecFrame, statusExitCode, stdinFrame } from "./exec.js";
@@ -173,6 +174,11 @@ export class HttpKubeApi implements KubeApi {
   }
   async deleteSecret(name: string, signal: AbortSignal) {
     await this.call("DELETE", this.path("secrets", name), signal, undefined, undefined, [404]);
+  }
+
+  async listResourceQuotas(signal: AbortSignal) {
+    const result = await this.call("GET", this.path("resourcequotas"), signal);
+    return (result.body.items ?? []) as ResourceQuotaManifest[];
   }
 
   /** `pods/exec` over WebSocket `v5.channel.k8s.io` (Kubernetes >= 1.30 supports stdin EOF). */

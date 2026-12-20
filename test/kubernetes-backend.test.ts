@@ -3,7 +3,7 @@ import test from "node:test";
 import { randomUUID } from "node:crypto";
 import { EnvironmentError } from "@overlord/core/domain";
 import type { EnvironmentSpec } from "@overlord/core/application";
-import { KubernetesExecutionBackend, podName } from "@overlord/kubernetes";
+import { KubernetesExecutionBackend, podName, streamScript } from "@overlord/kubernetes";
 import { FakeKube } from "./fixtures/kube-fake.js";
 
 function spec(overrides: Partial<EnvironmentSpec> = {}): EnvironmentSpec {
@@ -330,4 +330,114 @@ test("capabilities, configurationKey and validateDefinition", () => {
     backend.configurationKey(definition),
     backend.configurationKey({ ...definition, network: "egress" }),
   );
+});
+
+const scheduling = (message: string) => ({
+  phase: "Pending",
+  conditions: [{ type: "PodScheduled", status: "False", reason: "Unschedulable", message }],
+});
+const rejects = (code: string, pattern: RegExp) => (error: unknown) =>
+  error instanceof EnvironmentError && error.code === code && pattern.test(error.message);
+
+test("provision: requests above the namespace ResourceQuota never fit: policy_denied, no Pod", async () => {
+  const { kube, backend } = setup();
+  kube.quotas = [{ metadata: { name: "q" }, spec: { hard: { "requests.memory": "2Gi" } } }];
+  const request = spec();
+  request.definition.blueprint!.memory = "4g";
+  await assert.rejects(backend.provision(request, signal()), rejects("policy_denied", /quota/i));
+  assert.ok(!kube.calls.includes("createPod"));
+  kube.quotas = [{ metadata: { name: "q" }, spec: { hard: { "requests.cpu": "1500m" } } }];
+  request.definition.blueprint!.memory = "1g";
+  request.definition.blueprint!.cpus = "2";
+  await assert.rejects(backend.provision(request, signal()), rejects("policy_denied", /quota/i));
+  kube.quotas = [{ metadata: { name: "q" }, spec: { hard: { "requests.cpu": "2", pods: "5" } } }];
+  assert.equal((await backend.provision(request, signal())).state, "ready");
+});
+
+test("provision: a quota that is full right now is a retryable infrastructure error", async () => {
+  const { kube, backend } = setup();
+  kube.rejectPods = {
+    status: 403,
+    message:
+      'pods "x" is forbidden: exceeded quota: q, requested: requests.cpu=2, used: 4, limited: 4',
+  };
+  await assert.rejects(
+    backend.provision(spec(), signal()),
+    rejects("infrastructure", /exceeded quota/),
+  );
+});
+
+test("provision: Unschedulable past the timeout carries the scheduler message", async () => {
+  const { kube, backend } = setup({ readyTimeoutMs: 30 });
+  kube.podStatus = scheduling("0/3 nodes are available: 3 Insufficient cpu.");
+  await assert.rejects(
+    backend.provision(spec(), signal()),
+    rejects("infrastructure", /Insufficient cpu/),
+  );
+});
+
+test("provision: a Pod killed by its deadline while Pending reports the expiry", async () => {
+  const { kube, backend } = setup();
+  kube.podStatus = { phase: "Failed", reason: "DeadlineExceeded" };
+  await assert.rejects(backend.provision(spec(), signal()), rejects("infrastructure", /expired/i));
+});
+
+test("exec: OOMKilled is infrastructure and tells to raise blueprint.memory", async () => {
+  const { kube, backend } = setup();
+  const instance = await backend.provision(spec(), signal());
+  kube.pods.get(instance.providerResourceId)!.status = {
+    phase: "Failed",
+    containerStatuses: [{ state: { terminated: { reason: "OOMKilled", exitCode: 137 } } }],
+  };
+  await assert.rejects(
+    backend.exec(instance, command(), signal()),
+    rejects("infrastructure", /blueprint\.memory/),
+  );
+});
+
+test("exec: Evicted and DeadlineExceeded while streaming are classified", async () => {
+  for (const [status, pattern] of [
+    [
+      { phase: "Failed", reason: "Evicted", message: "The node was low on resource: memory." },
+      /Evicted.*low on resource/,
+    ],
+    [{ phase: "Failed", reason: "DeadlineExceeded" }, /expired/i],
+  ] as const) {
+    const { kube, backend } = setup();
+    const instance = await backend.provision(spec(), signal());
+    kube.next = { output: "partial" };
+    const original = kube.exec.bind(kube);
+    kube.exec = async (request) => {
+      if (request.argv[2] === streamScript) {
+        kube.pods.get(instance.providerResourceId)!.status = status;
+        return { kind: "lost" };
+      }
+      return original(request);
+    };
+    await assert.rejects(
+      backend.exec(instance, command(), signal()),
+      rejects("infrastructure", pattern),
+    );
+  }
+});
+
+test("provision: defaults come from the configuration, the blueprint overrides them", async () => {
+  const { kube, backend } = setup({ defaults: { cpus: "1", memory: "512m" } });
+  const plain = await backend.provision(spec(), signal());
+  const limits = (name: string) => kube.pods.get(name)!.spec.containers[0].resources.limits;
+  assert.equal(limits(plain.providerResourceId).cpu, "1");
+  assert.equal(limits(plain.providerResourceId).memory, "512Mi");
+  const request = spec();
+  request.definition.blueprint!.cpus = "3";
+  const own = await backend.provision(request, signal());
+  assert.equal(limits(own.providerResourceId).cpu, "3");
+  assert.equal(limits(own.providerResourceId).memory, "512Mi");
+});
+
+test("provision: a Pod never outlives expiresAt, Pending time included", async () => {
+  const { kube, backend } = setup();
+  const request = spec({ expiresAt: new Date(Date.now() + 90_000).toISOString() });
+  const instance = await backend.provision(request, signal());
+  const deadline = kube.pods.get(instance.providerResourceId)!.spec.activeDeadlineSeconds;
+  assert.ok(deadline >= 85 && deadline <= 90, `deadline ${deadline}`);
 });

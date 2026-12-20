@@ -8,6 +8,7 @@ import {
   type ExecRequest,
   type KubeApi,
   type PodManifest,
+  type ResourceQuotaManifest,
   type SecretManifest,
 } from "@overlord/kubernetes";
 
@@ -37,6 +38,7 @@ export class FakeKube implements KubeApi {
   cuts: number[] = [];
   streamOffsets: number[] = [];
   killFails = false;
+  quotas: ResourceQuotaManifest[] = [];
   rejectPods?: { status: number; message: string };
   /** Applied to a Pod right after creation. */
   podStatus: PodManifest["status"] = {
@@ -95,6 +97,10 @@ export class FakeKube implements KubeApi {
   async deleteSecret(name: string) {
     this.calls.push("deleteSecret");
     this.secrets.delete(name);
+  }
+
+  async listResourceQuotas() {
+    return this.quotas;
   }
 
   async exec(request: ExecRequest): Promise<ExecOutcome> {

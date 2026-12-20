@@ -1,0 +1,16 @@
+{{- if .Values.agents.quota.enabled }}
+# Optional cap on what the agents namespace can hold (ADR 0012). No LimitRange: every Pod declares
+# its own resources.
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: overlord-agents
+  namespace: {{ include "overlord.agentsNamespace" . }}
+spec:
+  hard:
+    requests.cpu: {{ .Values.agents.quota.cpu | quote }}
+    requests.memory: {{ .Values.agents.quota.memory | quote }}
+    pods: {{ .Values.agents.quota.pods | quote }}
+    persistentvolumeclaims: {{ .Values.agents.quota.persistentVolumeClaims | quote }}
+    requests.storage: {{ .Values.agents.quota.storage | quote }}
+{{- end }}
