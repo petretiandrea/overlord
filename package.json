@@ -16,7 +16,7 @@
     "start": "node dist/main.js",
     "test": "npm run build && node --import tsx --test test/*.test.ts",
     "typecheck": "tsc -b && tsc --noEmit -p ui/tsconfig.json",
-    "lint": "eslint \"src/**/*.ts\" \"packages/*/src/**/*.ts\" \"test/**/*.ts\" \"ui/src/**/*.{ts,tsx}\" && prettier --check --end-of-line auto \"src/**/*.ts\" \"packages/*/src/**/*.ts\" \"test/**/*.ts\" \"ui/src/**/*.{ts,tsx,css}\" eslint.config.js package.json \"packages/*/package.json\"",
+    "lint": "node deploy/bump-version.mjs --check && eslint \"src/**/*.ts\" \"packages/*/src/**/*.ts\" \"test/**/*.ts\" \"ui/src/**/*.{ts,tsx}\" && prettier --check --end-of-line auto \"src/**/*.ts\" \"packages/*/src/**/*.ts\" \"test/**/*.ts\" \"ui/src/**/*.{ts,tsx,css}\" eslint.config.js package.json \"packages/*/package.json\"",
     "format": "prettier --write \"src/**/*.ts\" \"packages/*/src/**/*.ts\" \"test/**/*.ts\" \"ui/src/**/*.{ts,tsx,css}\" eslint.config.js package.json \"packages/*/package.json\""
   },
   "dependencies": {
