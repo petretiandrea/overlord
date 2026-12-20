@@ -50,6 +50,7 @@ async function fixture(
     backend: new KubernetesExecutionBackend(owner, {
       api: new HttpKubeApi(apiConfig),
       serviceAccount: env("OVERLORD_K8S_SERVICE_ACCOUNT"),
+      networkPolicies: true, // prepare.sh installs the chart policies
       workSecret,
       // The 2 CPU / 4Gi default would not let the suite's Pods fit a small kind node.
       defaults: { cpus: "250m", memory: "256Mi" },
@@ -145,11 +146,69 @@ test(
         env: {},
         cache: false,
       });
+      // privileged with allowPrivilegeEscalation=false is rejected by API validation (422) before Pod Security
+      (pod.spec.containers[0].securityContext as Record<string, unknown>).allowPrivilegeEscalation =
+        true;
       (pod.spec.containers[0].securityContext as Record<string, unknown>).privileged = true;
       await assert.rejects(
         new HttpKubeApi(config()).createPod(pod, signal()),
         (error) =>
           error instanceof KubeError && error.status === 403 && /PodSecurity/.test(error.message),
+      );
+    } finally {
+      await cleanup(f);
+    }
+  },
+);
+
+// Cases below need a real cluster (ADR 0013): not run where kind is unavailable.
+test(
+  "Kubernetes: preflight with the chart Role is ok, with a reduced Role lists the missing verbs",
+  { skip: !enabled },
+  async () => {
+    const f = await fixture();
+    try {
+      const [complete] = await f.backend.preflight!(signal());
+      assert.equal(complete!.status, "ok", complete!.detail);
+      // A bare ServiceAccount has no Role at all: every verb must be reported missing.
+      const bare = `bare-${randomUUID().slice(0, 8)}`;
+      kubectl(["create", "serviceaccount", bare, "-n", namespace]);
+      try {
+        const token = kubectl(["create", "token", bare, "-n", namespace]).trim();
+        const incomplete = new KubernetesExecutionBackend(owner, {
+          api: new HttpKubeApi({ ...config(), token }),
+          serviceAccount: env("OVERLORD_K8S_SERVICE_ACCOUNT"),
+        });
+        const [check] = await incomplete.preflight(signal());
+        assert.equal(check!.status, "problem");
+        assert.match(check!.detail, /create pods\/exec/);
+        assert.match(check!.detail, /patch secrets/);
+      } finally {
+        kubectl(["delete", "serviceaccount", bare, "-n", namespace, "--ignore-not-found"]);
+      }
+    } finally {
+      await cleanup(f);
+    }
+  },
+);
+
+test(
+  "Kubernetes: dry-run of the environment is accepted and persists nothing",
+  { skip: !enabled },
+  async () => {
+    const f = await fixture();
+    try {
+      const [check] = await f.backend.preflightEnvironment!(
+        spec(f).definition.blueprint!,
+        signal(),
+      );
+      assert.equal(check!.status, "ok", check!.detail);
+      const pods = JSON.parse(kubectl(["get", "pods", "-n", namespace, "-o", "json"])).items;
+      assert.equal(
+        pods.filter((pod: { metadata: { name: string } }) =>
+          pod.metadata.name.startsWith("overlord-"),
+        ).length,
+        0,
       );
     } finally {
       await cleanup(f);

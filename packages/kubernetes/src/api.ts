@@ -30,6 +30,24 @@ export interface ResourceQuotaManifest {
   spec?: { hard?: Record<string, string> };
 }
 
+export interface PvcManifest {
+  apiVersion: "v1";
+  kind: "PersistentVolumeClaim";
+  metadata: { name: string; labels?: Record<string, string> };
+  spec: {
+    accessModes: string[];
+    resources: { requests: { storage: string } };
+    storageClassName?: string;
+  };
+}
+
+/** One verb on one resource (`pods/exec` is resource `pods`, subresource `exec`) in the agents namespace. */
+export interface AccessAttributes {
+  verb: string;
+  resource: string;
+  subresource?: string;
+}
+
 export type ExecOutcome =
   /** The remote command ended; `code` is its exit code. */
   | { kind: "exit"; code: number }
@@ -65,4 +83,14 @@ export interface KubeApi {
   /** Needs `get`/`list` on resourcequotas (ADR 0012). */
   listResourceQuotas(signal: AbortSignal): Promise<ResourceQuotaManifest[]>;
   exec(request: ExecRequest): Promise<ExecOutcome>;
+  /** SelfSubjectAccessReview: may the backend's own identity do this in the agents namespace? */
+  reviewAccess(attributes: AccessAttributes, signal: AbortSignal): Promise<boolean>;
+  /**
+   * Server-side dry-run create (`?dryRun=All`): runs admission (Pod Security, quota) and persists
+   * nothing. Rejection is a `KubeError` carrying the API server's message.
+   */
+  dryRunCreate(
+    manifest: PodManifest | SecretManifest | PvcManifest,
+    signal: AbortSignal,
+  ): Promise<void>;
 }

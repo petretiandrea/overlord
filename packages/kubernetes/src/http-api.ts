@@ -6,8 +6,10 @@ import {
   KubeError,
   type ExecOutcome,
   type ExecRequest,
+  type AccessAttributes,
   type KubeApi,
   type ResourceQuotaManifest,
+  type PvcManifest,
   type SecretManifest,
 } from "./api.js";
 import { closeStdinFrame, parseExecFrame, statusExitCode, stdinFrame } from "./exec.js";
@@ -179,6 +181,36 @@ export class HttpKubeApi implements KubeApi {
   async listResourceQuotas(signal: AbortSignal) {
     const result = await this.call("GET", this.path("resourcequotas"), signal);
     return (result.body.items ?? []) as ResourceQuotaManifest[];
+  }
+
+  async reviewAccess(attributes: AccessAttributes, signal: AbortSignal) {
+    const result = await this.call(
+      "POST",
+      "/apis/authorization.k8s.io/v1/selfsubjectaccessreviews",
+      signal,
+      {
+        apiVersion: "authorization.k8s.io/v1",
+        kind: "SelfSubjectAccessReview",
+        spec: {
+          resourceAttributes: {
+            namespace: this.config.namespace,
+            verb: attributes.verb,
+            resource: attributes.resource,
+            ...(attributes.subresource ? { subresource: attributes.subresource } : {}),
+          },
+        },
+      },
+    );
+    return result.body?.status?.allowed === true;
+  }
+  async dryRunCreate(manifest: PodManifest | SecretManifest | PvcManifest, signal: AbortSignal) {
+    const kind =
+      manifest.kind === "Pod"
+        ? "pods"
+        : manifest.kind === "Secret"
+          ? "secrets"
+          : "persistentvolumeclaims";
+    await this.call("POST", `${this.path(kind)}?dryRun=All`, signal, manifest);
   }
 
   /** `pods/exec` over WebSocket `v5.channel.k8s.io` (Kubernetes >= 1.30 supports stdin EOF). */

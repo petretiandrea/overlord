@@ -78,7 +78,7 @@ rm -rf "$dir"
 export const killScript = `
 dir=/tmp/overlord-exec/$1
 pgid=$(cat "$dir/pgid" 2>/dev/null) || exit 0
-kill -s KILL "-$pgid" 2>/dev/null
+kill -s KILL -- "-$pgid" 2>/dev/null
 # Success means the signal was sent or the group was already gone; the caller then drops the Pod
 # only if this exec itself failed.
 exit 0
