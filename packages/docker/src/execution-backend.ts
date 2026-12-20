@@ -25,6 +25,8 @@ export interface DockerBackendOptions {
   /** Proves the daemon sees the paths Overlord mounts (remote worker); becomes the backend preflight. */
   sharedPathProbe?: (signal: AbortSignal) => Promise<ReadinessCheck[]>;
   mountResolver?: (workspace: WorkspaceInstance, signal: AbortSignal) => Promise<string>;
+  /** Makes sure a bundled base image exists before a derived image is built from it. */
+  prepareBase?: (blueprint: EnvironmentBlueprint, signal: AbortSignal) => Promise<void>;
 }
 interface InspectedContainer {
   Id: string;
@@ -75,6 +77,7 @@ export class DockerExecutionBackend implements ExecutionBackend {
     let build = this.builds.get(tag);
     if (!build) {
       build = (async () => {
+        await this.optionsPolicy.prepareBase?.(blueprint, signal);
         const inspected = await this.command(
           [
             "image",
@@ -123,8 +126,13 @@ export class DockerExecutionBackend implements ExecutionBackend {
           AbortSignal.timeout(3_600_000),
           blueprintDockerfile(blueprint),
         );
-        if (built.exitCode !== 0)
-          throw new EnvironmentError("infrastructure", `Environment image build failed (${tag})`);
+        if (built.exitCode !== 0) {
+          const tail = (built.output ?? "").trim().split("\n").slice(-15).join("\n");
+          throw new EnvironmentError(
+            "infrastructure",
+            `Environment image build failed (${tag})${tail ? `:\n${tail}` : ""}`,
+          );
+        }
       })().finally(() => this.builds.delete(tag));
       this.builds.set(tag, build);
     }

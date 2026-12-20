@@ -40,11 +40,15 @@ export async function prepareExecutionImages(
         AbortSignal.timeout(60000),
       )
     ).exitCode === 0;
+  console.log(`Bundled base image ${defaultBaseImage}: present=${present} complete=${complete}`);
   if (complete) return;
   console.log("Preparing bundled base image", defaultBaseImage);
   const built = await command(
     ["build", "-t", defaultBaseImage, resolve(import.meta.dirname, "../packages/codex/default")],
     AbortSignal.timeout(1800000),
   );
-  if (built.exitCode !== 0) throw new Error("Bundled base image build failed");
+  if (built.exitCode !== 0)
+    throw new Error(
+      `Bundled base image build failed:\n${(built.output ?? "").trim().split("\n").slice(-15).join("\n")}`,
+    );
 }
