@@ -7,7 +7,11 @@ import { randomUUID } from "node:crypto";
 import { DockerExecutionBackend } from "@overlord/docker";
 import { EnvironmentError } from "@overlord/core/domain";
 import type { EnvironmentSpec, ExecutionBackend } from "@overlord/core/application";
-import { FakeBackend } from "./fixtures/environments.js";
+import {
+  executionBackendContract,
+  ProcessFakeBackend,
+  type BackendFixture,
+} from "./fixtures/backend-contract.js";
 import { run } from "@overlord/core";
 
 const nodeBlueprint = {
@@ -44,76 +48,37 @@ function spec(backend: string, location: string): EnvironmentSpec {
   };
 }
 
-/** Unchanged contract suite against fake and real Docker adapters. */
-function backendContract(
-  name: string,
-  factory: (root: string) => ExecutionBackend,
-  enabled: boolean,
-) {
-  test(
-    `${name} backend contract: provision/inspect/exec/destroy, idempotency and normalized errors`,
-    { skip: !enabled },
-    async () => {
-      const root = await mkdtemp(join(tmpdir(), "overlord-backend-v2-"));
-      const directory = join(root, "repo");
-      await mkdir(directory);
-      await chmod(directory, 0o755);
-      const location = await realpath(directory);
-      const backend = factory(root);
-      const request = spec(name === "Docker" ? "docker" : "compute-x", location);
-      const signal = AbortSignal.timeout(120000);
-      let instance;
-      try {
-        instance = await backend.provision(request, signal);
-        assert.equal(instance.state, "ready");
-        assert.equal(
-          (await backend.provision(request, signal)).providerResourceId,
-          instance.providerResourceId,
-        );
-        assert.equal((await backend.inspect(instance, signal)).state, "ready");
-        const result = await backend.exec(
-          instance,
-          { executable: "sh", args: ["-c", "printf 'ok\\n'"], cwd: "/workspace", environment: {} },
-          signal,
-        );
-        assert.equal(result.exitCode, 0);
-        assert.equal(result.output, "ok\n");
-        assert.ok(
-          (await backend.listManaged(signal)).some((resource) => resource.id === instance!.id),
-        );
-        await assert.rejects(
-          backend.provision({ ...request, fingerprint: "incompatible" }, signal),
-          (error: unknown) => error instanceof EnvironmentError && error.code === "policy_denied",
-        );
-        await backend.destroy(instance, signal);
-        await backend.destroy(instance, signal);
-        assert.equal((await backend.inspect(instance, signal)).state, "terminated");
-        await assert.rejects(
-          backend.exec(
-            instance,
-            { executable: "sh", args: [], cwd: "/workspace", environment: {} },
-            signal,
-          ),
-          (error: unknown) => error instanceof EnvironmentError && error.code === "not_found",
-        );
-        const canceled = new AbortController();
-        canceled.abort();
-        await assert.rejects(
-          backend.provision({ ...request, instanceId: randomUUID() }, canceled.signal),
-        );
-      } finally {
-        if (instance) await backend.destroy(instance, AbortSignal.timeout(30000));
-        for (const resource of await backend.listManaged(AbortSignal.timeout(30000)))
-          await backend.destroy(resource, AbortSignal.timeout(30000));
-        await rm(root, { recursive: true, force: true });
-      }
+async function folderFixture(
+  backendKey: string,
+  create: (root: string) => ExecutionBackend,
+): Promise<BackendFixture> {
+  const root = await mkdtemp(join(tmpdir(), "overlord-backend-v2-"));
+  const directory = join(root, "repo");
+  await mkdir(directory);
+  await chmod(directory, 0o755);
+  const location = await realpath(directory);
+  return {
+    backend: create(root),
+    backendKey,
+    workspace: {
+      id: "workspace",
+      workId: "work-1",
+      definitionId: "repo",
+      location,
+      artifactRef: null,
     },
-  );
+    dispose: () => rm(root, { recursive: true, force: true }),
+  };
 }
-backendContract("Fake", () => new FakeBackend(), true);
-backendContract(
+
+executionBackendContract(
+  "Fake",
+  () => folderFixture("compute-x", () => new ProcessFakeBackend()),
+  true,
+);
+executionBackendContract(
   "Docker",
-  (root) => new DockerExecutionBackend(`test-${randomUUID()}`, root),
+  () => folderFixture("docker", (root) => new DockerExecutionBackend(`test-${randomUUID()}`, root)),
   process.env.OVERLORD_V2_DOCKER_TEST === "1",
 );
 
