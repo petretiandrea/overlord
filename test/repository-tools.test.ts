@@ -84,7 +84,7 @@ test("scoped MCP attaches multiple repositories and creates separate authorized 
       },
     },
   );
-  app.use(tools.publicRouter);
+  app.use(tools.executionRouter);
   let token = "";
   const rpc = (method: string, params: unknown = {}, bearer = token) =>
     fetch("http://127.0.0.1:" + address.port + "/execution-tools", {
@@ -423,7 +423,7 @@ test("official Linear MCP works alongside durable plan and linked PR tools", asy
       );
     },
   });
-  app.use(tools.publicRouter);
+  app.use(tools.executionRouter);
   let token = "";
   const rpc = async (method: string, params = {}) =>
     fetch(url + "/execution-tools", {

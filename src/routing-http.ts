@@ -1,6 +1,7 @@
 import express from "express";
 import { EnvironmentError } from "@overlord/core/domain";
 import type { SqliteExecutionRepository } from "@overlord/core/adapters/sqlite-executions";
+import type { BackendCatalog } from "./backend-catalog.js";
 import type { FileBindingConfigurationStore } from "./orchestration-config-store.js";
 
 export interface EngineControl {
@@ -12,8 +13,18 @@ export function routingHttp(
   configuration: FileBindingConfigurationStore,
   repository: SqliteExecutionRepository,
   control?: EngineControl,
+  backends?: BackendCatalog,
 ) {
   const router = express.Router();
+  router.get("/backends", (_request, response) => {
+    response.json(
+      (backends?.list() ?? []).map(({ key, capabilities, workspaceProvider }) => ({
+        key,
+        capabilities,
+        workspaceProvider,
+      })),
+    );
+  });
   for (const method of ["put", "delete"] as const)
     router[method]("/definitions/:collection/:id", async (request, response) => {
       const collection = String(request.params.collection);
@@ -37,20 +48,16 @@ export function routingHttp(
           const definition = request.body.definition;
           if (!definition || definition.id !== id)
             throw new EnvironmentError("policy_denied", "ID definizione non corrisponde");
-          if (collection === "environments" && definition.backend === "docker") {
-            const extra = Object.keys(definition.configuration ?? {}).filter(
-              (key) => key !== "user",
-            );
+          if (collection === "environments" && backends?.requiresBlueprint(definition.backend)) {
             if (!definition.blueprint)
               throw new EnvironmentError(
                 "policy_denied",
-                "Un ambiente Docker si definisce con il suo blueprint (immagine di base, installazione, setup, verifica).",
+                "Questo ambiente si definisce con il suo blueprint (immagine di base, installazione, setup, verifica).",
               );
-            if (extra.length)
-              throw new EnvironmentError(
-                "policy_denied",
-                `Impostazioni non più supportate: ${extra.join(", ")}. L'immagine va nel blueprint; in configuration resta solo user.`,
-              );
+          }
+          if (collection === "environments") {
+            const problems = backends?.get(definition.backend)?.validateDefinition?.(definition);
+            if (problems?.length) throw new EnvironmentError("policy_denied", problems.join("; "));
           }
           if (collection === "workspaces")
             config.workspaces = [

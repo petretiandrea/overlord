@@ -18,8 +18,14 @@ import {
   type PolicySet,
 } from "@overlord/core/domain";
 import type { SqliteExecutionRepository } from "@overlord/core/adapters/sqlite-executions";
+import { BackendCatalog, providerOf } from "./backend-catalog.js";
 import type { BindingConfigurationStore } from "./orchestration-config-store.js";
-import { repositoriesIn, withToolchains, type DetectedToolchain } from "./toolchain.js";
+import {
+  repositoriesIn,
+  withToolchains,
+  withToolchainVariant,
+  type DetectedToolchain,
+} from "./toolchain.js";
 
 const createWorkRequest = z.strictObject({
   prompt: z.string().trim().min(1).max(100000),
@@ -56,6 +62,7 @@ export class UnifiedWorkService {
     readonly configuration: BindingConfigurationStore,
     private readonly scheduler?: ExecutionScheduler,
     private readonly detectToolchains?: ToolchainDetector,
+    private readonly backends: BackendCatalog = new BackendCatalog(),
   ) {}
   /**
    * The configuration with each Docker environment extended by the toolchains the request's
@@ -77,8 +84,17 @@ export class UnifiedWorkService {
     return {
       ...config,
       environments: config.environments.map((environment) =>
-        environment.backend === "docker" && environment.blueprint
-          ? { ...environment, blueprint: withToolchains(environment.blueprint, detected) }
+        this.backends.requiresBlueprint(environment.backend) && environment.blueprint
+          ? {
+              ...environment,
+              blueprint: this.backends.get(environment.backend)?.toolchainVariants
+                ? withToolchainVariant(
+                    environment.blueprint,
+                    detected,
+                    this.backends.get(environment.backend)!.toolchainVariants!.agentImage,
+                  )
+                : withToolchains(environment.blueprint, detected),
+            }
           : environment,
       ),
     };
@@ -121,9 +137,8 @@ export class UnifiedWorkService {
     const workspace = config.workspaces.find((entry) =>
       input.workspaceId
         ? entry.id === input.workspaceId
-        : environment?.backend === "docker"
-          ? !entry.provider || entry.provider === "directory"
-          : entry.provider === environment?.backend,
+        : environment !== undefined &&
+          providerOf(entry) === this.backends.workspaceProviderOf(environment.backend),
     );
     const agent = config.agents.find((entry) => entry.id === input.agentId);
     if (!workspace || !environment || !agent)
@@ -131,13 +146,8 @@ export class UnifiedWorkService {
         "policy_denied",
         "Seleziona agente, workspace e ambiente configurati",
       );
-    if (environment.backend !== "docker" && workspace.provider !== environment.backend)
-      throw new EnvironmentError("policy_denied", "Workspace e backend remoto non corrispondono");
-    if (environment.backend === "docker" && ![undefined, "directory"].includes(workspace.provider))
-      throw new EnvironmentError(
-        "policy_denied",
-        "Workspace remoto richiede relativo backend remoto",
-      );
+    if (providerOf(workspace) !== this.backends.workspaceProviderOf(environment.backend))
+      throw new EnvironmentError("policy_denied", "Workspace e backend non corrispondono");
     const preset = input.bindingId
       ? config.bindings.find((entry) => entry.id === input.bindingId && entry.enabled)
       : undefined;

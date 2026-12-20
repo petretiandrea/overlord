@@ -4,7 +4,7 @@ import type {
   EnvironmentDefinition,
   OrchestrationConfig,
 } from "@overlord/core/domain";
-import { api } from "../api";
+import { api, needsBlueprint, type BackendInfo } from "../api";
 import { Notice, Panel } from "../components";
 import { SpawnCheckPanel } from "./SpawnCheck";
 const blankBlueprint = (): EnvironmentBlueprint => ({
@@ -28,6 +28,7 @@ export function EnvironmentDefinitions() {
     blueprint: blankBlueprint(),
     network: "egress",
   });
+  const [backends, setBackends] = useState<BackendInfo[]>([]);
   const [editing, setEditing] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -42,8 +43,12 @@ export function EnvironmentDefinitions() {
   }
   useEffect(() => {
     void refresh().catch((e) => setError(String(e)));
+    void api<BackendInfo[]>("/backends")
+      .then(setBackends)
+      .catch((e) => setError(String(e)));
   }, []);
   const blueprint = form.blueprint ?? blankBlueprint();
+  const usesBlueprint = needsBlueprint(backends, form.backend);
   const setBlueprint = (change: Partial<EnvironmentBlueprint>) =>
     setForm({ ...form, blueprint: { ...blueprint, ...change } });
   return (
@@ -54,7 +59,7 @@ export function EnvironmentDefinitions() {
       </p>
       {error && <Notice tone="error">{error}</Notice>}
       {editing &&
-        form.backend === "docker" &&
+        usesBlueprint &&
         Object.keys(form.configuration).some((key) => key !== "user") && (
           <Notice tone="error">
             Questo ambiente usa impostazioni vecchie (
@@ -108,16 +113,13 @@ export function EnvironmentDefinitions() {
             // Docker environments are defined by the blueprint alone; legacy keys are dropped.
             body: JSON.stringify({
               expectedRevision: config?.revision,
-              definition:
-                form.backend === "docker"
-                  ? {
-                      ...form,
-                      configuration: form.configuration.user
-                        ? { user: form.configuration.user }
-                        : {},
-                      blueprint,
-                    }
-                  : form,
+              definition: usesBlueprint
+                ? {
+                    ...form,
+                    configuration: form.configuration.user ? { user: form.configuration.user } : {},
+                    blueprint,
+                  }
+                : form,
             }),
           })
             .then(refresh)
@@ -174,11 +176,11 @@ export function EnvironmentDefinitions() {
           />{" "}
           Cache pacchetti condivisa
         </label>
-        <button className="button button-primary" disabled={busy || !config}>
+        <button className="button button-primary" disabled={busy || !config || !backends.length}>
           Salva ambiente
         </button>
       </form>
-      {editing && form.backend === "docker" && <SpawnCheckPanel environmentId={form.id} />}
+      {editing && usesBlueprint && <SpawnCheckPanel environmentId={form.id} />}
     </Panel>
   );
 }

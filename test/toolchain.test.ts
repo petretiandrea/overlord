@@ -7,8 +7,10 @@ import {
   repositoriesIn,
   toolchainPreset,
   withToolchains,
+  withToolchainVariant,
   type ReadRepositoryFile,
 } from "../src/toolchain.js";
+import { BackendCatalog } from "../src/backend-catalog.js";
 import { UnifiedWorkService } from "../src/unified-work.js";
 import { fixture } from "./fixtures/engine.js";
 
@@ -141,10 +143,16 @@ test("a new Work snapshots an environment extended with the detected toolchain",
       },
     } as typeof f.configuration;
     let asked: string[][] = [];
-    const service = new UnifiedWorkService(f.repository, store, undefined, async (repositories) => {
-      asked.push(repositories);
-      return [{ language: "go", version: "1.23", evidence: "go.mod" }];
-    });
+    const service = new UnifiedWorkService(
+      f.repository,
+      store,
+      undefined,
+      async (repositories) => {
+        asked.push(repositories);
+        return [{ language: "go", version: "1.23", evidence: "go.mod" }];
+      },
+      f.backends,
+    );
     const work = await service.create({
       prompt: "Fix https://github.com/acme/api/pull/3",
       agentId: "developer",
@@ -181,6 +189,7 @@ test("a new Work snapshots an environment extended with the detected toolchain",
       async () => {
         throw new Error("must not be asked");
       },
+      f.backends,
     );
     const disabled = await off.create({
       prompt: "Fix https://github.com/acme/api/pull/4",
@@ -190,6 +199,73 @@ test("a new Work snapshots an environment extended with the detected toolchain",
       idempotencyKey: "tc-3",
     });
     assert.deepEqual(disabled.route.environment.blueprint?.initialize, []);
+  } finally {
+    await f.cleanup?.();
+  }
+});
+
+test("withToolchainVariant picks the published image variant and never installs anything", () => {
+  const agent = "ghcr.io/acme/overlord-agent:1.2.3";
+  const own = { ...blueprint, base: agent };
+  const go = { language: "go" as const, evidence: "go.mod" };
+  const python = { language: "python" as const, evidence: "pyproject.toml" };
+  const node = { language: "node" as const, evidence: "package.json" };
+  assert.equal(withToolchainVariant(own, [go], agent).base, `${agent}-go`);
+  assert.equal(withToolchainVariant(own, [python], agent).base, `${agent}-python`);
+  assert.equal(withToolchainVariant(own, [python, go, node], agent).base, `${agent}-go-python`);
+  assert.deepEqual(withToolchainVariant(own, [go], agent).initialize, []);
+  assert.equal(withToolchainVariant(own, [node], agent), own, "node is already in the agent image");
+  assert.equal(withToolchainVariant(own, [], agent), own);
+  const custom = { ...blueprint, base: "registry.example/team/img:1" };
+  assert.equal(withToolchainVariant(custom, [go], agent), custom, "an image of their own is kept");
+});
+
+test("a backend that declares toolchain variants gets a variant, not install steps", async () => {
+  const f = await fixture();
+  try {
+    const agent = "ghcr.io/acme/overlord-agent:1.2.3";
+    const store = {
+      ...f.configuration,
+      load: async () => {
+        const settings = await f.configuration.load();
+        return {
+          ...settings,
+          environments: settings.environments.map((environment) => ({
+            ...environment,
+            blueprint: { ...blueprint, base: agent },
+          })),
+        };
+      },
+    } as typeof f.configuration;
+    const backends = new BackendCatalog([
+      {
+        key: "docker",
+        capabilities: {
+          exec: true,
+          blueprint: "required",
+          persistentVolume: true,
+          cancellation: true,
+        },
+        workspaceProvider: "directory",
+        toolchainVariants: { agentImage: agent },
+      },
+    ]);
+    const service = new UnifiedWorkService(
+      f.repository,
+      store,
+      undefined,
+      async () => [{ language: "go", version: "1.23", evidence: "go.mod" }],
+      backends,
+    );
+    const work = await service.create({
+      prompt: "Fix https://github.com/acme/api/pull/3",
+      agentId: "developer",
+      workspaceId: "empty",
+      environmentId: "docker",
+      idempotencyKey: "tv-1",
+    });
+    assert.equal(work.route.environment.blueprint?.base, `${agent}-go`);
+    assert.deepEqual(work.route.environment.blueprint?.initialize, []);
   } finally {
     await f.cleanup?.();
   }

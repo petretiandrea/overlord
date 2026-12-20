@@ -24,6 +24,9 @@
       "path": "packages/docker"
     },
     {
+      "path": "packages/kubernetes"
+    },
+    {
       "path": "packages/github"
     },
     {

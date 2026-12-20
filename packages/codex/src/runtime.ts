@@ -16,7 +16,12 @@ import type { RuntimeActivity } from "@overlord/core/domain";
 import { createHash } from "node:crypto";
 
 export interface CodexRuntimeCredentials {
+  /** The controller's copy; it overwrites the environment's `auth.json` on every start. */
   authJson: string;
+  /** Receives the environment's `auth.json` at the end of the run (success, error or cancel). */
+  writeBack?(authJson: string): Promise<void>;
+  /** The run hit an authentication error: the stored login needs a new device-code login. */
+  authFailed?(): Promise<void>;
   gitIdentity?: { name: string; email: string } | null;
   tools?: {
     url: string;
@@ -33,6 +38,8 @@ export type RuntimeCommand = (
   signal: AbortSignal,
 ) => Promise<{ exitCode: number; output: string }>;
 const home = "/tmp/overlord-codex";
+const authError =
+  /refresh_token_reused|refresh token[^\n]*(?:already used|expired|revoked|invalid)|log ?in again|not logged in|401 unauthorized|invalid_grant/i;
 
 /** Codex protocol only; compute operations are injected via a core-owned command DTO. */
 export class CodexRuntime implements AgentRuntime {
@@ -109,6 +116,8 @@ export class CodexRuntime implements AgentRuntime {
     let started = false;
     let stage = "credential loading";
     let releaseTools: (() => void) | undefined;
+    let loaded: CodexRuntimeCredentials | undefined;
+    let installedLogin = false;
     const redact = (value: string) =>
       secrets.reduce(
         (text, secret) => (secret ? text.split(secret).join("[REDACTED]") : text),
@@ -117,6 +126,7 @@ export class CodexRuntime implements AgentRuntime {
     try {
       signal.throwIfAborted();
       const credentials = await this.credentials(request);
+      loaded = credentials;
       releaseTools = credentials.tools?.release;
       let auth: unknown;
       try {
@@ -174,10 +184,7 @@ export class CodexRuntime implements AgentRuntime {
         request,
         {
           executable: "sh",
-          args: [
-            "-c",
-            'umask 077; mkdir -p "$CODEX_HOME" "$HOME"; if test -s "$CODEX_HOME/auth.json"; then cat >/dev/null; else cat >"$CODEX_HOME/auth.json"; fi',
-          ],
+          args: ["-c", 'umask 077; mkdir -p "$CODEX_HOME" "$HOME"; cat >"$CODEX_HOME/auth.json"'],
           cwd: "/workspace",
           environment,
           input: credentials.authJson,
@@ -186,6 +193,7 @@ export class CodexRuntime implements AgentRuntime {
       );
       if (setup.exitCode !== 0)
         throw new ExecutionFailure("infrastructure", "Codex credential preparation failed", true);
+      installedLogin = true;
       if (credentials.tools?.githubCredentialsUrl) {
         const installed = await this.execute(
           request,
@@ -240,8 +248,10 @@ export class CodexRuntime implements AgentRuntime {
         { executable: "codex", args: ["login", "status"], cwd: "/workspace", environment },
         signal,
       );
-      if (login.exitCode !== 0 || !/Logged in using ChatGPT/i.test(login.output))
+      if (login.exitCode !== 0 || !/Logged in using ChatGPT/i.test(login.output)) {
+        await credentials.authFailed?.();
         throw new ExecutionFailure("policy_denied", "Codex ChatGPT login unavailable");
+      }
       const browser = browserMcpServer(request);
       if (browser) {
         const present = await this.execute(
@@ -322,6 +332,9 @@ export class CodexRuntime implements AgentRuntime {
       let completed = false;
       let usage: AgentRunResult["usage"];
       let protocolError: string | undefined;
+      // Lines that are not protocol events (CLI diagnostics): the only free text that may signal a
+      // login failure. Agent and tool output travels inside JSON events and never counts.
+      const strayLines: string[] = [];
       const seenMessages = new Set<string>();
       let pendingMessage: { id: string; text: string } | undefined;
       const notify = (event: RuntimeActivity) => {
@@ -342,6 +355,7 @@ export class CodexRuntime implements AgentRuntime {
         try {
           event = JSON.parse(text) as Record<string, unknown>;
         } catch {
+          if (text.trim()) strayLines.push(text);
           return;
         }
         if (
@@ -426,6 +440,13 @@ export class CodexRuntime implements AgentRuntime {
         )
       )
         throw new SessionUnavailable();
+      if (
+        (result.exitCode !== 0 || failed || !completed) &&
+        authError.test(protocolError ?? strayLines.join("\n"))
+      ) {
+        await credentials.authFailed?.();
+        throw new ExecutionFailure("policy_denied", "Codex login required: sign in again");
+      }
       if (result.exitCode !== 0 || failed || !completed)
         throw new ExecutionFailure(
           "task",
@@ -457,6 +478,24 @@ export class CodexRuntime implements AgentRuntime {
         !denied && !started && !signal.aborted,
       );
     } finally {
+      if (installedLogin && loaded?.writeBack) {
+        // The refreshed token must come back before the login lease is released (ADR 0009).
+        try {
+          const current = await this.execute(
+            request,
+            {
+              executable: "sh",
+              args: ["-c", 'cat "$CODEX_HOME/auth.json"'],
+              cwd: "/workspace",
+              environment: { CODEX_HOME: home },
+            },
+            AbortSignal.timeout(30000),
+          );
+          if (current.exitCode === 0) await loaded.writeBack(current.output);
+        } catch {
+          /* A lost write-back is recovered by a new login, never by failing the run. */
+        }
+      }
       releaseTools?.();
       secrets = [];
       this.active.delete(request.executionId);

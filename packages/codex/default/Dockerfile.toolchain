@@ -1,0 +1,18 @@
+# Agent image plus language toolchains, published as -go, -python and -go-python variants.
+# Same steps as the presets in src/toolchain.ts (a test keeps them aligned).
+#   docker build --build-arg BASE=<agent image> --build-arg GO=1 --build-arg PYTHON=1 .
+ARG BASE
+FROM ${BASE}
+USER root
+ARG GO=0
+ARG PYTHON=0
+RUN if [ "$GO" = "1" ]; then \
+      apt-get update && apt-get install -y --no-install-recommends curl && rm -rf /var/lib/apt/lists/* \
+      && curl -fsSL https://go.dev/dl/go1.24.0.linux-$(dpkg --print-architecture).tar.gz | tar -C /usr/local -xz && ln -sf /usr/local/go/bin/go /usr/local/bin/go && ln -sf /usr/local/go/bin/gofmt /usr/local/bin/gofmt; \
+    fi
+RUN if [ "$PYTHON" = "1" ]; then \
+      apt-get update && apt-get install -y python3 python3-pip python3-venv && rm -rf /var/lib/apt/lists/*; \
+    fi
+
+# Back to the unprivileged user of the base image (see packages/codex/default/Dockerfile).
+USER 1000:1000

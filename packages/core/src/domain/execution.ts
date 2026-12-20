@@ -2,8 +2,21 @@ export interface BackendCapabilities {
   /** Backend can run images that provide a headless browser (the runtime verifies the image). */
   browser?: boolean;
   exec: boolean;
+  /** Whether environments of this backend are defined by a blueprint (image, setup, verify). */
+  blueprint: "required" | "unsupported";
   persistentVolume: boolean;
   cancellation: boolean;
+}
+
+/** One verified precondition for starting an agent, reported in plain words (ADR 0007, punto 5). */
+export interface ReadinessCheck {
+  id: string;
+  label: string;
+  status: "ok" | "problem" | "warning" | "building";
+  /** What was found, in plain words. */
+  detail: string;
+  /** What the person can do about it, when there is something to do. */
+  fix?: string;
 }
 
 export interface RuntimeCapabilities {

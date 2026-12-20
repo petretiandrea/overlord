@@ -66,3 +66,47 @@ test("setup UI protects login controls and starts Codex device flow", async () =
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("setup status reports the Codex login lease state and fails readiness when login is required", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "overlord-setup-"));
+  const bin = join(dir, "bin");
+  mkdirSync(bin);
+  if (process.platform === "win32")
+    writeFileSync(join(bin, "codex.ps1"), 'Write-Output "Logged in using ChatGPT"\n');
+  else
+    writeFileSync(join(bin, "codex"), '#!/bin/sh\necho "Logged in using ChatGPT"\n', {
+      mode: 0o755,
+    });
+  writeFileSync(join(bin, "gh"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+  const oldPath = process.env.PATH;
+  process.env.PATH = `${bin}${delimiter}${oldPath}`;
+  const store = new AgentStore(join(dir, "state.db"));
+  let login: { state: "active" | "in_use" | "login_required"; workId: string | null } = {
+    state: "in_use",
+    workId: "work-7",
+  };
+  const app = createOverlordServer(store, { apiToken: "admin" }, [
+    createSetupIntegration(dir, async () => login),
+  ]);
+  try {
+    await new Promise<void>((resolve) => app.server.listen(0, "127.0.0.1", resolve));
+    const address = app.server.address();
+    if (!address || typeof address === "string") throw new Error("No TCP address");
+    const url = `http://127.0.0.1:${address.port}/setup/status`;
+    const headers = { authorization: "Bearer admin" };
+    assert.deepEqual(await (await fetch(url, { headers })).json(), {
+      codex: true,
+      login: { state: "in_use", workId: "work-7" },
+    });
+    login = { state: "login_required", workId: null };
+    assert.deepEqual(await (await fetch(url, { headers })).json(), {
+      codex: false,
+      login: { state: "login_required", workId: null },
+    });
+  } finally {
+    await app.close();
+    store.close();
+    process.env.PATH = oldPath;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

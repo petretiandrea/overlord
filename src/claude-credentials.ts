@@ -3,16 +3,16 @@ import { join } from "node:path";
 import express from "express";
 import type { HttpExtension } from "./server.js";
 
-export type ClaudeCredentialKind = "oauth" | "api_key";
-const variable: Record<ClaudeCredentialKind, string> = {
-  oauth: "CLAUDE_CODE_OAUTH_TOKEN",
-  api_key: "ANTHROPIC_API_KEY",
-};
+/** ADR 0009: one login per agent. Claude authenticates only with a subscription OAuth token. */
+export type ClaudeCredentialKind = "oauth";
+const variable = "CLAUDE_CODE_OAUTH_TOKEN";
+const apiKeyRemedy =
+  "ANTHROPIC_API_KEY non è più supportata: imposta CLAUDE_CODE_OAUTH_TOKEN (token di `claude setup-token`) o incollalo in Connessioni → Claude Code";
 
 /**
  * Claude Code credential held by the controller (0600 file in the data directory), never returned
- * by any API and only injected into the runtime process at execution time. The environment
- * variables the controller started with remain a fallback for operators who prefer them.
+ * by any API and only injected into the runtime process at execution time. The
+ * CLAUDE_CODE_OAUTH_TOKEN the controller started with remains a fallback for operators who prefer it.
  */
 export class ClaudeCredentials {
   private readonly path: string;
@@ -22,33 +22,41 @@ export class ClaudeCredentials {
   ) {
     this.path = join(dataDir, "claude-credentials.json");
   }
-  private async stored(): Promise<{ kind: ClaudeCredentialKind; value: string } | null> {
+  private async read(): Promise<{ kind?: string; value?: string } | null> {
     try {
-      const parsed = JSON.parse(await readFile(this.path, "utf8")) as {
-        kind?: string;
-        value?: string;
-      };
-      return (parsed.kind === "oauth" || parsed.kind === "api_key") && parsed.value
-        ? { kind: parsed.kind, value: parsed.value }
-        : null;
+      return JSON.parse(await readFile(this.path, "utf8")) as { kind?: string; value?: string };
     } catch {
       return null;
     }
+  }
+  private async stored(): Promise<string | null> {
+    const parsed = await this.read();
+    return parsed?.kind === "oauth" && parsed.value ? parsed.value : null;
   }
   async status(): Promise<{
     configured: boolean;
     source: "stored" | "environment" | null;
     kind: ClaudeCredentialKind | null;
+    /** Set when the installation cannot run Claude yet and how to fix it. */
+    remedy: string | null;
   }> {
-    const stored = await this.stored();
-    if (stored) return { configured: true, source: "stored", kind: stored.kind };
-    if (this.environment.CLAUDE_CODE_OAUTH_TOKEN)
-      return { configured: true, source: "environment", kind: "oauth" };
-    if (this.environment.ANTHROPIC_API_KEY)
-      return { configured: true, source: "environment", kind: "api_key" };
-    return { configured: false, source: null, kind: null };
+    if (await this.stored())
+      return { configured: true, source: "stored", kind: "oauth", remedy: null };
+    if (this.environment[variable])
+      return { configured: true, source: "environment", kind: "oauth", remedy: null };
+    return {
+      configured: false,
+      source: null,
+      kind: null,
+      // An api_key saved by an older version is no longer used: say so instead of staying silent.
+      remedy:
+        this.environment.ANTHROPIC_API_KEY || (await this.read())?.kind === "api_key"
+          ? apiKeyRemedy
+          : null,
+    };
   }
   async save(kind: ClaudeCredentialKind, value: string): Promise<void> {
+    if (kind !== "oauth") throw new Error("Credenziale non valida: solo il token oauth");
     const secret = value.trim();
     if (!/^[\x21-\x7e]{20,2000}$/.test(secret))
       throw new Error("Credenziale non valida: niente spazi o a capo, almeno 20 caratteri");
@@ -59,16 +67,10 @@ export class ClaudeCredentials {
   async clear(): Promise<void> {
     await rm(this.path, { force: true });
   }
-  /** Variables for the Claude Code process: the stored credential wins over the environment. */
+  /** Variables for the Claude Code process: the stored token wins over the environment. */
   async env(): Promise<Record<string, string>> {
-    const stored = await this.stored();
-    if (stored) return { [variable[stored.kind]]: stored.value };
-    // An OAuth token takes precedence: Claude Code must not see two competing credentials.
-    if (this.environment.CLAUDE_CODE_OAUTH_TOKEN)
-      return { CLAUDE_CODE_OAUTH_TOKEN: this.environment.CLAUDE_CODE_OAUTH_TOKEN };
-    return this.environment.ANTHROPIC_API_KEY
-      ? { ANTHROPIC_API_KEY: this.environment.ANTHROPIC_API_KEY }
-      : {};
+    const token = (await this.stored()) ?? this.environment[variable];
+    return token ? { [variable]: token } : {};
   }
 }
 
@@ -77,8 +79,8 @@ export function claudeCredentialsHttp(credentials: ClaudeCredentials): HttpExten
   protectedRouter.get("/setup/claude", async (_req, res) => res.json(await credentials.status()));
   protectedRouter.put("/setup/claude", async (req, res) => {
     const kind = req.body?.kind;
-    if ((kind !== "oauth" && kind !== "api_key") || typeof req.body?.value !== "string") {
-      res.status(400).json({ error: "kind (oauth|api_key) e value richiesti" });
+    if (kind !== "oauth" || typeof req.body?.value !== "string") {
+      res.status(400).json({ error: "kind (oauth) e value richiesti" });
       return;
     }
     try {

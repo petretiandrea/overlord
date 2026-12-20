@@ -1,16 +1,9 @@
 import express from "express";
-import type { EnvironmentBlueprint } from "@overlord/core/domain";
+import type { EnvironmentBlueprint, ReadinessCheck } from "@overlord/core/domain";
+import type { BackendCatalog } from "./backend-catalog.js";
 
-export type CheckStatus = "ok" | "problem" | "warning" | "building";
-export interface SpawnCheck {
-  id: string;
-  label: string;
-  status: CheckStatus;
-  /** What was found, in plain words. */
-  detail: string;
-  /** What the person can do about it, when there is something to do. */
-  fix?: string;
-}
+export type CheckStatus = ReadinessCheck["status"];
+export type SpawnCheck = ReadinessCheck;
 export interface SpawnCheckResult {
   /** True when an agent could start: no check is a problem (warnings and building do not block). */
   ready: boolean;
@@ -19,6 +12,7 @@ export interface SpawnCheckResult {
 
 type Provider = "codex" | "claude";
 export interface SpawnCheckDeps {
+  backends: BackendCatalog;
   environment(id: string): {
     id: string;
     backend: string;
@@ -30,14 +24,8 @@ export interface SpawnCheckDeps {
   claudeConfigured(): Promise<boolean>;
   codexLoggedIn(): Promise<boolean>;
   githubConfigured(): boolean;
-  /** Read-only image look; absent for backends that are not Docker. */
-  image?(
-    environmentId: string,
-    blueprint: EnvironmentBlueprint,
-    tools: string[],
-    build: boolean,
-    signal: AbortSignal,
-  ): Promise<{ state: "missing" | "stale" | "building" | "ready"; missing: string[] }>;
+  /** Where a failed background image build is reported. */
+  onImageBuildError?(error: unknown): void;
 }
 
 const loginCredential: Record<Provider, string> = { codex: "codex.login", claude: "claude.login" };
@@ -84,15 +72,16 @@ export async function spawnCheck(
   const extra = Object.keys(environment.configuration).filter(
     (key) => key !== "user" && key !== "image",
   );
-  if (environment.backend === "docker" && !environment.blueprint)
+  const blueprintRequired = deps.backends.requiresBlueprint(environment.backend);
+  if (blueprintRequired && !environment.blueprint)
     add({
       id: "environment",
       label: "Ambiente",
       status: "problem",
-      detail: "Manca il blueprint: un ambiente Docker è definito solo da quello.",
+      detail: "Manca il blueprint: un ambiente di questo backend è definito solo da quello.",
       fix: "Apri l'ambiente in Ambienti, imposta immagine di base e comandi, poi salva.",
     });
-  else if (environment.backend === "docker" && extra.length)
+  else if (blueprintRequired && extra.length)
     add({
       id: "environment",
       label: "Ambiente",
@@ -107,6 +96,18 @@ export async function spawnCheck(
       status: "ok",
       detail: `«${environment.id}» ha una definizione valida.`,
     });
+
+  // What the backend's own startup preflight found (shared filesystem, cluster access...).
+  for (const check of deps.backends.readinessOf(environment.backend)) add(check);
+
+  // Per-environment probe of the backend (e.g. Kubernetes admission dry-run).
+  if (environment.blueprint)
+    for (const check of await deps.backends.checkEnvironment(
+      environment.backend,
+      environment.blueprint,
+      signal,
+    ))
+      add(check);
 
   // 2. The agent credentials: allowed by policy, and actually present.
   const policy = deps.execution();
@@ -140,15 +141,20 @@ export async function spawnCheck(
     });
 
   // 3. The image: built, current, and carrying the tools the agent runs.
-  if (environment.backend === "docker" && environment.blueprint && deps.image) {
+  const images = deps.backends.imagesOf(environment.backend);
+  if (blueprintRequired && environment.blueprint && images) {
     const tools = ["git", "gh", "node", ...providers];
-    const image = await deps.image(
-      environment.id,
-      environment.blueprint,
-      tools,
-      input.build ?? false,
-      signal,
-    );
+    let image = await images.check(environment.blueprint, tools, signal);
+    if (input.build && (image.state === "missing" || image.state === "stale")) {
+      // Background: the build can take minutes and outlives this request.
+      images
+        .prepare(environment.blueprint, AbortSignal.timeout(3_600_000))
+        .catch(
+          deps.onImageBuildError ??
+            ((error) => console.error("Environment image build failed:", error)),
+        );
+      image = { state: "building", missing: [] };
+    }
     if (image.state === "building")
       add({
         id: "image",

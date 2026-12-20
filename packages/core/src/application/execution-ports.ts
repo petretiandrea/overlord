@@ -1,4 +1,5 @@
 import type {
+  EnvironmentBlueprint,
   EnvironmentDefinition,
   Session,
   Work,
@@ -9,6 +10,7 @@ import type {
   RuntimeCapabilities,
   EnvironmentInstance,
   ExternalAction,
+  ReadinessCheck,
   WorkspaceInstance,
   RuntimeActivity,
 } from "../domain/execution.js";
@@ -44,8 +46,44 @@ export interface ExecutionBackend {
     signal: AbortSignal,
   ): Promise<{ exitCode: number; output: string }>;
   destroy(instance: EnvironmentInstance, signal: AbortSignal): Promise<void>;
+  /** Errors in the backend's own `configuration` keys when a definition is saved; empty = valid. */
+  validateDefinition?(definition: EnvironmentDefinition): string[];
+  /** Startup readiness probes. Problems are reported, never thrown: the controller keeps running. */
+  preflight?(signal: AbortSignal): Promise<ReadinessCheck[]>;
+  /** Per-environment probe run before a spawn (e.g. a server-side dry-run); same contract as preflight. */
+  preflightEnvironment?(
+    blueprint: EnvironmentBlueprint,
+    signal: AbortSignal,
+  ): Promise<ReadinessCheck[]>;
   /** Return only resources owned by this configured backend/installation. */
   listManaged(signal: AbortSignal): Promise<EnvironmentInstance[]>;
+}
+
+/** Read-only verdict on an environment image. */
+export interface ImageStatus {
+  state: "missing" | "stale" | "building" | "ready";
+  /** Tools the agent needs that the image lacks. */
+  missing: string[];
+}
+
+/**
+ * Image preparation, registered per backend key beside the backend (ADR 0007, punto 2). Separate
+ * from ExecutionBackend because preparing may not go through the backend. A backend without this
+ * port has no image concept; `provision` still ensures the image or fails explicitly.
+ */
+export interface EnvironmentImages {
+  /** Read-only: nothing is built. */
+  check(
+    blueprint: EnvironmentBlueprint,
+    tools: readonly string[],
+    signal: AbortSignal,
+  ): Promise<ImageStatus>;
+  /** Ensures the image exists; with `refresh`, also that it is recent. */
+  prepare(
+    blueprint: EnvironmentBlueprint,
+    signal: AbortSignal,
+    options?: { refresh?: boolean },
+  ): Promise<void>;
 }
 
 /** Administrator-authored procedure the agent loads on demand (never repository content). */

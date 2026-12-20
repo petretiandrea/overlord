@@ -9,6 +9,7 @@ import {
   type Work,
   type WorkspaceDefinition,
   type EnvironmentDefinition,
+  type ReadinessCheck,
 } from "@overlord/core/domain";
 import type {
   Command,
@@ -27,7 +28,24 @@ export class FakeBackend implements ExecutionBackend {
   provisionGate?: (signal: AbortSignal) => Promise<void>;
   constructor(private readonly key = "compute-x") {}
   capabilities() {
-    return { exec: true, persistentVolume: true, cancellation: true };
+    return {
+      exec: true,
+      blueprint: "unsupported" as const,
+      persistentVolume: true,
+      cancellation: true,
+    };
+  }
+  /** Fake accepts no configuration keys at all. */
+  validateDefinition(definition: EnvironmentDefinition) {
+    return Object.keys(definition.configuration).map((key) => `Chiave non supportata: ${key}`);
+  }
+  /** Readiness problems the test wants preflight to report; none by default. */
+  preflightChecks: ReadinessCheck[] = [
+    { id: "fake", label: "Backend di prova", status: "ok", detail: "Raggiungibile." },
+  ];
+  async preflight(signal: AbortSignal) {
+    signal.throwIfAborted();
+    return structuredClone(this.preflightChecks);
   }
   configurationKey(definition: EnvironmentDefinition) {
     return JSON.stringify(definition.configuration);

@@ -10,6 +10,7 @@ import {
   type AgentRuntime,
   type Command,
   type ExternalActionPublisher,
+  type EnvironmentImages,
   type ExecutionBackend,
   type WorkspaceManager,
 } from "@overlord/core/application";
@@ -30,6 +31,7 @@ import {
 } from "./builtin-providers.js";
 import { KnowledgeInstructions, KnowledgeStore, knowledgeHttp } from "./knowledge.js";
 import { prepareExecutionImages } from "./images.js";
+import { BackendCatalog, backendEntry } from "./backend-catalog.js";
 import { spawnCheckHttp } from "./spawn-check.js";
 import { githubToolchainDetector } from "./toolchain.js";
 import { routingHttp } from "./routing-http.js";
@@ -37,6 +39,7 @@ import { automationHttp } from "./automation-http.js";
 import { automationKeys } from "./orchestration-config.js";
 import { WorkspaceRegistry } from "@overlord/core/adapters/workspace-registry";
 import { SshTransport, SshWorkspaces } from "@overlord/ssh";
+import { createKubernetes, parseKubernetesConfig } from "@overlord/kubernetes";
 import { FileBindingConfigurationStore } from "./orchestration-config-store.js";
 import { SqliteExecutionRepository } from "@overlord/core/adapters/sqlite-executions";
 import { SharedAgentCatalog } from "@overlord/core/adapters/shared-agents";
@@ -50,12 +53,13 @@ import { createOverlordServer } from "./server.js";
 import { DockerExecutionBackend } from "@overlord/docker";
 import { ClaudeCodeRuntime } from "@overlord/claude";
 import { CodexChatGptCredentials, CodexRuntime } from "@overlord/codex";
+import { AgentLoginLease } from "@overlord/core/application";
 import { GitHubAppAuth, GitHubAppApiError, type GitHubPermissions } from "@overlord/github";
 import { LinearStore } from "@overlord/linear";
 import { createSetupIntegration } from "./setup.js";
 import { ClaudeCredentials, claudeCredentialsHttp } from "./claude-credentials.js";
 import { createAgentSettingsIntegration } from "./agent-settings.js";
-import { verifyRuntimeWorker } from "./runtime-preflight.js";
+import { probeSharedPaths, verifyRuntimeWorker } from "./runtime-preflight.js";
 import { createOrchestrationIntegration } from "./orchestration.js";
 import { orchestrationConfigSchema, type OrchestrationSettings } from "./orchestration-config.js";
 
@@ -63,9 +67,10 @@ const dataDir = resolve(process.env.OVERLORD_DATA_DIR ?? ".overlord");
 
 await mkdir(dataDir, { recursive: true, mode: 0o700 });
 const workerDocker = await verifyRuntimeWorker(dataDir);
-const dockerBackends = new Map<string, DockerExecutionBackend>();
+const backendCatalog = new BackendCatalog();
 
 const codexCredentials = new CodexChatGptCredentials(dataDir);
+const codexLease = new AgentLoginLease("codex");
 const claudeCredentials = new ClaudeCredentials(dataDir);
 const knowledge = new KnowledgeStore(dataDir);
 const githubAuth = new GitHubAppAuth(dataDir);
@@ -123,14 +128,35 @@ let providerHost!: ProviderHost;
     };
     const workspaceRoot = join(dataDir, "v2-workspaces");
     const owner = createHash("sha256").update(dataDir).digest("hex");
-    const backends = new Map<string, ExecutionBackend>([
+    const localDocker = new DockerExecutionBackend(owner, workspaceRoot, workerDocker, {
+      allowNetworkEgress: settings.execution.enabled && settings.execution.allowNetworkEgress,
+      sharedPathProbe: workerDocker
+        ? (signal) => probeSharedPaths(dataDir, workerDocker, signal)
+        : undefined,
+    });
+    const backends = new Map<string, ExecutionBackend>([["docker", localDocker]]);
+    // Image ports registered per backend key beside the backend (ADR 0007, punto 2).
+    const backendImages = new Map<string, EnvironmentImages>([
       [
         "docker",
-        new DockerExecutionBackend(owner, workspaceRoot, workerDocker, {
-          allowNetworkEgress: settings.execution.enabled && settings.execution.allowNetworkEgress,
-        }),
+        {
+          check: (blueprint, tools, signal) => localDocker.checkImage(blueprint, tools, signal),
+          prepare: async (blueprint, signal, options) => {
+            // The bundled base image is built by the controller's own Docker.
+            await prepareExecutionImages(
+              [{ backend: "docker", blueprint }],
+              workerDocker ??
+                ((args: string[], s: AbortSignal) => run("docker", args, { signal: s })),
+            );
+            await localDocker.prepareImage(blueprint, signal, options);
+          },
+        },
       ],
     ]);
+    // Backend key → workspace provider key, declared where each backend is registered.
+    const backendWorkspaces = new Map<string, string>([["docker", "directory"]]);
+    // Backends that cannot install toolchains swap the agent image for its variant instead.
+    const backendToolchainVariants = new Map<string, { agentImage: string }>();
     const workspaceProviders = new Map<string, WorkspaceManager>([
       ["directory", new DirectoryWorkspaces(workspaceRoot, join(dataDir, "v2-archives"))],
     ]);
@@ -164,22 +190,54 @@ let providerHost!: ProviderHost;
       const remoteOwner = createHash("sha256").update(`${owner}:${remote.id}`).digest("hex");
       const workspaces = new SshWorkspaces(transport, remote.workspaceRoot, remoteOwner);
       workspaceProviders.set(remote.id, workspaces);
-      backends.set(
-        remote.id,
-        new DockerExecutionBackend(
-          remoteOwner,
-          workspaces.root,
-          transport.docker(remote.dockerSocket),
-          {
-            backendKey: remote.id,
-            allowNetworkEgress: settings.execution.enabled && settings.execution.allowNetworkEgress,
-            mountResolver: (workspace, signal) => workspaces.mountPath(workspace, signal),
-          },
-        ),
+      backendWorkspaces.set(remote.id, remote.id);
+      const remoteDocker = new DockerExecutionBackend(
+        remoteOwner,
+        workspaces.root,
+        transport.docker(remote.dockerSocket),
+        {
+          backendKey: remote.id,
+          allowNetworkEgress: settings.execution.enabled && settings.execution.allowNetworkEgress,
+          mountResolver: (workspace, signal) => workspaces.mountPath(workspace, signal),
+        },
       );
+      backends.set(remote.id, remoteDocker);
+      backendImages.set(remote.id, {
+        check: (blueprint, tools, signal) => remoteDocker.checkImage(blueprint, tools, signal),
+        prepare: (blueprint, signal, options) =>
+          remoteDocker.prepareImage(blueprint, signal, options),
+      });
     }
+    // Kubernetes is opt-in: it exists only with a valid kubernetes.json, read at every start (ADR 0014).
+    const kubernetesConfig = await readFile(join(dataDir, "kubernetes.json"), "utf8").then(
+      (text) => parseKubernetesConfig(JSON.parse(text)),
+      (error: NodeJS.ErrnoException) => {
+        if (error.code === "ENOENT") return undefined;
+        throw error;
+      },
+    );
+    if (kubernetesConfig) {
+      const kubernetes = createKubernetes(kubernetesConfig, { owner });
+      backends.set(kubernetes.key, kubernetes.backend);
+      workspaceProviders.set(kubernetes.workspaceProvider, kubernetes.workspaces);
+      backendWorkspaces.set(kubernetes.key, kubernetes.workspaceProvider);
+      backendImages.set(kubernetes.key, kubernetes.images);
+      if (kubernetes.toolchainVariants)
+        backendToolchainVariants.set(kubernetes.key, kubernetes.toolchainVariants);
+    }
+    // Each backend declares at registration which workspace provider it works with.
     for (const [key, backend] of backends)
-      if (backend instanceof DockerExecutionBackend) dockerBackends.set(key, backend);
+      backendCatalog.register(
+        backendEntry(key, backend, {
+          workspaceProvider: backendWorkspaces.get(key) ?? key,
+          images: backendImages.get(key),
+          toolchainVariants: backendToolchainVariants.get(key),
+        }),
+      );
+    // Problems found at startup are logged and shown in "Verifica ambiente"; they never stop the controller.
+    void backendCatalog
+      .runPreflights(AbortSignal.timeout(300_000), (line) => console.warn(line))
+      .catch((error) => console.error("Backend preflight failed:", error));
     resources = new EnvironmentService(
       environmentRepository,
       backends,
@@ -324,10 +382,12 @@ let providerHost!: ProviderHost;
       };
       const runtime = new CodexRuntime(runOnBackend, async (request) => {
         credentials.authorize("codex.login", settings.execution);
-        const prepared = await codexCredentials.prepare();
-        const authJson = await readFile(join(prepared.source, "auth.json"), "utf8");
         return {
-          authJson,
+          authJson: await codexCredentials.fresh(),
+          writeBack: async (authJson) => {
+            await codexCredentials.writeBack(authJson);
+          },
+          authFailed: () => codexCredentials.markLoginRequired(),
           gitIdentity: await botIdentity(),
           tools: tools.issue(request.executionId),
         };
@@ -358,6 +418,9 @@ let providerHost!: ProviderHost;
         ),
         randomUUID,
         settings.execution,
+        undefined,
+        undefined,
+        [codexLease],
       );
     }
   }
@@ -378,28 +441,36 @@ const work = new UnifiedWorkService(
   githubToolchainDetector((repository) =>
     githubAuth.lease(repository, { permissions: { contents: "read" } }),
   ),
+  backendCatalog,
 );
 if (activeSettings.execution.enabled) {
   const environments = configuration.peek().environments;
-  await prepareExecutionImages(
-    environments,
-    workerDocker ?? ((args: string[], signal: AbortSignal) => run("docker", args, { signal })),
-  );
   // Prebuild (and refresh stale) environment images so the first Work does not wait for a build.
   for (const environment of environments) {
-    const backend = dockerBackends.get(environment.backend);
-    if (backend && environment.blueprint)
+    const images = backendCatalog.imagesOf(environment.backend);
+    if (images && environment.blueprint)
       // A failed prebuild must not keep the controller down: the first Work retries the build and
       // "Verifica ambiente" reports the missing image.
-      await backend
-        .prepareImage(environment.blueprint, AbortSignal.timeout(3_600_000), { refresh: true })
+      await images
+        .prepare(environment.blueprint, AbortSignal.timeout(3_600_000), { refresh: true })
         .catch((error) => console.error(`Image prebuild failed for ${environment.id}:`, error));
   }
 }
 const providerRoutes = await providers.httpExtensions(providerHost);
-const { server, close } = createOverlordServer(
+const executionPort = process.env.OVERLORD_EXECUTION_PORT
+  ? Number(process.env.OVERLORD_EXECUTION_PORT)
+  : undefined;
+if (
+  executionPort !== undefined &&
+  (!Number.isInteger(executionPort) || executionPort < 1 || executionPort > 65535)
+)
+  throw new Error("Invalid OVERLORD_EXECUTION_PORT");
+const { server, executionServer, close } = createOverlordServer(
   store,
-  { apiToken: process.env.OVERLORD_API_TOKEN ?? "" },
+  {
+    apiToken: process.env.OVERLORD_API_TOKEN ?? "",
+    ...(executionPort === undefined ? {} : { executionPort }),
+  },
   [
     {
       protectedRouter: unifiedWorkHttp(
@@ -410,7 +481,7 @@ const { server, close } = createOverlordServer(
       close: async () => {},
     },
     {
-      protectedRouter: routingHttp(configuration, environmentRepository, scheduler),
+      protectedRouter: routingHttp(configuration, environmentRepository, scheduler, backendCatalog),
       health: () => {
         const executions = environmentRepository.listExecutions();
         const count = (status: string) => executions.filter((e) => e.status === status).length;
@@ -426,9 +497,18 @@ const { server, close } = createOverlordServer(
     },
     orchestration!,
     tools,
-    createSetupIntegration(dataDir),
+    createSetupIntegration(dataDir, async () => {
+      if ((await codexCredentials.status()) === "login_required")
+        return { state: "login_required", workId: null };
+      const { state, heldBy } = codexLease.status();
+      return {
+        state,
+        workId: heldBy ? (environmentRepository.getExecution(heldBy)?.workId ?? null) : null,
+      };
+    }),
     claudeCredentialsHttp(claudeCredentials),
     spawnCheckHttp({
+      backends: backendCatalog,
       environment: (id) =>
         configuration.peek().environments.find((entry) => entry.id === id) ?? null,
       agents: () =>
@@ -440,33 +520,13 @@ const { server, close } = createOverlordServer(
         })),
       execution: () => configuration.peek().execution,
       claudeConfigured: async () => (await claudeCredentials.status()).configured,
-      codexLoggedIn: () =>
-        access(join(dataDir, "codex-home", "auth.json")).then(
+      codexLoggedIn: async () =>
+        (await codexCredentials.status()) === "active" &&
+        (await access(join(dataDir, "codex-home", "auth.json")).then(
           () => true,
           () => false,
-        ),
+        )),
       githubConfigured: () => githubAuth.status().configured,
-      image: async (environmentId, blueprint, tools, build, signal) => {
-        const environment = configuration
-          .peek()
-          .environments.find((entry) => entry.id === environmentId);
-        const backend = environment && dockerBackends.get(environment.backend);
-        if (!backend) return { state: "ready", missing: [] };
-        const current = await backend.checkImage(blueprint, tools, signal);
-        if (build && (current.state === "missing" || current.state === "stale")) {
-          // Background: the build can take minutes and outlives this request.
-          void (async () => {
-            await prepareExecutionImages(
-              [{ backend: environment.backend, blueprint }],
-              workerDocker ??
-                ((args: string[], signal: AbortSignal) => run("docker", args, { signal })),
-            );
-            await backend.prepareImage(blueprint, AbortSignal.timeout(3_600_000));
-          })().catch((error) => console.error("Environment image build failed:", error));
-          return { state: "building", missing: [] };
-        }
-        return current;
-      },
     }),
     createAgentSettingsIntegration(dataDir),
     knowledgeHttp(knowledge),
@@ -484,6 +544,11 @@ if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Invali
 server.listen(port, host, () =>
   console.log("Overlord single v2 engine listening on http://" + host + ":" + port),
 );
+if (executionServer && executionPort !== undefined)
+  // Same host as the main listener unless overridden: in a cluster agents reach it via the Service.
+  executionServer.listen(executionPort, process.env.OVERLORD_EXECUTION_HOST ?? host, () =>
+    console.log("Overlord execution endpoint listening on port " + executionPort),
+  );
 async function shutdown() {
   stopProviders();
   await close();

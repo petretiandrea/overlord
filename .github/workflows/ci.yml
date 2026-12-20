@@ -17,6 +17,21 @@ jobs:
       - run: npm test
       - run: npm run lint
       - run: npm run typecheck
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.17.3
+      - name: Chart lint and schema validation (default values and everything on)
+        run: |
+          curl -fsSL https://github.com/yannh/kubeconform/releases/download/v0.7.0/kubeconform-linux-amd64.tar.gz | tar xz -C "$RUNNER_TEMP" kubeconform
+          all_on=(--set networkPolicy.enabled=true --set agents.quota.enabled=true --set cloudflared.enabled=true \
+            --set controller.ingress.enabled=true --set 'agents.imagePullSecrets[0]=regcred')
+          helm lint charts/overlord
+          helm lint charts/overlord "${all_on[@]}"
+          for variant in default all-on; do
+            args=(); [ "$variant" = all-on ] && args=("${all_on[@]}")
+            helm template overlord charts/overlord --namespace ctl --kube-version 1.31.0 "${args[@]}" \
+              | "$RUNNER_TEMP/kubeconform" -strict -summary -kubernetes-version 1.30.0 -
+          done
 
   compose:
     runs-on: ubuntu-latest
@@ -48,3 +63,199 @@ jobs:
         env:
           OVERLORD_V2_DOCKER_TEST: "1"
           OVERLORD_V3_DOCKER_TEST: "1"
+
+  # Contract suite of the Kubernetes backend on a real cluster (ADR 0013): kind with one node and
+  # kindnet; 1.30 is the minimum supported version, the empty image is the latest kind offers.
+  kubernetes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: "1.30"
+            node_image: kindest/node:v1.30.13
+          - name: latest
+            node_image: ""
+    name: kubernetes (${{ matrix.name }})
+    steps:
+      # Two kind nodes, three images and node_modules: the runner's disk is otherwise too small.
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -h /
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.17.3
+      - uses: helm/kind-action@v1
+        with:
+          version: v0.29.0
+          cluster_name: kind
+          config: test/kubernetes/kind-config.yaml
+          node_image: ${{ matrix.node_image }}
+      - run: npm ci
+      - run: npm run build
+      - name: Agent image, loaded into kind (no registry)
+        run: |
+          docker build -t overlord-agent-test:ci test/kubernetes
+          kind load docker-image overlord-agent-test:ci
+      # The release agent image (packages/codex/default), not the stand-in above: it must start as a
+      # non-root user under Pod Security restricted, which the stand-in's USER 1000 hides.
+      - name: Release agent image, built and loaded into kind
+        run: |
+          docker build -t overlord-agent:ci packages/codex/default
+          kind load docker-image overlord-agent:ci
+      - name: Namespace, Role and token from the chart templates
+        run: test/kubernetes/prepare.sh > "$RUNNER_TEMP/k8s.env"
+      - name: Contract suite
+        run: |
+          source "$RUNNER_TEMP/k8s.env"
+          node --import tsx --test --test-reporter=spec test/kubernetes-kind.test.ts
+      # The chart on a real cluster (ADR 0014). The release is called `ovl` so that its agents
+      # namespace (ovl-agents) does not clash with the one the contract suite fixture created.
+      - name: Controller image, loaded into kind
+        run: |
+          docker build -t overlord:ci .
+          kind load docker-image overlord:ci
+      - name: Chart install (controller under Pod Security restricted)
+        run: |
+          kubectl create namespace overlord-ci
+          kubectl label namespace overlord-ci pod-security.kubernetes.io/enforce=restricted
+          if ! helm install ovl charts/overlord --namespace overlord-ci $CHART_SET --wait --timeout 8m; then
+            kubectl -n overlord-ci get pods -o wide
+            kubectl -n overlord-ci describe pods
+            kubectl -n overlord-ci logs deploy/ovl --tail=100 || true
+            exit 1
+          fi
+          kubectl get namespace ovl-agents -o jsonpath='{.metadata.labels.pod-security\.kubernetes\.io/enforce}' | grep -x restricted
+        env:
+          CHART_SET: >-
+            --set controller.deployment.image.repository=overlord
+            --set controller.deployment.image.tag=ci
+            --set controller.deployment.image.pullPolicy=Never
+            --set agents.image.repository=overlord-agent-test
+            --set agents.image.tag=ci
+            --set networkPolicy.enabled=true
+      - name: Release agent image starts in the agents namespace (restricted, runAsNonRoot)
+        run: |
+          # Same securityContext as buildPod (packages/kubernetes/src/manifest.ts): no runAsUser.
+          kubectl apply -n ovl-agents -f - <<'EOF'
+          apiVersion: v1
+          kind: Pod
+          metadata: { name: real-agent-image }
+          spec:
+            restartPolicy: Never
+            automountServiceAccountToken: false
+            securityContext:
+              runAsNonRoot: true
+              seccompProfile: { type: RuntimeDefault }
+            containers:
+              - name: environment
+                image: overlord-agent:ci
+                imagePullPolicy: Never
+                command: ["sh", "-c", "test \"$(id -u)\" != 0 && id -u && codex --version && gh --version | head -1 && git --version"]
+                securityContext:
+                  allowPrivilegeEscalation: false
+                  capabilities: { drop: ["ALL"] }
+          EOF
+          for i in $(seq 1 60); do
+            phase=$(kubectl -n ovl-agents get pod real-agent-image -o jsonpath='{.status.phase}')
+            [ "$phase" = Succeeded ] && break
+            [ "$phase" = Failed ] && break
+            sleep 2
+          done
+          kubectl -n ovl-agents logs real-agent-image || true
+          kubectl -n ovl-agents describe pod real-agent-image | tail -20
+          [ "$phase" = Succeeded ]
+      - name: Controller answers /health
+        run: |
+          kubectl -n overlord-ci port-forward svc/ovl 3000:3000 > "$RUNNER_TEMP/pf.log" 2>&1 &
+          for i in $(seq 1 30); do
+            curl -fsS http://127.0.0.1:3000/health && exit 0
+            sleep 2
+          done
+          cat "$RUNNER_TEMP/pf.log"; exit 1
+      - name: Upgrade (atomic) runs the drain Job and keeps the API token
+        run: |
+          token() { kubectl -n overlord-ci get secret ovl-secrets -o jsonpath='{.data.OVERLORD_API_TOKEN}'; }
+          before=$(token); [ -n "$before" ]
+          helm upgrade ovl charts/overlord --namespace overlord-ci $CHART_SET --set maxConcurrent=3 \
+            --atomic --timeout 12m
+          kubectl -n overlord-ci logs job/ovl-drain | tee "$RUNNER_TEMP/drain.log"
+          grep -q "Drained" "$RUNNER_TEMP/drain.log"
+          [ "$(token)" = "$before" ]
+          kubectl -n overlord-ci rollout status deploy/ovl --timeout=5m
+          kubectl -n overlord-ci get deploy ovl -o jsonpath='{.spec.template.spec.containers[0].env[?(@.name=="OVERLORD_RELEASE_REVISION")].value}' | grep -x 2
+        env:
+          CHART_SET: >-
+            --set controller.deployment.image.repository=overlord
+            --set controller.deployment.image.tag=ci
+            --set controller.deployment.image.pullPolicy=Never
+            --set agents.image.repository=overlord-agent-test
+            --set agents.image.tag=ci
+            --set networkPolicy.enabled=true
+      - name: A StorageClass that does not exist fails the install with a clear message
+        run: |
+          if helm install bad charts/overlord --namespace overlord-bad --create-namespace --dry-run=server \
+            --set controller.persistence.storageClass=does-not-exist > "$RUNNER_TEMP/bad.log" 2>&1; then
+            cat "$RUNNER_TEMP/bad.log"; exit 1
+          fi
+          cat "$RUNNER_TEMP/bad.log"
+          grep -q 'StorageClass "does-not-exist"' "$RUNNER_TEMP/bad.log"
+      # Uninstall keeps the agents namespace, the generated Secret and the controller PVC
+      # (helm.sh/resource-policy: keep); installing again under the same name must adopt them.
+      - name: Uninstall then install again with the same name
+        run: |
+          token() { kubectl -n overlord-ci get secret ovl-secrets -o jsonpath='{.data.OVERLORD_API_TOKEN}'; }
+          before=$(token)
+          helm uninstall ovl --namespace overlord-ci --wait
+          kubectl get namespace ovl-agents
+          kubectl -n overlord-ci get secret ovl-secrets
+          kubectl -n overlord-ci get pvc
+          if ! helm install ovl charts/overlord --namespace overlord-ci $CHART_SET --wait --timeout 8m; then
+            kubectl -n overlord-ci get pvc -o yaml | grep -A8 "annotations:" || true
+            kubectl get namespace ovl-agents -o yaml | grep -A8 "annotations:" || true
+            exit 1
+          fi
+          [ "$(token)" = "$before" ]
+        env:
+          CHART_SET: >-
+            --set controller.deployment.image.repository=overlord
+            --set controller.deployment.image.tag=ci
+            --set controller.deployment.image.pullPolicy=Never
+            --set agents.image.repository=overlord-agent-test
+            --set agents.image.tag=ci
+            --set networkPolicy.enabled=true
+      # Isolation of agent Pods (ADR 0011): needs the NetworkPolicies prepare.sh installed and
+      # OVERLORD_K8S_NETWORK=1, which the env file exports.
+      - name: Network isolation suite
+        run: |
+          source "$RUNNER_TEMP/k8s.env"
+          node --import tsx --test --test-reporter=spec test/kubernetes-network-kind.test.ts
+      # The only clash that remains: the agents Namespace is cluster-scoped and remembers the
+      # namespace of the release that created it. Same name, another namespace: Helm refuses
+      # until the annotation is moved (documented in docs/guida/kubernetes.md).
+      - name: Install under the same name in another namespace needs the adoption step
+        run: |
+          helm uninstall ovl --namespace overlord-ci --wait
+          kubectl create namespace overlord-ci2
+          if helm install ovl charts/overlord --namespace overlord-ci2 $CHART_SET > "$RUNNER_TEMP/adopt.log" 2>&1; then
+            cat "$RUNNER_TEMP/adopt.log"; exit 1
+          fi
+          cat "$RUNNER_TEMP/adopt.log"
+          grep -q "invalid ownership metadata" "$RUNNER_TEMP/adopt.log"
+          kubectl annotate namespace ovl-agents meta.helm.sh/release-namespace=overlord-ci2 --overwrite
+          helm install ovl charts/overlord --namespace overlord-ci2 $CHART_SET --wait --timeout 8m
+        env:
+          CHART_SET: >-
+            --set controller.deployment.image.repository=overlord
+            --set controller.deployment.image.tag=ci
+            --set controller.deployment.image.pullPolicy=Never
+            --set agents.image.repository=overlord-agent-test
+            --set agents.image.tag=ci
+            --set networkPolicy.enabled=true

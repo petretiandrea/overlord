@@ -45,10 +45,10 @@ l'immagine non contiene `playwright-mcp` l'esecuzione fallisce con `unsupported_
 
 Nella pagina Agenti scegli «Claude Code» (modelli: `sonnet`, `opus`, `haiku`; nessun effort).
 
-- Credenziale: si incolla in **Connessioni → Claude Code** (token da `claude setup-token` oppure chiave
-  API). Viene salvata nel controller in un file `0600`, mai in DB/config, e non è mai restituita dalle
-  API. In alternativa, variabili `CLAUDE_CODE_OAUTH_TOKEN` o `ANTHROPIC_API_KEY` dell'ambiente del
-  controller (la credenziale salvata ha la precedenza). Il processo riceve sempre una sola credenziale.
+- Credenziale: si incolla in **Connessioni → Claude Code** (token da `claude setup-token`). Viene salvata nel controller in un file `0600`, mai in DB/config, e non è mai restituita dalle
+  API. In alternativa, variabile `CLAUDE_CODE_OAUTH_TOKEN` dell'ambiente del
+  controller (la credenziale salvata ha la precedenza). `ANTHROPIC_API_KEY` non è supportata (ADR 0009):
+  con la sola chiave API il controllo di prontezza indica di impostare il token OAuth.
 - `execution.allowedCredentials` deve includere `claude.login` (il seed lo contiene; configurazioni
   già persistite vanno aggiornate).
 - La `base` del blueprint deve contenere la CLI (`@anthropic-ai/claude-code`): ricostruire

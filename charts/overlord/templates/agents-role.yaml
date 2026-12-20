@@ -1,0 +1,25 @@
+# The only permissions the controller has in the agents namespace. The contract suite on kind
+# applies this very template (ADR 0013), so tests and chart cannot diverge.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: overlord-agents-controller
+  namespace: {{ include "overlord.agentsNamespace" . }}
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["create", "get", "list", "delete"]
+  - apiGroups: [""]
+    resources: ["pods/exec"]
+    verbs: ["create", "get"]
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["create", "get", "list", "patch", "delete"]
+  # Workspace of a Work: created and labelled (archived), never listed or deleted by the controller.
+  - apiGroups: [""]
+    resources: ["persistentvolumeclaims"]
+    verbs: ["create", "get", "patch"]
+  # Read-only: the backend compares a Pod's requests with the quota to tell "never" from "now".
+  - apiGroups: [""]
+    resources: ["resourcequotas"]
+    verbs: ["get", "list"]

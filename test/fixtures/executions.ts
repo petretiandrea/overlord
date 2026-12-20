@@ -92,7 +92,14 @@ export class MemoryExecutionRepository
       throw new Error("Concurrent execution constraint");
     this.executions.set(execution.id, structuredClone(execution));
   }
-  claimExecution(owner: string, now: number, until: number, capacity: number, expired: boolean) {
+  claimExecution(
+    owner: string,
+    now: number,
+    until: number,
+    capacity: number,
+    expired: boolean,
+    eligible: (execution: ScheduledExecution) => boolean = () => true,
+  ) {
     if (
       !expired &&
       this.listExecutions().filter((execution) =>
@@ -103,8 +110,9 @@ export class MemoryExecutionRepository
     const execution = this.listExecutions().find((entry) =>
       expired
         ? ["provisioning", "running"].includes(entry.status) &&
-          Boolean(entry.lease && Date.parse(entry.lease.expiresAt) <= now)
-        : entry.status === "queued" && entry.availableAt <= now,
+          Boolean(entry.lease && Date.parse(entry.lease.expiresAt) <= now) &&
+          eligible(entry)
+        : entry.status === "queued" && entry.availableAt <= now && eligible(entry),
     );
     if (!execution) return null;
     if (!expired) execution.status = "provisioning";

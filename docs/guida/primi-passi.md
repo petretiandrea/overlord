@@ -1,6 +1,6 @@
 # Primi passi
 
-1. Prepara .env e avvia [Docker Compose](../compose.md).
+1. Prepara .env e avvia [Docker Compose](../compose.md), oppure installa il chart su [Kubernetes](kubernetes.md).
 2. Apri http://127.0.0.1:3000/ e inserisci token amministrativo.
 3. In Agenti modifica istruzioni e modello di Agente generale oppure crea profilo.
 4. In Lavori descrivi obiettivo, scegli agente e ambiente Codex, poi premi Avvia lavoro. Spazio file viene scelto automaticamente; riferimenti repository sono facoltativi.

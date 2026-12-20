@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { randomUUID } from "node:crypto";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { run } from "@overlord/core";
@@ -367,4 +368,153 @@ test("Codex preserves backend policy denial, redacts secrets and revokes tools o
     return true;
   });
   assert.equal(released, true);
+});
+
+/** Runs the runtime's `sh` commands against a real directory standing in for the environment. */
+function loginRuntime(
+  directory: string,
+  options: {
+    codex: (command: Parameters<RuntimeCommand>[1]) => { exitCode: number; output: string };
+    onWriteBack?: (authJson: string) => void;
+    onAuthFailure?: () => void;
+  },
+) {
+  return new CodexRuntime(
+    async (_request, command, signal) => {
+      if (command.executable === "sh")
+        return run("sh", command.args, {
+          input: command.input,
+          env: { ...process.env, ...command.environment, CODEX_HOME: directory },
+          signal,
+        });
+      if (command.executable === "codex" && command.args[0] === "login")
+        return { exitCode: 0, output: "Logged in using ChatGPT" };
+      if (command.args[0] !== "exec") return { exitCode: 0, output: "" };
+      return options.codex(command);
+    },
+    async () => ({
+      authJson: '{"fresh":true}',
+      writeBack: async (authJson: string) => options.onWriteBack?.(authJson),
+      authFailed: async () => options.onAuthFailure?.(),
+    }),
+  );
+}
+const completed = { exitCode: 0, output: '{"type":"turn.completed","summary":"Done"}' };
+
+test("each Codex run overwrites the environment auth.json and writes the refreshed one back", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "overlord-codex-login-"));
+  const written: string[] = [];
+  try {
+    await writeFile(join(directory, "auth.json"), '{"stale":true}');
+    const runtime = loginRuntime(directory, {
+      codex: (command) => {
+        if (command.args[0] === "exec") return completed;
+        return { exitCode: 0, output: "" };
+      },
+      onWriteBack: (authJson) => written.push(authJson),
+    });
+    // The agent refreshes the token while running.
+    const original = completed;
+    const refreshing = loginRuntime(directory, {
+      codex: (command) => {
+        if (command.args[0] === "exec")
+          writeFileSync(join(directory, "auth.json"), '{"refreshed":1}');
+        return original;
+      },
+      onWriteBack: (authJson) => written.push(authJson),
+    });
+    await runtime.start(request(), AbortSignal.timeout(5000));
+    assert.deepEqual(written, ['{"fresh":true}']);
+    await refreshing.start(request(), AbortSignal.timeout(5000));
+    assert.deepEqual(written, ['{"fresh":true}', '{"refreshed":1}']);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("the refreshed login is written back even when the run fails", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "overlord-codex-login-"));
+  const written: string[] = [];
+  try {
+    const runtime = loginRuntime(directory, {
+      codex: (command) => {
+        if (command.args[0] === "exec")
+          writeFileSync(join(directory, "auth.json"), '{"refreshed":2}');
+        return { exitCode: 1, output: '{"type":"turn.failed","error":{"message":"build broke"}}' };
+      },
+      onWriteBack: (authJson) => written.push(authJson),
+    });
+    await assert.rejects(() => runtime.start(request(), AbortSignal.timeout(5000)), /build broke/);
+    assert.deepEqual(written, ['{"refreshed":2}']);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("an authentication error marks the login as required and fails as policy_denied", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "overlord-codex-login-"));
+  let authFailures = 0;
+  try {
+    const runtime = loginRuntime(directory, {
+      codex: () => ({
+        exitCode: 1,
+        output:
+          '{"type":"error","message":"Your refresh token was already used (refresh_token_reused). Please log in again."}',
+      }),
+      onAuthFailure: () => authFailures++,
+    });
+    await assert.rejects(
+      () => runtime.start(request(), AbortSignal.timeout(5000)),
+      (error: unknown) =>
+        error instanceof ExecutionFailure &&
+        error.failureClass === "policy_denied" &&
+        error.safeToRetry === false,
+    );
+    assert.equal(authFailures, 1);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("task text that mentions 401 or a login does not mark the global login as required", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "overlord-codex-login-"));
+  let authFailures = 0;
+  try {
+    const runtime = loginRuntime(directory, {
+      codex: () => ({
+        exitCode: 1,
+        output: [
+          '{"type":"item.completed","item":{"type":"agent_message","text":"The API answered 401 Unauthorized; the user is not logged in there, log in again."}}',
+          '{"type":"item.completed","item":{"type":"command_execution","aggregated_output":"curl: 401 Unauthorized invalid_grant"}}',
+        ].join("\n"),
+      }),
+      onAuthFailure: () => authFailures++,
+    });
+    await assert.rejects(
+      () => runtime.start(request(), AbortSignal.timeout(5000)),
+      (error: unknown) => error instanceof ExecutionFailure && error.failureClass === "task",
+    );
+    assert.equal(authFailures, 0);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("a login failure printed outside the JSON events still marks the login as required", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "overlord-codex-login-"));
+  let authFailures = 0;
+  try {
+    const runtime = loginRuntime(directory, {
+      codex: () => ({ exitCode: 1, output: "Error: refresh_token_reused" }),
+      onAuthFailure: () => authFailures++,
+    });
+    await assert.rejects(
+      () => runtime.start(request(), AbortSignal.timeout(5000)),
+      (error: unknown) =>
+        error instanceof ExecutionFailure && error.failureClass === "policy_denied",
+    );
+    assert.equal(authFailures, 1);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 });

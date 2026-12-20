@@ -61,3 +61,15 @@ risorse in un solo namespace e non conosce la versione di Overlord.
 - Una modifica solo al chart richiede comunque una patch di Overlord.
 - Senza push, chi installa clona il repo; nessun `helm repo add`.
 - Il `.tgz` vendorizzato è un binario nel repo, aggiornato solo di proposito.
+
+> Nota (implementazione, ticket #41): un subchart non legge i values del padre (né `.Release`
+> del padre, né un checksum di ciò che il padre renderizza). Quindi: (1) il Service con le porte
+> `http` ed `execution` e il Job di drain sono template nostri, non `service`/`job.jobs` di
+> stakater, perché dipendono da `executionPort` e `upgrade.drainTimeout`; (2) l'ambiente
+> dipendente da più values (`OVERLORD_EXECUTION_PORT`, `OVERLORD_EXECUTION_TOOLS_URL`) sta nella
+> ConfigMap `<release>-env`, letta con `envFrom`; (3) al posto di `checksum/config` il Pod porta
+> `OVERLORD_RELEASE_REVISION`: ogni `helm upgrade` sostituisce il Pod e rilegge le ConfigMap;
+> (4) `secrets.existingSecret` va ripetuto come `global.secrets.existingSecret` (il chart rifiuta i
+> due valori diversi); (5) `kubernetes.json` è montato con `subPath` su `/overlord/data/` perché il
+> controller lo legge dalla data dir; (6) i tag Overlord sono tra doppi apici, quelli di terzi
+> (`cloudflared`) tra apici singoli, così `bump-version.mjs` li ignora.
