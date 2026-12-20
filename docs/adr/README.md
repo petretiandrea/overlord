@@ -11,3 +11,4 @@ Una pagina breve per decisione: contesto, scelta, conseguenze. Nuove decisioni: 
 - [0007 Backend di esecuzione: capability, non nomi](0007-contratti-backend.md)
 - [0008 Backend Kubernetes: un Pod nudo per ambiente, exec senza riaggancio](0008-backend-kubernetes-pod.md)
 - [0009 Login Codex in lease: una sola esecuzione Codex alla volta](0009-login-codex-in-lease.md)
+- [0010 Endpoint d'esecuzione su Kubernetes](0010-endpoint-esecuzione-kubernetes.md)
