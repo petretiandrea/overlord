@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { spawnSync } from "node:child_process";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { parseAllDocuments } from "yaml";
+import { parseKubernetesConfig } from "@overlord/kubernetes";
+import { orchestrationConfigSchema } from "../src/orchestration-config.js";
 
 const hasHelm = spawnSync("helm", ["version", "--short"]).status === 0;
 
@@ -214,4 +218,328 @@ test("chart: excludedCidrs, dns and extraEgress are configurable", { skip: !hasH
   assert.ok(!/172\.16\.0\.0\/12/.test(egress), "list replaced");
   assert.match(egress, /kubernetes\.io\/metadata\.name: dns-system[\s\S]*app: coredns/);
   assert.match(egress, /cidr: 192\.168\.5\.0\/24/);
+});
+
+// ---- Complete chart (ADR 0014): stakater/application wrapper plus our own templates ----
+
+type Doc = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+
+function renderChart(...set: string[]): { docs: Doc[]; status: number | null; stderr: string } {
+  const result = spawnSync(
+    "helm",
+    [
+      "template",
+      "overlord",
+      "charts/overlord",
+      "--kube-version",
+      "1.31.0",
+      "--namespace",
+      "ctl",
+      ...set.flatMap((value) => ["--set", value]),
+    ],
+    { encoding: "utf8" },
+  );
+  return {
+    docs:
+      result.status === 0
+        ? parseAllDocuments(result.stdout).map((document) => document.toJS() as Doc)
+        : [],
+    status: result.status,
+    stderr: result.stderr,
+  };
+}
+function docs(...set: string[]): Doc[] {
+  const result = renderChart(...set);
+  assert.equal(result.status, 0, result.stderr);
+  return result.docs.filter(Boolean);
+}
+const pick = (all: Doc[], kind: string, name?: string) =>
+  all.find((doc) => doc.kind === kind && (name === undefined || doc.metadata.name === name));
+const allOn = [
+  "networkPolicy.enabled=true",
+  "agents.quota.enabled=true",
+  "cloudflared.enabled=true",
+  "controller.ingress.enabled=true",
+  "agents.imagePullSecrets[0]=regcred",
+  "agents.workspace.storageClass=fast",
+];
+
+test("chart: the dependency is vendored and the chart requires Kubernetes 1.30", () => {
+  const chart = readFileSync("charts/overlord/Chart.yaml", "utf8");
+  assert.match(chart, /kubeVersion: ">=1\.30\.0-0"/);
+  assert.match(chart, /alias: controller/);
+  assert.match(chart, /alias: cloudflared[\s\S]*condition: cloudflared\.enabled/);
+  assert.ok(existsSync("charts/overlord/Chart.lock"));
+  assert.ok(
+    readdirSync("charts/overlord/charts").some((file) => /^application-9\.3\.\d+\.tgz$/.test(file)),
+  );
+});
+
+test(
+  "chart: the controller Deployment is one Recreate replica with probes and drain",
+  { skip: !hasHelm },
+  () => {
+    const deployment = pick(docs(), "Deployment", "overlord")!;
+    const spec = deployment.spec;
+    assert.equal(spec.replicas, 1);
+    assert.equal(spec.strategy.type, "Recreate");
+    assert.equal(spec.template.spec.terminationGracePeriodSeconds, 120);
+    const container = spec.template.spec.containers[0];
+    assert.match(container.image, /^ghcr\.io\/petretiandrea\/overlord:\d+\.\d+\.\d+$/);
+    for (const probe of ["startupProbe", "readinessProbe", "livenessProbe"])
+      assert.equal(container[probe].httpGet.path, "/health", probe);
+    const startup = container.startupProbe;
+    assert.ok(startup.failureThreshold * startup.periodSeconds >= 120, "2 minutes of margin");
+    assert.match(container.lifecycle.preStop.exec.command.join(" "), /\/engine\/drain/);
+  },
+);
+
+test("chart: controller and agent Pods fit Pod Security restricted", { skip: !hasHelm }, () => {
+  const all = docs();
+  const pod = pick(all, "Deployment", "overlord")!.spec.template.spec;
+  assert.equal(pod.securityContext.runAsNonRoot, true);
+  assert.equal(pod.securityContext.seccompProfile.type, "RuntimeDefault");
+  const container = pod.containers[0].securityContext;
+  assert.equal(container.allowPrivilegeEscalation, false);
+  assert.deepEqual(container.capabilities.drop, ["ALL"]);
+  assert.equal(container.runAsNonRoot, true);
+  assert.ok(!("privileged" in container) && !("hostNetwork" in pod));
+  const drain = pick(all, "Job", "overlord-drain")!.spec.template.spec;
+  assert.equal(drain.securityContext.runAsNonRoot, true);
+  assert.equal(drain.containers[0].securityContext.allowPrivilegeEscalation, false);
+  assert.deepEqual(drain.containers[0].securityContext.capabilities.drop, ["ALL"]);
+});
+
+test(
+  "chart: the controller NetworkPolicy selects the Pods the Deployment emits",
+  { skip: !hasHelm },
+  () => {
+    const all = docs("networkPolicy.enabled=true");
+    const selector = pick(all, "NetworkPolicy", "overlord-controller")!.spec.podSelector
+      .matchLabels;
+    const podLabels = pick(all, "Deployment", "overlord")!.spec.template.metadata.labels;
+    for (const [key, value] of Object.entries(selector)) assert.equal(podLabels[key], value, key);
+    const service = pick(all, "Service", "overlord")!.spec.selector;
+    for (const [key, value] of Object.entries(service)) assert.equal(podLabels[key], value, key);
+  },
+);
+
+test(
+  "chart: one Service with the http and execution ports; Ingress off, http only",
+  { skip: !hasHelm },
+  () => {
+    const off = docs();
+    assert.equal(pick(off, "Ingress"), undefined);
+    const ports = pick(off, "Service", "overlord")!.spec.ports;
+    assert.deepEqual(
+      ports.map((port: Doc) => [port.name, port.port]),
+      [
+        ["http", 3000],
+        ["execution", 8081],
+      ],
+    );
+    const ingress = pick(docs("controller.ingress.enabled=true"), "Ingress")!;
+    const backends = ingress.spec.rules.flatMap((rule: Doc) =>
+      rule.http.paths.map((path: Doc) => path.backend.service),
+    );
+    assert.ok(backends.length > 0);
+    for (const backend of backends)
+      assert.deepEqual(backend, { name: "overlord", port: { name: "http" } });
+  },
+);
+
+test(
+  "chart: the controller learns the execution endpoint from the release",
+  { skip: !hasHelm },
+  () => {
+    const env = pick(docs(), "ConfigMap", "overlord-env")!.data;
+    assert.equal(env.OVERLORD_EXECUTION_PORT, "8081");
+    assert.equal(env.OVERLORD_EXECUTION_TOOLS_URL, "http://overlord.ctl.svc:8081");
+    const custom = docs("executionPort=9090");
+    assert.equal(
+      pick(custom, "ConfigMap", "overlord-env")!.data.OVERLORD_EXECUTION_TOOLS_URL,
+      "http://overlord.ctl.svc:9090",
+    );
+    assert.equal(pick(custom, "Service", "overlord")!.spec.ports[1].port, 9090);
+    const sources = pick(custom, "Deployment", "overlord")!.spec.template.spec.containers[0]
+      .envFrom;
+    assert.deepEqual(
+      sources.map((source: Doc) => source.configMapRef?.name ?? source.secretRef?.name),
+      ["overlord-env", "overlord-secrets"],
+    );
+  },
+);
+
+test(
+  "chart: the Pod is replaced on every revision, so it rereads its ConfigMaps",
+  { skip: !hasHelm },
+  () => {
+    const env = pick(docs(), "Deployment", "overlord")!.spec.template.spec.containers[0].env;
+    assert.ok(env.some((entry: Doc) => entry.name === "OVERLORD_RELEASE_REVISION"));
+  },
+);
+
+test(
+  "chart: kubernetes.json carries exactly the keys the controller parser accepts",
+  { skip: !hasHelm },
+  () => {
+    const data = pick(docs(...allOn), "ConfigMap", "overlord-kubernetes")!.data["kubernetes.json"];
+    const config = parseKubernetesConfig(JSON.parse(data));
+    assert.equal(config.namespace, "overlord-agents");
+    assert.equal(config.serviceAccount, "overlord-agents");
+    assert.equal(config.pvc.storageClass, "fast");
+    assert.equal(config.pvc.fsGroup, 1000);
+    assert.equal(config.networkPolicy.enabled, true);
+    assert.deepEqual(config.imagePullSecrets, ["regcred"]);
+    assert.deepEqual(config.resources, { cpus: "2", memory: "4Gi" });
+    // The parser rejects unknown keys, so equality of key sets proves nothing is dropped or invented.
+    assert.deepEqual(Object.keys(JSON.parse(data)).sort(), [
+      "imagePullSecrets",
+      "namespace",
+      "networkPolicy",
+      "pvc",
+      "readyTimeoutSeconds",
+      "resources",
+      "serviceAccount",
+    ]);
+    const mounts = pick(docs(), "Deployment", "overlord")!.spec.template.spec.containers[0]
+      .volumeMounts;
+    assert.ok(
+      mounts.some(
+        (mount: Doc) =>
+          mount.mountPath === "/overlord/data/kubernetes.json" &&
+          mount.subPath === "kubernetes.json",
+      ),
+    );
+  },
+);
+
+test(
+  "chart: the seed registers only the kubernetes backend and honours maxConcurrent",
+  { skip: !hasHelm },
+  () => {
+    const seed = JSON.parse(
+      pick(docs("maxConcurrent=5"), "ConfigMap", "overlord-seed")!.data["orchestration.json"],
+    );
+    const parsed = orchestrationConfigSchema.parse(seed);
+    assert.equal(parsed.execution.maxConcurrent, 5);
+    assert.deepEqual(
+      [...new Set(parsed.environments.map((environment) => environment.backend))],
+      ["kubernetes"],
+    );
+    assert.match(
+      parsed.environments[0].blueprint!.base,
+      /^ghcr\.io\/petretiandrea\/overlord-agent:\d+\.\d+\.\d+$/,
+    );
+    const merged = JSON.parse(
+      pick(docs("orchestration.config.execution.runTimeoutMs=60000"), "ConfigMap", "overlord-seed")!
+        .data["orchestration.json"],
+    );
+    assert.equal(merged.execution.runTimeoutMs, 60000);
+    assert.equal(merged.execution.maxConcurrent, 2);
+  },
+);
+
+test(
+  "chart: the API token is generated and kept, unless an existing Secret is named",
+  { skip: !hasHelm },
+  () => {
+    const secret = pick(docs(), "Secret", "overlord-secrets")!;
+    assert.equal(secret.metadata.annotations["helm.sh/resource-policy"], "keep");
+    assert.match(secret.stringData.OVERLORD_API_TOKEN, /^[A-Za-z0-9]{48}$/);
+    const own = docs("secrets.existingSecret=mine", "global.secrets.existingSecret=mine");
+    assert.equal(pick(own, "Secret"), undefined);
+    const sources = pick(own, "Deployment", "overlord")!.spec.template.spec.containers[0].envFrom;
+    assert.equal(sources[1].secretRef.name, "mine");
+    assert.equal(
+      pick(own, "Job", "overlord-drain")!.spec.template.spec.containers[0].envFrom[0].secretRef
+        .name,
+      "mine",
+    );
+    const mismatch = renderChart("secrets.existingSecret=mine");
+    assert.notEqual(mismatch.status, 0);
+    assert.match(mismatch.stderr, /global\.secrets\.existingSecret/);
+  },
+);
+
+test(
+  "chart: the data volume is kept on uninstall, or an existing claim is used",
+  { skip: !hasHelm },
+  () => {
+    const claim = pick(docs(), "PersistentVolumeClaim", "overlord-data")!;
+    assert.equal(claim.metadata.annotations["helm.sh/resource-policy"], "keep");
+    const existing = docs(
+      "controller.persistence.existingClaim=mine",
+      "controller.persistence.name=mine",
+    );
+    assert.equal(pick(existing, "PersistentVolumeClaim"), undefined);
+    assert.equal(
+      pick(existing, "Deployment", "overlord")!.spec.template.spec.volumes[0].persistentVolumeClaim
+        .claimName,
+      "mine",
+    );
+  },
+);
+
+test(
+  "chart: a pre-upgrade Job drains the old controller and fails past the timeout",
+  { skip: !hasHelm },
+  () => {
+    const job = pick(docs(), "Job", "overlord-drain")!;
+    assert.equal(job.metadata.annotations["helm.sh/hook"], "pre-upgrade");
+    assert.equal(job.spec.backoffLimit, 0);
+    const container = job.spec.template.spec.containers[0];
+    assert.equal(
+      container.env.find((entry: Doc) => entry.name === "DRAIN_TIMEOUT_SECONDS").value,
+      "1800",
+    );
+    assert.equal(
+      container.env.find((entry: Doc) => entry.name === "OVERLORD_URL").value,
+      "http://overlord.ctl.svc:3000",
+    );
+    assert.ok(job.spec.activeDeadlineSeconds > 1800);
+    assert.match(
+      container.command.join(" "),
+      /\/engine\/drain[\s\S]*\/engine\/status[\s\S]*\/engine\/resume[\s\S]*process\.exit\(1\)/,
+    );
+    const longer = pick(docs("upgrade.drainTimeout=1h30m"), "Job", "overlord-drain")!;
+    assert.equal(
+      longer.spec.template.spec.containers[0].env.find(
+        (entry: Doc) => entry.name === "DRAIN_TIMEOUT_SECONDS",
+      ).value,
+      "5400",
+    );
+  },
+);
+
+test(
+  "chart: cloudflared is off by default and reads its token from a Secret",
+  { skip: !hasHelm },
+  () => {
+    assert.equal(pick(docs(), "Deployment", "overlord-cloudflared"), undefined);
+    const tunnel = pick(docs("cloudflared.enabled=true"), "Deployment", "overlord-cloudflared")!;
+    const container = tunnel.spec.template.spec.containers[0];
+    assert.match(container.image, /^cloudflare\/cloudflared:\d/);
+    assert.deepEqual(container.env[0].valueFrom.secretKeyRef, {
+      key: "token",
+      name: "cloudflared-token",
+    });
+  },
+);
+
+test("chart: invalid values fail with a message", { skip: !hasHelm }, () => {
+  for (const [value, message] of [
+    ["maxConcurrent=0", /maxConcurrent/],
+    ["upgrade.drainTimeout=soon", /drainTimeout/],
+  ] as const) {
+    const result = renderChart(value);
+    assert.notEqual(result.status, 0, value);
+    assert.match(result.stderr, message);
+  }
+});
+
+test("chart: everything on renders without error", { skip: !hasHelm }, () => {
+  const kinds = new Set(docs(...allOn).map((doc) => doc.kind));
+  for (const kind of ["Ingress", "ResourceQuota", "NetworkPolicy", "Job", "Secret", "Service"])
+    assert.ok(kinds.has(kind), kind);
 });

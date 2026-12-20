@@ -1,0 +1,9 @@
+dependencies:
+- name: application
+  repository: https://stakater.github.io/stakater-charts
+  version: 9.3.2
+- name: application
+  repository: https://stakater.github.io/stakater-charts
+  version: 9.3.2
+digest: sha256:83d8fef796dc6a27aee858ff8ffcbf9dabeb2c7320576c5dde8b9a31a1481d68
+generated: "2026-12-20T15:13:39.9601026+01:00"

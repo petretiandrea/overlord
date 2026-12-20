@@ -1,0 +1,88 @@
+{{- /* Own Job instead of stakater's `job.jobs`: it needs upgrade.drainTimeout and the Secret name,
+which the subchart cannot read. */}}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ .Release.Name }}-drain
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+  annotations:
+    # Runs while the OLD controller is still up: it stops taking Works and waits for the running
+    # ones. Past the timeout it resumes the controller and fails, so the upgrade is not applied.
+    helm.sh/hook: pre-upgrade
+    helm.sh/hook-weight: "-5"
+    # Kept after success so `kubectl logs job/<release>-drain` shows what it did; replaced on the next upgrade.
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: {{ add (include "overlord.drainSeconds" . | int) 120 }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/instance: {{ .Release.Name }}-drain
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      {{- with .Values.controller.deployment.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: drain
+          image: {{ include "overlord.controllerImage" . | quote }}
+          imagePullPolicy: {{ .Values.controller.deployment.image.pullPolicy }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            runAsNonRoot: true
+            capabilities:
+              drop: ["ALL"]
+          env:
+            - name: OVERLORD_URL
+              value: http://{{ include "overlord.controllerName" . }}.{{ .Release.Namespace }}.svc:{{ .Values.networkPolicy.controller.httpPort }}
+            - name: DRAIN_TIMEOUT_SECONDS
+              value: {{ include "overlord.drainSeconds" . | quote }}
+          envFrom:
+            - secretRef:
+                name: {{ include "overlord.secretName" . }}
+          command:
+            - node
+            - -e
+            - |
+              const base = process.env.OVERLORD_URL;
+              const headers = { authorization: "Bearer " + (process.env.OVERLORD_API_TOKEN ?? "") };
+              const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+              const call = (path, method) => fetch(base + path, { method, headers });
+              const deadline = Date.now() + Number(process.env.DRAIN_TIMEOUT_SECONDS) * 1000;
+              (async () => {
+                let reply;
+                try {
+                  reply = await call("/engine/drain", "POST");
+                } catch (error) {
+                  console.log("Controller unreachable, nothing to drain: " + error.message);
+                  return;
+                }
+                if (reply.status === 409) return console.log("Engine not running, nothing to drain");
+                if (!reply.ok) throw new Error("drain refused: HTTP " + reply.status);
+                for (;;) {
+                  const status = await (await call("/engine/status", "GET")).json();
+                  console.log("active Works: " + status.active);
+                  if (status.active === 0) return console.log("Drained");
+                  if (Date.now() > deadline) {
+                    await call("/engine/resume", "POST").catch(() => {});
+                    throw new Error("Works still running after the drain timeout; controller resumed");
+                  }
+                  await sleep(5000);
+                }
+              })().catch((error) => {
+                console.error(error.message);
+                process.exit(1);
+              });

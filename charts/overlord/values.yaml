@@ -16,6 +16,23 @@ agents:
     tmpSizeLimit: 1Gi
     cacheSizeLimit: 4Gi
     logMargin: 512Mi
+  # Workspace volumes (one PVC per Work) and the rest of kubernetes.json (packages/kubernetes/src/config.ts).
+  workspace:
+    # Empty: the cluster default StorageClass. A name that does not exist fails the install.
+    storageClass: ""
+    size: 10Gi
+    accessMode: ReadWriteOnce
+    # Group that owns the workspace volume (the agent image runs as 1000). Empty: platform decides.
+    fsGroup: 1000
+  # How long a Pod may stay unschedulable while a Work is provisioned.
+  readyTimeoutSeconds: 300
+  # Pull Secrets (in the agents namespace) for agent images.
+  imagePullSecrets: []
+  # Image of the seeded environment (and of the toolchain variants: -go, -python, -go-python).
+  image:
+    repository: ghcr.io/petretiandrea/overlord-agent
+    # Empty means the chart appVersion.
+    tag: ""
   # Optional ResourceQuota of the agents namespace. Off by default.
   quota:
     enabled: false
@@ -60,3 +77,218 @@ networkPolicy:
     httpPort: 3000
     # Pods of the controller; the execution port is opened to the agents namespace on these.
     podLabels: {}
+
+# ---------------------------------------------------------------------------------------------
+# Overlord (ADR 0014). Everything below is read by our own templates.
+# ---------------------------------------------------------------------------------------------
+
+# Concurrent Works the controller runs (seed `execution.maxConcurrent`, 1..32). Each one is a Pod of
+# `agents.resources`: keep maxConcurrent x requests below what the cluster can schedule.
+maxConcurrent: 2
+
+upgrade:
+  # How long `helm upgrade` waits for running Works to finish before it gives up (Go duration).
+  # Run `helm upgrade --atomic --timeout` with MORE than this: Helm's default (5m) would abandon the drain.
+  drainTimeout: 30m
+
+secrets:
+  # Secret with the key OVERLORD_API_TOKEN (and any other OVERLORD_* the controller reads). Empty:
+  # the chart creates `<release>-secrets` with a generated token and keeps it across upgrades.
+  # Subcharts cannot read this value, so ALSO pass it as `global.secrets.existingSecret`
+  # (the chart fails with a message when the two differ).
+  existingSecret: ""
+
+# First-run settings: the chart seeds orchestration.json once into the data volume (the UI owns it
+# afterwards). Only the `kubernetes` environment backend is registered; there is no DinD.
+orchestration:
+  # Network mode of the seeded environment: isolated needs networkPolicy.enabled (otherwise egress).
+  network: ""
+  # Deep-merged over the generated seed (maps merge, lists and scalars replace).
+  config: {}
+
+# Values shared with the subcharts; keep in sync with the top-level keys named above.
+global:
+  secrets:
+    existingSecret: ""
+
+controller:
+  # -- Deployment of the controller: one replica that never overlaps with itself (the data volume
+  # is ReadWriteOnce and the controller keeps state in memory).
+  deployment:
+    reloadOnChange: false
+    replicas: 1
+    strategy:
+      type: Recreate
+    image:
+      repository: ghcr.io/petretiandrea/overlord
+      # Pinned to the release by deploy/bump-version.mjs; empty falls back to the chart appVersion.
+      tag: "0.1.0"
+      pullPolicy: IfNotPresent
+    automountServiceAccountToken: true
+    enableServiceLinks: false
+    # Time for the preStop drain: Works in flight are not interrupted by a plain Pod deletion.
+    terminationGracePeriodSeconds: 120
+    lifecycle:
+      preStop:
+        exec:
+          command:
+            - node
+            - -e
+            - |
+              const base = "http://127.0.0.1:" + (process.env.PORT ?? "3000");
+              const headers = { authorization: "Bearer " + (process.env.OVERLORD_API_TOKEN ?? "") };
+              const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+              (async () => {
+                await fetch(base + "/engine/drain", { method: "POST", headers });
+                for (let i = 0; i < 20; i++) {
+                  const status = await (await fetch(base + "/engine/status", { headers })).json();
+                  if (status.active === 0) return;
+                  await sleep(5000);
+                }
+              })().catch(() => {});
+    # Pod Security `restricted` without hard-coding what the image decides: the node user is 1000.
+    securityContext:
+      runAsNonRoot: true
+      runAsUser: 1000
+      runAsGroup: 1000
+      fsGroup: 1000
+      seccompProfile:
+        type: RuntimeDefault
+    containerSecurityContext:
+      allowPrivilegeEscalation: false
+      readOnlyRootFilesystem: false
+      runAsNonRoot: true
+      capabilities:
+        drop: ["ALL"]
+    # 12 x 10s = 2 minutes for the first start (database migrations, image checks).
+    startupProbe:
+      enabled: true
+      failureThreshold: 12
+      periodSeconds: 10
+      httpGet:
+        path: /health
+        port: 3000
+    readinessProbe:
+      enabled: true
+      failureThreshold: 3
+      periodSeconds: 10
+      httpGet:
+        path: /health
+        port: 3000
+    livenessProbe:
+      enabled: true
+      failureThreshold: 6
+      periodSeconds: 20
+      httpGet:
+        path: /health
+        port: 3000
+    resources:
+      requests:
+        cpu: 250m
+        memory: 512Mi
+      limits:
+        memory: 2Gi
+    # `<release>-env` and the API token Secret are rendered by our templates. The Pod template also
+    # carries the release revision, so every `helm upgrade` replaces the Pod and rereads the
+    # ConfigMaps (a subchart cannot see the checksum of what the parent renders).
+    envFrom:
+      env:
+        type: configmap
+        name: '{{ .Release.Name }}-env'
+      secrets:
+        type: secret
+        name: '{{ default (printf "%s-secrets" .Release.Name) .Values.global.secrets.existingSecret }}'
+    env:
+      OVERLORD_RELEASE_REVISION:
+        value: '{{ .Release.Revision }}'
+    volumes:
+      kubernetes-config:
+        configMap:
+          name: '{{ .Release.Name }}-kubernetes'
+      seed:
+        configMap:
+          name: '{{ .Release.Name }}-seed'
+    volumeMounts:
+      kubernetes-config:
+        mountPath: /overlord/data/kubernetes.json
+        subPath: kubernetes.json
+        readOnly: true
+      seed:
+        mountPath: /etc/overlord/orchestration.json
+        subPath: orchestration.json
+        readOnly: true
+  # The Service has two ports (http, execution) and is rendered by our templates.
+  service:
+    enabled: false
+  ingress:
+    # Only the `http` port is ever exposed (never the agents' execution endpoint).
+    enabled: false
+    ingressClassName: ""
+    hosts:
+      - host: overlord.example.com
+        paths:
+          - path: /
+            pathType: Prefix
+            servicePort: http
+    annotations: {}
+    tls: []
+  persistence:
+    enabled: true
+    mountPVC: true
+    mountPath: /overlord/data
+    accessMode: ReadWriteOnce
+    storageSize: 10Gi
+    # null: cluster default StorageClass; "-": no dynamic provisioning.
+    storageClass: null
+    # `keep`: the PVC survives `helm uninstall` (it holds the database and the Work state).
+    annotations:
+      helm.sh/resource-policy: keep
+    # To reuse a claim set BOTH `existingClaim` and `name` to its name.
+    existingClaim: ""
+  rbac:
+    enabled: true
+    serviceAccount:
+      create: true
+      name: ""
+
+# Optional Cloudflare tunnel in front of the `http` port. Off by default.
+cloudflared:
+  enabled: false
+  applicationName: overlord-cloudflared
+  service:
+    enabled: false
+  deployment:
+    reloadOnChange: false
+    replicas: 1
+    image:
+      repository: cloudflare/cloudflared
+      # Single quotes on purpose: deploy/bump-version.mjs only touches Overlord's own double-quoted tags.
+      tag: '2025.11.1'
+    args:
+      - tunnel
+      - --no-autoupdate
+      - --metrics
+      - 0.0.0.0:2000
+      - run
+    env:
+      TUNNEL_TOKEN:
+        valueFrom:
+          secretKeyRef:
+            # Existing Secret with the tunnel token under `token`.
+            name: cloudflared-token
+            key: token
+    securityContext:
+      runAsNonRoot: true
+      runAsUser: 65532
+      seccompProfile:
+        type: RuntimeDefault
+    containerSecurityContext:
+      allowPrivilegeEscalation: false
+      readOnlyRootFilesystem: true
+      runAsNonRoot: true
+      capabilities:
+        drop: ["ALL"]
+    resources:
+      requests:
+        cpu: 50m
+        memory: 64Mi

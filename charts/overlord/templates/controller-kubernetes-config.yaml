@@ -1,0 +1,24 @@
+{{- /* Exactly the keys parseKubernetesConfig (packages/kubernetes/src/config.ts) accepts; unknown keys
+are errors there. Mounted over the data volume as /overlord/data/kubernetes.json. */}}
+{{- $pvc := dict "size" .Values.agents.workspace.size "accessMode" .Values.agents.workspace.accessMode }}
+{{- if .Values.agents.workspace.storageClass }}{{- $_ := set $pvc "storageClass" .Values.agents.workspace.storageClass }}{{- end }}
+{{- if .Values.agents.workspace.fsGroup }}{{- $_ := set $pvc "fsGroup" (int .Values.agents.workspace.fsGroup) }}{{- end }}
+{{- $config := dict
+  "namespace" (include "overlord.agentsNamespace" .)
+  "serviceAccount" .Values.agents.serviceAccount.name
+  "pvc" $pvc
+  "resources" (dict "cpus" (toString .Values.agents.resources.cpus) "memory" (toString .Values.agents.resources.memory))
+  "readyTimeoutSeconds" (int .Values.agents.readyTimeoutSeconds)
+  "networkPolicy" (dict "enabled" (.Values.networkPolicy.enabled | default false))
+  "imagePullSecrets" (.Values.agents.imagePullSecrets | default list) }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-kubernetes
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+data:
+  kubernetes.json: |
+    {{- $config | toPrettyJson | nindent 4 }}

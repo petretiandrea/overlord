@@ -1,0 +1,28 @@
+Overlord {{ .Chart.AppVersion }} installed as "{{ .Release.Name }}" in namespace "{{ .Release.Namespace }}".
+Agents run in namespace "{{ include "overlord.agentsNamespace" . }}".
+
+Reach the UI and API (port {{ .Values.networkPolicy.controller.httpPort }}):
+{{- if .Values.controller.ingress.enabled }}
+  Ingress host(s):{{ range .Values.controller.ingress.hosts }} {{ .host }}{{ end }}
+{{- else }}
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "overlord.controllerName" . }} {{ .Values.networkPolicy.controller.httpPort }}:{{ .Values.networkPolicy.controller.httpPort }}
+{{- end }}
+
+API token:
+  kubectl -n {{ .Release.Namespace }} get secret {{ include "overlord.secretName" . }} -o jsonpath='{.data.OVERLORD_API_TOKEN}' | base64 -d
+
+Capacity: maxConcurrent={{ .Values.maxConcurrent }} Works at {{ .Values.agents.resources.cpus }} CPU / {{ .Values.agents.resources.memory }} each need up to
+{{ mul (int .Values.maxConcurrent) (int (.Values.agents.resources.cpus | float64 | ceil)) }} CPU on the nodes. Raise or lower `maxConcurrent` to what the cluster can schedule; Works
+that do not fit wait in Pending for up to {{ .Values.agents.readyTimeoutSeconds }}s.
+{{- if not .Values.networkPolicy.enabled }}
+
+NetworkPolicies are off: `isolated` environments are refused and `egress` agents are not filtered.
+Enable `networkPolicy.enabled` on a cluster whose CNI enforces them.
+{{- end }}
+{{- if .Values.cloudflared.enabled }}
+
+cloudflared is on: point the tunnel at http://{{ include "overlord.controllerName" . }}.{{ .Release.Namespace }}.svc:{{ .Values.networkPolicy.controller.httpPort }} (never the execution port).
+{{- end }}
+
+Upgrade with a timeout longer than upgrade.drainTimeout ({{ .Values.upgrade.drainTimeout }}):
+  helm upgrade --atomic --timeout {{ add (include "overlord.drainSeconds" . | int) 600 }}s {{ .Release.Name }} ./charts/overlord

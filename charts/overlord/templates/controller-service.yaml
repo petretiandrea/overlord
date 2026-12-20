@@ -1,0 +1,25 @@
+# One Service, two ports (ADR 0014): `http` for UI, API and webhook (the only one an Ingress may
+# use) and `execution`, which agents reach through OVERLORD_EXECUTION_TOOLS_URL.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "overlord.controllerName" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: {{ include "overlord.controllerName" . }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: {{ include "overlord.controllerName" . }}
+    application.stakater.com/workload-class: serving
+  ports:
+    - name: http
+      port: {{ .Values.networkPolicy.controller.httpPort }}
+      targetPort: {{ .Values.networkPolicy.controller.httpPort }}
+      protocol: TCP
+    - name: execution
+      port: {{ .Values.executionPort }}
+      targetPort: {{ .Values.executionPort }}
+      protocol: TCP

@@ -11,6 +11,6 @@ spec:
     requests.cpu: {{ .Values.agents.quota.cpu | quote }}
     requests.memory: {{ .Values.agents.quota.memory | quote }}
     pods: {{ .Values.agents.quota.pods | quote }}
-    persistentvolumeclaims: {{ .Values.agents.quota.persistentVolumeClaims | quote }}
+    persistentvolumeclaims: {{ .Values.agents.quota.persistentvolumeclaims | quote }}
     requests.storage: {{ .Values.agents.quota.storage | quote }}
 {{- end }}
