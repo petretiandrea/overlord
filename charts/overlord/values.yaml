@@ -29,3 +29,34 @@ agents:
 controllerServiceAccount:
   name: ""
   namespace: ""
+
+# Port of the controller's separate execution listener (ADR 0010); agents reach only this one.
+executionPort: 8081
+
+# NetworkPolicies of the agents namespace (ADR 0011). The cluster CNI must enforce them: an
+# unenforced policy is accepted but isolates nothing. Off, `egress` is unfiltered and the backend
+# refuses `isolated`.
+networkPolicy:
+  enabled: false
+  # `egress` agents reach the internet minus these ranges. Empty the list to allow them all
+  # (e.g. a self-hosted Git on a private IP). IPv4 and IPv6 ranges are split automatically.
+  excludedCidrs:
+    - 10.0.0.0/8
+    - 172.16.0.0/12
+    - 192.168.0.0/16
+    - 100.64.0.0/10
+    - 169.254.0.0/16
+    - fc00::/7
+    - fe80::/10
+  # Cluster resolver that `egress` agents may query (UDP/TCP 53).
+  dns:
+    namespace: kube-system
+    podLabels:
+      k8s-app: kube-dns
+  # Extra NetworkPolicy egress rules appended to the `egress` policy (raw `to`/`ports`).
+  extraEgress: []
+  controller:
+    # Main port of the controller (UI, API, webhook): stays open to everyone.
+    httpPort: 3000
+    # Pods of the controller; the execution port is opened to the agents namespace on these.
+    podLabels: {}

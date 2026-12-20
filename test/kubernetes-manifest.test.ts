@@ -29,6 +29,7 @@ const input: PodSpecInput = {
   workspaceClaim: "work-1-workspace",
   env: { FOO: "bar" },
   cache: false,
+  network: "egress",
   now: Date.parse("2026-01-01T00:00:00.000Z"),
 };
 
@@ -142,5 +143,16 @@ test("podState maps Pod status to environment states", () => {
   assert.equal(
     podState(pod({ phase: "Running", conditions: ready }, { deletionTimestamp: "2026-01-01" })),
     "terminating",
+  );
+});
+
+test("buildPod: marks the Pod with its network mode for the chart's NetworkPolicies", () => {
+  assert.equal(
+    buildPod({ ...input, network: "egress" }).metadata.labels["overlord.io/network"],
+    "egress",
+  );
+  assert.equal(
+    buildPod({ ...input, network: "isolated" }).metadata.labels["overlord.io/network"],
+    "isolated",
   );
 });
