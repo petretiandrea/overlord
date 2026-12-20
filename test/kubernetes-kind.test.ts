@@ -39,6 +39,19 @@ function kubectl(args: string[], input?: string) {
   return result.stdout;
 }
 
+/** Prints what the cluster says about a failed test, since the bare error rarely does. */
+function dumpClusterState(claim: string) {
+  const run = (args: string[]) => {
+    const r = spawnSync("kubectl", args, { encoding: "utf8" });
+    console.error(`$ kubectl ${args.join(" ")}\n${r.stdout}${r.stderr}`);
+  };
+  run(["get", "pods,pvc", "-n", namespace, "-o", "wide"]);
+  run(["describe", "pods", "-n", namespace]);
+  run(["describe", "pvc", claim, "-n", namespace]);
+  run(["get", "events", "-n", namespace, "--sort-by=.lastTimestamp"]);
+  run(["get", "storageclass", "-o", "yaml"]);
+}
+
 async function fixture(
   workSecret?: ConstructorParameters<typeof KubernetesExecutionBackend>[1]["workSecret"],
   apiConfig = config(),
@@ -346,6 +359,7 @@ test(
       api,
       serviceAccount: env("OVERLORD_K8S_SERVICE_ACCOUNT"),
       fsGroup: 2000,
+      readyTimeoutMs: 60_000,
     });
     const claim = claimName(work.id);
     try {
@@ -377,6 +391,9 @@ test(
       const pvc = JSON.parse(kubectl(["get", "pvc", claim, "-n", namespace, "-o", "json"]));
       assert.equal(pvc.metadata.labels["overlord.io/archived"], "true");
       assert.deepEqual(await backend.listManaged(signal()), []);
+    } catch (error) {
+      dumpClusterState(claim);
+      throw error;
     } finally {
       kubectl(["delete", "pvc", claim, "-n", namespace, "--wait=false", "--ignore-not-found"]);
     }
