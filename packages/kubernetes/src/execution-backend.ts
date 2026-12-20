@@ -204,6 +204,7 @@ export class KubernetesExecutionBackend implements ExecutionBackend {
         cpus: blueprint.cpus,
         memory: blueprint.memory,
         secretName: name,
+        network: "egress",
       }),
       ...(probePvc
         ? [
