@@ -49,6 +49,7 @@ async function fixture(
     backend: new KubernetesExecutionBackend(owner, {
       api: new HttpKubeApi(apiConfig),
       serviceAccount: env("OVERLORD_K8S_SERVICE_ACCOUNT"),
+      networkPolicies: true, // prepare.sh installs the chart policies
       workSecret,
     }),
     backendKey: "kubernetes",
@@ -142,6 +143,9 @@ test(
         env: {},
         cache: false,
       });
+      // privileged with allowPrivilegeEscalation=false is rejected by API validation (422) before Pod Security
+      (pod.spec.containers[0].securityContext as Record<string, unknown>).allowPrivilegeEscalation =
+        true;
       (pod.spec.containers[0].securityContext as Record<string, unknown>).privileged = true;
       await assert.rejects(
         new HttpKubeApi(config()).createPod(pod, signal()),
