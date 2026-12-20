@@ -1,0 +1,7 @@
+apiVersion: v2
+name: overlord
+description: Overlord controller and the namespace its agents run in (ADR 0014)
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+kubeVersion: ">=1.30.0-0"

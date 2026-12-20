@@ -17,6 +17,8 @@ export interface BackendFixture {
   /** Backend key written in the environment definition. */
   backendKey: string;
   workspace: WorkspaceInstance;
+  /** Base image of the environments; defaults to node:22 (Kubernetes supplies its agent image). */
+  image?: string;
   /** Removes the workspace and anything the backend left behind. */
   dispose(): Promise<void>;
 }
@@ -40,7 +42,7 @@ export function environmentSpec(fixture: BackendFixture): EnvironmentSpec {
       backend: fixture.backendKey,
       capabilities: ["exec"],
       configuration: {},
-      blueprint: nodeBlueprint,
+      blueprint: { ...nodeBlueprint, base: fixture.image ?? nodeBlueprint.base },
     },
     scope: { kind: "work", key: "work-1", tenantId: "tenant" },
     fingerprint: "spec-v1",
