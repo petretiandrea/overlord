@@ -1,0 +1,94 @@
+name: Release
+
+# A vX.Y.Z tag publishes every image of that version to GHCR (ADR 0014).
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  REGISTRY: ghcr.io
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      owner: ${{ steps.v.outputs.owner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - id: v
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Tag $GITHUB_REF_NAME is not vX.Y.Z"; exit 1; }
+          [ "$(node -p "require('./package.json').version")" = "$version" ] || { echo "package.json version differs from tag $GITHUB_REF_NAME"; exit 1; }
+          node deploy/bump-version.mjs --check
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "owner=${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_OUTPUT"
+
+  controller:
+    needs: version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Refuse to overwrite a published tag
+        run: |
+          image="$REGISTRY/${{ needs.version.outputs.owner }}/overlord:${{ needs.version.outputs.version }}"
+          if docker buildx imagetools inspect "$image" >/dev/null 2>&1; then echo "$image already exists"; exit 1; fi
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          platforms: linux/amd64,linux/arm64
+          tags: ${{ env.REGISTRY }}/${{ needs.version.outputs.owner }}/overlord:${{ needs.version.outputs.version }}
+
+  agent:
+    needs: version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Refuse to overwrite a published tag
+        run: |
+          for suffix in "" -go -python -go-python; do
+            image="$REGISTRY/${{ needs.version.outputs.owner }}/overlord-agent:${{ needs.version.outputs.version }}$suffix"
+            if docker buildx imagetools inspect "$image" >/dev/null 2>&1; then echo "$image already exists"; exit 1; fi
+          done
+      - name: Agent image
+        uses: docker/build-push-action@v6
+        with:
+          context: packages/codex/default
+          push: true
+          platforms: linux/amd64,linux/arm64
+          tags: ${{ env.REGISTRY }}/${{ needs.version.outputs.owner }}/overlord-agent:${{ needs.version.outputs.version }}
+      - name: Toolchain variants
+        env:
+          BASE: ${{ env.REGISTRY }}/${{ needs.version.outputs.owner }}/overlord-agent:${{ needs.version.outputs.version }}
+        run: |
+          build() { # suffix go python
+            docker buildx build --platform linux/amd64,linux/arm64 --push \
+              --build-arg "BASE=$BASE" --build-arg "GO=$2" --build-arg "PYTHON=$3" \
+              -f packages/codex/default/Dockerfile.toolchain -t "$BASE$1" packages/codex/default
+          }
+          build -go 1 0
+          build -python 0 1
+          build -go-python 1 1
