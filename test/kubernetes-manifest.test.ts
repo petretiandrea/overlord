@@ -95,10 +95,30 @@ test("buildPod: Work Secret mounted with envFrom only when present", () => {
   assert.deepEqual(pod.spec.containers[0].envFrom, [{ secretRef: { name: "overlord-s" } }]);
 });
 
-test("buildPod: resource limits come from the blueprint when given", () => {
-  const pod = buildPod({ ...input, cpus: "2", memory: "4g" });
-  assert.deepEqual(pod.spec.containers[0].resources?.limits, { cpu: "2", memory: "4Gi" });
-  assert.equal(buildPod(input).spec.containers[0].resources, undefined);
+test("buildPod: Guaranteed QoS, requests equal limits for cpu, memory and ephemeral storage", () => {
+  const pod = buildPod({ ...input, cpus: "3", memory: "6g" });
+  const { requests, limits } = pod.spec.containers[0].resources;
+  assert.deepEqual(requests, limits);
+  assert.equal(limits.cpu, "3");
+  assert.equal(limits.memory, "6Gi");
+  assert.ok(limits["ephemeral-storage"]);
+});
+
+test("buildPod: without a blueprint value the default is 2 CPU / 4Gi like Docker", () => {
+  const { limits } = buildPod(input).spec.containers[0].resources;
+  assert.equal(limits.cpu, "2");
+  assert.equal(limits.memory, "4Gi");
+});
+
+test("buildPod: ephemeral storage is the sum of the /tmp and /cache sizeLimits plus the margin", () => {
+  const storage = { tmpMi: 100, cacheMi: 200, marginMi: 50 };
+  const withCache = buildPod({ ...input, cache: true, storage });
+  const volume = (name: string) => withCache.spec.volumes.find((v) => v.name === name)!;
+  assert.deepEqual(volume("tmp").emptyDir, { sizeLimit: "100Mi" });
+  assert.deepEqual(volume("cache").emptyDir, { sizeLimit: "200Mi" });
+  assert.equal(withCache.spec.containers[0].resources.limits["ephemeral-storage"], "350Mi");
+  const without = buildPod({ ...input, storage });
+  assert.equal(without.spec.containers[0].resources.limits["ephemeral-storage"], "150Mi");
 });
 
 test("buildPod: the container sleeps until expiry like the Docker backend", () => {

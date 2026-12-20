@@ -169,6 +169,8 @@ export function createKubernetes(
       backendKey: key,
       fsGroup: config.pvc.fsGroup,
       networkPolicies: config.networkPolicy.enabled,
+      imagePullSecrets: config.imagePullSecrets,
+      defaults: { cpus: config.resources.cpus, memory: config.resources.memory },
       readyTimeoutMs: config.readyTimeoutSeconds * 1000,
       workSecret: options.workSecret,
     }),

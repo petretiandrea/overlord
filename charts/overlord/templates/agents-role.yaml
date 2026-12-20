@@ -19,3 +19,7 @@ rules:
   - apiGroups: [""]
     resources: ["persistentvolumeclaims"]
     verbs: ["create", "get", "patch"]
+  # Read-only: the backend compares a Pod's requests with the quota to tell "never" from "now".
+  - apiGroups: [""]
+    resources: ["resourcequotas"]
+    verbs: ["get", "list"]

@@ -8,9 +8,9 @@ import {
   type ExecRequest,
   type AccessAttributes,
   type KubeApi,
-  type PvcManifest,
   type PodManifest,
   type PvcManifest,
+  type ResourceQuotaManifest,
   type SecretManifest,
 } from "@overlord/kubernetes";
 
@@ -41,6 +41,7 @@ export class FakeKube implements KubeApi {
   cuts: number[] = [];
   streamOffsets: number[] = [];
   killFails = false;
+  quotas: ResourceQuotaManifest[] = [];
   /** Verbs the identity lacks, as "verb resource[/subresource]". */
   readonly denied = new Set<string>();
   /** Kinds of the manifests that went through a dry-run, in order. */
@@ -127,6 +128,10 @@ export class FakeKube implements KubeApi {
       if (value === null) delete pvc.metadata.labels[key];
       else pvc.metadata.labels[key] = value;
   }
+  async listResourceQuotas() {
+    return this.quotas;
+  }
+
   async reviewAccess({ verb, resource, subresource }: AccessAttributes) {
     return !this.denied.has(`${verb} ${resource}${subresource ? `/${subresource}` : ""}`);
   }

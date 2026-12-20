@@ -17,6 +17,7 @@ import {
   type SecretManifest,
 } from "./api.js";
 import { finishScript, killScript, startPayload, startScript, streamScript } from "./exec.js";
+import { podFailure, quotaViolation } from "./resources.js";
 import {
   buildPod,
   instanceAnnotation,
@@ -27,6 +28,7 @@ import {
   ownerLabel,
   podName,
   podState,
+  type EphemeralStorage,
   type PodManifest,
 } from "./manifest.js";
 
@@ -37,8 +39,12 @@ export interface KubernetesBackendOptions {
   backendKey?: string;
   /** Group owning the workspace PVC (see `PodSpecInput.fsGroup`). */
   fsGroup?: number;
+  /** Secrets (dockerconfigjson) of the agents namespace used to pull images (ADR 0007, 0008). */
+  imagePullSecrets?: string[];
   /** Stable credentials of the Work (ADR 0010): become the Secret mounted with envFrom. */
   workSecret?: (spec: EnvironmentSpec) => Record<string, string>;
+  /** Resources of a Pod whose blueprint does not say (chart `agents.resources`, ADR 0012). */
+  defaults?: { cpus?: string; memory?: string; storage?: Partial<EphemeralStorage> };
   /**
    * The chart generates NetworkPolicies (`networkPolicy.enabled`, ADR 0011). Without them
    * `isolated` cannot be enforced and is refused. Default false.
@@ -112,15 +118,25 @@ export class KubernetesExecutionBackend implements ExecutionBackend {
   }
 
   validateDefinition(definition: EnvironmentDefinition): string[] {
+    const problems: string[] = [];
     const extra = Object.keys(definition.configuration ?? {});
-    const errors = extra.length
-      ? [`Impostazioni non supportate dal backend Kubernetes: ${extra.join(", ")}.`]
-      : [];
+    if (extra.length)
+      problems.push(`Impostazioni non supportate dal backend Kubernetes: ${extra.join(", ")}.`);
+    const blueprint = definition.blueprint;
+    // Kubernetes never builds: the image is ready-made, so build-time settings have no meaning.
+    if (blueprint?.initialize.length)
+      problems.push(
+        "`initialize` non è supportato dal backend Kubernetes, che non costruisce immagini: indica in `base` un'immagine propria che contenga già quei passi.",
+      );
+    if (blueprint?.maxAgeHours !== undefined)
+      problems.push(
+        "`maxAgeHours` non è supportato dal backend Kubernetes, che non ricostruisce immagini: usa un'immagine propria in `base` e aggiorna il tag.",
+      );
     if ((definition.network ?? "isolated") === "isolated" && !this.options.networkPolicies)
-      errors.push(
+      problems.push(
         "La rete 'isolated' richiede le NetworkPolicy del chart (networkPolicy.enabled=true): senza, Kubernetes non può isolare l'agente. Usa 'egress' o abilitale.",
       );
-    return errors;
+    return problems;
   }
 
   configurationKey(definition: EnvironmentDefinition): string {
@@ -301,7 +317,6 @@ export class KubernetesExecutionBackend implements ExecutionBackend {
     const hasSecret = Object.keys(secretData).length > 0;
     let pod = await this.api.getPod(name, signal);
     if (!pod) {
-      if (hasSecret) await this.createSecret(name, secretData, signal);
       const manifest = buildPod({
         owner: this.owner,
         instance: expected,
@@ -312,14 +327,25 @@ export class KubernetesExecutionBackend implements ExecutionBackend {
         cache: definition.cache,
         fsGroup: this.options.fsGroup,
         network: definition.network,
-        cpus: definition.cpus,
-        memory: definition.memory,
+        cpus: definition.cpus ?? this.options.defaults?.cpus,
+        memory: definition.memory ?? this.options.defaults?.memory,
+        storage: this.options.defaults?.storage,
         secretName: hasSecret ? name : undefined,
+        imagePullSecrets: this.options.imagePullSecrets,
       });
       if (hasSecret)
         manifest.metadata.annotations[secretKeysAnnotation] = JSON.stringify(
           Object.keys(secretData),
         );
+      // Requests above any ResourceQuota would stay Pending forever: refuse, do not retry.
+      const never = quotaViolation(
+        manifest,
+        await this.api.listResourceQuotas(signal).catch((error: unknown) => {
+          throw this.mapError(error, signal);
+        }),
+      );
+      if (never) throw new EnvironmentError("policy_denied", never);
+      if (hasSecret) await this.createSecret(name, secretData, signal);
       try {
         pod = await this.api.createPod(manifest, signal);
       } catch (error) {
@@ -383,6 +409,8 @@ export class KubernetesExecutionBackend implements ExecutionBackend {
           "Kubernetes Pod disappeared during provisioning",
         );
       if (podState(pod) === "ready") return pod;
+      const failure = podFailure(pod);
+      if (failure) throw new EnvironmentError("infrastructure", failure);
       for (const status of pod.status?.containerStatuses ?? []) {
         const reason = status.state?.waiting?.reason;
         if (reason && waitingFailures.has(reason))
@@ -400,10 +428,26 @@ export class KubernetesExecutionBackend implements ExecutionBackend {
       if (Date.now() >= deadline)
         throw new EnvironmentError(
           "infrastructure",
-          `Kubernetes Pod not ready in time (${pod.status?.conditions?.find((c) => c.status === "False")?.reason ?? pod.status?.phase ?? "unknown"})`,
+          `Kubernetes Pod not ready in time (${this.notReadyReason(pod)})`,
         );
       await sleep(this.options.pollMs ?? 1000, signal);
     }
+  }
+
+  /** The scheduler's own words when there is any: they say which resource is missing. */
+  private notReadyReason(pod: PodManifest): string {
+    const condition = pod.status?.conditions?.find((c) => c.status === "False");
+    return (
+      [condition?.reason, condition?.message].filter(Boolean).join(": ") ||
+      pod.status?.phase ||
+      "unknown"
+    );
+  }
+
+  /** The failure Kubernetes reports for a stopped environment, if it reports one. */
+  private async stoppedBecause(instance: EnvironmentInstance, signal: AbortSignal) {
+    const pod = await this.api.getPod(instance.providerResourceId, signal).catch(() => undefined);
+    return pod ? podFailure(pod) : undefined;
   }
 
   async inspect(instance: EnvironmentInstance, signal: AbortSignal): Promise<EnvironmentInstance> {
@@ -454,8 +498,11 @@ export class KubernetesExecutionBackend implements ExecutionBackend {
   async exec(instance: EnvironmentInstance, command: Command, signal: AbortSignal) {
     signal.throwIfAborted();
     const observed = await this.inspect(instance, signal);
-    if (observed.state !== "ready")
+    if (observed.state !== "ready") {
+      const failure = await this.stoppedBecause(observed, signal);
+      if (failure) throw new EnvironmentError("infrastructure", failure);
       throw new EnvironmentError("not_found", "Kubernetes environment is not running");
+    }
     const cwd = posix.normalize(command.cwd);
     if (cwd !== "/workspace" && !cwd.startsWith("/workspace/"))
       throw new EnvironmentError("policy_denied", "Command cwd must stay inside workspace");
@@ -539,10 +586,11 @@ export class KubernetesExecutionBackend implements ExecutionBackend {
         if (outcome.kind === "exit") await sleep(this.options.retryDelayMs ?? 500, signal);
         else
           await sleep(Math.min((this.options.retryDelayMs ?? 500) * (failures + 1), 5000), signal);
-        if ((await this.inspect(instance, signal)).state !== "ready")
+        const observed = await this.inspect(instance, signal);
+        if (observed.state !== "ready")
           throw new EnvironmentError(
             "infrastructure",
-            "Kubernetes environment vanished during exec (outcome uncertain)",
+            `${(await this.stoppedBecause(observed, signal)) ?? "Kubernetes environment vanished during exec"} (outcome uncertain)`,
           );
       }
       if (pending) command.onLine?.(pending + decoder.end());
@@ -625,6 +673,9 @@ export class KubernetesExecutionBackend implements ExecutionBackend {
   private mapError(error: unknown, signal: AbortSignal): unknown {
     if (signal.aborted || error instanceof EnvironmentError) return error;
     if (error instanceof KubeError) {
+      // Full right now, not forbidden forever: the core retries with backoff (ADR 0012, punto 4).
+      if (error.status === 403 && /exceeded quota/i.test(error.message))
+        return new EnvironmentError("infrastructure", `Kubernetes quota is full: ${error.message}`);
       if (error.status === 403 || error.status === 422)
         return new EnvironmentError(
           "policy_denied",

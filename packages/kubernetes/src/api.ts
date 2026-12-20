@@ -24,6 +24,12 @@ export interface SecretManifest {
   data?: Record<string, string>;
 }
 
+/** The `hard` limits of a ResourceQuota of the agents namespace, as Kubernetes quantities. */
+export interface ResourceQuotaManifest {
+  metadata: { name: string };
+  spec?: { hard?: Record<string, string> };
+}
+
 export interface PvcManifest {
   apiVersion: "v1";
   kind: "PersistentVolumeClaim";
@@ -87,6 +93,8 @@ export interface KubeApi {
     labels: Record<string, string | null>,
     signal: AbortSignal,
   ): Promise<void>;
+  /** Needs `get`/`list` on resourcequotas (ADR 0012). */
+  listResourceQuotas(signal: AbortSignal): Promise<ResourceQuotaManifest[]>;
   exec(request: ExecRequest): Promise<ExecOutcome>;
   /** SelfSubjectAccessReview: may the backend's own identity do this in the agents namespace? */
   reviewAccess(attributes: AccessAttributes, signal: AbortSignal): Promise<boolean>;

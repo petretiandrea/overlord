@@ -8,6 +8,7 @@ import {
   type ExecRequest,
   type AccessAttributes,
   type KubeApi,
+  type ResourceQuotaManifest,
   type PvcManifest,
   type SecretManifest,
 } from "./api.js";
@@ -201,6 +202,11 @@ export class HttpKubeApi implements KubeApi {
       "application/merge-patch+json",
     );
   }
+  async listResourceQuotas(signal: AbortSignal) {
+    const result = await this.call("GET", this.path("resourcequotas"), signal);
+    return (result.body.items ?? []) as ResourceQuotaManifest[];
+  }
+
   async reviewAccess(attributes: AccessAttributes, signal: AbortSignal) {
     const result = await this.call(
       "POST",
