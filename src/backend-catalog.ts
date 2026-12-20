@@ -12,6 +12,11 @@ export interface BackendEntry {
   preflight?: ExecutionBackend["preflight"];
   /** Image check/preparation; absent when the backend has no image concept (ADR 0007, punto 2). */
   images?: EnvironmentImages;
+  /**
+   * The backend cannot install toolchains: detection swaps this agent image for its published
+   * toolchain variant instead of adding install steps (ADR 0007, 0008).
+   */
+  toolchainVariants?: { agentImage: string };
 }
 
 /** Registered backends and their declared pairing with a workspace provider. */
