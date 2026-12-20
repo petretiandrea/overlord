@@ -258,8 +258,7 @@ export function SetupPage() {
               }}
             >
               <p className="helper">
-                Sul tuo computer esegui <code>claude setup-token</code> e incolla qui il token. Per
-                una chiave API usa la scheda in Connessioni.
+                Sul tuo computer esegui <code>claude setup-token</code> e incolla qui il token.
               </p>
               <label>
                 Token
