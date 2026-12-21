@@ -1,172 +1,172 @@
-# Roadmap Overlord → livello Devin
+# Overlord roadmap → Devin level
 
-Aggiornato: 2026-11-17. Fonte di verità per priorità e avanzamento.
-Legenda: `[ ]` da fare · `[~]` in corso · `[x]` fatto · `[!]` bloccato.
-Regola: aggiornare questo file a ogni task toccato (stato + nota breve con evidenza).
+Updated: 2026-11-17. Source of truth for priorities and progress.
+Legend: `[ ]` to do · `[~]` in progress · `[x]` done · `[!]` blocked.
+Rule: update this file on every task touched (status + short note with evidence).
 
-Obiettivo: agente che riceve task da Linear/UI/GitHub, lavora in sandbox preparata, verifica da solo, apre PR, reagisce a review/CI, con visibilità live e costi sotto controllo.
-
----
-
-## P0 — Affidabilità e fiducia (blocca uso serio)
-
-### T01 Mettere in sicurezza la riscrittura non committata
-
-- [x] Verificare `git status`, nessun segreto/log (`.tmp-*.log`, `.playwright-mcp/`) da committare
-- [x] Aggiornare `.gitignore`
-- [x] Commit a fasi logiche (core, adapters, runtime, linear/github, ui, docs, test)
-- [x] Pushato direttamente su `main` (scelta utente, niente PR); branch temporanea eliminata
-- [ ] Proteggere `main` (opzionale, richiede impostazioni repo)
-- Accettazione: working tree pulito, `npm test`, `lint`, `typecheck`, `build` verdi su CI
-
-### T02 Smoke test end-to-end in CI
-
-- [x] Runtime e backend finti (`test/fixtures/engine.ts`, fixture condivisa)
-- [x] Scenario HTTP: richiesta → Work → esecuzione → `waiting` (`test/smoke-e2e.test.ts`); consegna a provider non coperta
-- [x] Scenario: follow-up fallito → `failed`/`needs_attention` → nuovo input riprende lo stesso Work
-- [~] `/health` espone contatori (queued/provisioning/running/unroutable), 503 se un check lancia. Mancano lease e backend raggiungibile
-- Accettazione: job CI che fallisce se il flusso base si rompe
-
-### T03 Rilascio sicuro (drain + rollback)
-
-- [x] Drain: `POST /engine/drain|resume`, `/engine/status` con `draining`/`active` (scheduler non reclama nuove esecuzioni; test in smoke-e2e)
-- [~] `deploy/release.mjs` (build → drain → swap → health → rollback). Verificato solo con `--dry-run`: nessun rilascio reale eseguito
-- [x] Immagine `overlord:${OVERLORD_IMAGE_TAG}` (tag = SHA), `overlord:previous` per rollback, `stop_grace_period: 2m`
-- Accettazione: deploy senza intervento manuale e senza interrompere turni attivi
-
-### T04 Regressioni dai recuperi manuali
-
-- [x] `test/recovery.test.ts`: BEAES-16 (base errata → retry; base locale diversa → rifiuto con file conservati) e BEAES-6 (push divergente rifiutato, commit intatti, pubblicazione su nuova branch). Già coperto prima: broker credenziali con checkout `preparing`
-- [~] `diagnoseRecovery` (puro, core/domain) → campo `recovery` in `GET /work/:id` → sezione "Gestisci lavoro" nella console con pulsanti per riprova Work e consegna fallita. Checkout incompleto: solo diagnosi. UI non provata in browser
-- Accettazione: i casi storici coperti da test; nessun recupero amministrativo manuale ripetibile
-
-### T05 Reconciler per esiti incerti
-
-- [~] `WorkReconciler` (core/application) + `verify()` read-only sui publisher: PR GitHub (propria del Work, aperta o con marker azione) e commento Linear. Delivered → `succeeded` con receipt; assente → rimessa in coda; non verificabile → invariata. Endpoint `POST /work/:id/reconcile`, voce "Verifica stato reale" nella console. Aperto: verifica branch/SHA remoti dei checkout (`publishedHead`)
-- [x] Uscita da `needs_attention` con evidenza: il Work torna `waiting` solo se ultima esecuzione `succeeded` e nessuna consegna irrisolta
-- [ ] Tracciare scritture dirette (`gh`, MCP Linear) nel Work
-- Accettazione: nessun Work bloccato senza azione proposta (non coperto per esecuzioni fallite: serve ancora "Riprova")
+Goal: an agent that receives tasks from Linear/UI/GitHub, works in a prepared sandbox, verifies on its own, opens PRs, reacts to review/CI, with live visibility and costs under control.
 
 ---
 
-## P1 — Capacità core
+## P0 — Reliability and trust (blocks serious use)
 
-### T06 Secondo AgentRuntime: Claude Code
+### T01 Secure the uncommitted rewrite
 
-- [x] `packages/claude` (`ClaudeCodeRuntime`): `claude -p --output-format stream-json`, sessioni native `--resume`, MCP (repo/Linear) via file privato, `gh`/Git con token App, redazione segreti, cancellazione
-- [x] Contesto trusted condiviso con Codex (`trustedAgentContext` in core) e helper `gh` spostato in core
-- [x] Selezione per agente (`agentSelection.provider: codex|claude`) in API, catalogo e console; credenziale `claude.login`; immagine default con `@anthropic-ai/claude-code`
-- [x] Test con CLI finta (`test/claude-runtime.test.ts`); flag CLI controllati con `claude --help`
-- [ ] Mai eseguito contro Claude reale: servono `CLAUDE_CODE_OAUTH_TOKEN` o `ANTHROPIC_API_KEY` nel controller e rebuild dell'immagine (`overlord-default:codex-node24` esistente non ha la CLI). Config già persistite vanno aggiornate con `claude.login` in `allowedCredentials`
-- Accettazione: stesso Work eseguibile con due runtime (da provare dal vivo)
+- [x] Check `git status`, no secrets/logs (`.tmp-*.log`, `.playwright-mcp/`) to commit
+- [x] Update `.gitignore`
+- [x] Commit in logical phases (core, adapters, runtime, linear/github, ui, docs, test)
+- [x] Pushed directly to `main` (user's choice, no PR); temporary branch deleted
+- [ ] Protect `main` (optional, requires repo settings)
+- Acceptance: clean working tree, `npm test`, `lint`, `typecheck`, `build` green on CI
 
-### T07 Verifica autonoma (test/lint/build)
+### T02 End-to-end smoke test in CI
 
-- [x] Comandi di verifica nel blueprint dell'ambiente (`environments[].blueprint.verify`, doc in `docs/guida/controlli.md`; sostituisce le ricette per repository)
-- [x] Tool `run_verification`: Overlord esegue i comandi e registra esito + SHA sul Work (`source: "overlord"`), non auto-dichiarato
-- [x] `requireVerification`: PR gestita e push gestito negati senza verifica passata sull'ultimo commit, albero pulito
-- [ ] Ciclo di retry automatico guidato da Overlord: oggi l'agente itera da solo chiamando il tool
-- [ ] `git push`/`gh pr create` nativi non passano dal gate (solo il blocco token di `requirePlanApproval` li ferma)
-- Accettazione: PR gestita solo con verifica passata (`test/recipes.test.ts`); mai provato dal vivo
+- [x] Fake runtime and backend (`test/fixtures/engine.ts`, shared fixture)
+- [x] HTTP scenario: request → Work → execution → `waiting` (`test/smoke-e2e.test.ts`); delivery to provider not covered
+- [x] Scenario: failed follow-up → `failed`/`needs_attention` → new input resumes the same Work
+- [~] `/health` exposes counters (queued/provisioning/running/unroutable), 503 if a check throws. Missing: lease and backend reachability
+- Acceptance: CI job that fails if the base flow breaks
 
-### T08 Planning con approvazione
+### T03 Safe release (drain + rollback)
 
-- [x] `execution.requirePlanApproval` + tool `request_plan_approval` + `POST /work/:id/approval` + pannello console
-- [x] Fino all'approvazione negati push/PR gestiti e token GitHub per Git/gh nativi; rifiuto con nota → nuovo turno
-- [ ] Approvazione da Linear (oggi solo console/API) e stato dedicato `awaiting_approval` (usa `approval.status`)
-- [ ] Non impedisce modifiche locali nel workspace isolato (governa la pubblicazione)
-- Accettazione: pubblicazione bloccata prima dell'approvazione (`test/plan-approval.test.ts`)
+- [x] Drain: `POST /engine/drain|resume`, `/engine/status` with `draining`/`active` (scheduler does not claim new executions; test in smoke-e2e)
+- [~] `deploy/release.mjs` (build → drain → swap → health → rollback). Verified only with `--dry-run`: no real release performed
+- [x] Image `overlord:${OVERLORD_IMAGE_TAG}` (tag = SHA), `overlord:previous` for rollback, `stop_grace_period: 2m`
+- Acceptance: deploy without manual intervention and without interrupting active turns
 
-### T09 Ambienti preparati per repository
+### T04 Regressions from manual recoveries
 
-- [x] Ricetta `setup` per repo, eseguita una volta per checkout/revisione comandi dopo `checkout_repository`
-- [ ] Immagini derivate/snapshot dopo il setup e default `per_work` per progetti grandi
-- [ ] Misura del tempo di avvio prima/dopo
-- Accettazione: non raggiunta (manca snapshot e misura)
+- [x] `test/recovery.test.ts`: BEAES-16 (wrong base → retry; different local base → refusal with files preserved) and BEAES-6 (divergent push rejected, commits intact, publication on a new branch). Already covered before: credential broker with `preparing` checkout
+- [~] `diagnoseRecovery` (pure, core/domain) → `recovery` field in `GET /work/:id` → "Manage job" section in the console with buttons to retry the Work and failed delivery. Incomplete checkout: diagnosis only. UI not tried in a browser
+- Acceptance: historical cases covered by tests; no repeatable manual administrative recovery
 
-### T10 Browser nell'ambiente
+### T05 Reconciler for uncertain outcomes
 
-- [x] Capability `browser` (backend docker), immagine `packages/codex/browser` con `@playwright/mcp` + Chromium, MCP `playwright` in Codex e Claude, errore esplicito se l'immagine non lo ha
-- [ ] Immagine mai costruita né provata dal vivo (non nel seed: peso e avvio)
-- [ ] Screenshot salvati in `/workspace/.overlord/screenshots` ma non allegati a Work/PR
-- Accettazione: non raggiunta (verificato solo cablaggio con test)
+- [~] `WorkReconciler` (core/application) + read-only `verify()` on publishers: GitHub PR (the Work's own, open or with action marker) and Linear comment. Delivered → `succeeded` with receipt; absent → requeued; not verifiable → unchanged. Endpoint `POST /work/:id/reconcile`, "Check actual state" entry in the console. Open: verification of remote branch/SHA of checkouts (`publishedHead`)
+- [x] Exit from `needs_attention` with evidence: the Work returns to `waiting` only if the last execution `succeeded` and there is no unresolved delivery
+- [ ] Track direct writes (`gh`, Linear MCP) in the Work
+- Acceptance: no Work stuck without a proposed action (not covered for failed executions: "Retry" is still needed)
 
 ---
 
-## P2 — Esperienza e osservabilità
+## P1 — Core capabilities
 
-### T11 Visibilità live
+### T06 Second AgentRuntime: Claude Code
 
-- [x] Stream SSE `GET /work/:id/events` (dettaglio completo a ogni cambiamento) usato dalla console con ripiego su polling
-- [x] Modifiche in sola lettura: `GET /work/:id/diff` + pannello, solo mentre l'agente lavora
-- [ ] Terminale: i runtime emettono solo etichette degli strumenti, non l'output dei comandi (mostrato come attività)
-- [ ] Intervento a metà turno: un messaggio viene accodato e letto al turno successivo, non interrompe il turno
-- Accettazione: stream e diff testati lato server (`test/live.test.ts`); UI non provata in browser
+- [x] `packages/claude` (`ClaudeCodeRuntime`): `claude -p --output-format stream-json`, native `--resume` sessions, MCP (repo/Linear) via private file, `gh`/Git with App token, secret redaction, cancellation
+- [x] Trusted context shared with Codex (`trustedAgentContext` in core) and `gh` helper moved to core
+- [x] Per-agent selection (`agentSelection.provider: codex|claude`) in API, catalog and console; `claude.login` credential; default image with `@anthropic-ai/claude-code`
+- [x] Tests with a fake CLI (`test/claude-runtime.test.ts`); CLI flags checked with `claude --help`
+- [ ] Never run against real Claude: needs `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` in the controller and an image rebuild (the existing `overlord-default:codex-node24` does not have the CLI). Already persisted configs must be updated with `claude.login` in `allowedCredentials`
+- Acceptance: same Work runnable with two runtimes (to be tried live)
 
-### T12 Seguire le PR
+### T07 Autonomous verification (test/lint/build)
 
-- [x] Le PR create sono registrate sul Work (`pullRequests`)
-- [x] Webhook `/github/webhook` firmato (HMAC): review, commenti inline/issue, check falliti riaprono il Work
-- [x] Limite `execution.maxFollowUps` (default 3) per PR; messaggi dei bot ignorati; idempotenza per delivery
-- [ ] Non provato con GitHub reale; il manifest della App non abilita ancora il webhook (configurazione manuale, vedi `docs/api.md`)
-- [ ] PR aperte fuori da `create_pull_request` (es. `gh pr create` nativo) non sono seguite
+- [x] Verification commands in the environment blueprint (`environments[].blueprint.verify`, doc in `docs/guida/controlli.md`; replaces per-repository recipes)
+- [x] `run_verification` tool: Overlord runs the commands and records outcome + SHA on the Work (`source: "overlord"`), not self-declared
+- [x] `requireVerification`: managed PR and managed push denied without a passed verification on the latest commit, clean tree
+- [ ] Automatic retry loop driven by Overlord: today the agent iterates on its own by calling the tool
+- [ ] Native `git push`/`gh pr create` do not go through the gate (only the token block of `requirePlanApproval` stops them)
+- Acceptance: managed PR only with passed verification (`test/recipes.test.ts`); never tried live
 
-### T13 Costi e limiti
+### T08 Planning with approval
 
-- [x] Token, costo (solo Claude) e durata per esecuzione (`usage`), da Claude Code e Codex
-- [x] `execution.budget` (token, USD, esecuzioni, minuti) per Work: blocca la nuova esecuzione
-- [x] Dashboard «Costi» in console e `GET /usage`
-- [ ] Il limite si valuta solo all'avvio di un'esecuzione, non a metà turno; Codex non riporta costo in USD
-- [ ] Budget per agente e allarmi non fatti; formato usage di Codex/Claude non verificato su output reale
+- [x] `execution.requirePlanApproval` + `request_plan_approval` tool + `POST /work/:id/approval` + console panel
+- [x] Until approval, managed push/PR and GitHub tokens for native Git/gh are denied; rejection with note → new turn
+- [ ] Approval from Linear (today console/API only) and a dedicated `awaiting_approval` state (uses `approval.status`)
+- [ ] Does not prevent local changes in the isolated workspace (it governs publication)
+- Acceptance: publication blocked before approval (`test/plan-approval.test.ts`)
 
-### T14 Knowledge e playbook
+### T09 Prepared environments per repository
 
-- [x] Note per repository o globali (`/knowledge`), iniettate nel contesto fidato
-- [x] Playbook per tipo di task (`execution.playbooks`, regex sulla prima richiesta)
-- [x] Memoria cross-Work: strumento `remember_note`, mostrata come indizi non verificati, limiti e rifiuto di segreti evidenti
-- [ ] Nessuna pagina in console per le note (solo API); nessuna ricerca semantica o scadenza
+- [x] Per-repo `setup` recipe, run once per checkout/command revision after `checkout_repository`
+- [ ] Derived images/snapshots after setup and `per_work` default for large projects
+- [ ] Measurement of startup time before/after
+- Acceptance: not reached (snapshot and measurement missing)
 
-### T15 Nuovi canali di ingresso
+### T10 Browser in the environment
 
-- [x] GitHub issue: commento `/overlord` o etichetta `overlord`, solo utenti/repository in lista
-- [x] Slack: Events API `app_mention`, firma verificata, risposta di presa in carico
-- [x] API pubblica documentata in `docs/api.md`
-- [ ] Il risultato finale non viene pubblicato su Slack; su GitHub lo riporta l'agente con `gh`
-- [ ] Non provato su Slack/GitHub reali; niente comandi slash né Teams/email
-
----
-
-## P3 — Igiene tecnica
-
-### T16 Spezzare file grandi
-
-- [x] `scheduler.ts` 1007 → ~800 righe: consegna outbox estratta in `outbox.ts`
-- [x] `environments.ts`: porte/tipi estratti in `environment-ports.ts`; `main.ts`: preparazione immagini in `images.ts`
-- [ ] `ExecutionScheduler.execute` (~360 righe) e la logica di riconciliazione di `EnvironmentService` restano da spezzare
-- Verifica: stessa suite (nessun cambio di comportamento)
-
-### T17 Isolamento e sicurezza
-
-- [x] Verificato e documentato lo stato reale in `docs/guida/sicurezza.md` (il backend Docker ha già rootfs in sola lettura, cap-drop, pids/cpu/memoria, rete `none`)
-- [ ] Egress con allowlist, limiti disco/I/O, modalità per repository non fidati: non fatti
-- [ ] Hardening ACL Windows: non fatto
-
-### T18 Documentazione
-
-- [x] `HANDOFF.md` rimanda a roadmap/design/API/ADR come fonti dello stato; rimossi i riferimenti alla working tree
-- [x] Rinominato in `overlord-design-v2.md` (link aggiornati)
-- [x] ADR brevi in `docs/adr/` (motore unico, outbox, runtime, segreti, controlli di pubblicazione)
-- [ ] `HANDOFF.md` contiene ancora cronologia datata che andrebbe potata
-
-### T19 Test su provider reali
-
-- [x] Suite contrattuale dei publisher (GitHub PR, Linear commento) con remoto finto: retry idempotente, `verify` mai "absent" se il remoto non è leggibile
-- [x] Test Docker reali (6, backend e Codex-fixture) eseguiti in locale e aggiunti come job `docker` della CI; restano saltati per default fuori dalla CI
-- [ ] Nessun workspace Linear/GitHub di test: niente test contro provider reali; restano saltati i test SSH e Compose (richiedono infrastruttura)
+- [x] `browser` capability (docker backend), `packages/codex/browser` image with `@playwright/mcp` + Chromium, `playwright` MCP in Codex and Claude, explicit error if the image does not have it
+- [ ] Image never built or tried live (not in the seed: weight and startup)
+- [ ] Screenshots saved in `/workspace/.overlord/screenshots` but not attached to Work/PR
+- Acceptance: not reached (only wiring verified with tests)
 
 ---
 
-## Ordine di esecuzione
+## P2 — Experience and observability
+
+### T11 Live visibility
+
+- [x] SSE stream `GET /work/:id/events` (full detail on every change) used by the console with polling fallback
+- [x] Read-only changes: `GET /work/:id/diff` + panel, only while the agent is working
+- [ ] Terminal: runtimes emit only tool labels, not command output (shown as activity)
+- [ ] Mid-turn intervention: a message is queued and read at the next turn, it does not interrupt the turn
+- Acceptance: stream and diff tested server-side (`test/live.test.ts`); UI not tried in a browser
+
+### T12 Following PRs
+
+- [x] Created PRs are recorded on the Work (`pullRequests`)
+- [x] Signed (HMAC) `/github/webhook`: reviews, inline/issue comments, failed checks reopen the Work
+- [x] `execution.maxFollowUps` limit (default 3) per PR; bot messages ignored; idempotency per delivery
+- [ ] Not tried with real GitHub; the App manifest does not yet enable the webhook (manual configuration, see `docs/api.md`)
+- [ ] PRs opened outside `create_pull_request` (e.g. native `gh pr create`) are not followed
+
+### T13 Costs and limits
+
+- [x] Tokens, cost (Claude only) and duration per execution (`usage`), from Claude Code and Codex
+- [x] `execution.budget` (tokens, USD, executions, minutes) per Work: blocks the new execution
+- [x] "Costs" dashboard in the console and `GET /usage`
+- [ ] The limit is evaluated only at the start of an execution, not mid-turn; Codex does not report cost in USD
+- [ ] Per-agent budget and alerts not done; Codex/Claude usage format not verified on real output
+
+### T14 Knowledge and playbooks
+
+- [x] Per-repository or global notes (`/knowledge`), injected into the trusted context
+- [x] Playbooks per task type (`execution.playbooks`, regex on the first request)
+- [x] Cross-Work memory: `remember_note` tool, shown as unverified hints, limits and rejection of obvious secrets
+- [ ] No console page for notes (API only); no semantic search or expiry
+
+### T15 New entry channels
+
+- [x] GitHub issue: `/overlord` comment or `overlord` label, only listed users/repositories
+- [x] Slack: Events API `app_mention`, verified signature, acknowledgement reply
+- [x] Public API documented in `docs/api.md`
+- [ ] The final result is not published to Slack; on GitHub the agent reports it with `gh`
+- [ ] Not tried on real Slack/GitHub; no slash commands nor Teams/email
+
+---
+
+## P3 — Technical hygiene
+
+### T16 Split large files
+
+- [x] `scheduler.ts` 1007 → ~800 lines: outbox delivery extracted to `outbox.ts`
+- [x] `environments.ts`: ports/types extracted to `environment-ports.ts`; `main.ts`: image preparation in `images.ts`
+- [ ] `ExecutionScheduler.execute` (~360 lines) and the reconciliation logic of `EnvironmentService` remain to be split
+- Verification: same suite (no behavior change)
+
+### T17 Isolation and security
+
+- [x] Real state verified and documented in `docs/guida/sicurezza.md` (the Docker backend already has read-only rootfs, cap-drop, pids/cpu/memory, `none` network)
+- [ ] Egress with allowlist, disk/I/O limits, mode for untrusted repositories: not done
+- [ ] Windows ACL hardening: not done
+
+### T18 Documentation
+
+- [x] `HANDOFF.md` points to roadmap/design/API/ADR as sources of state; references to the working tree removed
+- [x] Renamed to `overlord-design-v2.md` (links updated)
+- [x] Short ADRs in `docs/adr/` (single engine, outbox, runtime, secrets, publication controls)
+- [ ] `HANDOFF.md` still contains dated history that should be pruned
+
+### T19 Tests on real providers
+
+- [x] Publisher contract suite (GitHub PR, Linear comment) with a fake remote: idempotent retry, `verify` never "absent" if the remote is unreadable
+- [x] Real Docker tests (6, backend and Codex-fixture) run locally and added as the CI `docker` job; they remain skipped by default outside CI
+- [ ] No Linear/GitHub test workspace: no tests against real providers; SSH and Compose tests remain skipped (they require infrastructure)
+
+---
+
+## Execution order
 
 1. T01, T02, T18
 2. T03, T04, T05
@@ -174,28 +174,28 @@ Obiettivo: agente che riceve task da Linear/UI/GitHub, lavora in sandbox prepara
 4. T06, T10, T12, T11
 5. T13, T14, T15, T16, T17, T19
 
-## Registro avanzamento
+## Progress log
 
-| Data       | Task                     | Nota                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| ---------- | ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 2026-11-17 | —                        | Roadmap creata dall'analisi iniziale                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| 2026-11-17 | T01                      | 6 commit pushati direttamente su `main`. typecheck/lint ok, test 114 pass/5 skip                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| 2026-11-17 | T02                      | Smoke e2e HTTP + fixture condivisa, `/health` con contatori, `typecheck` aggiunto alla CI. 120 test, 115 pass, 5 skip. Aperti: lease/backend in health, consegna provider nello smoke                                                                                                                                                                                                                                                                                                                                |
-| 2026-11-17 | T03                      | Drain + `release.mjs` + tag immagini. 121 test, 116 pass. Da provare su un rilascio reale a stato inattivo                                                                                                                                                                                                                                                                                                                                                                                                           |
-| 2026-11-17 | T04                      | Test regressione BEAES-6/16, `diagnoseRecovery` + UI recupero. 124 test, 119 pass. UI non provata a mano                                                                                                                                                                                                                                                                                                                                                                                                             |
-| 2026-11-17 | T05                      | Reconciler + verify GitHub/Linear + endpoint/UI. 126 test, 121 pass. Mai provato su provider reali                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| 2026-11-17 | T06                      | ClaudeCodeRuntime + selezione agente + immagine. 130 test, 125 pass. Non provato su Claude reale                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| 2026-11-17 | T07-T10                  | Ricette/verifica/gate, approvazione piano, browser MCP. 135 test, 130 pass. Nulla provato dal vivo; vedi punti aperti per task                                                                                                                                                                                                                                                                                                                                                                                       |
-| 2026-11-17 | T11-T15                  | SSE/diff, follow PR via webhook, costi e budget, note/playbook/memoria, canali GitHub issue e Slack, `docs/api.md`. 141 test, 136 pass. Nulla provato su provider reali; vedi punti aperti                                                                                                                                                                                                                                                                                                                           |
-| 2026-11-17 | T16-T19                  | Estrazioni (outbox, ports, images), doc sicurezza, ADR, rename, contratti publisher, job CI Docker. Test reali provider non fatti                                                                                                                                                                                                                                                                                                                                                                                    |
-| 2026-11-17 | Revisione harness        | Token GitHub minimi/revocati, niente `push_repository`; confine di fiducia Claude Code (verificato con proxy), prompt a strati con stato per turno, playbook come skill. 149 test. Non provato con modelli reali                                                                                                                                                                                                                                                                                                     |
-| 2026-11-17 | Ambienti                 | Blueprint → immagine derivata (`execution.blueprints`), env, cache di pacchetti condivisa; verificato con Docker reale. Non fatti: snapshot con repository, servizi, Docker-in-Docker, segreti di progetto, blueprint nel repository. Vedi `docs/guida/ambienti.md`                                                                                                                                                                                                                                                  |
-| 2026-11-18 | Provider                 | Contratto `Provider` (uscita/ingresso) con GitHub, Linear, Slack come built-in; sorgenti webhook generiche in `execution.webhooks` (HMAC, filtri, template, idempotenza, anti-replay). ADR 0006, `docs/guida/webhook.md`. Test con HTTP reale su fixture; nessun servizio reale provato. Non fatti: risposta al servizio per sorgenti generiche, raggruppamento per risorsa, trigger pianificati, plugin di terzi, UI                                                                                                |
-| 2026-11-18 | Pianificazioni           | `execution.schedules` (cron 5 campi UTC) come provider con `start`; chiave di idempotenza per minuto, nessun recupero degli orari persi. 162 test. Non fatti: fuso orario, recupero dopo spegnimento, UI, esito pubblicato su Slack/Linear                                                                                                                                                                                                                                                                           |
-| 2026-11-18 | Risposta al thread       | `reply.post` con destinazione fissata al Work: Slack (thread) e issue GitHub di default, esplicita per webhook/pianificazioni; GitHub idempotente via marker, Slack guarded. 167 test. Mai provato su Slack/GitHub reali; i messaggi di avanzamento non vengono inoltrati, solo il risultato finale                                                                                                                                                                                                                  |
-| 2026-11-18 | UI Automazioni           | Pagina Automazioni (provider con stato/URL/attività, webhook, pianificazioni, canali) + `GET/PUT /automation`; `channels`/`webhooks`/`schedules` modificabili a caldo, il resto di `execution` resta a riavvio. 168 test. Interfaccia non provata in un browser (solo typecheck e build)                                                                                                                                                                                                                             |
-| 2026-11-18 | Revisione UI             | Navigazione per gruppi (Lavoro, Configurazione, Collegamenti, Avvio automatico), "Ambienti" pagina propria, "Regole Linear", "File dei lavori", "Connessioni" con scheda Claude Code (credenziale salvata 0600, mai restituita), checklist "Per iniziare", descrizioni riscritte. Rimossa la scheda duplicata "File e archivi". 170 test. Interfaccia non provata in un browser                                                                                                                                      |
-| 2026-11-18 | Flussi guidati           | Configurazione guidata in 4 passi (motore, agente, ambiente, prova con lavoro non distruttivo) e striscia di avanzamento + "cosa serve da te" in ogni lavoro (`workProgress`, funzione pura testata). Corretto lavoro fallito per `configuration.image` legacy con validazione al salvataggio. 174 test. Interfaccia non provata in un browser; il ruolo "revisore" è solo nelle istruzioni, non imposto                                                                                                             |
-| 2026-11-28 | Spawn dell'agente        | Verifica prima dello spawn (`GET /spawn-check`, pannello in Ambienti): definizione, permessi e credenziali, immagine (presente, aggiornata, con git/gh/node e CLI dell'agente), GitHub; tutti i problemi insieme con cosa fare. L'immagine derivata registra la base con cui è nata e si ricostruisce se la base cambia. 175 test pass. Non fatti: blocco automatico dei lavori con verifica fallita, ambiente per repository, avvio a caldo                                                                         |
-| 2026-11-28 | Toolchain dal repository | Alla nascita di un lavoro che nomina un repository GitHub (URL nel testo o hint della regola) legge go.mod, package.json, .python-version ecc. con token di sola lettura e aggiunge all'ambiente il preset fisso della toolchain (Go, Python; Node è nella base). Nessun comando preso dal repository; il lavoro conserva l'ambiente esteso; `execution.detectToolchains` per spegnere. 181 test pass. Non fatti: versione Python/Node richiesta, Java/Rust, più repository con versioni diverse della stessa lingua |
-| 2026-11-28 | Contesto Linear          | Alla creazione della sessione il lavoro riceve anche issue padre, sotto-issue, relazioni, documenti (issue e progetto), link ed etichette, come testo di contesto dichiarato dato, limitato a ~12.000 caratteri; 4 s di attesa massima, nessun errore blocca l'avvio. 187 test pass. Non fatti: commenti oltre quelli di Linear, risposte successive, controllo di prontezza, piano nella sessione                                                                                                                   |
+| Date       | Task                     | Note                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| ---------- | ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 2026-11-17 | —                        | Roadmap created from the initial analysis                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| 2026-11-17 | T01                      | 6 commits pushed directly to `main`. typecheck/lint ok, tests 114 pass/5 skip                                                                                                                                                                                                                                                                                                                                                                                  |
+| 2026-11-17 | T02                      | HTTP e2e smoke + shared fixture, `/health` with counters, `typecheck` added to CI. 120 tests, 115 pass, 5 skip. Open: lease/backend in health, provider delivery in the smoke                                                                                                                                                                                                                                                                                  |
+| 2026-11-17 | T03                      | Drain + `release.mjs` + image tags. 121 tests, 116 pass. To be tried on a real release in an idle state                                                                                                                                                                                                                                                                                                                                                         |
+| 2026-11-17 | T04                      | BEAES-6/16 regression tests, `diagnoseRecovery` + recovery UI. 124 tests, 119 pass. UI not tried by hand                                                                                                                                                                                                                                                                                                                                                        |
+| 2026-11-17 | T05                      | Reconciler + GitHub/Linear verify + endpoint/UI. 126 tests, 121 pass. Never tried on real providers                                                                                                                                                                                                                                                                                                                                                             |
+| 2026-11-17 | T06                      | ClaudeCodeRuntime + agent selection + image. 130 tests, 125 pass. Not tried on real Claude                                                                                                                                                                                                                                                                                                                                                                      |
+| 2026-11-17 | T07-T10                  | Recipes/verification/gate, plan approval, browser MCP. 135 tests, 130 pass. Nothing tried live; see open points per task                                                                                                                                                                                                                                                                                                                                        |
+| 2026-11-17 | T11-T15                  | SSE/diff, PR follow via webhook, costs and budget, notes/playbooks/memory, GitHub issue and Slack channels, `docs/api.md`. 141 tests, 136 pass. Nothing tried on real providers; see open points                                                                                                                                                                                                                                                                 |
+| 2026-11-17 | T16-T19                  | Extractions (outbox, ports, images), security doc, ADRs, rename, publisher contracts, Docker CI job. Real-provider tests not done                                                                                                                                                                                                                                                                                                                               |
+| 2026-11-17 | Harness review           | Minimal/revoked GitHub tokens, no `push_repository`; Claude Code trust boundary (verified with a proxy), layered prompt with per-turn state, playbooks as skills. 149 tests. Not tried with real models                                                                                                                                                                                                                                                         |
+| 2026-11-17 | Environments             | Blueprint → derived image (`execution.blueprints`), env, shared package cache; verified with real Docker. Not done: snapshots with repositories, services, Docker-in-Docker, project secrets, blueprint in the repository. See `docs/guida/ambienti.md`                                                                                                                                                                                                         |
+| 2026-11-18 | Providers                | `Provider` contract (outbound/inbound) with GitHub, Linear, Slack as built-ins; generic webhook sources in `execution.webhooks` (HMAC, filters, template, idempotency, anti-replay). ADR 0006, `docs/guida/webhook.md`. Tested with real HTTP on a fixture; no real service tried. Not done: reply to the service for generic sources, grouping by resource, scheduled triggers, third-party plugins, UI                                                           |
+| 2026-11-18 | Schedules                | `execution.schedules` (5-field UTC cron) as a provider with `start`; per-minute idempotency key, no recovery of missed times. 162 tests. Not done: time zone, recovery after shutdown, UI, result published to Slack/Linear                                                                                                                                                                                                                                      |
+| 2026-11-18 | Thread reply             | `reply.post` with destination pinned to the Work: Slack (thread) and GitHub issue by default, explicit for webhooks/schedules; GitHub idempotent via marker, Slack guarded. 167 tests. Never tried on real Slack/GitHub; progress messages are not forwarded, only the final result                                                                                                                                                                               |
+| 2026-11-18 | Automations UI           | Automations page (providers with status/URL/activity, webhooks, schedules, channels) + `GET/PUT /automation`; `channels`/`webhooks`/`schedules` hot-editable, the rest of `execution` stays restart-only. 168 tests. Interface not tried in a browser (only typecheck and build)                                                                                                                                                                                  |
+| 2026-11-18 | UI review                | Navigation by groups (Work, Configuration, Connections, Automatic start), "Environments" as its own page, "Linear Rules", "Job files", "Connections" with a Claude Code tab (credential saved 0600, never returned), "Getting started" checklist, rewritten descriptions. Removed the duplicate "Files and archives" tab. 170 tests. Interface not tried in a browser                                                                                           |
+| 2026-11-18 | Guided flows             | Guided setup in 4 steps (engine, agent, environment, test with a non-destructive job) and progress strip + "what's needed from you" in every job (`workProgress`, tested pure function). Fixed a job failing due to legacy `configuration.image` with validation on save. 174 tests. Interface not tried in a browser; the "reviewer" role is only in the instructions, not enforced                                                                              |
+| 2026-11-28 | Agent spawn              | Check before spawn (`GET /spawn-check`, panel in Environments): definition, permissions and credentials, image (present, up to date, with git/gh/node and the agent CLI), GitHub; all problems together with what to do. The derived image records the base it came from and is rebuilt if the base changes. 175 tests pass. Not done: automatic blocking of jobs with a failed check, per-repository environment, hot start                                      |
+| 2026-11-28 | Toolchain from repository | When a job is created that names a GitHub repository (URL in the text or rule hint) it reads go.mod, package.json, .python-version etc. with a read-only token and adds to the environment the fixed toolchain preset (Go, Python; Node is in the base). No command taken from the repository; the job keeps the extended environment; `execution.detectToolchains` to turn off. 181 tests pass. Not done: requested Python/Node version, Java/Rust, multiple repositories with different versions of the same language |
+| 2026-11-28 | Linear context           | When the session is created the job also receives parent issue, sub-issues, relations, documents (issue and project), links and labels, as context text declared as data, limited to ~12,000 characters; 4 s maximum wait, no error blocks the start. 187 tests pass. Not done: comments beyond Linear's own, later replies, readiness check, plan in the session                                                                                                  |

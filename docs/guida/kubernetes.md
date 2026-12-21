@@ -1,33 +1,33 @@
-# Overlord su Kubernetes
+# Overlord on Kubernetes
 
-Guida per installare e gestire Overlord con il chart Helm in `charts/overlord/`. Descrive ciò che il
-chart e il backend fanno oggi; le decisioni stanno negli ADR
-[0008](../adr/0008-backend-kubernetes-pod.md)–[0014](../adr/0014-chart-helm.md). Per Docker Compose
-vedi [Docker Compose](../compose.md).
+Guide to installing and managing Overlord with the Helm chart in `charts/overlord/`. It describes what the
+chart and the backend do today; the decisions are in the ADRs
+[0008](../adr/0008-backend-kubernetes-pod.md)–[0014](../adr/0014-chart-helm.md). For Docker Compose
+see [Docker Compose](../compose.md).
 
-Com'è fatto: il **controller** gira in un Deployment (una replica) nel namespace della release; ogni
-ambiente di un Work è un **Pod** nel namespace degli agenti (`<release>-agents`), con un **PVC** per
-il workspace del Work. Il backend `kubernetes` è l'unico registrato dal seed del chart; non c'è DinD.
+How it is built: the **controller** runs in a Deployment (one replica) in the release namespace; each
+environment of a Work is a **Pod** in the agents namespace (`<release>-agents`), with a **PVC** for
+the Work's workspace. The `kubernetes` backend is the only one registered by the chart seed; there is no DinD.
 
-## Prerequisiti
+## Prerequisites
 
-- **Kubernetes ≥ 1.30** (`kubeVersion: ">=1.30.0-0"` nel chart): exec WebSocket v5 e Pod Security
+- **Kubernetes ≥ 1.30** (`kubeVersion: ">=1.30.0-0"` in the chart): WebSocket v5 exec and Pod Security
   admission.
-- **StorageClass** con provisioning dinamico: una per il PVC del controller e una per i workspace dei
-  Work. Se non indichi nulla si usa quella di default del cluster. Una StorageClass che non esiste fa
-  fallire `helm install` con un messaggio che elenca quelle disponibili (il controllo si salta con
-  `helm template`, dove il cluster non è raggiungibile).
-- **CNI che applica le NetworkPolicy**, solo se accendi `networkPolicy.enabled` (vedi
-  [Rete e isolamento](#rete-e-isolamento)).
-- `helm` 3 e `kubectl` sul tuo computer.
-- Le immagini del controller e dell'agente, per default `ghcr.io/petretiandrea/overlord` e
-  `ghcr.io/petretiandrea/overlord-agent`. Un tag `vX.Y.Z` le pubblica su GHCR
-  (`.github/workflows/release.yml`); il **chart no**: non c'è registry OCI né repo Helm.
+- **StorageClass** with dynamic provisioning: one for the controller PVC and one for the Work
+  workspaces. If you specify nothing, the cluster default is used. A StorageClass that does not exist makes
+  `helm install` fail with a message listing the available ones (the check is skipped with
+  `helm template`, where the cluster is not reachable).
+- **A CNI that enforces NetworkPolicies**, only if you turn on `networkPolicy.enabled` (see
+  [Network and isolation](#network-and-isolation)).
+- `helm` 3 and `kubectl` on your computer.
+- The controller and agent images, by default `ghcr.io/petretiandrea/overlord` and
+  `ghcr.io/petretiandrea/overlord-agent`. A `vX.Y.Z` tag publishes them to GHCR
+  (`.github/workflows/release.yml`); the **chart does not**: there is no OCI registry or Helm repo.
 
-## Installazione
+## Installation
 
-Dal checkout del tag che vuoi installare (il subchart `stakater/application` è già vendorizzato in
-`charts/overlord/charts/`, non serve `helm dependency build`):
+From the checkout of the tag you want to install (the `stakater/application` subchart is already vendored in
+`charts/overlord/charts/`, no `helm dependency build` needed):
 
 ```sh
 git clone https://github.com/petretiandrea/overlord.git && cd overlord
@@ -37,20 +37,20 @@ helm install overlord ./charts/overlord \
   --namespace overlord --create-namespace
 ```
 
-Il workflow di rilascio pubblica il chart anche come artefatto OCI, con la stessa versione del tag
-(`helm registry login ghcr.io` se il pacchetto è privato):
+The release workflow also publishes the chart as an OCI artifact, with the same version as the tag
+(`helm registry login ghcr.io` if the package is private):
 
 ```sh
 helm install overlord oci://ghcr.io/petretiandrea/charts/overlord --version X.Y.Z \
   --namespace overlord --create-namespace
 ```
 
-Il namespace del controller può avere l'etichetta Pod Security `restricted`: i Pod del controller
-sono pensati per rispettarla (in CI è provato). Il chart non la imposta sul tuo namespace.
-Il namespace degli agenti, invece, lo crea il chart con `pod-security.kubernetes.io/enforce:
-restricted` e l'annotazione `helm.sh/resource-policy: keep` (sopravvive a `helm uninstall`).
+The controller namespace may have the `restricted` Pod Security label: the controller Pods
+are designed to comply with it (tested in CI). The chart does not set it on your namespace.
+The agents namespace, on the other hand, is created by the chart with `pod-security.kubernetes.io/enforce:
+restricted` and the annotation `helm.sh/resource-policy: keep` (it survives `helm uninstall`).
 
-Le NOTES stampate da Helm dicono come raggiungere la UI e come leggere il token API:
+The NOTES printed by Helm explain how to reach the UI and how to read the API token:
 
 ```sh
 kubectl -n overlord port-forward svc/overlord 3000:3000
@@ -58,52 +58,52 @@ kubectl -n overlord get secret overlord-secrets \
   -o jsonpath='{.data.OVERLORD_API_TOKEN}' | base64 -d
 ```
 
-Apri `http://127.0.0.1:3000/` e inserisci il token, poi prosegui con [Primi passi](primi-passi.md).
+Open `http://127.0.0.1:3000/` and enter the token, then continue with [Getting started](primi-passi.md).
 
-### Values principali
+### Main values
 
-I values di default e i loro commenti stanno in `charts/overlord/values.yaml`. Quelli che di solito
-si cambiano:
+The default values and their comments are in `charts/overlord/values.yaml`. The ones you usually
+change:
 
-| Value                                                                                      | Default                                                              | A cosa serve                                                                                                 |
+| Value                                                                                      | Default                                                              | Purpose                                                                                                      |
 | ------------------------------------------------------------------------------------------ | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `maxConcurrent`                                                                            | `2`                                                                  | Work in parallelo (1–32), vedi [Dimensionamento](#dimensionamento-di-maxconcurrent)                          |
-| `agents.namespace.create` / `.name`                                                        | `true` / `<release>-agents`                                          | Crea il namespace agenti o usa uno già esistente (le etichette Pod Security allora sono tue)                 |
-| `agents.resources.cpus` / `.memory`                                                        | `"2"` / `4Gi`                                                        | Risorse di un Pod agente (requests = limits); `blueprint.cpus`/`memory` le sovrascrivono                     |
-| `agents.resources.tmpSizeLimit`, `.cacheSizeLimit`, `.logMargin`                           | `1Gi`, `4Gi`, `512Mi`                                                | Ephemeral storage del Pod: `/tmp` + `/cache` + margine per i log                                             |
-| `agents.workspace.storageClass`                                                            | `""` (default cluster)                                               | StorageClass dei PVC dei Work                                                                                |
-| `agents.workspace.size`                                                                    | `10Gi`                                                               | Dimensione del PVC di ogni Work (uguale per tutti)                                                           |
-| `agents.workspace.accessMode`                                                              | `ReadWriteOnce`                                                      | Accetta anche `ReadWriteOncePod` (non verificato, vedi [Compatibilità](#compatibilità))                      |
-| `agents.workspace.fsGroup`                                                                 | `1000`                                                               | Gruppo proprietario del volume; vuoto lascia decidere alla piattaforma                                       |
-| `agents.readyTimeoutSeconds`                                                               | `300`                                                                | Quanto un Pod può restare non schedulabile durante `provision`                                               |
-| `agents.imagePullSecrets`                                                                  | `[]`                                                                 | Secret (nel namespace agenti) per scaricare le immagini agente                                               |
-| `agents.image.repository` / `.tag`                                                         | `ghcr.io/petretiandrea/overlord-agent` / `""`                        | Immagine dell'ambiente seed; tag vuoto = `appVersion` del chart                                              |
-| `agents.quota.enabled` e `.cpu`, `.memory`, `.pods`, `.persistentvolumeclaims`, `.storage` | `false`                                                              | ResourceQuota opzionale del namespace agenti                                                                 |
-| `controller.persistence.storageClass`, `.storageSize`, `.existingClaim`                    | `null`, `10Gi`, `""`                                                 | PVC del controller (database e stato dei Work); `existingClaim` va accompagnato da `name` con lo stesso nome |
-| `controller.deployment.image.repository` / `.tag` / `.pullPolicy`                          | `ghcr.io/petretiandrea/overlord`, versione del chart, `IfNotPresent` | Immagine del controller                                                                                      |
-| `orchestration.network`                                                                    | `""` (= `egress`)                                                    | Rete dell'ambiente seed: `egress` o `isolated` (richiede `networkPolicy.enabled`, altrimenti il render fallisce)                                                             |
-| `orchestration.config`                                                                     | `{}`                                                                 | Fusione profonda sul seed `orchestration.json` (mappe unite, liste e scalari sostituiti)                     |
-| `executionPort`                                                                            | `8081`                                                               | Porta del listener d'esecuzione, raggiunta solo dagli agenti                                                 |
+| `maxConcurrent`                                                                            | `2`                                                                  | Parallel Works (1–32), see [Sizing](#sizing-maxconcurrent)                                                   |
+| `agents.namespace.create` / `.name`                                                        | `true` / `<release>-agents`                                          | Creates the agents namespace or uses an existing one (the Pod Security labels are then yours)                |
+| `agents.resources.cpus` / `.memory`                                                        | `"2"` / `4Gi`                                                        | Resources of an agent Pod (requests = limits); `blueprint.cpus`/`memory` override them                       |
+| `agents.resources.tmpSizeLimit`, `.cacheSizeLimit`, `.logMargin`                           | `1Gi`, `4Gi`, `512Mi`                                                | Pod ephemeral storage: `/tmp` + `/cache` + log margin                                                        |
+| `agents.workspace.storageClass`                                                            | `""` (cluster default)                                               | StorageClass of the Work PVCs                                                                                |
+| `agents.workspace.size`                                                                    | `10Gi`                                                               | Size of each Work's PVC (the same for all)                                                                   |
+| `agents.workspace.accessMode`                                                              | `ReadWriteOnce`                                                      | Also accepts `ReadWriteOncePod` (not verified, see [Compatibility](#compatibility))                          |
+| `agents.workspace.fsGroup`                                                                 | `1000`                                                               | Group owning the volume; empty lets the platform decide                                                      |
+| `agents.readyTimeoutSeconds`                                                               | `300`                                                                | How long a Pod can stay unschedulable during `provision`                                                     |
+| `agents.imagePullSecrets`                                                                  | `[]`                                                                 | Secrets (in the agents namespace) to pull the agent images                                                   |
+| `agents.image.repository` / `.tag`                                                         | `ghcr.io/petretiandrea/overlord-agent` / `""`                        | Image of the seed environment; empty tag = chart `appVersion`                                                |
+| `agents.quota.enabled` and `.cpu`, `.memory`, `.pods`, `.persistentvolumeclaims`, `.storage` | `false`                                                            | Optional ResourceQuota of the agents namespace                                                               |
+| `controller.persistence.storageClass`, `.storageSize`, `.existingClaim`                    | `null`, `10Gi`, `""`                                                 | Controller PVC (database and Work state); `existingClaim` must be accompanied by `name` with the same name  |
+| `controller.deployment.image.repository` / `.tag` / `.pullPolicy`                          | `ghcr.io/petretiandrea/overlord`, chart version, `IfNotPresent`      | Controller image                                                                                             |
+| `orchestration.network`                                                                    | `""` (= `egress`)                                                    | Network of the seed environment: `egress` or `isolated` (requires `networkPolicy.enabled`, otherwise the render fails) |
+| `orchestration.config`                                                                     | `{}`                                                                 | Deep merge onto the `orchestration.json` seed (maps merged, lists and scalars replaced)                      |
+| `executionPort`                                                                            | `8081`                                                               | Port of the execution listener, reached only by agents                                                       |
 
-`kubernetes.json` (la configurazione del backend: namespace, ServiceAccount, `pvc`, `resources`,
-`readyTimeoutSeconds`, `networkPolicy.enabled`, `imagePullSecrets`) è una ConfigMap generata dal
-chart da questi values e riletta a ogni avvio del controller. Il controller rifiuta chiavi sconosciute
-(per refusi): non scriverla a mano, cambia i values.
+`kubernetes.json` (the backend configuration: namespace, ServiceAccount, `pvc`, `resources`,
+`readyTimeoutSeconds`, `networkPolicy.enabled`, `imagePullSecrets`) is a ConfigMap generated by the
+chart from these values and re-read at every controller start. The controller rejects unknown keys
+(typos): do not write it by hand, change the values.
 
-Il seed `orchestration.json` è copiato **una sola volta** nel volume dati al primo avvio: dopo, la
-configurazione la gestisce la UI e cambiare `orchestration.*` o `maxConcurrent` in un upgrade non la
-modifica più. Il seed registra un solo ambiente (`codex-default`, backend `kubernetes`), un workspace
-`empty` per Work e la retention dei workspace (archiviazione dopo 48 ore).
+The `orchestration.json` seed is copied **only once** into the data volume on first start: afterwards the
+configuration is managed by the UI and changing `orchestration.*` or `maxConcurrent` in an upgrade no longer
+modifies it. The seed registers a single environment (`codex-default`, backend `kubernetes`), an `empty`
+workspace per Work and the workspace retention (archiving after 48 hours).
 
-## Segreti
+## Secrets
 
-Senza `secrets.existingSecret` il chart crea `<release>-secrets` con un `OVERLORD_API_TOKEN` generato
-la prima volta e **conservato** agli upgrade e a `helm uninstall` (usa `lookup` e
+Without `secrets.existingSecret` the chart creates `<release>-secrets` with an `OVERLORD_API_TOKEN` generated
+the first time and **kept** across upgrades and `helm uninstall` (it uses `lookup` and
 `helm.sh/resource-policy: keep`).
 
-Con `helm template` o Argo CD `lookup` è vuoto: il token verrebbe rigenerato a ogni render. In quei
-casi, e ogni volta che vuoi gestire tu il Secret, creane uno con la chiave `OVERLORD_API_TOKEN` (più
-eventuali altre variabili d'ambiente del controller: il Secret è letto per intero con `envFrom`):
+With `helm template` or Argo CD, `lookup` is empty: the token would be regenerated on every render. In those
+cases, and whenever you want to manage the Secret yourself, create one with the key `OVERLORD_API_TOKEN` (plus
+any other controller environment variables: the Secret is read in full with `envFrom`):
 
 ```sh
 kubectl -n overlord create secret generic overlord-api \
@@ -114,191 +114,191 @@ helm install overlord ./charts/overlord --namespace overlord \
   --set global.secrets.existingSecret=overlord-api
 ```
 
-**Il nome va ripetuto due volte**: un subchart non legge i values del padre, quindi serve anche
-`global.secrets.existingSecret`. Se i due valori differiscono, il chart si ferma con un messaggio.
+**The name must be repeated twice**: a subchart does not read the parent's values, so
+`global.secrets.existingSecret` is also needed. If the two values differ, the chart stops with a message.
 
 ### Claude
 
-Claude Code usa solo un **token OAuth** (nessuna API key: `ANTHROPIC_API_KEY` non è supportata).
-Sul tuo computer esegui `claude setup-token` e incolla il token in **Connessioni → Claude Code**
-(o nella Configurazione guidata). In alternativa il controller usa `CLAUDE_CODE_OAUTH_TOKEN` se
-presente nel suo ambiente, per esempio come chiave dell'`existingSecret`; un token salvato dalla UI ha
-la precedenza.
+Claude Code uses only an **OAuth token** (no API key: `ANTHROPIC_API_KEY` is not supported).
+On your computer run `claude setup-token` and paste the token in **Connections → Claude Code**
+(or in the Guided setup). Alternatively the controller uses `CLAUDE_CODE_OAUTH_TOKEN` if
+present in its environment, for example as a key of the `existingSecret`; a token saved from the UI takes
+precedence.
 
 ### Codex
 
-Codex usa il login ChatGPT, che si fa **dalla UI** (Connessioni → Codex, login con codice
-dispositivo). Non c'è nulla da mettere nei values. Il controller ne conserva l'`auth.json` nel volume
-dati e ne dà una copia fresca a ogni esecuzione, poi riprende il file rinnovato
-([ADR 0009](../adr/0009-login-codex-in-lease.md)). Conseguenze:
+Codex uses the ChatGPT login, which is done **from the UI** (Connections → Codex, device-code
+login). There is nothing to put in the values. The controller keeps its `auth.json` in the data
+volume and gives a fresh copy to every execution, then picks up the renewed file
+([ADR 0009](../adr/0009-login-codex-in-lease.md)). Consequences:
 
-- **Un solo Work Codex alla volta** (lease fisso a 1, non configurabile). Gli altri restano in coda
-  con un motivo visibile, non falliscono. Claude e gli altri agenti restano paralleli.
-- Se il token rinnovato non torna al controller (Pod morto, riavvio del controller durante
-  l'esecuzione), il login risulta «login richiesto» e l'esecuzione fallisce come `policy_denied`,
-  senza ritentare: rifai il login dalla UI.
+- **Only one Codex Work at a time** (lease fixed at 1, not configurable). The others stay queued
+  with a visible reason, they do not fail. Claude and the other agents remain parallel.
+- If the renewed token does not return to the controller (dead Pod, controller restart during
+  the execution), the login shows as "login required" and the execution fails as `policy_denied`,
+  with no retry: redo the login from the UI.
 
-## Esposizione
+## Exposure
 
-Il Service del controller ha due porte: `http` (`3000`: UI, API, webhook) ed `execution`
-(`executionPort`: solo agenti). **Non esporre mai la seconda.**
+The controller Service has two ports: `http` (`3000`: UI, API, webhooks) and `execution`
+(`executionPort`: agents only). **Never expose the second one.**
 
-- **Ingress** (spento di default): `controller.ingress.enabled`, `ingressClassName`, `hosts` (con
-  `servicePort: http`), `annotations`, `tls`. Espone solo la porta `http`.
-- **cloudflared** (spento di default): `cloudflared.enabled: true`. Il token del tunnel sta in un
-  Secret già esistente con la chiave `token`; il nome è in
+- **Ingress** (off by default): `controller.ingress.enabled`, `ingressClassName`, `hosts` (with
+  `servicePort: http`), `annotations`, `tls`. It exposes only the `http` port.
+- **cloudflared** (off by default): `cloudflared.enabled: true`. The tunnel token lives in an
+  existing Secret with the key `token`; the name is in
   `cloudflared.deployment.env.TUNNEL_TOKEN.valueFrom.secretKeyRef.name` (default `cloudflared-token`).
-  Nel tunnel punta a `http://<release>.<namespace>.svc:3000`, mai alla porta d'esecuzione.
-- **Port-forward**: senza Ingress, `kubectl port-forward` come nelle NOTES.
+  In the tunnel, point to `http://<release>.<namespace>.svc:3000`, never to the execution port.
+- **Port-forward**: without an Ingress, `kubectl port-forward` as in the NOTES.
 
-La NetworkPolicy del controller (solo con `networkPolicy.enabled`) lascia aperta a tutti la porta
-`http` e apre la porta d'esecuzione al solo namespace agenti. Se il tuo Ingress controller ha
-selettori diversi, la porta `http` non è toccata.
+The controller NetworkPolicy (only with `networkPolicy.enabled`) leaves the `http` port open to everyone
+and opens the execution port only to the agents namespace. If your Ingress controller has
+different selectors, the `http` port is not affected.
 
-## Rete e isolamento
+## Network and isolation
 
-Con `networkPolicy.enabled: true` il chart crea nel namespace agenti:
+With `networkPolicy.enabled: true` the chart creates in the agents namespace:
 
-- `…-agents-deny-ingress`: nessuno raggiunge un Pod agente via rete (l'exec passa da API server e
+- `…-agents-deny-ingress`: nobody reaches an agent Pod over the network (exec goes through the API server and
   kubelet);
-- `…-agents-isolated`: gli ambienti `isolated` non hanno rete, né DNS né controller;
-- `…-agents-egress`: gli ambienti `egress` raggiungono internet, il DNS (`networkPolicy.dns`,
-  default `kube-system` con `k8s-app: kube-dns`) e la **sola** porta d'esecuzione del controller; non
-  raggiungono i range in `networkPolicy.excludedCidrs` (privati, link-local, tra cui il metadata
-  `169.254.169.254`). Svuota la lista per consentirli (per esempio un Git self-hosted su IP privato);
-  `networkPolicy.extraEgress` aggiunge regole grezze.
+- `…-agents-isolated`: `isolated` environments have no network, neither DNS nor controller;
+- `…-agents-egress`: `egress` environments reach the internet, DNS (`networkPolicy.dns`,
+  default `kube-system` with `k8s-app: kube-dns`) and **only** the controller's execution port; they do not
+  reach the ranges in `networkPolicy.excludedCidrs` (private, link-local, including the
+  `169.254.169.254` metadata). Empty the list to allow them (for example a self-hosted Git on a private IP);
+  `networkPolicy.extraEgress` adds raw rules.
 
-> **Attenzione: isolamento solo apparente.** Le NetworkPolicy sono accettate da qualunque cluster ma
-> **applicate solo se il CNI le fa rispettare**. Con `networkPolicy.enabled: true` su un CNI che le
-> ignora il chart si installa senza errori e gli ambienti `isolated` e `egress` **non sono isolati**.
-> Verifica il tuo CNI prima di fidarti, per esempio avviando un Work `isolated` che tenti una
-> connessione.
+> **Warning: apparent isolation only.** NetworkPolicies are accepted by any cluster but
+> **applied only if the CNI enforces them**. With `networkPolicy.enabled: true` on a CNI that
+> ignores them, the chart installs without errors and the `isolated` and `egress` environments are **not isolated**.
+> Check your CNI before trusting it, for example by starting an `isolated` Work that attempts a
+> connection.
 
-Con `networkPolicy.enabled: false` (default) l'`egress` non è filtrato e il backend **rifiuta gli
-ambienti `isolated`**: la validazione della definizione fallisce con «La rete 'isolated' richiede le
-NetworkPolicy del chart». Un ambiente senza `network` è trattato come `isolated`, quindi anche lui è
-rifiutato; il seed del chart usa `egress` (o `orchestration.network`).
+With `networkPolicy.enabled: false` (default) `egress` is not filtered and the backend **rejects
+`isolated` environments**: the definition validation fails with "The 'isolated' network requires the chart's
+NetworkPolicies". An environment without `network` is treated as `isolated`, so it too is
+rejected; the chart seed uses `egress` (or `orchestration.network`).
 
-## Dimensionamento di `maxConcurrent`
+## Sizing `maxConcurrent`
 
-Ogni Work in esecuzione è un Pod con `agents.resources` come requests **e** limits (QoS Guaranteed).
-Il controller non legge i Node e non conosce la capacità: `maxConcurrent` è globale e fisso.
-Scegli `maxConcurrent × requests` sotto ciò che il cluster sa schedulare (e sotto `agents.quota`, se
-accesa). Le NOTES di Helm stampano il conto in CPU.
+Every running Work is a Pod with `agents.resources` as requests **and** limits (Guaranteed QoS).
+The controller does not read the Nodes and does not know the capacity: `maxConcurrent` is global and fixed.
+Choose `maxConcurrent × requests` below what the cluster can schedule (and below `agents.quota`, if
+on). The Helm NOTES print the CPU total.
 
-Se non entra, il Pod resta `Pending` fino a `agents.readyTimeoutSeconds` e poi il Work fallisce con
-un errore ritentabile (riprova col backoff del motore); lo stesso per `exceeded quota`. Se invece le
-requests di un ambiente superano la `hard` della ResourceQuota, il Work fallisce subito e non si
-riprova. Un Pod ucciso per OOM non si riprova: alza `blueprint.memory`. Ricorda che i Work Codex sono
-comunque serializzati dal lease.
+If it does not fit, the Pod stays `Pending` up to `agents.readyTimeoutSeconds` and then the Work fails with
+a retryable error (retried with the engine's backoff); the same for `exceeded quota`. If instead the
+requests of an environment exceed the ResourceQuota `hard`, the Work fails immediately and is not
+retried. A Pod killed by OOM is not retried: raise `blueprint.memory`. Remember that Codex Works are
+serialized by the lease anyway.
 
-## Upgrade con drain
+## Upgrade with drain
 
 ```sh
 helm upgrade overlord ./charts/overlord --namespace overlord \
   --atomic --timeout 40m
 ```
 
-Prima di sostituire il controller, un Job `pre-upgrade` (`<release>-drain`) chiama `/engine/drain`:
-il motore smette di accettare Work e aspetta quelli in corso, fino a `upgrade.drainTimeout`
-(default `30m`). Se scade, riprende il motore (`/engine/resume`) e il Job fallisce: l'upgrade non è
-applicato. `--timeout` di Helm (default 5 minuti) **deve essere maggiore** di `upgrade.drainTimeout`:
-con il default abbandonerebbe il drain. Le NOTES stampano il valore consigliato (drain + 10 minuti).
-`kubectl -n overlord logs job/overlord-drain` mostra cosa ha fatto.
+Before replacing the controller, a `pre-upgrade` Job (`<release>-drain`) calls `/engine/drain`:
+the engine stops accepting Work and waits for those in progress, up to `upgrade.drainTimeout`
+(default `30m`). If it expires, it resumes the engine (`/engine/resume`) and the Job fails: the upgrade is not
+applied. Helm's `--timeout` (default 5 minutes) **must be greater** than `upgrade.drainTimeout`:
+with the default it would abandon the drain. The NOTES print the recommended value (drain + 10 minutes).
+`kubectl -n overlord logs job/overlord-drain` shows what it did.
 
-Il Pod del controller porta `OVERLORD_RELEASE_REVISION`, quindi ogni `helm upgrade` lo sostituisce e
-rilegge le ConfigMap. La strategia è `Recreate`. Anche l'eliminazione semplice del Pod fa un drain
-(`preStop`, fino a circa 100 secondi, `terminationGracePeriodSeconds: 120`): i Work più lunghi sono
-interrotti. `helm upgrade` evita questo limite.
+The controller Pod carries `OVERLORD_RELEASE_REVISION`, so every `helm upgrade` replaces it and
+re-reads the ConfigMaps. The strategy is `Recreate`. Simply deleting the Pod also performs a drain
+(`preStop`, up to about 100 seconds, `terminationGracePeriodSeconds: 120`): the longest Works are
+interrupted. `helm upgrade` avoids this limit.
 
-`helm uninstall` lascia il PVC del controller, il Secret generato e il namespace agenti
+`helm uninstall` leaves the controller PVC, the generated Secret and the agents namespace
 (`helm.sh/resource-policy: keep`).
 
-### Disinstallare e reinstallare
+### Uninstalling and reinstalling
 
-- **Stesso nome di release, stesso namespace** (provato in CI): `helm install` riadotta da solo il
-  namespace agenti, il Secret (stesso token API) e il PVC (stessi dati).
-- **Stesso nome di release, namespace diverso del controller**: Helm rifiuta con `invalid ownership
-  metadata` sul Namespace `<release>-agents`, che è cluster-scoped e ricorda il namespace della release
-  che lo ha creato. Sposta l'annotazione e reinstalla (provato in CI):
+- **Same release name, same namespace** (tested in CI): `helm install` re-adopts on its own the
+  agents namespace, the Secret (same API token) and the PVC (same data).
+- **Same release name, different controller namespace**: Helm refuses with `invalid ownership
+  metadata` on the Namespace `<release>-agents`, which is cluster-scoped and remembers the namespace of the release
+  that created it. Move the annotation and reinstall (tested in CI):
 
   ```sh
-  kubectl annotate namespace <release>-agents meta.helm.sh/release-namespace=<nuovo-namespace> --overwrite
-  helm install <release> ./charts/overlord --namespace <nuovo-namespace>
+  kubectl annotate namespace <release>-agents meta.helm.sh/release-namespace=<new-namespace> --overwrite
+  helm install <release> ./charts/overlord --namespace <new-namespace>
   ```
 
-  Il Secret e il PVC stanno nel namespace del controller: nel nuovo namespace ne nascono di nuovi
-  (token nuovo, dati vuoti). Per tenere i vecchi, ricreali nel nuovo namespace prima dell'install.
-- **Rimozione completa**: dopo `helm uninstall` cancella a mano ciò che resta (i PVC dei Work
-  archiviati sono nel namespace agenti e se ne vanno con lui):
+  The Secret and the PVC live in the controller namespace: new ones are created in the new namespace
+  (new token, empty data). To keep the old ones, recreate them in the new namespace before the install.
+- **Complete removal**: after `helm uninstall` delete by hand what remains (the PVCs of archived
+  Works are in the agents namespace and go away with it):
 
   ```sh
   kubectl delete namespace <release>-agents
   kubectl -n <namespace> delete secret <release>-secrets pvc <release>-data
   ```
 
-## Pulizia dei PVC archiviati
+## Cleaning up archived PVCs
 
-Ogni Work ha un PVC. Quando il workspace è archiviato (per retention o dalla UI) il PVC è solo
-etichettato `overlord.io/archived=true`: **nessuna pulizia automatica**, il controller non ha il
-permesso di elencarli né di cancellarli. I PVC archiviati contano nella quota
-`agents.quota.persistentvolumeclaims` e occupano storage. Vanno rimossi a mano:
+Every Work has a PVC. When the workspace is archived (by retention or from the UI) the PVC is only
+labeled `overlord.io/archived=true`: **there is no automatic cleanup**, the controller does not have
+permission to list or delete them. Archived PVCs count towards the
+`agents.quota.persistentvolumeclaims` quota and take up storage. They must be removed by hand:
 
 ```sh
 kubectl -n overlord-agents get pvc -l overlord.io/archived=true
 kubectl -n overlord-agents delete pvc -l overlord.io/archived=true
 ```
 
-(`overlord-agents` è `<release>-agents` o `agents.namespace.name`.) Cancellare elimina i file di quei
-Work in modo definitivo.
+(`overlord-agents` is `<release>-agents` or `agents.namespace.name`.) Deleting permanently removes the files of those
+Works.
 
-## Compatibilità
+## Compatibility
 
-### Verificato in CI
+### Verified in CI
 
-Il job `kubernetes` di `.github/workflows/ci.yml` gira a ogni push e PR su **kind a un nodo, CNI
-kindnet**, con **Kubernetes 1.30** (`kindest/node:v1.30.13`) e con l'**ultima** versione che kind
-offre:
+The `kubernetes` job in `.github/workflows/ci.yml` runs on every push and PR on **single-node kind, kindnet
+CNI**, with **Kubernetes 1.30** (`kindest/node:v1.30.13`) and with the **latest** version kind
+offers:
 
-- contract suite del backend con il Role e i manifest del chart: provision idempotente, Pod Security
-  `restricted`, preflight dei permessi, dry-run, nessun segreto in argv né in `/proc/*/cmdline`,
-  riaggancio dell'exec dopo l'interruzione della connessione all'API server (proxy TCP di test),
-  PVC che sopravvive a un nuovo Pod e scrivibile dall'utente non root, ResourceQuota (`policy_denied`),
-  Pod non schedulabile, OOM, pull di un tag inesistente;
-- `helm install` del chart (controller sotto Pod Security `restricted`, con `networkPolicy.enabled`),
-  risposta di `/health`, `helm upgrade --atomic` con il Job di drain e conservazione del token API,
-  errore chiaro su StorageClass inesistente;
-- `helm lint` e `kubeconform` sui values di default e con tutto acceso.
+- backend contract suite with the chart's Role and manifests: idempotent provision, Pod Security
+  `restricted`, permission preflight, dry-run, no secrets in argv or in `/proc/*/cmdline`,
+  exec reattachment after the API server connection is interrupted (test TCP proxy),
+  PVC that survives a new Pod and is writable by the non-root user, ResourceQuota (`policy_denied`),
+  unschedulable Pod, OOM, pull of a nonexistent tag;
+- `helm install` of the chart (controller under `restricted` Pod Security, with `networkPolicy.enabled`),
+  `/health` response, `helm upgrade --atomic` with the drain Job and API token preservation,
+  clear error on a nonexistent StorageClass;
+- `helm lint` and `kubeconform` on the default values and with everything on.
 
-### Non verificato
+### Not verified
 
-Non c'è nessun test in CI su:
+There are no CI tests for:
 
-- **GKE Autopilot**, **OpenShift** (il chart non assume un UID fisso per gli agenti, ma il controller
-  imposta `runAsUser: 1000`; non è stato provato con le SCC);
-- **`ReadWriteOncePod`** (accettato da `agents.workspace.accessMode`, mai provato);
-- **CNI diversi da kindnet** (Calico, Cilium, …) e quindi l'effettiva applicazione delle
-  NetworkPolicy fuori da kindnet. Anche su kindnet i test di rete
-  (`test/kubernetes-network-kind.test.ts`: `isolated`, `egress`, controller solo sulla porta
-  d'esecuzione) **non girano in CI**: servono `OVERLORD_K8S_NETWORK=1`, che il workflow non imposta;
-  il chart è provato con le policy attive solo per l'installazione;
-- **cluster multi-nodo**;
-- **timeout idle di proxy e load balancer** davanti all'API server sugli `exec` lunghi: il backend
-  riaggancia lo stream interrotto (provato con un proxy di test), ma non è provato con un
-  load balancer reale.
+- **GKE Autopilot**, **OpenShift** (the chart does not assume a fixed UID for agents, but the controller
+  sets `runAsUser: 1000`; it has not been tried with SCCs);
+- **`ReadWriteOncePod`** (accepted by `agents.workspace.accessMode`, never tried);
+- **CNIs other than kindnet** (Calico, Cilium, …) and therefore the actual enforcement of
+  NetworkPolicies outside kindnet. Even on kindnet the network tests
+  (`test/kubernetes-network-kind.test.ts`: `isolated`, `egress`, controller only on the execution
+  port) **do not run in CI**: they need `OVERLORD_K8S_NETWORK=1`, which the workflow does not set;
+  the chart is tested with the policies active only for installation;
+- **multi-node clusters**;
+- **idle timeouts of proxies and load balancers** in front of the API server on long `exec`s: the backend
+  reattaches the interrupted stream (tested with a test proxy), but it is not tested with a real
+  load balancer.
 
-### Limiti noti
+### Known limitations
 
-- **Nessun test in CI di un Work completo su cluster** con il chart: la CI prova il backend, il
-  chart installato e l'upgrade, ma non un Work dall'inizio alla fine (controller nel cluster che
-  avvia un Pod agente ed esegue Codex o Claude).
-- **`initialize` e `maxAgeHours` sono rifiutati** nelle definizioni di ambiente Kubernetes: il
-  backend non costruisce né ricostruisce immagini. Metti i passi in un'immagine tua indicata in
-  `blueprint.base` e aggiorna il tag. Per il toolchain (Go, Python) il controller usa le varianti
-  pubblicate dell'immagine agente (`-go`, `-python`, `-go-python`) quando l'ambiente usa
-  l'immagine agente del chart.
-- **Nessuna build di immagini** da parte del chart o del backend. Il chart si installa dal checkout
-  o dal pacchetto OCI su GHCR (non provato in CI: richiede un tag vero).
-- `configuration` dell'ambiente non ha opzioni su Kubernetes: qualunque chiave è rifiutata.
-- Nessuna pulizia automatica dei PVC archiviati (vedi sopra); dimensione e StorageClass dei PVC
-  dei Work sono solo nei values, uguali per ogni Work.
+- **No CI test of a complete Work on a cluster** with the chart: CI tests the backend, the
+  installed chart and the upgrade, but not a Work from start to finish (controller in the cluster that
+  starts an agent Pod and runs Codex or Claude).
+- **`initialize` and `maxAgeHours` are rejected** in Kubernetes environment definitions: the
+  backend neither builds nor rebuilds images. Put the steps in your own image specified in
+  `blueprint.base` and update the tag. For the toolchain (Go, Python) the controller uses the published
+  variants of the agent image (`-go`, `-python`, `-go-python`) when the environment uses
+  the chart's agent image.
+- **No image builds** by the chart or the backend. The chart is installed from the checkout
+  or from the OCI package on GHCR (not tested in CI: it requires a real tag).
+- The environment's `configuration` has no options on Kubernetes: any key is rejected.
+- No automatic cleanup of archived PVCs (see above); size and StorageClass of the Work PVCs
+  are only in the values, the same for every Work.

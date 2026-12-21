@@ -1,33 +1,34 @@
-# 0008 Backend Kubernetes: un Pod nudo per ambiente, exec senza riaggancio
+# 0008 Kubernetes backend: one bare Pod per environment, exec without reattach
 
-## Contesto
+## Context
 
-Il backend Kubernetes deve implementare `ExecutionBackend` senza cambiare il core. Le alternative
-per un `EnvironmentInstance` erano Pod, Job e StatefulSet. La research sull'exec (`setsid` + file per
-comando, streaming con `tail`) lasciava aperta una domanda: la porta `exec`, una sola Promise, deve
-diventare start/attach per riagganciare un'esecuzione dopo un restart del controller?
+The Kubernetes backend must implement `ExecutionBackend` without changing the core. The alternatives
+for an `EnvironmentInstance` were Pod, Job and StatefulSet. The research on exec (`setsid` + a file
+per command, streaming with `tail`) left one question open: must the `exec` port, a single Promise,
+become start/attach so that an execution can be reattached after a controller restart?
 
-## Decisione
+## Decision
 
-1. **Un Pod nudo per ambiente**: `restartPolicy: Never`, nome deterministico (hash di owner e
-   `instanceId`) per una `create` idempotente, nessun ownerReference. Il riprovvisionamento lo decide
-   il core, mai un controller Kubernetes.
-2. **Scadenza** = `activeDeadlineSeconds` da `expiresAt`, più lo stesso `sleep` fino alla scadenza
-   usato da Docker.
-3. **Proprietà**: label `overlord.io/owner` e `overlord.io/instance` (hash) per i selettori; il JSON
-   dell'istanza sta in un'annotation. Stessi controlli di proprietà del backend Docker.
-4. **Pending dentro `provision`**: aspetta il Pod Ready. Errori di immagine o di configurazione
-   falliscono subito; `Unschedulable` aspetta fino a un timeout configurabile. `inspect` riporta
-   `ready`, `terminating`, `unhealthy` (Pending, Failed, Succeeded) o `terminated` (Pod assente).
-5. **`exec` invariato**. Il riaggancio dello stream vale solo all'interno dello stesso processo del
-   controller. Il cancel uccide il process group; il Pod si distrugge solo se il kill fallisce.
+1. **One bare Pod per environment**: `restartPolicy: Never`, deterministic name (hash of owner and
+   `instanceId`) for an idempotent `create`, no ownerReference. Re-provisioning is decided by the
+   core, never by a Kubernetes controller.
+2. **Expiry** = `activeDeadlineSeconds` from `expiresAt`, plus the same `sleep` until expiry that
+   Docker uses.
+3. **Ownership**: labels `overlord.io/owner` and `overlord.io/instance` (hash) for selectors; the
+   instance JSON lives in an annotation. Same ownership checks as the Docker backend.
+4. **Pending inside `provision`**: it waits for the Pod to be Ready. Image or configuration errors
+   fail immediately; `Unschedulable` waits up to a configurable timeout. `inspect` reports
+   `ready`, `terminating`, `unhealthy` (Pending, Failed, Succeeded) or `terminated` (Pod absent).
+5. **`exec` unchanged**. Stream reattach applies only within the same controller process. Cancel
+   kills the process group; the Pod is destroyed only if the kill fails.
 
-## Conseguenze
+## Consequences
 
-- Dopo un restart del controller l'esecuzione in corso fallisce ("outcome uncertain"), come con
-  Docker. Il rilascio passa dal drain (hook `pre-upgrade`), non dal riaggancio.
-- Il Secret del Work nasce prima del Pod e riceve poi un ownerReference verso il Pod. `listManaged`
-  elenca i Pod e spazza i Secret orfani; i PVC dei Work non ci entrano mai.
-- `blueprint.cache` diventa un `emptyDir` per ambiente: la cache non è condivisa tra ambienti.
-- `isolated` è accettato solo con le NetworkPolicy abilitate nel chart; `--pids-limit` non ha
-  equivalente per Pod.
+- After a controller restart the running execution fails ("outcome uncertain"), as with Docker.
+  Release goes through the drain (`pre-upgrade` hook), not through reattach.
+- The Work's Secret is created before the Pod and then receives an ownerReference to the Pod.
+  `listManaged` lists the Pods and sweeps orphaned Secrets; Work PVCs never enter it.
+- `blueprint.cache` becomes an `emptyDir` per environment: the cache is not shared between
+  environments.
+- `isolated` is accepted only with NetworkPolicies enabled in the chart; `--pids-limit` has no
+  per-Pod equivalent.

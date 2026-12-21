@@ -1,39 +1,39 @@
 # Overlord
 
-Motore v2 per lavori manuali e Linear, basato su [design](overlord-design-v2.md).
-Core esagonale TypeScript, SQLite, scheduler durevole, Codex e ambienti Docker/SSH.
+v2 engine for manual jobs and Linear, based on the [design](overlord-design-v2.md).
+TypeScript hexagonal core, SQLite, durable scheduler, Codex and Docker/SSH environments.
 
-## Avvio
+## Getting started
 
-Preparare .env secondo [guida Compose](docs/compose.md):
+Prepare .env following the [Compose guide](docs/compose.md):
 
 ```sh
 docker compose up -d --build
 docker compose ps
 ```
 
-Aprire http://127.0.0.1:3000/ e inserire OVERLORD_API_TOKEN.
-Prima preparazione immagine Codex richiede download; avvii successivi la riusano.
+Open http://127.0.0.1:3000/ and enter OVERLORD_API_TOKEN.
+The first Codex image preparation requires a download; later starts reuse it.
 
-Installazione nuova contiene Agente generale, cartella vuota e ambiente Codex.
-Nessun repository o regola viene importato o scelto automaticamente.
+A fresh installation contains a General agent, an empty folder and a Codex environment.
+No repository or rule is imported or chosen automatically.
 
 ## Console
 
-- **Lavori**: avvio manuale, richieste Linear, messaggi, risultati e comandi.
-- **Agenti**: nomi, istruzioni e modello condivisi da ogni ingresso.
-- **Regole**: eventi Linear → agente, file, ambiente e risultato.
-- **Repository**: sorgenti Git disponibili per lavori e regole.
-- **Workspace**: file durevoli per lavoro.
-- **Connessioni**: Codex, Claude Code, GitHub App e Linear.
+- **Works**: manual start, Linear requests, messages, results and commands.
+- **Agents**: names, instructions and model shared by every entry point.
+- **Rules**: Linear events → agent, files, environment and result.
+- **Repositories**: Git sources available to works and rules.
+- **Workspaces**: durable files per work.
+- **Connections**: Codex, Claude Code, GitHub App and Linear.
 
-Stessa issue Linear mantiene Work, file e impostazioni anche con nuove Agent Session.
-Regole modificate valgono per nuovi lavori. Richieste senza regola restano visibili
-e possono essere rielaborate dopo correzione.
+The same Linear issue keeps its Work, files and settings even across new Agent Sessions.
+Edited rules apply to new works. Requests without a matching rule stay visible
+and can be reprocessed after a fix.
 
-[Guida operativa](docs/guida/README.md) · [Kubernetes](docs/guida/kubernetes.md) · [Architettura e API](docs/guida/design-v2.md) · [Handoff per agente subentrante](HANDOFF.md).
+[Operations guide](docs/guida/README.md) · [Kubernetes](docs/guida/kubernetes.md) · [Architecture and API](docs/guida/design-v2.md) · [Handoff for the incoming agent](HANDOFF.md).
 
-## Verifiche
+## Checks
 
 ```sh
 npm test
@@ -41,6 +41,6 @@ npm run lint
 npm run typecheck
 ```
 
-Provider simulati nei test ordinari.
-Fixture Compose: `OVERLORD_V4_COMPOSE_TEST=1 node --import tsx --test test/compose-runtime-v4.test.ts`.
-Nessuna chiamata AI o pubblicazione Linear/GitHub durante questi test.
+Simulated providers in the regular tests.
+Compose fixture: `OVERLORD_V4_COMPOSE_TEST=1 node --import tsx --test test/compose-runtime-v4.test.ts`.
+No AI calls or Linear/GitHub publishing during these tests.

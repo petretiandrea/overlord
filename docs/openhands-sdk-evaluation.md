@@ -1,41 +1,41 @@
-# Valutazione OpenHands Software Agent SDK
+# OpenHands Software Agent SDK evaluation
 
-Ricerca: 21 ottobre 2026. Fonti primarie: repository e release OpenHands. Versione valutata: SDK/Agent Server `v1.57.0`; TypeScript client `1.57.0`.
+Research: October 21, 2026. Primary sources: OpenHands repository and releases. Version evaluated: SDK/Agent Server `v1.57.0`; TypeScript client `1.57.0`.
 
-## Esito
+## Outcome
 
-OpenHands è candidato valido per **runtime agente isolato**, non per core Overlord.
+OpenHands is a valid candidate for an **isolated agent runtime**, not for the Overlord core.
 
-Overlord deve continuare a possedere mapping `Linear → Project → policy/recipe`, deduplicazione webhook, coda, audit, stato business, PR e retry. OpenHands possiede conversazione, strumenti e sandbox. Sostituire core Overlord con OpenHands sposterebbe queste responsabilità su componenti che SDK dichiara separati: SDK/Agent Server esegue conversazioni; repository `automation` possiede scheduling, webhook, run history e dispatch. [Repository boundaries](https://github.com/OpenHands/software-agent-sdk/blob/1d057fe15d104758202a2f628e54d6f7bb065755/README.md#repository-boundaries)
+Overlord must keep owning the `Linear → Project → policy/recipe` mapping, webhook deduplication, queue, audit, business state, PRs and retries. OpenHands owns conversation, tools and sandbox. Replacing the Overlord core with OpenHands would shift these responsibilities onto components that the SDK declares separate: the SDK/Agent Server runs conversations; the `automation` repository owns scheduling, webhooks, run history and dispatch. [Repository boundaries](https://github.com/OpenHands/software-agent-sdk/blob/1d057fe15d104758202a2f628e54d6f7bb065755/README.md#repository-boundaries)
 
-Per Overlord TypeScript, integrazione consigliata: adapter `OpenHandsRunner` verso Agent Server remoto, immagine e client strettamente pinati alla stessa release. Non dipendere da API `main` o da semver minor come compatibilità garantita.
+For TypeScript Overlord, the recommended integration: an `OpenHandsRunner` adapter towards a remote Agent Server, with image and client strictly pinned to the same release. Do not depend on the `main` API or on semver minor as guaranteed compatibility.
 
-## Copertura richiesta
+## Required coverage
 
-| Requisito Overlord | Evidenza SDK | Valutazione |
+| Overlord requirement | SDK evidence | Assessment |
 | --- | --- | --- |
-| Lifecycle/sessione | `POST /api/conversations`, `GET/search/count`, PATCH, delete; `conversation_id` client-chosen rende create idempotente; worktree Git opzionale. | Coperto. Overlord salva `conversation_id` come run reference. [Lifecycle](https://github.com/OpenHands/software-agent-sdk/blob/1d057fe15d104758202a2f628e54d6f7bb065755/.agents/skills/verify-agent-server/references/feature-map/F04-conversation-lifecycle.md#conversation-lifecycle-and-catalog) |
-| Workspace/container | Local filesystem; `DockerWorkspace`, Docker dev workspace, Agent Sandbox e Apptainer examples. Docker runtime per-conversation disponibile tramite Agent Server. | Coperto, ma recipe/devcontainer Overlord resta responsabilità propria. SDK non dichiara mapping Linear/Dev Container. [Docker example](https://github.com/OpenHands/software-agent-sdk/blob/1d057fe15d104758202a2f628e54d6f7bb065755/examples/02_remote_agent_server/02_convo_with_docker_sandboxed_server.py) |
-| Streaming | WebSocket eventi per conversation; eventi persistiti/replay; session socket ha `delta`, `durable`, `item_aborted` e cursor `after_seq`. | Coperto. Persisti `seq` per reconnect; non usare progress transiente come audit. [Event socket](https://github.com/OpenHands/software-agent-sdk/blob/1d057fe15d104758202a2f628e54d6f7bb065755/.agents/skills/verify-agent-server/references/feature-map/F07-session-socket.md#how-to-get-to-it-agent-pov) |
-| Stop/cancel | `POST /pause` e `POST /interrupt`; delete stoppa conversazione attiva. Goal loop ha `stop`/`resume` separati. | Coperto. Adapter deve esporre `interrupt`; `pause` non equivale a teardown. [Run controls](https://github.com/OpenHands/software-agent-sdk/blob/1d057fe15d104758202a2f628e54d6f7bb065755/clients/typescript/src/client/conversation-client.ts#L211-L233) |
-| Persistenza/resume | Agent Server salva conversazioni, eventi e workspace su filesystem; catalogo/status/event replay sopravvivono restart; riattach via `conversation_id`. | Coperto per storage persistente. Configura volume, backup, retention e `OH_SECRET_KEY`; senza chiave segreti persistiti vengono persi/redatti. [Persistence](https://github.com/OpenHands/software-agent-sdk/blob/1d057fe15d104758202a2f628e54d6f7bb065755/openhands-agent-server/openhands/agent_server/README.md#secret-encryption) |
-| Auth | `X-Session-API-Key`; WebSocket supporta prima frame auth; `OH_SECRET_KEY` cifra segreti at-rest. | Base server-to-server coperto. Nessun tenant/RBAC per conversation attestato: gateway Overlord deve autorizzare, creare chiavi per runtime, non esporre Agent Server pubblico. [Auth dependency](https://github.com/OpenHands/software-agent-sdk/blob/1d057fe15d104758202a2f628e54d6f7bb065755/openhands-agent-server/openhands/agent_server/dependencies.py#L44-L68) |
-| Node/TypeScript | Package `@openhands/typescript-client`, ESM, browser-compatible, REST/WebSocket, remote conversation only. | Funzionale ma **alpha/non stable**: README dichiara breaking changes in qualsiasi release e sconsiglia produzione. [Warning ufficiale](https://github.com/OpenHands/software-agent-sdk/blob/1d057fe15d104758202a2f628e54d6f7bb065755/clients/typescript/README.md#openhands-agent-server-typescript-client) |
-| Licenza/self-host | SDK, Agent Server e TS client MIT; immagini Agent Server pubblicate GHCR; server self-host documentato. | Compatibile con self-host. Verificare licenze immagini/dependency in security review. [MIT](https://github.com/OpenHands/software-agent-sdk/blob/1d057fe15d104758202a2f628e54d6f7bb065755/LICENSE) · [server self-host](https://github.com/OpenHands/software-agent-sdk/blob/1d057fe15d104758202a2f628e54d6f7bb065755/openhands-agent-server/openhands/agent_server/README.md#quick-start) |
+| Lifecycle/session | `POST /api/conversations`, `GET/search/count`, PATCH, delete; client-chosen `conversation_id` makes create idempotent; optional Git worktree. | Covered. Overlord stores `conversation_id` as the run reference. [Lifecycle](https://github.com/OpenHands/software-agent-sdk/blob/1d057fe15d104758202a2f628e54d6f7bb065755/.agents/skills/verify-agent-server/references/feature-map/F04-conversation-lifecycle.md#conversation-lifecycle-and-catalog) |
+| Workspace/container | Local filesystem; `DockerWorkspace`, Docker dev workspace, Agent Sandbox and Apptainer examples. Per-conversation Docker runtime available through the Agent Server. | Covered, but Overlord's recipe/devcontainer remains its own responsibility. The SDK does not declare Linear/Dev Container mapping. [Docker example](https://github.com/OpenHands/software-agent-sdk/blob/1d057fe15d104758202a2f628e54d6f7bb065755/examples/02_remote_agent_server/02_convo_with_docker_sandboxed_server.py) |
+| Streaming | WebSocket events per conversation; persisted/replayed events; the session socket has `delta`, `durable`, `item_aborted` and an `after_seq` cursor. | Covered. Persist `seq` for reconnect; do not use transient progress as audit. [Event socket](https://github.com/OpenHands/software-agent-sdk/blob/1d057fe15d104758202a2f628e54d6f7bb065755/.agents/skills/verify-agent-server/references/feature-map/F07-session-socket.md#how-to-get-to-it-agent-pov) |
+| Stop/cancel | `POST /pause` and `POST /interrupt`; delete stops an active conversation. The goal loop has separate `stop`/`resume`. | Covered. The adapter must expose `interrupt`; `pause` is not equivalent to teardown. [Run controls](https://github.com/OpenHands/software-agent-sdk/blob/1d057fe15d104758202a2f628e54d6f7bb065755/clients/typescript/src/client/conversation-client.ts#L211-L233) |
+| Persistence/resume | The Agent Server saves conversations, events and workspace on the filesystem; catalog/status/event replay survive restarts; reattach via `conversation_id`. | Covered for persistent storage. Configure volume, backup, retention and `OH_SECRET_KEY`; without the key, persisted secrets are lost/redacted. [Persistence](https://github.com/OpenHands/software-agent-sdk/blob/1d057fe15d104758202a2f628e54d6f7bb065755/openhands-agent-server/openhands/agent_server/README.md#secret-encryption) |
+| Auth | `X-Session-API-Key`; WebSocket supports an initial auth frame; `OH_SECRET_KEY` encrypts secrets at rest. | Server-to-server baseline covered. No per-conversation tenant/RBAC attested: the Overlord gateway must authorize, create keys per runtime, and not expose the Agent Server publicly. [Auth dependency](https://github.com/OpenHands/software-agent-sdk/blob/1d057fe15d104758202a2f628e54d6f7bb065755/openhands-agent-server/openhands/agent_server/dependencies.py#L44-L68) |
+| Node/TypeScript | Package `@openhands/typescript-client`, ESM, browser-compatible, REST/WebSocket, remote conversation only. | Functional but **alpha/not stable**: the README declares breaking changes in any release and discourages production. [Official warning](https://github.com/OpenHands/software-agent-sdk/blob/1d057fe15d104758202a2f628e54d6f7bb065755/clients/typescript/README.md#openhands-agent-server-typescript-client) |
+| License/self-host | SDK, Agent Server and TS client MIT; Agent Server images published on GHCR; self-hosted server documented. | Compatible with self-hosting. Verify image/dependency licenses in a security review. [MIT](https://github.com/OpenHands/software-agent-sdk/blob/1d057fe15d104758202a2f628e54d6f7bb065755/LICENSE) · [self-hosted server](https://github.com/OpenHands/software-agent-sdk/blob/1d057fe15d104758202a2f628e54d6f7bb065755/openhands-agent-server/openhands/agent_server/README.md#quick-start) |
 
-## Maturità e rischio
+## Maturity and risk
 
-Python SDK canonico richiede Python `>=3.12`; TypeScript è client remoto, non SDK runtime locale. [Python package](https://github.com/OpenHands/software-agent-sdk/blob/1d057fe15d104758202a2f628e54d6f7bb065755/openhands-sdk/pyproject.toml#L1-L34) · [TS package](https://github.com/OpenHands/software-agent-sdk/blob/1d057fe15d104758202a2f628e54d6f7bb065755/clients/typescript/package.json#L1-L55)
+The canonical Python SDK requires Python `>=3.12`; TypeScript is a remote client, not a local runtime SDK. [Python package](https://github.com/OpenHands/software-agent-sdk/blob/1d057fe15d104758202a2f628e54d6f7bb065755/openhands-sdk/pyproject.toml#L1-L34) · [TS package](https://github.com/OpenHands/software-agent-sdk/blob/1d057fe15d104758202a2f628e54d6f7bb065755/clients/typescript/package.json#L1-L55)
 
-`v1.57.0` è release corrente 21 ottobre 2026; precedente `v1.56.0` 19 ottobre. Cadenza e warning alpha → pin esatto di immagine/client/OpenAPI, test contrattuale su create/run/stream/interrupt/resume prima upgrade. [Release v1.57.0](https://github.com/OpenHands/software-agent-sdk/releases/tag/v1.57.0) · [client OpenAPI pinning](https://github.com/OpenHands/software-agent-sdk/blob/1d057fe15d104758202a2f628e54d6f7bb065755/clients/typescript/README.md#agent-server-api-contract)
+`v1.57.0` is the current release of October 21, 2026; the previous `v1.56.0` is from October 19. Given the cadence and the alpha warning → exact pin of image/client/OpenAPI, contract test on create/run/stream/interrupt/resume before upgrading. [Release v1.57.0](https://github.com/OpenHands/software-agent-sdk/releases/tag/v1.57.0) · [client OpenAPI pinning](https://github.com/OpenHands/software-agent-sdk/blob/1d057fe15d104758202a2f628e54d6f7bb065755/clients/typescript/README.md#agent-server-api-contract)
 
-## Pilot minimo
+## Minimal pilot
 
-1. Avvia Agent Server `ghcr.io/openhands/agent-server:1.57.0-python` dietro rete privata con volume per run e `SESSION_API_KEY` + `OH_SECRET_KEY`.
-2. Crea `OpenHandsRunner`: `create(idempotencyKey, workspace, prompt)`, subscribe WebSocket/cursor, `interrupt`, `getStatus`, `resume`, `teardown`.
-3. Lascia Overlord creare worktree/devcontainer e passare working directory al runtime; non fare scegliere workspace all'agente.
-4. Prova una issue Linear completa: duplicate webhook, restart Agent Server, reconnect stream, stop da Linear, retry e PR. Promuovi runtime solo dopo questi casi.
+1. Start the Agent Server `ghcr.io/openhands/agent-server:1.57.0-python` behind a private network with a per-run volume and `SESSION_API_KEY` + `OH_SECRET_KEY`.
+2. Create `OpenHandsRunner`: `create(idempotencyKey, workspace, prompt)`, WebSocket/cursor subscribe, `interrupt`, `getStatus`, `resume`, `teardown`.
+3. Let Overlord create the worktree/devcontainer and pass the working directory to the runtime; do not let the agent choose the workspace.
+4. Try a complete Linear issue: duplicate webhook, Agent Server restart, stream reconnect, stop from Linear, retry and PR. Promote the runtime only after these cases.
 
-## Decisione
+## Decision
 
-Adottare per pilot come backend agente. Non adottare come core finché TypeScript resta alpha e finché OpenHands non copre ownership Overlord: Linear, policy progetto, idempotenza, audit e lifecycle PR.
+Adopt for the pilot as an agent backend. Do not adopt as the core as long as TypeScript remains alpha and until OpenHands covers Overlord's ownership: Linear, project policy, idempotency, audit and PR lifecycle.

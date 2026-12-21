@@ -1,30 +1,30 @@
-# Primi passi
+# Getting started
 
-1. Prepara .env e avvia [Docker Compose](../compose.md), oppure installa il chart su [Kubernetes](kubernetes.md).
-2. Apri http://127.0.0.1:3000/ e inserisci token amministrativo.
-3. In Agenti modifica istruzioni e modello di Agente generale oppure crea profilo.
-4. In Lavori descrivi obiettivo, scegli agente e ambiente Codex, poi premi Avvia lavoro. Spazio file viene scelto automaticamente; riferimenti repository sono facoltativi.
-5. Per modifiche su codice, collega GitHub App in Connessioni. Repository mostra catalogo accessibile; puoi indicare nomi nella richiesta, senza registrarli.
-6. Per Linear, configura app e completa OAuth in Connessioni; poi crea collegamento in Regole Linear.
+1. Prepare .env and start [Docker Compose](../compose.md), or install the chart on [Kubernetes](kubernetes.md).
+2. Open http://127.0.0.1:3000/ and enter the admin token.
+3. In Agents, edit the instructions and model of the General agent, or create a profile.
+4. In Jobs, describe the goal, choose the agent and the Codex environment, then press Start job. The file space is chosen automatically; repository references are optional.
+5. For code changes, connect the GitHub App in Connections. Repositories shows the accessible catalog; you can name repositories in the request without registering them.
+6. For Linear, configure the app and complete OAuth in Connections; then create a link in Linear Rules.
 
-Richiesta guida risultato: indica quando vuoi analisi, modifiche o PR. Creare PR richiede GitHub App
-installata con accesso in scrittura. File appartengono al lavoro e restano dopo arresto ambiente.
+To steer the result, say in the request whether you want analysis, changes or a PR. Creating a PR requires a GitHub App
+installed with write access. Files belong to the job and remain after the environment is stopped.
 
-## Percorso guidato (consigliato)
+## Guided path (recommended)
 
-Dalla pagina **Configurazione guidata** (o dal riquadro «Per iniziare» in Lavori) quattro passi, una domanda
-per schermata:
+From the **Guided setup** page (or from the "Getting started" panel in Jobs) there are four steps, one question
+per screen:
 
-1. **Motore**: Codex o Claude Code. Se non è collegato lo colleghi lì (Claude: incolli il token).
-2. **Agente**: ruolo di partenza (sviluppatore, revisore, personalizzato), nome e istruzioni.
-3. **Ambiente**: uno esistente oppure uno nuovo (Node.js, Python o comandi tuoi), con preparazione e
-   verifica facoltative.
-4. **Prova**: crea tutto e avvia un lavoro che non modifica nulla (presentazione e versioni degli
-   strumenti). La prima volta costruisce l'immagine dell'ambiente e può richiedere alcuni minuti.
+1. **Engine**: Codex or Claude Code. If it is not connected, you connect it there (Claude: paste the token).
+2. **Agent**: starting role (developer, reviewer, custom), name and instructions.
+3. **Environment**: an existing one or a new one (Node.js, Python or your own commands), with optional
+   preparation and verification.
+4. **Test**: creates everything and starts a job that changes nothing (introduction and tool versions).
+   The first time it builds the environment image and may take a few minutes.
 
-## Seguire un lavoro
+## Following a job
 
-In cima a ogni lavoro c'è una striscia con i passi (richiesta, ambiente, piano approvato, agente,
-verifiche, consegna) e una riga che dice cosa serve da te in questo momento: approvare il piano,
-correggere una causa e riprovare, controllare un risultato, oppure niente. Se l'ambiente ha una
-definizione non più valida, la riga ti dice di correggerlo in Ambienti e premere «Riprova richiesta»: il lavoro riparte con l'ambiente aggiornato.
+At the top of every job there is a strip with the steps (request, environment, approved plan, agent,
+verification, delivery) and a line saying what is needed from you right now: approve the plan,
+fix a cause and retry, check a result, or nothing. If the environment has an
+invalid definition, the line tells you to fix it in Environments and press "Retry request": the job restarts with the updated environment.

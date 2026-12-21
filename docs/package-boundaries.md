@@ -1,16 +1,16 @@
 # Package boundaries
 
-| Package | Responsabilità |
+| Package | Responsibility |
 | --- | --- |
-| core/domain | Entità, routing e policy pure |
-| core/application | Use case, porte, scheduler e lifecycle |
-| core/adapters | SQLite, catalogo agenti, workspace Git e cartelle |
-| codex | Login, catalogo modelli e AgentRuntime |
+| core/domain | Pure entities, routing and policy |
+| core/application | Use cases, ports, scheduler and lifecycle |
+| core/adapters | SQLite, agent catalog, Git workspaces and folders |
+| codex | Login, model catalog and AgentRuntime |
 | docker | ExecutionBackend |
-| ssh | Trasporto verificato e workspace remoto |
-| linear | OAuth, firma webhook, inbox e publisher |
-| github | Credenziali App e publisher PR |
-| src | Composizione, API e configurazione amministrativa |
+| ssh | Verified transport and remote workspace |
+| linear | OAuth, webhook signature, inbox and publisher |
+| github | App credentials and PR publisher |
+| src | Composition, API and admin configuration |
 
-Dominio e application non importano SDK, filesystem, database o trasporti.
-Adapter implementano porte; root collega dipendenze.
+Domain and application do not import SDKs, filesystem, database or transports.
+Adapters implement ports; the root wires up dependencies.

@@ -1,39 +1,41 @@
-# 0007 Backend di esecuzione: capability, non nomi
+# 0007 Execution backends: capabilities, not names
 
-## Contesto
+## Context
 
-Il core chiede a ogni backend solo `ExecutionBackend` (provision, exec, destroy…), ma il controller
-aggirava la porta in cinque punti: `instanceof DockerExecutionBackend` per preparare e controllare
-le immagini (`main.ts`), `backend === "docker"` per blueprint, toolchain e validazione della
-configurazione (`routing-http.ts`, `spawn-check.ts`, `unified-work.ts`, UI), una regola scritta a mano
-per abbinare workspace e backend, e un preflight specifico di Compose/DinD (`runtime-preflight.ts`).
-I backend SSH-Docker saltavano già il controllo immagine perché la loro chiave non è `docker`; un
-backend Kubernetes sarebbe stato un altro caso speciale.
+The core asks each backend only for `ExecutionBackend` (provision, exec, destroy…), but the
+controller bypassed the port in five places: `instanceof DockerExecutionBackend` to prepare and check
+images (`main.ts`), `backend === "docker"` for blueprint, toolchain and configuration validation
+(`routing-http.ts`, `spawn-check.ts`, `unified-work.ts`, UI), a hand-written rule to pair workspace
+and backend, and a Compose/DinD-specific preflight (`runtime-preflight.ts`). SSH-Docker backends
+already skipped the image check because their key is not `docker`; a Kubernetes backend would have
+been yet another special case.
 
-## Decisione
+## Decision
 
-1. **Capability al posto del nome.** `BackendCapabilities` guadagna `blueprint: "required" | "unsupported"`.
-   Blueprint obbligatorio, toolchain rilevata e controllo immagine dipendono da essa, mai dalla chiave.
-2. **Preparazione immagini come porta separata** `EnvironmentImages { check(blueprint, tools), prepare(blueprint, { refresh }) }`,
-   registrata per chiave di backend accanto al backend. Non sta su `ExecutionBackend` perché la
-   preparazione può non passare dal backend (registry, `crane` dal controller, immagini pre-costruite).
-   Porta assente = il backend non ha il concetto di immagine. `provision` garantisce comunque
-   l'immagine o fallisce in modo esplicito.
-3. **`validateDefinition?(definition): string[]`** opzionale su `ExecutionBackend`: ogni backend
-   valida le proprie chiavi di `configuration`.
-4. **Abbinamento workspace↔backend dichiarato alla registrazione** (chiave backend → chiave provider
-   di workspace), non come capability: è cablaggio, non proprietà del backend.
-5. **`preflight?(signal): Promise<ReadinessCheck[]>`** opzionale su `ExecutionBackend`. All'avvio i
-   problemi si registrano nel log senza fermare il controller; compaiono in "Verifica ambiente".
-   Restano fatali solo gli errori che impediscono di costruire l'adapter.
-6. `GET /backends` espone `{ key, capabilities, workspaceProvider }` alla UI.
+1. **Capability instead of name.** `BackendCapabilities` gains `blueprint: "required" | "unsupported"`.
+   Required blueprint, detected toolchain and image check depend on it, never on the key.
+2. **Image preparation as a separate port** `EnvironmentImages { check(blueprint, tools), prepare(blueprint, { refresh }) }`,
+   registered by backend key alongside the backend. It does not live on `ExecutionBackend` because
+   preparation may not go through the backend (registry, `crane` from the controller, pre-built
+   images). Absent port = the backend has no concept of an image. `provision` still guarantees the
+   image or fails explicitly.
+3. **Optional `validateDefinition?(definition): string[]`** on `ExecutionBackend`: each backend
+   validates its own `configuration` keys.
+4. **Workspace↔backend pairing declared at registration** (backend key → workspace provider key),
+   not as a capability: it is wiring, not a property of the backend.
+5. **Optional `preflight?(signal): Promise<ReadinessCheck[]>`** on `ExecutionBackend`. At startup,
+   problems are logged without stopping the controller; they appear in "Environment check". Only
+   errors that prevent building the adapter remain fatal.
+6. `GET /backends` exposes `{ key, capabilities, workspaceProvider }` to the UI.
 
-## Conseguenze
+## Consequences
 
-- Le nuove porte si aggiungono in `execution-ports.ts`/`domain/execution.ts`; il modello di dominio
-  (Work, Session, Execution) non cambia.
-- `ReadinessCheck` (`{ id, label, status, detail, fix }`) passa nel dominio core; lo spawn-check lo riusa.
-- `runtime-preflight.ts` si divide: la costruzione del trasporto DinD resta fatale, la prova del
-  filesystem condiviso diventa il `preflight` del backend Docker.
-- I backend SSH-Docker ottengono controllo immagine e toolchain come il Docker locale.
-- La contract suite dei backend copre le porte opzionali con casi condizionali; il fake le implementa tutte.
+- New ports are added in `execution-ports.ts`/`domain/execution.ts`; the domain model
+  (Work, Session, Execution) does not change.
+- `ReadinessCheck` (`{ id, label, status, detail, fix }`) moves into the core domain; the spawn check
+  reuses it.
+- `runtime-preflight.ts` is split: building the DinD transport remains fatal, the shared-filesystem
+  probe becomes the Docker backend's `preflight`.
+- SSH-Docker backends get the image and toolchain check like local Docker.
+- The backend contract suite covers the optional ports with conditional cases; the fake implements
+  all of them.

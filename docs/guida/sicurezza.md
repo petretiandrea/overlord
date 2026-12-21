@@ -1,37 +1,37 @@
-# Isolamento e sicurezza
+# Isolation and security
 
-Stato verificato leggendo `packages/docker/src/execution-backend.ts` e la configurazione.
+Status verified by reading `packages/docker/src/execution-backend.ts` and the configuration.
 
-## Cosa c'è
+## What is in place
 
-- **Contenitore Docker per esecuzione**: filesystem root in sola lettura, `--cap-drop ALL`,
-  `no-new-privileges`, utente non root, `--pids-limit 256`, `/tmp` in tmpfs da 256 MiB,
-  CPU e memoria per definizione di ambiente (validate), solo il workspace montato in `/workspace`.
-- **Rete**: `none` di default. `egress` richiede `execution.allowNetworkEgress` ed è tutto o niente
-  (rete `bridge`): non c'è una lista di destinazioni consentite.
-- **Segreti**: restano nel controller, token a vita breve via broker, output redatto
+- **One Docker container per execution**: read-only root filesystem, `--cap-drop ALL`,
+  `no-new-privileges`, non-root user, `--pids-limit 256`, `/tmp` as a 256 MiB tmpfs,
+  CPU and memory per environment definition (validated), only the workspace mounted at `/workspace`.
+- **Network**: `none` by default. `egress` requires `execution.allowNetworkEgress` and is all or nothing
+  (`bridge` network): there is no allowlist of permitted destinations.
+- **Secrets**: stay in the controller, short-lived tokens via broker, redacted output
   ([ADR 0004](../adr/0004-segreti.md)).
-- **Pubblicazione**: verifica obbligatoria e approvazione del piano opzionali
+- **Publication**: mandatory verification and optional plan approval
   ([ADR 0005](../adr/0005-controlli-pubblicazione.md)).
-- **Ingressi esterni**: webhook GitHub e Slack firmati (HMAC, finestra temporale per Slack); i canali
-  accettano solo utenti elencati.
+- **External inputs**: signed GitHub and Slack webhooks (HMAC, time window for Slack); channels
+  accept only listed users.
 
-## Cosa manca (non fatto)
+## What is missing (not done)
 
-- **Egress controllato**: nessuna allowlist di host; chi abilita la rete la apre per intero.
-- **Limiti di disco e I/O** oltre a CPU, memoria e processi; nessun profilo seccomp personalizzato.
-- **Repository non fidati**: non c'è una modalità dedicata con limiti più stretti per repository.
-- **Windows**: nessun hardening delle ACL sui file di stato in `OVERLORD_DATA_DIR`; il controller
-  è pensato per girare in Docker su Linux.
-- Il gate di verifica non copre `git push`/`gh pr create` nativi senza approvazione del piano.
+- **Controlled egress**: no host allowlist; whoever enables the network opens it entirely.
+- **Disk and I/O limits** beyond CPU, memory and processes; no custom seccomp profile.
+- **Untrusted repositories**: there is no dedicated mode with tighter per-repository limits.
+- **Windows**: no ACL hardening of the state files in `OVERLORD_DATA_DIR`; the controller
+  is meant to run in Docker on Linux.
+- The verification gate does not cover native `git push`/`gh pr create` without plan approval.
 
-## Accesso GitHub dell'agente
+## Agent GitHub access
 
-- L'agente usa `git` e `gh` nativi. Il token è della GitHub App, limitato a **un repository** e ai
-  **permessi minimi** richiesti, **mai condiviso** tra esecuzioni e **revocato** (`DELETE
-/installation/token`) alla fine dell'esecuzione. Le operazioni interne (clone, verifica) usano un
-  token in sola lettura (`contents: read`); la creazione PR `pull_requests: write` + `contents: read`.
-- I permessi dell'agente si configurano in `execution.github`:
+- The agent uses native `git` and `gh`. The token belongs to the GitHub App, limited to **one repository** and to the
+  **minimum permissions** required, **never shared** between executions and **revoked** (`DELETE
+/installation/token`) at the end of the execution. Internal operations (clone, verification) use a
+  read-only token (`contents: read`); PR creation uses `pull_requests: write` + `contents: read`.
+- The agent's permissions are configured in `execution.github`:
 
 ```json
 "github": {
@@ -40,36 +40,36 @@ Stato verificato leggendo `packages/docker/src/execution-backend.ts` e la config
 }
 ```
 
-Chiavi ammesse: `contents`, `pull_requests`, `issues`, `checks`, `statuses`, `actions` (`read` o
-`write`). Il permesso deve essere concesso anche alla App su GitHub, altrimenti il token non viene
-emesso. `gh issue comment` (canale GitHub, T15) richiede `issues: write`.
+Allowed keys: `contents`, `pull_requests`, `issues`, `checks`, `statuses`, `actions` (`read` or
+`write`). The permission must also be granted to the App on GitHub, otherwise the token is not
+issued. `gh issue comment` (GitHub channel, T15) requires `issues: write`.
 
-**Leggere la CI di una PR.** Perché l'agente veda gli esiti dei check (`gh pr checks`, log dei run)
-servono `checks`, `statuses` e `actions` in `read`. Le App create dalla console li chiedono già; una App
-creata prima va aggiornata a mano: su GitHub, _Settings → Developer settings → GitHub Apps →_ la tua App →
-_Permissions_, imposta Checks, Commit statuses e Actions su _Read-only_ e accetta la modifica
-nell'installazione. Poi aggiungi `checks`/`statuses`/`actions: "read"` a `execution.github.permissions` e
-riavvia. Se manca il permesso GitHub risponde 422 e nessun token viene emesso.
+**Reading a PR's CI.** For the agent to see check results (`gh pr checks`, run logs)
+it needs `checks`, `statuses` and `actions` set to `read`. Apps created from the console already request them; an App
+created earlier must be updated by hand: on GitHub, _Settings → Developer settings → GitHub Apps →_ your App →
+_Permissions_, set Checks, Commit statuses and Actions to _Read-only_ and accept the change
+in the installation. Then add `checks`/`statuses`/`actions: "read"` to `execution.github.permissions` and
+restart. If the GitHub permission is missing, GitHub responds 422 and no token is issued.
 
-- Niente tool `push_repository`. `create_pull_request` controlla che la branch assegnata sul
-  remoto coincida con `HEAD` e che ogni nuovo commit abbia autore e committer del bot della App.
-- Il resto del perimetro lo impone GitHub: protezione del branch di default, check obbligatori,
-  nessun bypass per la App. Overlord non può impedire un `git push` nativo su un branch non protetto.
+- No `push_repository` tool. `create_pull_request` checks that the branch assigned on the
+  remote matches `HEAD` and that every new commit has the App bot as author and committer.
+- The rest of the perimeter is enforced by GitHub: default-branch protection, required checks,
+  no bypass for the App. Overlord cannot prevent a native `git push` to an unprotected branch.
 
-## Cosa riceve l'agente (harness)
+## What the agent receives (harness)
 
-- **Fiducia**: Claude Code parte con `--setting-sources user --strict-mcp-config`, quindi `CLAUDE.md`,
-  `.claude/` (regole, skill, impostazioni) e `.mcp.json` dei repository **non** entrano nel contesto.
-  Verificato con un proxy di cattura (senza i flag arrivavano al modello se presenti nella cartella
-  di lavoro). Codex ha `project_doc_max_bytes=0` per gli `AGENTS.md`. Non verificato per Codex: altri
-  file di progetto come `.codex/`.
-- **Tool**: server MCP `overlord_repositories` (repository + lavoro, filtrati per policy), `linear` solo
-  per lavori Linear, `playwright` solo con la capability `browser`.
-- **Prompt a strati**: base statica breve e una sezione per ogni capability presente
-  (`trustedAgentContext`). Lo stato del turno (piano, approvazione, verifiche) viaggia con il turno
-  (`workProgressContext`), non nel prompt di sistema, che Claude Code può fissare alla prima richiesta.
-- **Skill**: i playbook (`execution.playbooks`, campo `description` facoltativo) diventano skill a
-  richiesta. Claude Code: `CLAUDE_CONFIG_DIR/skills/<id>/SKILL.md` (solo la descrizione sta nel prompt,
-  il testo si carica quando serve; verificato). Codex non ha le skill: file in
-  `/tmp/overlord-codex/skills/` e un indice nel prompt. Quelle pertinenti alla richiesta sono
-  segnalate come tali.
+- **Trust**: Claude Code starts with `--setting-sources user --strict-mcp-config`, so `CLAUDE.md`,
+  `.claude/` (rules, skills, settings) and `.mcp.json` from repositories do **not** enter the context.
+  Verified with a capture proxy (without the flags they reached the model if present in the working
+  folder). Codex has `project_doc_max_bytes=0` for `AGENTS.md`. Not verified for Codex: other
+  project files such as `.codex/`.
+- **Tools**: `overlord_repositories` MCP server (repositories + job, filtered by policy), `linear` only
+  for Linear jobs, `playwright` only with the `browser` capability.
+- **Layered prompt**: a short static base and one section for each capability present
+  (`trustedAgentContext`). The turn state (plan, approval, verification) travels with the turn
+  (`workProgressContext`), not in the system prompt, which Claude Code may pin at the first request.
+- **Skills**: playbooks (`execution.playbooks`, optional `description` field) become on-demand
+  skills. Claude Code: `CLAUDE_CONFIG_DIR/skills/<id>/SKILL.md` (only the description is in the prompt,
+  the text is loaded when needed; verified). Codex has no skills: files in
+  `/tmp/overlord-codex/skills/` and an index in the prompt. Those relevant to the request are
+  flagged as such.

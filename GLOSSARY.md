@@ -1,57 +1,57 @@
 # Overlord
 
-Software factory personale: riceve lavoro da tracker e chat e lo fa eseguire ad agenti in ambienti isolati.
+Personal software factory: receives work from trackers and chat and has agents carry it out in isolated environments.
 
-## Esecuzione
+## Execution
 
-**Backend di esecuzione**:
-Il sistema che ospita gli ambienti dei Work (Docker locale, Docker via SSH, Kubernetes), identificato da una chiave.
+**Execution backend**:
+The system that hosts the environments of Works (local Docker, Docker over SSH, Kubernetes), identified by a key.
 _Avoid_: runtime, worker
 
-**Capability del backend**:
-Ciò che un backend dichiara di saper fare; il controller decide in base a essa, mai in base alla chiave del backend.
+**Backend capability**:
+What a backend declares it can do; the controller decides based on it, never on the backend's key.
 
 **Blueprint**:
-La ricetta da cui si ottiene l'immagine di un ambiente: immagine di base, installazione, setup, verifica.
+The recipe from which an environment's image is obtained: base image, installation, setup, verification.
 _Avoid_: Dockerfile
 
-**Immagine agente**:
-L'immagine ufficiale pubblicata con ogni versione di Overlord, con gli strumenti che usano gli agenti; base predefinita di ogni ambiente.
-_Avoid_: immagine bundled, base image
+**Agent image**:
+The official image published with every Overlord release, with the tools agents use; the default base of every environment.
+_Avoid_: bundled image, base image
 
-**Variante toolchain**:
-Un'immagine agente con una combinazione fissa di toolchain già installate, scelta dal rilevamento della toolchain al posto di installarla nell'ambiente.
-_Avoid_: preset (sono i passi di installazione, non l'immagine)
+**Toolchain variant**:
+An agent image with a fixed combination of pre-installed toolchains, chosen by toolchain detection instead of installing the toolchain in the environment.
+_Avoid_: preset (those are the installation steps, not the image)
 
-**Abbinamento workspace↔backend**:
-Il provider di workspace che un backend usa, fissato quando il backend viene registrato.
+**Workspace↔backend pairing**:
+The workspace provider a backend uses, fixed when the backend is registered.
 
-**Endpoint d'esecuzione**:
-La superficie del controller che un agente chiama durante un'esecuzione (strumenti, Linear, credenziali GitHub), autorizzata dal token d'esecuzione.
-_Avoid_: tools URL, API strumenti
+**Execution endpoint**:
+The controller surface an agent calls during an execution (tools, Linear, GitHub credentials), authorized by the execution token.
+_Avoid_: tools URL, tools API
 
-**Token d'esecuzione**:
-La credenziale che il controller rilascia a una singola esecuzione per usare l'endpoint d'esecuzione; vale finché l'esecuzione è attiva.
-_Avoid_: token del Work, repository tools token
+**Execution token**:
+The credential the controller issues to a single execution to use the execution endpoint; valid while the execution is active.
+_Avoid_: Work token, repository tools token
 
-**Rete isolata** (`isolated`):
-Un ambiente senza alcuna rete: né internet, né il controller, né DNS. Nessun agente può usarla, perché ogni agente chiede `egress`.
-_Avoid_: rete solo-controller
+**Isolated network** (`isolated`):
+An environment with no network at all: no internet, no controller, no DNS. No agent can use it, because every agent requests `egress`.
+_Avoid_: controller-only network
 
-**Rete in uscita** (`egress`):
-Un ambiente con accesso a internet e all'endpoint d'esecuzione del controller; la rete interna dell'installazione può restare esclusa.
-_Avoid_: rete aperta, bridge
+**Outbound network** (`egress`):
+An environment with access to the internet and to the controller's execution endpoint; the installation's internal network can stay excluded.
+_Avoid_: open network, bridge
 
 **Readiness check**:
-Una singola verifica di ciò che serve perché un agente possa partire, con l'esito e il rimedio.
+A single check of what an agent needs in order to start, with its outcome and remedy.
 _Avoid_: spawn check, preflight check
 
-## Credenziali
+## Credentials
 
-**Login dell'agente**:
-La credenziale con cui un agente si autentica presso il proprio fornitore: login ChatGPT per Codex, token OAuth per Claude. Uno solo per agente.
+**Agent login**:
+The credential an agent uses to authenticate with its own vendor: ChatGPT login for Codex, OAuth token for Claude. Exactly one per agent.
 _Avoid_: API key, access token
 
-**Lease del login Codex**:
-Il diritto esclusivo, per una sola esecuzione Codex alla volta, di usare e rinnovare il login ChatGPT.
+**Codex login lease**:
+The exclusive right, held by one Codex execution at a time, to use and refresh the ChatGPT login.
 _Avoid_: lock, mutex
