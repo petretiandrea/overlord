@@ -1,9 +1,15 @@
 name: Release
 
-# A vX.Y.Z tag publishes every image of that version to GHCR (ADR 0014).
+# A vX.Y.Z tag publishes every artifact of that version to GHCR (ADR 0014): the controller image,
+# the agent image with its toolchain variants (all multi-arch) and the Helm chart (OCI).
+# Each architecture is built on a native runner (no QEMU), pushed with an `-amd64` / `-arm64`
+# suffix and then merged into the final multi-arch tag.
 on:
   push:
     tags: ["v*"]
+  # Started by semantic-release (a tag pushed with GITHUB_TOKEN triggers no workflow), or by hand
+  # on an existing tag: run it with the tag selected as the ref.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -31,68 +37,134 @@ jobs:
           node deploy/bump-version.mjs --check
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "owner=${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_OUTPUT"
+      - uses: azure/setup-helm@v4
+      - name: Log in to GHCR
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | helm registry login "$REGISTRY" --username "${{ github.actor }}" --password-stdin
+      - uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # Nothing is overwritten: a published version is immutable.
+      - name: Refuse to overwrite a published version
+        run: |
+          owner="${{ steps.v.outputs.owner }}"; version="${{ steps.v.outputs.version }}"
+          refs=("$REGISTRY/$owner/overlord:$version")
+          for suffix in "" -go -python -go-python; do refs+=("$REGISTRY/$owner/overlord-agent:$version$suffix"); done
+          for ref in "${refs[@]}"; do
+            if docker buildx imagetools inspect "$ref" >/dev/null 2>&1; then echo "$ref already exists"; exit 1; fi
+          done
+          if helm show chart "oci://$REGISTRY/$owner/charts/overlord" --version "$version" >/dev/null 2>&1; then
+            echo "oci://$REGISTRY/$owner/charts/overlord:$version already exists"; exit 1
+          fi
 
-  controller:
+  # Controller and agent images, one native build per architecture.
+  build:
     needs: version
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: true
+      matrix:
+        arch: [amd64, arm64]
+        image:
+          - { name: overlord, context: . }
+          - { name: overlord-agent, context: packages/codex/default }
+        include:
+          - { arch: amd64, runner: ubuntu-latest }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    name: build ${{ matrix.image.name }} (${{ matrix.arch }})
     steps:
       - uses: actions/checkout@v4
-      - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Refuse to overwrite a published tag
-        run: |
-          image="$REGISTRY/${{ needs.version.outputs.owner }}/overlord:${{ needs.version.outputs.version }}"
-          if docker buildx imagetools inspect "$image" >/dev/null 2>&1; then echo "$image already exists"; exit 1; fi
       - uses: docker/build-push-action@v6
         with:
-          context: .
+          context: ${{ matrix.image.context }}
           push: true
-          platforms: linux/amd64,linux/arm64
-          tags: ${{ env.REGISTRY }}/${{ needs.version.outputs.owner }}/overlord:${{ needs.version.outputs.version }}
+          platforms: linux/${{ matrix.arch }}
+          tags: ${{ env.REGISTRY }}/${{ needs.version.outputs.owner }}/${{ matrix.image.name }}:${{ needs.version.outputs.version }}-${{ matrix.arch }}
 
-  agent:
-    needs: version
+  # Joins the two architectures under the final tag.
+  merge:
+    needs: [version, build]
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        image: [overlord, overlord-agent]
+    name: merge ${{ matrix.image }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Refuse to overwrite a published tag
-        run: |
-          for suffix in "" -go -python -go-python; do
-            image="$REGISTRY/${{ needs.version.outputs.owner }}/overlord-agent:${{ needs.version.outputs.version }}$suffix"
-            if docker buildx imagetools inspect "$image" >/dev/null 2>&1; then echo "$image already exists"; exit 1; fi
-          done
-      - name: Agent image
-        uses: docker/build-push-action@v6
+      - run: |
+          ref="$REGISTRY/${{ needs.version.outputs.owner }}/${{ matrix.image }}:${{ needs.version.outputs.version }}"
+          docker buildx imagetools create -t "$ref" "$ref-amd64" "$ref-arm64"
+          docker buildx imagetools inspect "$ref"
+
+  # Agent image variants with Go and/or Python, on top of the agent image of the same architecture.
+  toolchain:
+    needs: [version, merge]
+    strategy:
+      matrix:
+        arch: [amd64, arm64]
+        variant:
+          - { suffix: -go, go: 1, python: 0 }
+          - { suffix: -python, go: 0, python: 1 }
+          - { suffix: -go-python, go: 1, python: 1 }
+        include:
+          - { arch: amd64, runner: ubuntu-latest }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    env:
+      AGENT: ghcr.io/${{ needs.version.outputs.owner }}/overlord-agent:${{ needs.version.outputs.version }}
+    name: toolchain ${{ matrix.variant.suffix }} (${{ matrix.arch }})
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
         with:
           context: packages/codex/default
+          file: packages/codex/default/Dockerfile.toolchain
           push: true
-          platforms: linux/amd64,linux/arm64
-          tags: ${{ env.REGISTRY }}/${{ needs.version.outputs.owner }}/overlord-agent:${{ needs.version.outputs.version }}
-      - name: Toolchain variants
-        env:
-          BASE: ${{ env.REGISTRY }}/${{ needs.version.outputs.owner }}/overlord-agent:${{ needs.version.outputs.version }}
-        run: |
-          build() { # suffix go python
-            docker buildx build --platform linux/amd64,linux/arm64 --push \
-              --build-arg "BASE=$BASE" --build-arg "GO=$2" --build-arg "PYTHON=$3" \
-              -f packages/codex/default/Dockerfile.toolchain -t "$BASE$1" packages/codex/default
-          }
-          build -go 1 0
-          build -python 0 1
-          build -go-python 1 1
+          platforms: linux/${{ matrix.arch }}
+          build-args: |
+            BASE=${{ env.AGENT }}
+            GO=${{ matrix.variant.go }}
+            PYTHON=${{ matrix.variant.python }}
+          tags: ${{ env.AGENT }}${{ matrix.variant.suffix }}-${{ matrix.arch }}
 
+  merge-toolchain:
+    needs: [version, toolchain]
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        suffix: [-go, -python, -go-python]
+    name: merge toolchain ${{ matrix.suffix }}
+    steps:
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - run: |
+          ref="$REGISTRY/${{ needs.version.outputs.owner }}/overlord-agent:${{ needs.version.outputs.version }}${{ matrix.suffix }}"
+          docker buildx imagetools create -t "$ref" "$ref-amd64" "$ref-arm64"
+          docker buildx imagetools inspect "$ref"
+
+  # Helm chart as an OCI artifact, with the same version as the tag.
   chart:
     needs: version
     runs-on: ubuntu-latest
@@ -101,10 +173,6 @@ jobs:
       - uses: azure/setup-helm@v4
       - name: Log in to GHCR
         run: echo "${{ secrets.GITHUB_TOKEN }}" | helm registry login "$REGISTRY" --username "${{ github.actor }}" --password-stdin
-      - name: Refuse to overwrite a published chart
-        run: |
-          chart="oci://$REGISTRY/${{ needs.version.outputs.owner }}/charts/overlord"
-          if helm show chart "$chart" --version "${{ needs.version.outputs.version }}" >/dev/null 2>&1; then echo "$chart:${{ needs.version.outputs.version }} already exists"; exit 1; fi
       - name: Package and push
         run: |
           helm package charts/overlord --destination "$RUNNER_TEMP"
