@@ -63,8 +63,8 @@ restart. If the GitHub permission is missing, GitHub responds 422 and no token i
   Verified with a capture proxy (without the flags they reached the model if present in the working
   folder). Codex has `project_doc_max_bytes=0` for `AGENTS.md`. Not verified for Codex: other
   project files such as `.codex/`.
-- **Tools**: `overlord_repositories` MCP server (repositories + job, filtered by policy), `linear` only
-  for Linear jobs, `playwright` only with the `browser` capability.
+- **Tools**: `overlord_repositories` MCP server (repositories + Work, filtered by policy), `linear` only
+  for Linear Works, `playwright` only with the `browser` capability.
 - **Layered prompt**: a short static base and one section for each capability present
   (`trustedAgentContext`). The turn state (plan, approval, verification) travels with the turn
   (`workProgressContext`), not in the system prompt, which Claude Code may pin at the first request.

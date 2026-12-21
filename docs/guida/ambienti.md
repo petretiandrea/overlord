@@ -69,12 +69,12 @@ first execution (or the check) detects it and also rebuilds the derived one.
 
 ## One environment, one toolchain
 
-`setup` and `verify` apply to **every** repository of the job. Repositories with different commands go on
+`setup` and `verify` apply to **every** repository of the Work. Repositories with different commands go on
 different environments (and different rules). There is no organization/repository level as in Devin.
 
 ## Toolchain detected from the repository
 
-When a job is created that names a GitHub repository (a URL in the text, or a "reference repository"
+When a Work is created that names a GitHub repository (a URL in the text, or a "reference repository"
 in the rule), Overlord reads a few version files with a read-only token of the
 App and adds to the environment the installation steps for the toolchain found:
 
@@ -85,15 +85,15 @@ App and adds to the environment the installation steps for the toolchain found:
 | `.python-version`, `pyproject.toml`, `requirements.txt` | Python    | Debian's `python3`, `pip`, `venv` (the requested version is read but not yet honored)        |
 
 The repository content only chooses **one of the fixed presets**: no command is ever taken from the
-repository. The job keeps the environment thus extended, so the image is the one it needs
-(it becomes a new image, built at the first job) and an already created job does not change. A
+repository. The Work keeps the environment thus extended, so the image is the one it needs
+(it becomes a new image, built at the first Work) and an already created Work does not change. A
 repository not visible to the App, an error or more than 10 seconds add nothing. It is turned off with
 `execution.detectToolchains: false`. If the environment already installs the toolchain by hand, the steps are
 not duplicated only if identical to the presets.
 
 ## Shared cache: risk
 
-The `/cache` volume is shared among jobs that use the same image. A cache poisoned by a
+The `/cache` volume is shared among Works that use the same image. A cache poisoned by a
 hostile repository can be read by another. Use distinct blueprints (and therefore caches) for
 repositories with different trust levels, or `cache: false`.
 
@@ -106,7 +106,7 @@ repositories with different trust levels, or `cache: false`.
 | `maintenance`                                | `setup`                                                                               |
 | `knowledge` (references, not executed)       | per-repository notes and playbooks/skills; `verify` is instead **executed** by Overlord |
 | Enterprise/organization/repository levels    | one level: the environment                                                            |
-| Snapshot with repositories and dependencies  | not done: repositories are cloned for every job, the cache shortens installation      |
+| Snapshot with repositories and dependencies  | not done: repositories are cloned for every Work, the cache shortens installation      |
 | Encrypted secrets                            | not done                                                                              |
 
 ## Not done

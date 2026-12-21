@@ -4,22 +4,22 @@ Start the services with [Compose](../compose.md). Open http://127.0.0.1:3000/ an
 
 ## Manual start
 
-In Agents, configure instructions and model. In Jobs, describe the request and choose:
+In Agents, configure instructions and model. In Works, describe the request and choose:
 
 - Agent: reusable instructions and model.
-- File space: persistent storage, independent of repositories. Configuration is available in Job files.
-- Reference repositories: optional, more than one is allowed. The agent searches the GitHub App catalog and adds checkouts during the job.
+- File space: persistent storage, independent of repositories. Configuration is available in Work files.
+- Reference repositories: optional, more than one is allowed. The agent searches the GitHub App catalog and adds checkouts during the Work.
 - Environment: image and backend with the necessary tools.
 
-Press Start job. The new Work appears in the same list as Linear requests.
+Press Start Work. The new Work appears in the same list as Linear requests.
 Repositories and file space are optional; compatible storage is chosen automatically.
 You do not need to choose a delivery type: state in the request whether you want analysis, changes, a PR or updates.
 No future scheduling or recurrence is available.
 
-Select a job to see the conversation, plan, verification and confirmed links. The plan is updated by the agent for multi-step tasks;
+Select a Work to see the conversation, plan, verification and confirmed links. The plan is updated by the agent for multi-step tasks;
 verification shows recorded checks with command and result. The absence of verification does not mean it passed.
 Continue conversation sends a message in the same context. While running, it is queued for the next turn.
-Manage job allows retrying after an error, closing or interrupting. Reopen job keeps files and conversation.
+Manage Work allows retrying after an error, closing or interrupting. Reopen Work keeps files and conversation.
 
 ## Linear
 
@@ -30,7 +30,7 @@ No rules, or ambiguous rules: no agent starts; the request appears in Linear Rul
 
 ## Files and environments
 
-Job files shows the job folders: more jobs produce more folders.
+Work files shows the Work folders: more Works produce more folders.
 Available shows ready files, Archived shows preserved files, All combines both categories.
-Stopping an environment does not delete files. The archive is restored when the job restarts.
+Stopping an environment does not delete files. The archive is restored when the Work restarts.
 Definitions and running environments are on the Environments page.

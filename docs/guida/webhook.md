@@ -64,7 +64,7 @@ interface Provider {
 GitHub, Linear, Slack and generic webhooks are built-in providers (`src/builtin-providers.ts`).
 It is controller code, not a plugin: see [ADR 0006](../adr/0006-provider.md).
 
-## Scheduled jobs
+## Scheduled Works
 
 `execution.schedules` starts a Work at fixed times (5-field cron, **always in UTC**):
 
@@ -87,7 +87,7 @@ of week are restricted, it is enough for either to match (classic cron).
 
 - Each schedule-minute pair has a fixed idempotency key: a restart or a second
   controller never creates two Works for the same time.
-- **Missed times are not recovered.** If the controller is off at 07:00, that job does not start
+- **Missed times are not recovered.** If the controller is off at 07:00, that Work does not start
   on restart. A late tick still evaluates the last 5 minutes.
 - Each run starts a new Work; if the previous one is still running, it is not stopped.
 - `enabled: false` suspends a
@@ -121,7 +121,7 @@ The `deploy/orchestration.json` seed includes them.
 - The destination is fixed when the Work is created: the agent cannot hijack the reply (the
   policy compares publisher and destination with the stored ones).
 - GitHub is idempotent: a hidden marker in the comment avoids duplicates on retries.
-- Slack cannot be queried by key: if delivery fails it is not retried automatically, the job goes
+- Slack cannot be queried by key: if delivery fails it is not retried automatically, the Work goes
   to "needs attention".
 - A failed execution also publishes the reply, with the reason.
 
@@ -138,5 +138,5 @@ The **Automations** page (side menu) shows and edits all this without touching t
 
 **Changes take effect immediately, with no restart**, but only for these three sections (`channels`, `webhooks`,
 `schedules`). The rest of `execution` (permissions, credentials, budgets...) and the secrets still require a restart,
-on purpose: whoever has the API token can change _who_ starts jobs and _from where_, not what they can do.
+on purpose: whoever has the API token can change _who_ starts Works and _from where_, not what they can do.
 API: `GET/PUT /automation` (with `expectedRevision`, like the other definitions).

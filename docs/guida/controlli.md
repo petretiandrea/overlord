@@ -1,7 +1,7 @@
 # Controls and advanced agents
 
 Configuration under `execution` in `orchestration.json` (or from the console). Changing a value
-applies to subsequent jobs; permissions and backend require a restart.
+applies to subsequent Works; permissions and backend require a restart.
 
 ## Setup and verification
 

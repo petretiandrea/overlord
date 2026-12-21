@@ -113,7 +113,7 @@ export class LinearAdapter {
     await (
       await this.executionClient(organizationId)
     ).addSessionExternalUrl(sessionId, {
-      label: "Apri Overlord",
+      label: "Open Overlord",
       url: url.href,
     });
   }

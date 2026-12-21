@@ -26,7 +26,7 @@ test("session external URL preserves other links and repeated attachment perform
     },
   } as never);
   const link = {
-    label: "Apri Overlord",
+    label: "Open Overlord",
     url: "https://overlord.example/app/dashboard?work=work-id",
   };
   await client.addSessionExternalUrl("session", link);
@@ -51,7 +51,7 @@ test("session external URL rejects unsuccessful provider mutation for durable re
   } as never);
   await assert.rejects(
     client.addSessionExternalUrl("session", {
-      label: "Apri Overlord",
+      label: "Open Overlord",
       url: "https://overlord.example/app/dashboard?work=id",
     }),
     /agentSessionUpdate failed/,

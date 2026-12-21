@@ -3,19 +3,19 @@
 All protected routes require `Authorization: Bearer $OVERLORD_API_TOKEN`. Errors have the
 form `{ "error": "..." }` (404 not found, 409 conflict, 422 invalid request).
 
-## Jobs
+## Works
 
 | Method and path              | Purpose                                                                                                                                                                                                                  |
 | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `POST /work`                 | Creates a job: `{prompt, agentId, environmentId, workspaceId?, bindingId?, idempotencyKey?, repositoryHints?}`. With the same `idempotencyKey` and the same body it returns the same job; a different body → 409.          |
-| `GET /work`                  | List of jobs.                                                                                                                                                                                                            |
+| `POST /work`                 | Creates a Work: `{prompt, agentId, environmentId, workspaceId?, bindingId?, idempotencyKey?, repositoryHints?}`. With the same `idempotencyKey` and the same body it returns the same Work; a different body → 409.          |
+| `GET /work`                  | List of Works.                                                                                                                                                                                                            |
 | `GET /work/:id`              | Detail: inputs, executions (with `usage`), outbox, workspace, `recovery`.                                                                                                                                                |
 | `GET /work/:id/events`       | SSE stream: sends the whole detail on every change (activity, plan, status). Heartbeat every 15 s. Use `curl -N` or `fetch` with an authorization header.                                                                |
 | `GET /work/:id/diff`         | Changes (`git status`/`diff`) of the workspace repositories, read-only. Only while an execution is in progress (409 otherwise).                                                                                          |
 | `POST /work/:id/turns`       | Next message `{prompt, idempotencyKey?}`. If the agent is working it is queued and read at the next turn (it does not interrupt the turn in progress).                                                                   |
 | `POST /work/:id/approval`    | `{decision: "approve"\|"reject", note?}` for plan approval.                                                                                                                                                              |
 | `POST /work/:id/reconcile`   | Read-only check of external deliveries.                                                                                                                                                                                  |
-| `GET /usage`                 | Tokens, cost and time per job, per agent and totals.                                                                                                                                                                     |
+| `GET /usage`                 | Tokens, cost and time per Work, per agent and totals.                                                                                                                                                                     |
 | `GET/POST/DELETE /knowledge` | Per-repository notes (`{repository?, text}`), see below.                                                                                                                                                                 |
 | `GET /health`                | `{ok, engine}`; 503 if the engine is not healthy.                                                                                                                                                                        |
 
@@ -25,8 +25,8 @@ form `{ "error": "..." }` (404 not found, 409 conflict, 422 invalid request).
 2. In the GitHub App: webhook URL `https://<host>/github/webhook`, same secret, read permissions for
    _Pull requests_, _Issues_ and _Checks_, events `pull_request_review`,
    `pull_request_review_comment`, `issue_comment`, `check_run`, `issues`.
-3. PRs created by Overlord are recorded on the job. Reviews (with text or change requests),
-   comments and failed checks (`failure`, `timed_out`, `action_required`) **reopen the job** with a
+3. PRs created by Overlord are recorded on the Work. Reviews (with text or change requests),
+   comments and failed checks (`failure`, `timed_out`, `action_required`) **reopen the Work** with a
    new turn. Bot messages are ignored. Limit: `execution.maxFollowUps` (default 3) per PR;
    beyond the limit the event is ignored.
 
@@ -35,21 +35,21 @@ The App's automatic creation manifest does not yet enable the webhook: configure
 ## Costs and budget
 
 `execution.budget` (all optional): `maxTokens`, `maxCostUsd`, `maxExecutions`, `maxMinutes`, summed
-over the job's **already completed** executions. When exceeded, the new execution fails with
-"Job budget exceeded" and the job needs attention. The check happens at the start of an
+over the Work's **already completed** executions. When exceeded, the new execution fails with
+"Work budget exceeded" and the Work needs attention. The check happens at the start of an
 execution, not mid-turn: a single turn can exceed the limit. Claude Code reports cost in
 USD; Codex only tokens. Console → "Costs".
 
 ## Knowledge and playbooks
 
 - **Playbooks** (`execution.playbooks`): `{id, match, instructions}`. If the (case-insensitive) regex
-  matches the job's first request, the instructions enter the trusted prompt.
-- **Notes** (`/knowledge`): global or per repository (`owner/name`); a job receives them if its
+  matches the Work's first request, the instructions enter the trusted prompt.
+- **Notes** (`/knowledge`): global or per repository (`owner/name`); a Work receives them if its
   `repositoryHints` contains the repository. Those from administrators are project instructions.
-- **Agent memory**: the `remember_note` tool saves short facts for future jobs. They are
+- **Agent memory**: the `remember_note` tool saves short facts for future Works. They are
   shown as _unverified hints_, never as instructions, reject obvious secrets and are
   limited to 30 per scope. Delete them with `DELETE /knowledge/:id`.
-- Everything is pinned at the start of the job's session: later changes apply to new jobs.
+- Everything is pinned at the start of the Work's session: later changes apply to new Works.
 
 ## Entry channels
 
@@ -64,10 +64,10 @@ Configuration in `execution.channels`; an empty `allowedUsers` denies everyone.
 ```
 
 - **GitHub issue**: a `/overlord <request>` comment on an issue (not on a PR) or the `overlord`
-  label starts a job with the issue's title and text; it uses the same webhook as above. The
+  label starts a Work with the issue's title and text; it uses the same webhook as above. The
   result is reported by the agent with `gh issue comment`.
 - **Slack**: `SLACK_SIGNING_SECRET` (required) and `SLACK_BOT_TOKEN` (optional, for the
   acknowledgement reply). Events API → `https://<host>/slack/events`, event `app_mention`. The signature and the
   5-minute window are verified. Overlord replies only with "Request received"; the final
   result is **not** yet published to Slack.
-- Every event has an idempotency key: redeliveries do not duplicate jobs.
+- Every event has an idempotency key: redeliveries do not duplicate Works.

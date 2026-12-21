@@ -6,7 +6,7 @@ A single v2 engine for manual and Linear requests. A single Agents catalog and a
 | ---------------------------------- | -------------------------------- |
 | Always start via Compose           | [Docker Compose](../compose.md)  |
 | Install on Kubernetes (Helm)       | [Kubernetes](kubernetes.md)      |
-| Start jobs and follow results      | [Usage](utilizzo.md)             |
+| Start Works and follow results      | [Usage](utilizzo.md)             |
 | Connect Linear to agents           | [Agents and Rules](trigger.md)   |
 | Start Work from other services     | [Webhooks and providers](webhook.md) |
 | Understand the components          | [Architecture](architettura.md)  |

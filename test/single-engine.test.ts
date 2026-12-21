@@ -465,7 +465,7 @@ test("Linear session links exact Work; failed link retries without duplicating i
     assert.equal(links.length, 2);
     assert.deepEqual(links[1], {
       session: "session",
-      label: "Apri Overlord",
+      label: "Open Overlord",
       url: "https://overlord.example/app/dashboard?work=" + work.id,
     });
     await f.scheduler.tick();
