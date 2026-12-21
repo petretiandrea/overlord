@@ -36,16 +36,16 @@ type Page =
   | "usage";
 
 const navigation = [
-  { id: "dashboard", label: "Lavori", icon: Activity, group: "LAVORO" },
-  { id: "usage", label: "Costi", icon: Coins, group: "LAVORO" },
-  { id: "setup", label: "Configurazione guidata", icon: Rocket, group: "CONFIGURAZIONE" },
-  { id: "agents", label: "Agenti", icon: Bot, group: "CONFIGURAZIONE" },
-  { id: "environments", label: "Ambienti", icon: Server, group: "CONFIGURAZIONE" },
-  { id: "workspaces", label: "File dei lavori", icon: Boxes, group: "CONFIGURAZIONE" },
-  { id: "projects", label: "Repository", icon: FolderGit2, group: "CONFIGURAZIONE" },
-  { id: "integrations", label: "Connessioni", icon: KeyRound, group: "COLLEGAMENTI" },
-  { id: "automation", label: "Automazioni", icon: Workflow, group: "AVVIO AUTOMATICO" },
-  { id: "orchestration", label: "Regole Linear", icon: Settings2, group: "AVVIO AUTOMATICO" },
+  { id: "dashboard", label: "Works", icon: Activity, group: "WORK" },
+  { id: "usage", label: "Costs", icon: Coins, group: "WORK" },
+  { id: "setup", label: "Guided Setup", icon: Rocket, group: "CONFIGURATION" },
+  { id: "agents", label: "Agents", icon: Bot, group: "CONFIGURATION" },
+  { id: "environments", label: "Environments", icon: Server, group: "CONFIGURATION" },
+  { id: "workspaces", label: "Work Files", icon: Boxes, group: "CONFIGURATION" },
+  { id: "projects", label: "Repository", icon: FolderGit2, group: "CONFIGURATION" },
+  { id: "integrations", label: "Connections", icon: KeyRound, group: "CONNECTIONS" },
+  { id: "automation", label: "Automations", icon: Workflow, group: "AUTO-START" },
+  { id: "orchestration", label: "Linear Rules", icon: Settings2, group: "AUTO-START" },
 ] as const;
 
 function pageFromPath(): Page {
@@ -79,7 +79,7 @@ export function App() {
         setConnected(false);
         setError(
           reason instanceof ApiError && reason.status === 401
-            ? "Token amministrativo non valido."
+            ? "Invalid admin token."
             : String(reason),
         );
       });
@@ -104,10 +104,10 @@ export function App() {
           <span>OVERLORD</span>
         </div>
         <form className="login-card" onSubmit={connect}>
-          <p className="eyebrow">ACCESSO LOCALE</p>
-          <h1>Accedi a Overlord</h1>
-          <p>Inserisci il token amministrativo mostrato all’avvio di Overlord.</p>
-          <label htmlFor="token">Token amministrativo</label>
+          <p className="eyebrow">LOCAL ACCESS</p>
+          <h1>Sign in to Overlord</h1>
+          <p>Enter the admin token shown when Overlord starts.</p>
+          <label htmlFor="token">Admin token</label>
           <input
             id="token"
             type="password"
@@ -122,17 +122,17 @@ export function App() {
             </p>
           )}
           <button className="button button-primary" type="submit">
-            Apri Overlord
+            Open Overlord
           </button>
         </form>
-        <p className="login-footnote">Le credenziali restano in questa scheda del browser.</p>
+        <p className="login-footnote">Credentials stay in this browser tab.</p>
       </main>
     );
 
   return (
     <div className="app-shell">
       <a className="skip-link" href="#main">
-        Vai al contenuto
+        Skip to content
       </a>
       <aside className="sidebar">
         <div className="brand">
@@ -140,10 +140,10 @@ export function App() {
             <ShieldCheck size={21} />
           </span>
           <span>
-            OVERLORD<small>AGENTI DI SVILUPPO</small>
+            OVERLORD<small>DEVELOPMENT AGENTS</small>
           </span>
         </div>
-        <nav aria-label="Navigazione principale">
+        <nav aria-label="Main navigation">
           {navigation.map(({ id, label, icon: Icon, group }, index) => (
             <div key={id} className="nav-entry">
               {group !== navigation[index - 1]?.group && <p className="nav-caption">{group}</p>}
@@ -159,7 +159,7 @@ export function App() {
           ))}
         </nav>
         <div className="sidebar-bottom">
-          <span className="online-dot" /> Sistema operativo{" "}
+          <span className="online-dot" /> System operational{" "}
           <button
             onClick={() => {
               sessionStorage.removeItem("overlord-token");
@@ -168,7 +168,7 @@ export function App() {
               setConnected(false);
             }}
           >
-            Esci
+            Sign out
           </button>
         </div>
       </aside>

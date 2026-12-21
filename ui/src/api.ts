@@ -48,7 +48,7 @@ export async function api<T>(path: string, options: RequestInit = {}): Promise<T
 }
 
 export function date(value: string): string {
-  return new Date(value).toLocaleString("it-IT", { dateStyle: "short", timeStyle: "short" });
+  return new Date(value).toLocaleString("en-US", { dateStyle: "short", timeStyle: "short" });
 }
 
 /** Streams server-sent events with the admin token (EventSource cannot send headers). */

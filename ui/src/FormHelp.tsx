@@ -1,21 +1,21 @@
 export const lifecycleHelp = [
   {
     value: "per_execution",
-    label: "Nuovo per ogni esecuzione",
+    label: "New for each run",
     description:
-      "Crea ambiente nuovo a ogni turno e lo spegne alla fine. File del lavoro vengono conservati.",
+      "Creates a new environment for every turn and shuts it down at the end. Work files are kept.",
   },
   {
     value: "per_work",
-    label: "Riusa per lo stesso lavoro",
+    label: "Reuse for the same Work",
     description:
-      "Riusa ambiente tra turni dello stesso lavoro, entro limiti di inattività e durata.",
+      "Reuses the environment across turns of the same Work, within idle and duration limits.",
   },
   {
     value: "persistent",
-    label: "Persistente e riservato",
+    label: "Persistent and dedicated",
     description:
-      "Riserva ambiente a singolo lavoro e responsabile. Può restare acceso dopo chiusura, entro limiti impostati; non viene condiviso con altri lavori.",
+      "Dedicates the environment to a single Work and owner. It can stay running after the Work closes, within the configured limits; it is never shared with other Works.",
   },
 ];
 

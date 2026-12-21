@@ -38,7 +38,7 @@ export function parseFilters(text: string): WebhookFilter[] {
     const exists = /^(\S+)\s+(exists|missing)$/.exec(line);
     if (exists) return { path: exists[1], exists: exists[2] === "exists" };
     const match = /^(\S+)\s+(!=|=|~|contains)\s+(.+)$/.exec(line);
-    if (!match) throw new Error(`Filtro non valido: ${line}`);
+    if (!match) throw new Error(`Invalid filter: ${line}`);
     const [, path, op, value] = match;
     return {
       path,
@@ -75,7 +75,7 @@ function ReplyFields({
   return (
     <>
       <label>
-        Dove pubblicare il risultato
+        Where to post the result
         <select
           value={value?.provider ?? ""}
           onChange={(e) =>
@@ -88,15 +88,15 @@ function ReplyFields({
             )
           }
         >
-          <option value="">Da nessuna parte</option>
-          <option value="slack">Canale Slack</option>
-          <option value="github">Issue o PR GitHub</option>
+          <option value="">Nowhere</option>
+          <option value="slack">Slack channel</option>
+          <option value="github">GitHub issue or PR</option>
         </select>
       </label>
       {value?.provider === "slack" && (
         <>
           <label>
-            ID canale (es. C0123456)
+            Channel ID (e.g. C0123456)
             <input
               required
               value={value.channel}
@@ -104,7 +104,7 @@ function ReplyFields({
             />
           </label>
           <label>
-            Thread (opzionale, es. 1731900000.000100)
+            Thread (optional, e.g. 1731900000.000100)
             <input
               value={value.thread ?? ""}
               onChange={(e) => onChange({ ...value, thread: e.target.value || undefined })}
@@ -115,7 +115,7 @@ function ReplyFields({
       {value?.provider === "github" && (
         <>
           <label>
-            Repository (owner/nome)
+            Repository (owner/name)
             <input
               required
               value={value.repository}
@@ -123,7 +123,7 @@ function ReplyFields({
             />
           </label>
           <label>
-            Numero issue o PR
+            Issue or PR number
             <input
               type="number"
               min={1}
@@ -194,17 +194,17 @@ export function AutomationPage() {
   return (
     <>
       <PageHeader
-        eyebrow="Avvio automatico"
-        title="Automazioni"
-        description="Cosa avvia un lavoro e dove torna la risposta: provider collegati, webhook, pianificazioni e canali. Le modifiche valgono subito, senza riavvio."
+        eyebrow="Auto-start"
+        title="Automations"
+        description="What starts a Work and where the reply goes: connected providers, webhooks, schedules and channels. Changes take effect immediately, with no restart."
       />
       <div className="actions-row" role="tablist">
         {(
           [
             ["providers", "Provider"],
             ["webhooks", `Webhook (${data.webhooks.length})`],
-            ["schedules", `Pianificazioni (${data.schedules.length})`],
-            ["channels", "Canali"],
+            ["schedules", `Schedules (${data.schedules.length})`],
+            ["channels", "Channels"],
           ] as const
         ).map(([id, label]) => (
           <button
@@ -250,7 +250,7 @@ export function AutomationPage() {
           agents={agents}
           environments={environments}
           busy={busy}
-          onSave={(channels) => save({ channels }, "Canali salvati.")}
+          onSave={(channels) => save({ channels }, "Channels saved.")}
         />
       )}
     </>
@@ -265,7 +265,7 @@ function Providers({ providers }: { providers: ProviderStatus[] }) {
         <Panel
           key={provider.id}
           title={provider.label}
-          action={<Badge value={provider.configured ? "pronto" : "da configurare"} />}
+          action={<Badge value={provider.configured ? "Ready" : "Not configured"} />}
         >
           {provider.checks.map((check) => (
             <p key={check.name}>
@@ -280,13 +280,14 @@ function Providers({ providers }: { providers: ProviderStatus[] }) {
           ))}
           {provider.activity.map((entry) => (
             <p key={entry.id}>
-              <strong>{entry.id}</strong>: {entry.result ?? "nessuna attività"}
+              <strong>{entry.id}</strong>: {entry.result ?? "no activity"}
               {entry.at ? ` · ${new Date(entry.at).toLocaleString()}` : ""}
             </p>
           ))}
           {provider.id !== "schedules" && provider.checks.length > 0 && (
             <p className="helper">
-              I segreti stanno nell'ambiente del controller: qui si vede solo se sono presenti.
+              Secrets live in the controller's environment: here you only see whether they are
+              present.
             </p>
           )}
         </Panel>
@@ -317,9 +318,9 @@ function Pickers({
   return (
     <>
       <label>
-        Agente
+        Agent
         <select required value={agentId} onChange={(e) => onChange({ agentId: e.target.value })}>
-          <option value="">Scegli…</option>
+          <option value="">Choose…</option>
           {agents.map((agent) => (
             <option key={agent.id} value={agent.id}>
               {agent.name}
@@ -328,13 +329,13 @@ function Pickers({
         </select>
       </label>
       <label>
-        Ambiente
+        Environment
         <select
           required
           value={environmentId}
           onChange={(e) => onChange({ environmentId: e.target.value })}
         >
-          <option value="">Scegli…</option>
+          <option value="">Choose…</option>
           {environments.map((id) => (
             <option key={id} value={id}>
               {id}
@@ -377,11 +378,10 @@ function Webhooks({
     setProblem("");
   };
   return (
-    <Panel title="Webhook firmati">
+    <Panel title="Signed webhooks">
       <p>
-        Qualunque servizio che firma il corpo con HMAC-SHA256 può avviare un lavoro. Il segreto è il
-        nome di una variabile d'ambiente del controller, mai il valore. URL:{" "}
-        <code>/webhooks/&lt;id&gt;</code>.
+        Any service that signs the body with HMAC-SHA256 can start a Work. The secret is the name of
+        a controller environment variable, never the value. URL: <code>/webhooks/&lt;id&gt;</code>.
       </p>
       <div className="actions-row">
         {items.map((item) => (
@@ -398,11 +398,11 @@ function Webhooks({
             setProblem("");
           }}
         >
-          Nuovo webhook
+          New webhook
         </button>
       </div>
       {!items.length && !editing && (
-        <Empty title="Nessun webhook" description="Compila il modulo per aggiungerne uno." />
+        <Empty title="No webhooks" description="Fill in the form to add one." />
       )}
       <form
         className="form-grid"
@@ -427,7 +427,7 @@ function Webhooks({
           };
           void onSave(
             [...items.filter((item) => item.id !== form.id), next],
-            `Webhook ${form.id} salvato.`,
+            `Webhook ${form.id} saved.`,
           )
             .then(() => setEditing(true))
             .catch(() => {});
@@ -435,7 +435,7 @@ function Webhooks({
       >
         {problem && <Notice tone="error">{problem}</Notice>}
         <label>
-          Identificativo (minuscole, cifre, - e _)
+          Identifier (lowercase letters, digits, - and _)
           <input
             required
             disabled={editing}
@@ -444,7 +444,7 @@ function Webhooks({
           />
         </label>
         <label>
-          Variabile d'ambiente del segreto
+          Secret environment variable
           <input
             required
             placeholder="SENTRY_WEBHOOK_SECRET"
@@ -453,7 +453,7 @@ function Webhooks({
           />
         </label>
         <label>
-          Header della firma
+          Signature header
           <input
             required
             value={form.signatureHeader}
@@ -461,26 +461,26 @@ function Webhooks({
           />
         </label>
         <label>
-          Percorso del tipo di evento (opzionale, es. type)
+          Event type path (optional, e.g. type)
           <input
             value={form.eventPath ?? ""}
             onChange={(e) => setForm({ ...form, eventPath: e.target.value })}
           />
         </label>
         <label>
-          Tipi accettati (separati da virgola, vuoto = tutti)
+          Accepted types (comma-separated, empty = all)
           <input
             value={(form.events ?? []).join(", ")}
             onChange={(e) => setForm({ ...form, events: list(e.target.value) })}
           />
         </label>
         <label>
-          Filtri (uno per riga: <code>percorso = valore</code>, <code>!=</code>, <code>~</code>{" "}
-          regex, <code>contains</code>, <code>exists</code>)
+          Filters (one per line: <code>path = value</code>, <code>!=</code>, <code>~</code> regex,{" "}
+          <code>contains</code>, <code>exists</code>)
           <textarea value={filters} onChange={(e) => setFilters(e.target.value)} />
         </label>
         <label>
-          Compito (usa <code>{"{{percorso.nel.payload}}"}</code>)
+          Task (use <code>{"{{path.in.payload}}"}</code>)
           <textarea
             required
             value={form.template}
@@ -488,14 +488,14 @@ function Webhooks({
           />
         </label>
         <label>
-          Percorso dell'identificativo evento (evita doppioni; vuoto = hash del corpo)
+          Event identifier path (prevents duplicates; empty = body hash)
           <input
             value={form.idempotencyPath ?? ""}
             onChange={(e) => setForm({ ...form, idempotencyPath: e.target.value })}
           />
         </label>
         <label>
-          Percorso del timestamp (anti-replay, opzionale)
+          Timestamp path (anti-replay, optional)
           <input
             value={form.timestampPath ?? ""}
             onChange={(e) => setForm({ ...form, timestampPath: e.target.value })}
@@ -503,7 +503,7 @@ function Webhooks({
         </label>
         {form.timestampPath && (
           <label>
-            Tolleranza (secondi)
+            Tolerance (seconds)
             <input
               type="number"
               min={1}
@@ -523,7 +523,7 @@ function Webhooks({
         <ReplyFields value={form.reply} onChange={(reply) => setForm({ ...form, reply })} />
         <div className="actions-row">
           <button className="button button-primary" disabled={busy}>
-            Salva webhook
+            Save webhook
           </button>
           {editing && (
             <button
@@ -531,10 +531,10 @@ function Webhooks({
               className="button"
               disabled={busy}
               onClick={() => {
-                if (!confirm(`Eliminare il webhook ${form.id}?`)) return;
+                if (!confirm(`Delete webhook ${form.id}?`)) return;
                 void onSave(
                   items.filter((item) => item.id !== form.id),
-                  `Webhook ${form.id} eliminato.`,
+                  `Webhook ${form.id} deleted.`,
                 ).then(() => {
                   setForm(blankWebhook());
                   setFilters("");
@@ -542,7 +542,7 @@ function Webhooks({
                 });
               }}
             >
-              Elimina
+              Delete
             </button>
           )}
         </div>
@@ -575,10 +575,10 @@ function Schedules({
   const [form, setForm] = useState<ScheduleConfig>(blankSchedule());
   const [editing, setEditing] = useState(false);
   return (
-    <Panel title="Lavori pianificati">
+    <Panel title="Scheduled Works">
       <p>
-        Cron a 5 campi (minuto ora giorno mese giorno-settimana), <strong>sempre in UTC</strong>.
-        Gli orari persi mentre il controller è spento non vengono recuperati.
+        5-field cron (minute hour day month day-of-week), <strong>always in UTC</strong>. Times
+        missed while the controller is off are not made up.
       </p>
       {items.map((item) => {
         const status = statuses.find((entry) => entry.id === item.id);
@@ -594,7 +594,7 @@ function Schedules({
               {item.id}
             </button>{" "}
             <code>{item.cron}</code> · {status?.result ?? ""}
-            {status?.at ? ` · ultimo avvio ${new Date(status.at).toLocaleString()}` : ""}
+            {status?.at ? ` · last run ${new Date(status.at).toLocaleString()}` : ""}
           </p>
         );
       })}
@@ -606,14 +606,11 @@ function Schedules({
             setEditing(false);
           }}
         >
-          Nuova pianificazione
+          New schedule
         </button>
       </div>
       {!items.length && !editing && (
-        <Empty
-          title="Nessuna pianificazione"
-          description="Compila il modulo per aggiungerne una."
-        />
+        <Empty title="No schedules" description="Fill in the form to add one." />
       )}
       <form
         className="form-grid"
@@ -621,14 +618,14 @@ function Schedules({
           e.preventDefault();
           void onSave(
             [...items.filter((item) => item.id !== form.id), form],
-            `Pianificazione ${form.id} salvata.`,
+            `Schedule ${form.id} saved.`,
           )
             .then(() => setEditing(true))
             .catch(() => {});
         }}
       >
         <label>
-          Identificativo
+          Identifier
           <input
             required
             disabled={editing}
@@ -645,7 +642,7 @@ function Schedules({
           />
         </label>
         <label>
-          Compito
+          Task
           <textarea
             required
             value={form.prompt}
@@ -653,7 +650,7 @@ function Schedules({
           />
         </label>
         <label>
-          Repository di riferimento (uno per riga, URL https)
+          Reference repositories (one per line, https URL)
           <textarea
             value={(form.repositoryHints ?? []).join("\n")}
             onChange={(e) =>
@@ -678,11 +675,11 @@ function Schedules({
             checked={form.enabled}
             onChange={(e) => setForm({ ...form, enabled: e.target.checked })}
           />{" "}
-          Attiva
+          Enabled
         </label>
         <div className="actions-row">
           <button className="button button-primary" disabled={busy}>
-            Salva pianificazione
+            Save schedule
           </button>
           {editing && (
             <button
@@ -690,17 +687,17 @@ function Schedules({
               className="button"
               disabled={busy}
               onClick={() => {
-                if (!confirm(`Eliminare la pianificazione ${form.id}?`)) return;
+                if (!confirm(`Delete schedule ${form.id}?`)) return;
                 void onSave(
                   items.filter((item) => item.id !== form.id),
-                  `Pianificazione ${form.id} eliminata.`,
+                  `Schedule ${form.id} deleted.`,
                 ).then(() => {
                   setForm(blankSchedule());
                   setEditing(false);
                 });
               }}
             >
-              Elimina
+              Delete
             </button>
           )}
         </div>
@@ -739,7 +736,7 @@ function Channels({
             checked={!!channel}
             onChange={(e) => set(name, e.target.checked ? blankChannel() : undefined)}
           />{" "}
-          Abilita
+          Enable
         </label>
         {channel && (
           <div className="form-grid">
@@ -751,7 +748,7 @@ function Channels({
               onChange={(change) => set(name, { ...channel, ...change })}
             />
             <label>
-              {users} (uno per riga; vuoto = nessuno può avviare lavori)
+              {users} (one per line; empty = nobody can start Works)
               <textarea
                 value={channel.allowedUsers.join("\n")}
                 onChange={(e) => set(name, { ...channel, allowedUsers: lines(e.target.value) })}
@@ -759,7 +756,7 @@ function Channels({
             </label>
             {name === "github" && (
               <label>
-                Repository consentiti (uno per riga, vuoto = tutti)
+                Allowed repositories (one per line, empty = all)
                 <textarea
                   value={(channel.allowedRepositories ?? []).join("\n")}
                   onChange={(e) =>
@@ -779,8 +776,8 @@ function Channels({
                 checked={channel.reply !== false}
                 onChange={(e) => set(name, { ...channel, reply: e.target.checked })}
               />{" "}
-              Rispondi dove è partita la richiesta (
-              {name === "slack" ? "thread" : "commento sull'issue"})
+              Reply where the request started (
+              {name === "slack" ? "thread" : "comment on the issue"})
             </label>
           </div>
         )}
@@ -789,18 +786,14 @@ function Channels({
   };
   return (
     <>
-      {block("slack", "Slack (menzione al bot)", "ID utente Slack consentiti")}
-      {block(
-        "github",
-        "GitHub (commento /overlord o etichetta overlord)",
-        "Login GitHub consentiti",
-      )}
+      {block("slack", "Slack (bot mention)", "Allowed Slack user IDs")}
+      {block("github", "GitHub (/overlord comment or overlord label)", "Allowed GitHub logins")}
       <button
         className="button button-primary"
         disabled={busy}
         onClick={() => void onSave(state).catch(() => {})}
       >
-        Salva canali
+        Save channels
       </button>
     </>
   );
