@@ -73,7 +73,11 @@ test("toolchain image installs the same steps as the Environment presets", async
 
 test("bump keeps package-lock.json in step and check catches a stale lock", () => {
   const lock = (version: string) =>
-    JSON.stringify({ name: "overlord", version, packages: { "": { name: "overlord", version } } }, null, 2) + "\n";
+    JSON.stringify(
+      { name: "overlord", version, packages: { "": { name: "overlord", version } } },
+      null,
+      2,
+    ) + "\n";
   const root = repo({ "package.json": pkg("0.1.0"), "package-lock.json": lock("0.1.0") });
   bump(root, "1.0.1");
   const parsed = JSON.parse(read(root, "package-lock.json"));
