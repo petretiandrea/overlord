@@ -213,7 +213,10 @@ test("verification gate is off without requireVerification or checks; tool is ex
     // An environment whose blueprint has no verify commands exposes no tool.
     withBlueprint(f, work.id, { setup: [], verify: [] });
     assert.ok(!tools(checks).includes("run_verification"));
-    await assert.rejects(checks.verify(execution.id, "missing", signal()), /Checkout non pronto/);
+    await assert.rejects(
+      checks.verify(execution.id, "missing", signal()),
+      /Checkout (non pronto|not ready)/,
+    );
   } finally {
     await f.close();
   }

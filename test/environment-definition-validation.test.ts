@@ -67,7 +67,7 @@ test("saving an environment returns the errors the backend finds in its own conf
       },
       workspaceProvider: "directory",
       validateDefinition: (definition) =>
-        Object.keys(definition.configuration).map((key) => `chiave sconosciuta: ${key}`),
+        Object.keys(definition.configuration).map((key) => `unknown key: ${key}`),
     },
   ]);
   const server = createOverlordServer(f.store, { apiToken: "t" }, [
@@ -100,8 +100,8 @@ test("saving an environment returns the errors the backend finds in its own conf
   try {
     const bad = await put({ foo: "1", bar: "2" });
     assert.equal(bad.status, 422);
-    assert.match(bad.body.error ?? "", /chiave sconosciuta: foo/);
-    assert.match(bad.body.error ?? "", /chiave sconosciuta: bar/);
+    assert.match(bad.body.error ?? "", /unknown key: foo/);
+    assert.match(bad.body.error ?? "", /unknown key: bar/);
     assert.equal((await put({})).status, 200);
   } finally {
     await new Promise<void>((resolve) => server.server.close(() => resolve()));

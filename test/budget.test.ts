@@ -10,9 +10,9 @@ test("budget math sums usage and names the exceeded limit", () => {
   assert.deepEqual(sumUsage([{ usage }, {}]).executions, 2);
   assert.equal(budgetExceeded(undefined, [{ usage }]), null);
   assert.match(budgetExceeded({ maxTokens: 1000 }, [{ usage }])!, /token/);
-  assert.match(budgetExceeded({ maxCostUsd: 0.5 }, [{ usage }])!, /costo/);
-  assert.match(budgetExceeded({ maxMinutes: 2 }, [{ usage }])!, /tempo/);
-  assert.match(budgetExceeded({ maxExecutions: 1 }, [{ usage }])!, /esecuzioni/);
+  assert.match(budgetExceeded({ maxCostUsd: 0.5 }, [{ usage }])!, /cost/);
+  assert.match(budgetExceeded({ maxMinutes: 2 }, [{ usage }])!, /time/);
+  assert.match(budgetExceeded({ maxExecutions: 1 }, [{ usage }])!, /executions/);
   assert.equal(budgetExceeded({ maxTokens: 5000, maxCostUsd: 1 }, [{ usage }]), null);
 });
 
@@ -49,7 +49,7 @@ test("usage is recorded per execution and the budget stops the next turn", async
     await f.scheduler.drain();
     const second = f.repository.listExecutions(work.id).at(-1)!;
     assert.notEqual(second.status, "succeeded");
-    assert.match(second.error ?? "", /Budget del lavoro superato: token/);
+    assert.match(second.error ?? "", /Work budget exceeded: token/);
 
     const res = await fetch("http://127.0.0.1:" + address.port + "/usage", {
       headers: { Authorization: "Bearer t" },

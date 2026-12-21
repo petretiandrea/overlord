@@ -73,7 +73,7 @@ test("multiple checkouts preserve files; only GitHub App author AND committer ca
       };
       await assert.rejects(
         adapter.checkout("execution", { ...checkout, ref: "feature/not-created-yet" }, signal),
-        /Branch base del checkout inesistente/,
+        /Checkout base branch does not exist/,
       );
       const prepared = await adapter.checkout("execution", checkout, signal);
       Object.assign(checkout, prepared, { status: "ready" });
@@ -113,14 +113,17 @@ test("multiple checkouts preserve files; only GitHub App author AND committer ca
       { GIT_COMMITTER_EMAIL: "human@example.com" },
     ]) {
       await git(folder, ["commit", "--allow-empty", "-m", "wrong identity"], overrides);
-      await assert.rejects(adapter.published("execution", checkout, signal), /autore e committer/);
+      await assert.rejects(
+        adapter.published("execution", checkout, signal),
+        /author and committer/,
+      );
       assert.equal(await git(checkout.repository, ["rev-parse", checkout.branch]), published);
       await git(folder, ["reset", "--hard", published]);
     }
     await git(checkout.repository, ["commit", "--allow-empty", "-m", "independent remote change"]);
     const remoteTip = await git(checkout.repository, ["rev-parse", "HEAD"]);
     await git(checkout.repository, ["update-ref", "refs/heads/" + checkout.branch, remoteTip]);
-    await assert.rejects(adapter.published("execution", checkout, signal), /Branch non pubblicata/);
+    await assert.rejects(adapter.published("execution", checkout, signal), /Branch not published/);
     assert.equal(await git(checkout.repository, ["rev-parse", checkout.branch]), remoteTip);
     await writeFile(join(folder, "dirty.txt"), "preserve\n");
     const attached = { ...workspace, repositories: checkouts };
@@ -176,13 +179,10 @@ test("checkout requires App identity and rejects unsafe repository/path without 
       "file:///tmp/repo",
       "ext::danger",
     ])
-      await assert.rejects(
-        adapter.checkout("exec", { ...checkout, repository }, signal),
-        /non riuscito/,
-      );
+      await assert.rejects(adapter.checkout("exec", { ...checkout, repository }, signal), /failed/);
     await assert.rejects(
       adapter.checkout("exec", { ...checkout, directory: "../escape" }, signal),
-      /non riuscito/,
+      /failed/,
     );
     const outside = join(root, "outside");
     await mkdir(outside);
@@ -191,7 +191,7 @@ test("checkout requires App identity and rejects unsafe repository/path without 
       join(root, "repos", checkout.directory.split("/")[1]),
       process.platform === "win32" ? "junction" : "dir",
     );
-    await assert.rejects(adapter.checkout("exec", checkout, signal), /non riuscito/);
+    await assert.rejects(adapter.checkout("exec", checkout, signal), /failed/);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

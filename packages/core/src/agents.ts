@@ -42,7 +42,7 @@ export class AgentStore {
     input: Omit<AgentProfile, "id" | "createdAt" | "updatedAt"> & { id?: string },
   ): AgentProfile {
     if (!input.name.trim() || input.name.length > 100 || input.instructions.length > 20000)
-      throw new Error("Nome obbligatorio (max 100) e istruzioni max 20000 caratteri");
+      throw new Error("Name is required (max 100) and instructions max 20000 characters");
     const id = input.id ?? randomUUID();
     const now = new Date().toISOString();
     const old = this.getAgent(id);
@@ -62,7 +62,7 @@ export class AgentStore {
     return profile;
   }
   deleteAgent(id: string) {
-    if (id === "default") throw new Error("Agente predefinito non eliminabile");
+    if (id === "default") throw new Error("The default agent cannot be deleted");
     return this.db.prepare("DELETE FROM agent_profiles WHERE id=?").run(id).changes > 0;
   }
   close() {

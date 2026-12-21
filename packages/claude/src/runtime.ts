@@ -312,11 +312,7 @@ export class ClaudeCodeRuntime implements AgentRuntime {
         }
       };
       const label = (name: string) =>
-        name === "Bash"
-          ? "Terminale"
-          : name.startsWith("mcp__")
-            ? "Strumento collegato"
-            : "Strumento agente";
+        name === "Bash" ? "Terminal" : name.startsWith("mcp__") ? "Connected tool" : "Agent tool";
       const line = (text: string) => {
         let event: StreamEvent;
         try {
@@ -368,7 +364,7 @@ export class ClaudeCodeRuntime implements AgentRuntime {
               notify({
                 kind: "tool",
                 id: block.tool_use_id,
-                label: "Strumento agente",
+                label: "Agent tool",
                 status: "completed",
               });
             }

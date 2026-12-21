@@ -45,12 +45,12 @@ export class WorkReconciler {
       let verdict: Awaited<ReturnType<NonNullable<ExternalActionPublisher["verify"]>>> = {
         state: "unknown",
       };
-      let detail = "Provider non verificabile";
+      let detail = "Provider cannot be verified";
       if (publisher?.verify)
         try {
           verdict = await publisher.verify(record.action, signal);
         } catch {
-          detail = "Verifica provider non riuscita";
+          detail = "Provider verification failed";
         }
       items.push(this.settle(record, record.action, verdict, detail));
     }
@@ -75,7 +75,7 @@ export class WorkReconciler {
         return {
           ...base,
           outcome: "unknown",
-          detail: "Stato cambiato durante la verifica",
+          detail: "State changed during verification",
         } as const;
       if (verdict.state === "delivered") {
         record.status = "succeeded";
@@ -86,16 +86,16 @@ export class WorkReconciler {
         return {
           ...base,
           outcome: "delivered",
-          detail: "Consegna confermata sul provider",
+          detail: "Delivery confirmed on the provider",
           receipt: verdict.receipt,
         } as const;
       }
       record.status = "pending";
       record.availableAt = this.clock();
       record.lease = null;
-      record.error = "Verificata assente sul provider; nuovo invio in coda";
+      record.error = "Verified absent on the provider; resend queued";
       this.repository.saveOutbox(record);
-      return { ...base, outcome: "requeued", detail: "Assente sul provider: reinviata" } as const;
+      return { ...base, outcome: "requeued", detail: "Absent on the provider: resent" } as const;
     });
   }
 

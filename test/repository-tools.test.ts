@@ -279,7 +279,7 @@ test("official Linear MCP works alongside durable plan and linked PR tools", asy
         return { initialHead: "a".repeat(40) };
       },
       async published() {
-        if (!pushedNatively) throw Error("Branch non pubblicata");
+        if (!pushedNatively) throw Error("Branch not published");
         return { head: "b".repeat(40) };
       },
     },

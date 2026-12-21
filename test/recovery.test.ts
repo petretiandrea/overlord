@@ -83,7 +83,7 @@ test("recovery: failed checkout is retryable with the correct base and keeps exi
   try {
     await assert.rejects(
       f.adapter.checkout("e", { ...f.checkout, ref: "no-such-branch" }, f.signal),
-      /Branch base del checkout inesistente/,
+      /Checkout base branch does not exist/,
     );
     const prepared = await f.adapter.checkout("e", f.checkout, f.signal);
     assert.match(prepared.initialHead, /^[a-f0-9]{40,64}$/);
@@ -93,7 +93,7 @@ test("recovery: failed checkout is retryable with the correct base and keeps exi
     await f.git(f.folder, ["update-ref", "refs/heads/main", "HEAD"]);
     await assert.rejects(
       f.adapter.checkout("e", f.checkout, f.signal),
-      /base diversa: file conservati/,
+      /different base: files preserved/,
     );
     assert.equal(await readFile(join(f.folder, "work.txt"), "utf8"), "in progress\n");
     // Re-running checkout on a ready checkout is idempotent.
@@ -129,7 +129,7 @@ test("recovery: diverged push is rejected without losing commits, which publish 
     // The agent's native push is rejected by the remote (non-fast-forward)...
     await assert.rejects(f.git(f.folder, ["push", "origin", "HEAD:refs/heads/" + ready.branch]));
     // ...and Overlord refuses to treat the diverged branch as published.
-    await assert.rejects(f.adapter.published("e", ready, f.signal), /Branch non pubblicata/);
+    await assert.rejects(f.adapter.published("e", ready, f.signal), /Branch not published/);
     // Nothing lost locally, nothing forced remotely.
     assert.equal(await f.git(f.folder, ["rev-parse", "HEAD"]), local);
     assert.equal(await f.git(f.source, ["rev-parse", ready.branch]), remoteTip);

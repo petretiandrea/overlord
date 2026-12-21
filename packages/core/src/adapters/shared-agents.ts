@@ -118,7 +118,7 @@ export class SharedAgentCatalog implements AgentInstructions {
     if (usage.bindings || usage.works)
       throw new EnvironmentError(
         "conflict",
-        "Agente usato da regole o lavori; disable it or remove unused rules first",
+        "Agent used by rules or Works; disable it or remove unused rules first",
       );
   }
   close() {

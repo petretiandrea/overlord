@@ -58,7 +58,7 @@ export function createLinearIntegration(
       res
         .type("html")
         .send(
-          '<!doctype html><html lang="it"><title>Linear connesso</title><h1>Linear connesso</h1><p>Torna alla console Overlord.</p>',
+          '<!doctype html><html lang="en"><title>Linear connected</title><h1>Linear connected</h1><p>Return to the Overlord console.</p>',
         );
     else res.json({ installed: true, organizationId });
   });

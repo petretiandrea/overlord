@@ -67,13 +67,13 @@ export function budgetExceeded(
   if (!budget) return null;
   const used = sumUsage(executions);
   if (budget.maxExecutions !== undefined && used.executions >= budget.maxExecutions)
-    return `esecuzioni (${budget.maxExecutions})`;
+    return `executions (${budget.maxExecutions})`;
   if (budget.maxTokens !== undefined && used.inputTokens + used.outputTokens >= budget.maxTokens)
     return `token (${budget.maxTokens})`;
   if (budget.maxCostUsd !== undefined && used.costUsd >= budget.maxCostUsd)
-    return `costo (${budget.maxCostUsd} USD)`;
+    return `cost (${budget.maxCostUsd} USD)`;
   if (budget.maxMinutes !== undefined && used.durationMs >= budget.maxMinutes * 60000)
-    return `tempo (${budget.maxMinutes} min)`;
+    return `time (${budget.maxMinutes} min)`;
   return null;
 }
 export interface ScheduledExecution extends Execution {
@@ -385,7 +385,7 @@ export class ConfiguredPostExecution implements PostExecutionPolicy {
     const policy = work.route.policies.postExecution;
     const failed = execution.status === "failed" || execution.status === "timed_out";
     const body = failed
-      ? `${execution.status === "timed_out" ? "Esecuzione interrotta: tempo massimo raggiunto." : "Richiesta bloccata: esecuzione non riuscita."}\n\nDettaglio: ${execution.error ?? "Errore non disponibile"}\n\nTentativo ${execution.attempt}. Serve intervento prima di riprendere. Apri lavoro in Overlord, correggi causa e scegli Riprova. Richiesta e cronologia restano salvate in Overlord.`
+      ? `${execution.status === "timed_out" ? "Execution interrupted: maximum time reached." : "Request blocked: execution failed."}\n\nDetail: ${execution.error ?? "Error not available"}\n\nAttempt ${execution.attempt}. Needs attention before resuming. Open the work in Overlord, fix the cause and choose Retry. The request and history remain saved in Overlord.`
       : (execution.output ?? "");
     if (policy?.comment)
       actions.push({

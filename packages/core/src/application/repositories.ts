@@ -70,13 +70,13 @@ export class WorkRepositories {
       throw new EnvironmentError(
         "policy_denied",
         matches.length
-          ? "Repository ambiguo: specifica owner/nome"
-          : "Repository non accessibile: scegli da list_repositories",
+          ? "Ambiguous repository: specify owner/name"
+          : "Repository not accessible: choose from list_repositories",
       );
     const source = matches[0];
     const base = ref ?? source.defaultBranch;
     if (!base || base.startsWith("-") || /[\r\n\0]/.test(base))
-      throw new EnvironmentError("policy_denied", "Branch non valido");
+      throw new EnvironmentError("policy_denied", "Invalid branch");
     const id = this.hash(source.cloneUrl).slice(0, 16);
     const directory =
       "repos/" +
@@ -95,10 +95,16 @@ export class WorkRepositories {
         const checkouts = (workspace.repositories ??= []);
         let checkout = checkouts.find((entry) => entry.id === id);
         if (checkout && checkout.repository !== source.cloneUrl)
-          throw new EnvironmentError("conflict", "Repository già collegato con branch diverso");
+          throw new EnvironmentError(
+            "conflict",
+            "Repository already linked with a different branch",
+          );
         if (checkout && checkout.ref !== base && (ref || checkout.status === "preparing")) {
           if (checkout.status !== "preparing" || checkout.initialHead)
-            throw new EnvironmentError("conflict", "Repository già collegato con branch diverso");
+            throw new EnvironmentError(
+              "conflict",
+              "Repository already linked with a different branch",
+            );
           checkout.ref = base;
           save();
         }
@@ -132,7 +138,7 @@ export class WorkRepositories {
       this.work(executionId);
       const checkout = workspace.repositories?.find((entry) => entry.id === id);
       if (!checkout || checkout.status !== "ready")
-        throw new EnvironmentError("not_found", "Checkout non pronto");
+        throw new EnvironmentError("not_found", "Checkout not ready");
       const pushed = await this.operations.published(executionId, checkout, operationSignal);
       this.work(executionId);
       checkout.publishedHead = pushed.head;

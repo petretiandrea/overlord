@@ -10,7 +10,7 @@ export class AgentLoginLease {
     /** Runtime id whose executions are serialized by this lease. */
     readonly runtime: string,
     /** Queue reason shown while another execution holds the lease. */
-    readonly waitingReason = "in attesa del login Codex",
+    readonly waitingReason = "waiting for Codex login",
   ) {}
 
   available(): boolean {

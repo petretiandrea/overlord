@@ -58,7 +58,7 @@ export class DockerExecutionBackend implements ExecutionBackend {
     const extra = Object.keys(definition.configuration ?? {}).filter((key) => key !== "user");
     return extra.length
       ? [
-          `Impostazioni non più supportate: ${extra.join(", ")}. L'immagine va nel blueprint; in configuration resta solo user.`,
+          `Settings no longer supported: ${extra.join(", ")}. The image belongs in the blueprint; only user remains in configuration.`,
         ]
       : [];
   }
