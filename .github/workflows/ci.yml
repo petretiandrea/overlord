@@ -17,6 +17,9 @@ jobs:
   changes:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
     outputs:
       runtime: ${{ steps.filter.outputs.runtime }}
       k8s: ${{ steps.filter.outputs.k8s }}
