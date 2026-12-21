@@ -35,7 +35,7 @@ jobs:
           version: v3.17.3
       - name: Chart lint and schema validation (default values and everything on)
         run: |
-          curl -fsSL https://github.com/yannh/kubeconform/releases/download/v0.7.0/kubeconform-linux-amd64.tar.gz | tar xz -C "$RUNNER_TEMP" kubeconform
+          curl -fsSL https://github.com/yannh/kubeconform/releases/download/v0.7.0/kubeconform-linux-$(dpkg --print-architecture).tar.gz | tar xz -C "$RUNNER_TEMP" kubeconform
           all_on=(--set networkPolicy.enabled=true --set agents.quota.enabled=true --set cloudflared.enabled=true \
             --set controller.ingress.enabled=true --set 'agents.imagePullSecrets[0]=regcred')
           helm lint charts/overlord
