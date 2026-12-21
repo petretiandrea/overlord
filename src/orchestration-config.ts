@@ -39,10 +39,10 @@ const regex = z
     } catch {
       return false;
     }
-  }, "Espressione regolare non valida");
+  }, "Invalid regular expression");
 const payloadPath = z
   .string()
-  .regex(/^[A-Za-z0-9_$-]+(\.[A-Za-z0-9_$-]+|\[\d{1,3}\])*$/, "Percorso non valido");
+  .regex(/^[A-Za-z0-9_$-]+(\.[A-Za-z0-9_$-]+|\[\d{1,3}\])*$/, "Invalid path");
 const webhookSource = z.strictObject({
   id: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/),
   secretEnv: z.string().regex(/^[A-Z][A-Z0-9_]+$/),
@@ -85,7 +85,7 @@ const schedule = z.strictObject({
     } catch {
       return false;
     }
-  }, "Cron non valido (5 campi, UTC)"),
+  }, "Invalid cron (5 fields, UTC)"),
   prompt: z.string().trim().min(1).max(20000),
   enabled: z.boolean().default(true),
   agentId: id,
@@ -305,7 +305,7 @@ export const orchestrationConfigSchema = z
                   } catch {
                     return false;
                   }
-                }, "Espressione regolare non valida"),
+                }, "Invalid regular expression"),
               description: z.string().trim().min(1).max(300).optional(),
               instructions: z.string().trim().min(1).max(8000),
             }),

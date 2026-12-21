@@ -51,10 +51,10 @@ export function githubProvider(
         {
           name: "GITHUB_WEBHOOK_SECRET",
           ok: !!host.secret("GITHUB_WEBHOOK_SECRET"),
-          hint: "Segreto del webhook della GitHub App; senza, niente follow-up su PR né issue.",
+          hint: "GitHub App webhook secret; without it, no follow-ups on PRs or issues.",
         },
       ],
-      endpoints: [{ label: "Webhook della GitHub App", path: "/github/webhook" }],
+      endpoints: [{ label: "GitHub App webhook", path: "/github/webhook" }],
       activity: [],
     }),
     publishers(host) {
@@ -115,7 +115,7 @@ export function slackProvider(): Provider {
         {
           name: "SLACK_BOT_TOKEN",
           ok: !!host.secret("SLACK_BOT_TOKEN"),
-          hint: "Necessario per rispondere nel thread.",
+          hint: "Needed to reply in the thread.",
         },
       ],
       endpoints: [{ label: "Events API (Request URL)", path: "/slack/events" }],
@@ -154,13 +154,13 @@ export function webhookProvider(): Provider {
       const sources = host.execution().webhooks ?? [];
       return {
         id: "webhooks",
-        label: "Webhook generici",
+        label: "Generic webhooks",
         configured:
           sources.length > 0 && sources.every((source) => !!host.secret(source.secretEnv)),
         checks: sources.map((source) => ({
           name: source.secretEnv,
           ok: !!host.secret(source.secretEnv),
-          hint: `Segreto della sorgente ${source.id}`,
+          hint: `Secret for source ${source.id}`,
         })),
         endpoints: sources.map((source) => ({
           label: source.id,
@@ -188,7 +188,7 @@ export function scheduleProvider(): Provider {
       const schedules = host.execution().schedules ?? [];
       return {
         id: "schedules",
-        label: "Pianificazioni",
+        label: "Schedules",
         configured: !!poller,
         checks: [],
         endpoints: [],
@@ -196,8 +196,8 @@ export function scheduleProvider(): Provider {
           id: schedule.id,
           at: poller?.lastStarted.get(schedule.id),
           result: schedule.enabled
-            ? `prossima: ${nextRun(schedule.cron, Date.now()) ?? "—"}`
-            : "sospesa",
+            ? `next: ${nextRun(schedule.cron, Date.now()) ?? "—"}`
+            : "paused",
         })),
       };
     },
@@ -218,12 +218,12 @@ export class LinearProvider implements Provider {
       label: "Linear",
       configured: !!this.managed && organizations > 0,
       checks: [
-        { name: "App Linear configurata", ok: !!this.managed, hint: "Vedi Integrazioni." },
-        { name: "Organizzazioni collegate", ok: organizations > 0 },
+        { name: "Linear App configured", ok: !!this.managed, hint: "See Connections." },
+        { name: "Organizations connected", ok: organizations > 0 },
       ],
       endpoints: [
         { label: "Webhook", path: "/linear/webhook" },
-        { label: "Callback OAuth", path: "/linear/callback" },
+        { label: "OAuth callback", path: "/linear/callback" },
       ],
       activity: [],
     };

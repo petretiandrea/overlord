@@ -35,7 +35,7 @@ const profileSchema = z.strictObject({
       effort: z.enum(["low", "medium", "high", "xhigh"]).optional(),
     })
     .refine((value) => !(value.provider === "claude" && value.effort), {
-      message: "Effort non supportato da Claude Code",
+      message: "Effort not supported by Claude Code",
     })
     .nullable()
     .default(null),
@@ -107,7 +107,7 @@ export function createOverlordServer(
   app.get("/agents/:id", (req, res) => {
     const agent = store.getAgent(String(req.params.id));
     if (!agent) {
-      res.status(404).json({ error: "Agente non trovato" });
+      res.status(404).json({ error: "Agent not found" });
       return;
     }
     res.json(present(agent));
@@ -116,7 +116,7 @@ export function createOverlordServer(
     app[method](method === "post" ? "/agents" : "/agents/:id", (req, res) => {
       const id = method === "put" ? String((req.params as Record<string, string>).id) : undefined;
       if (id && !store.getAgent(id)) {
-        res.status(404).json({ error: "Agente non trovato" });
+        res.status(404).json({ error: "Agent not found" });
         return;
       }
       const profile = profileSchema.parse(req.body);
@@ -128,7 +128,7 @@ export function createOverlordServer(
     const id = String(req.params.id);
     for (const extension of extensions) extension.beforeDeleteAgent?.(id);
     if (!store.deleteAgent(id)) {
-      res.status(404).json({ error: "Agente non trovato" });
+      res.status(404).json({ error: "Agent not found" });
       return;
     }
     res.json({ deleted: true });

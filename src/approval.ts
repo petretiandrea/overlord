@@ -10,9 +10,9 @@ export class PlanApproval {
   blocked(work: Work): string | null {
     if (!this.required() || work.approval?.status === "approved") return null;
     return work.approval?.status === "pending"
-      ? "Piano in attesa di approvazione: non pubblicare finché un utente non approva."
+      ? "Plan awaiting approval: do not publish until a user approves."
       : work.approval?.status === "rejected"
-        ? "Piano rifiutato: rivedi il piano, chiama di nuovo request_plan_approval e attendi."
-        : "Piano non approvato: definisci il piano con update_work_plan, chiama request_plan_approval e termina il turno.";
+        ? "Plan rejected: revise the plan, call request_plan_approval again and wait."
+        : "Plan not approved: define the plan with update_work_plan, call request_plan_approval and end the turn.";
   }
 }

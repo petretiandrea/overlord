@@ -46,7 +46,7 @@ export class EnvironmentChecks {
       .workspace(workId)
       ?.repositories?.find((entry) => entry.id === checkoutId);
     if (!checkout || checkout.status !== "ready")
-      throw new EnvironmentError("not_found", "Checkout non pronto");
+      throw new EnvironmentError("not_found", "Checkout not ready");
     return checkout;
   }
   private async sh(
@@ -75,7 +75,7 @@ export class EnvironmentChecks {
       if (signal.aborted) throw error;
       return {
         ok: false,
-        output: bounded.aborted ? `timeout dopo ${timeoutMs} ms` : String(error),
+        output: bounded.aborted ? `timeout after ${timeoutMs} ms` : String(error),
         code: -1,
       };
     }
@@ -161,7 +161,7 @@ export class EnvironmentChecks {
     if (!recipe?.verify.length)
       throw new EnvironmentError(
         "policy_denied",
-        "Nessuna verifica configurata nel blueprint dell'ambiente",
+        "No verification configured in the environment blueprint",
       );
     const directory = "/workspace/" + checkout.directory;
     const before = await this.state(workId, executionId, checkout, signal);
@@ -221,11 +221,11 @@ export class EnvironmentChecks {
     const fail = (reason: string) => {
       throw new EnvironmentError(
         "policy_denied",
-        `Verifica richiesta per ${checkout.fullName}: ${reason}. Esegui run_verification dopo aver committato.`,
+        `Verification required for ${checkout.fullName}: ${reason}. Run run_verification after committing.`,
       );
     };
-    if (!state.head) fail("HEAD non leggibile");
-    if (state.dirty) fail("ci sono modifiche non committate");
+    if (!state.head) fail("HEAD not readable");
+    if (state.dirty) fail("there are uncommitted changes");
     for (const command of recipe.verify) {
       const latest = [...(work.verifications ?? [])]
         .reverse()
@@ -236,8 +236,8 @@ export class EnvironmentChecks {
             entry.command === command,
         );
       if (!latest || latest.head !== state.head)
-        fail(`"${command}" non eseguita sull'ultimo commit`);
-      if (latest!.status !== "passed") fail(`"${command}" fallita`);
+        fail(`"${command}" was not run on the latest commit`);
+      if (latest!.status !== "passed") fail(`"${command}" failed`);
     }
   }
 }

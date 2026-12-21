@@ -48,7 +48,7 @@ export async function probeSharedPaths(
   signal: AbortSignal,
 ): Promise<ReadinessCheck[]> {
   const id = "shared-paths";
-  const label = "Percorsi condivisi con il worker Docker";
+  const label = "Paths shared with the Docker worker";
   try {
     for (const path of ["v2-workspaces", "v2-archives"].map((name) => join(dataDir, name))) {
       await mkdir(path, { recursive: true, mode: 0o700 });
@@ -75,8 +75,8 @@ export async function probeSharedPaths(
               id,
               label,
               status: "problem",
-              detail: "Il worker Docker non riesce a leggere i percorsi dati di Overlord.",
-              fix: "Monta gli stessi percorsi dati di Overlord, allo stesso indirizzo, sul worker.",
+              detail: "The Docker worker cannot read Overlord's data paths.",
+              fix: "Mount the same Overlord data paths, at the same location, on the worker.",
             },
           ];
       } finally {
@@ -89,12 +89,10 @@ export async function probeSharedPaths(
         id,
         label,
         status: "problem",
-        detail: `Verifica non riuscita: ${error instanceof Error ? error.message : String(error)}`,
-        fix: "Controlla che il worker Docker sia raggiungibile e che i percorsi dati esistano.",
+        detail: `Check failed: ${error instanceof Error ? error.message : String(error)}`,
+        fix: "Check that the Docker worker is reachable and that the data paths exist.",
       },
     ];
   }
-  return [
-    { id, label, status: "ok", detail: "Il worker Docker vede i percorsi dati di Overlord." },
-  ];
+  return [{ id, label, status: "ok", detail: "The Docker worker can see Overlord's data paths." }];
 }

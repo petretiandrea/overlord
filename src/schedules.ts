@@ -20,9 +20,9 @@ function field(
   const values = new Set<number>();
   for (const part of text.split(",")) {
     const match = /^(\*|\d{1,2}(?:-\d{1,2})?)(?:\/(\d{1,2}))?$/.exec(part);
-    if (!match) throw new Error(`Campo cron non valido: ${text}`);
+    if (!match) throw new Error(`Invalid cron field: ${text}`);
     const step = match[2] === undefined ? 1 : Number(match[2]);
-    if (step < 1) throw new Error(`Passo cron non valido: ${text}`);
+    if (step < 1) throw new Error(`Invalid cron step: ${text}`);
     let [from, to] = [min, max];
     if (match[1] !== "*") {
       const [a, b] = match[1].split("-").map(Number);
@@ -31,7 +31,7 @@ function field(
       to = b ?? (match[2] === undefined ? a : max);
     }
     if (from < min || to > (dayOfWeek ? 7 : max) || from > to)
-      throw new Error(`Valore cron fuori intervallo: ${text}`);
+      throw new Error(`Cron value out of range: ${text}`);
     for (let value = from; value <= to; value += step)
       values.add(dayOfWeek && value === 7 ? 0 : value);
   }
@@ -51,7 +51,7 @@ export interface Cron {
 export function parseCron(expression: string): Cron {
   const parts = expression.trim().split(/\s+/);
   if (parts.length !== 5)
-    throw new Error("Il cron richiede 5 campi: minuto ora giorno mese giorno-settimana");
+    throw new Error("Cron requires 5 fields: minute hour day month day-of-week");
   const [minute, hour, day, month, weekday] = parts.map((part, index) =>
     field(part, ranges[index], index === 4),
   );

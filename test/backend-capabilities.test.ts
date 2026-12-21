@@ -155,7 +155,7 @@ test("a Work pairs workspace and backend through the declared registration", asy
     // A workspace of another provider does not match the backend.
     await assert.rejects(
       service.create({ ...request, workspaceId: "empty", idempotencyKey: "p-2" }),
-      /non corrispondono/,
+      /do not match/,
     );
   } finally {
     await f.close();

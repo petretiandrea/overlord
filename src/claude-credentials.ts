@@ -7,7 +7,7 @@ import type { HttpExtension } from "./server.js";
 export type ClaudeCredentialKind = "oauth";
 const variable = "CLAUDE_CODE_OAUTH_TOKEN";
 const apiKeyRemedy =
-  "ANTHROPIC_API_KEY non è più supportata: imposta CLAUDE_CODE_OAUTH_TOKEN (token di `claude setup-token`) o incollalo in Connessioni → Claude Code";
+  "ANTHROPIC_API_KEY is no longer supported: set CLAUDE_CODE_OAUTH_TOKEN (a `claude setup-token` token) or paste it in Connections → Claude Code";
 
 /**
  * Claude Code credential held by the controller (0600 file in the data directory), never returned
@@ -56,10 +56,10 @@ export class ClaudeCredentials {
     };
   }
   async save(kind: ClaudeCredentialKind, value: string): Promise<void> {
-    if (kind !== "oauth") throw new Error("Credenziale non valida: solo il token oauth");
+    if (kind !== "oauth") throw new Error("Invalid credential: only the oauth token is accepted");
     const secret = value.trim();
     if (!/^[\x21-\x7e]{20,2000}$/.test(secret))
-      throw new Error("Credenziale non valida: niente spazi o a capo, almeno 20 caratteri");
+      throw new Error("Invalid credential: no spaces or line breaks, at least 20 characters");
     await mkdir(this.dataDir, { recursive: true, mode: 0o700 });
     await writeFile(this.path, JSON.stringify({ kind, value: secret }), { mode: 0o600 });
     await chmod(this.path, 0o600).catch(() => {});
@@ -80,13 +80,13 @@ export function claudeCredentialsHttp(credentials: ClaudeCredentials): HttpExten
   protectedRouter.put("/setup/claude", async (req, res) => {
     const kind = req.body?.kind;
     if (kind !== "oauth" || typeof req.body?.value !== "string") {
-      res.status(400).json({ error: "kind (oauth) e value richiesti" });
+      res.status(400).json({ error: "kind (oauth) and value are required" });
       return;
     }
     try {
       await credentials.save(kind, req.body.value);
     } catch (error) {
-      res.status(400).json({ error: error instanceof Error ? error.message : "Non valido" });
+      res.status(400).json({ error: error instanceof Error ? error.message : "Invalid" });
       return;
     }
     res.json(await credentials.status());

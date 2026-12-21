@@ -123,7 +123,7 @@ test("PR review and failed CI reopen the work until the follow-up limit", async 
       })
     ).json();
     assert.equal(ci.status, "followed");
-    assert.match(f.repository.listInputs(work.id).at(-1)!.input, /CI fallita[\s\S]*2 failing/);
+    assert.match(f.repository.listInputs(work.id).at(-1)!.input, /CI failed[\s\S]*2 failing/);
 
     const limited = await (
       await send("issue_comment", "d3", {

@@ -14,7 +14,7 @@ const problem: ReadinessCheck = {
   id: "shared-filesystem",
   label: "Filesystem condiviso",
   status: "problem",
-  detail: "Il worker non vede i dati di Overlord.",
+  detail: "The worker cannot see Overlord data.",
   fix: "Monta gli stessi percorsi sul worker.",
 };
 const signal = () => AbortSignal.timeout(5000);
