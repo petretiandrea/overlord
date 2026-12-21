@@ -1,16 +1,16 @@
-# Cyrus: Codex e credenziali per Overlord
+# Cyrus: Codex and credentials for Overlord
 
-Esaminato `cyrusagents/cyrus` al commit `b71e70f0f5b1` (21 ottobre 2026). Clone locale: `/Users/andrea/Projects/cyrus`.
+Reviewed `cyrusagents/cyrus` at commit `b71e70f0f5b1` (October 21, 2026). Local clone: `<path-to>/cyrus`.
 
-## Cosa fa Cyrus
+## What Cyrus does
 
-- `CodexRunner` usa [Codex app-server](https://github.com/cyrusagents/cyrus/blob/b71e70f0f5b1/packages/codex-runner/src/CodexRunner.ts): thread persistenti, eventi, interrupt e input durante turno.
-- Trasporto app-server usa comunque [processo figlio e JSON-RPC su stdin/stdout](https://github.com/cyrusagents/cyrus/blob/b71e70f0f5b1/packages/codex-runner/src/backend/appServerClient.ts). Vantaggio rispetto a `codex exec`: lifecycle interattivo, non assenza di pipe.
-- [Configurazione Codex](https://github.com/cyrusagents/cyrus/blob/b71e70f0f5b1/packages/codex-runner/src/config/CodexConfigBuilder.ts) sceglie `codexHome` esplicito, poi `CODEX_HOME`, poi `~/.codex`; verifica sottoscrizione con `codex login status`. Non gestisce login ChatGPT con protocollo privato.
-- GitHub usa [autenticazione `gh` CLI](https://github.com/cyrusagents/cyrus/blob/b71e70f0f5b1/packages/config-updater/src/handlers/checkGh.ts) e gestione token propria nell'edge worker.
+- `CodexRunner` uses the [Codex app-server](https://github.com/cyrusagents/cyrus/blob/b71e70f0f5b1/packages/codex-runner/src/CodexRunner.ts): persistent threads, events, interrupt and input during a turn.
+- The app-server transport still uses a [child process and JSON-RPC over stdin/stdout](https://github.com/cyrusagents/cyrus/blob/b71e70f0f5b1/packages/codex-runner/src/backend/appServerClient.ts). Advantage over `codex exec`: interactive lifecycle, not the absence of pipes.
+- [Codex configuration](https://github.com/cyrusagents/cyrus/blob/b71e70f0f5b1/packages/codex-runner/src/config/CodexConfigBuilder.ts) chooses an explicit `codexHome`, then `CODEX_HOME`, then `~/.codex`; it verifies the subscription with `codex login status`. It does not handle ChatGPT login with a private protocol.
+- GitHub uses [`gh` CLI authentication](https://github.com/cyrusagents/cyrus/blob/b71e70f0f5b1/packages/config-updater/src/handlers/checkGh.ts) and its own token management in the edge worker.
 
-## Decisione Overlord
+## Overlord decision
 
-Overlord mantiene `CODEX_HOME` condiviso nel data dir e login tramite CLI: questo supporta sottoscrizione ChatGPT senza API key. Mantiene `codex exec --json` nel Dev Container per job delimitati e isolamento Docker. [OpenAI Docs](https://developers.openai.com/blog/codex-as-a-platform) indica `codex exec` per job non interattivi e app-server per conversazioni persistenti con steering. Spostare SDK/app-server sull'host romperebbe vincolo di esecuzione nel Dev Container; app-server dentro container richiederebbe nuovo trasporto JSON-RPC e test di lifecycle.
+Overlord keeps a shared `CODEX_HOME` in the data dir and login via the CLI: this supports a ChatGPT subscription without an API key. It keeps `codex exec --json` in the Dev Container for bounded jobs and Docker isolation. [OpenAI Docs](https://developers.openai.com/blog/codex-as-a-platform) indicates `codex exec` for non-interactive jobs and the app-server for persistent conversations with steering. Moving the SDK/app-server onto the host would break the constraint of running in the Dev Container; the app-server inside a container would require a new JSON-RPC transport and lifecycle tests.
 
-Codex vive in `packages/codex/` e implementa `AgentRunner` di `packages/core/`; `WorkspaceRunner` gestisce repository, ambiente e checks. Errore evento `turn.failed` fallisce run anche se processo termina con codice zero. Valutare app-server solo quando follow-up durante turno, approvazioni interattive o sessioni concorrenti diventano requisiti del prodotto.
+Codex lives in `packages/codex/` and implements `AgentRunner` from `packages/core/`; `WorkspaceRunner` handles repositories, environment and checks. A `turn.failed` event error fails the run even if the process exits with code zero. Evaluate the app-server only when follow-ups during a turn, interactive approvals or concurrent sessions become product requirements.
