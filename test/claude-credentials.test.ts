@@ -54,7 +54,10 @@ test("a stored Claude credential wins over the environment and is never exposed"
       /oauth/,
     );
     await assert.rejects(environment.save("oauth", "short"), /Invalid credential/);
-    await assert.rejects(environment.save("oauth", "has space in it 0000000000"), /Invalid credential/);
+    await assert.rejects(
+      environment.save("oauth", "has space in it 0000000000"),
+      /Invalid credential/,
+    );
 
     await environment.clear();
     assert.equal((await environment.status()).source, "environment");
