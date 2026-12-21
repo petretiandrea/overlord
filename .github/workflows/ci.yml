@@ -13,7 +13,12 @@ concurrency:
 
 jobs:
   verify:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
+    name: verify (${{ matrix.runner == 'ubuntu-latest' && 'amd64' || 'arm64' }})
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -57,7 +62,12 @@ jobs:
           OVERLORD_V4_COMPOSE_TEST: "1"
 
   docker:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
+    name: docker (${{ matrix.runner == 'ubuntu-latest' && 'amd64' || 'arm64' }})
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
