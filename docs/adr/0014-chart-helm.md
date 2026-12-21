@@ -1,4 +1,4 @@
-# 0014 Chart Helm di Overlord: wrapper su `stakater/application`, rilascio unico, nessun push
+# 0014 Chart Helm di Overlord: wrapper su `stakater/application`, rilascio unico, push OCI su GHCR
 
 ## Contesto
 
@@ -44,8 +44,10 @@ risorse in un solo namespace e non conosce la versione di Overlord.
    varianti. Chart `version` = `appVersion` = versione di Overlord. Poiché il subchart non vede
    `appVersion`, `deploy/bump-version.mjs` aggiorna insieme `package.json`, `Chart.yaml` e i tag in
    `values.yaml`; il job `lint` fallisce se divergono. `agents.image.tag: ""` = `appVersion`.
-9. **Nessun push del chart**: niente registry OCI né repo Helm; si installa da un checkout del tag.
-   Allegare il `.tgz` alla GitHub Release resta un'aggiunta possibile.
+9. **Push del chart come artefatto OCI** (rivista dopo la prima release): il job `chart` del
+   workflow di rilascio fa `helm package` e `helm push` su
+   `oci://ghcr.io/<owner>/charts/overlord`, con la stessa versione del tag e senza sovrascrivere
+   una versione già pubblicata. Resta possibile installare da un checkout del tag.
 10. **Upgrade**: `helm upgrade --atomic --timeout` maggiore di `upgrade.drainTimeout` (il default di
     Helm, 5m, abbandonerebbe il drain); il Job chiama `/engine/resume` e fallisce se scade.
 11. **Compatibilità**: `kubeVersion: ">=1.30.0-0"`; `startupProbe` con margine di 2 minuti.
@@ -59,7 +61,8 @@ risorse in un solo namespace e non conosce la versione di Overlord.
 - Il chart segue le scelte e i limiti di `stakater/application` (un solo Deployment e Service per
   alias); ciò che non entra vive nei template nostri.
 - Una modifica solo al chart richiede comunque una patch di Overlord.
-- Senza push, chi installa clona il repo; nessun `helm repo add`.
+- `helm install` può usare `oci://ghcr.io/<owner>/charts/overlord --version X.Y.Z` senza checkout;
+  la prima volta il pacchetto GHCR va reso pubblico a mano se serve installare senza login.
 - Il `.tgz` vendorizzato è un binario nel repo, aggiornato solo di proposito.
 
 > Nota (implementazione, ticket #41): un subchart non legge i values del padre (né `.Release`

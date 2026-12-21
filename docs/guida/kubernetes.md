@@ -37,6 +37,14 @@ helm install overlord ./charts/overlord \
   --namespace overlord --create-namespace
 ```
 
+Il workflow di rilascio pubblica il chart anche come artefatto OCI, con la stessa versione del tag
+(`helm registry login ghcr.io` se il pacchetto è privato):
+
+```sh
+helm install overlord oci://ghcr.io/petretiandrea/charts/overlord --version X.Y.Z \
+  --namespace overlord --create-namespace
+```
+
 Il namespace del controller può avere l'etichetta Pod Security `restricted`: i Pod del controller
 sono pensati per rispettarla (in CI è provato). Il chart non la imposta sul tuo namespace.
 Il namespace degli agenti, invece, lo crea il chart con `pod-security.kubernetes.io/enforce:
@@ -289,8 +297,8 @@ Non c'è nessun test in CI su:
   `blueprint.base` e aggiorna il tag. Per il toolchain (Go, Python) il controller usa le varianti
   pubblicate dell'immagine agente (`-go`, `-python`, `-go-python`) quando l'ambiente usa
   l'immagine agente del chart.
-- **Nessuna build di immagini** da parte del chart o del backend. Il chart non è pubblicato: si
-  installa dal checkout.
+- **Nessuna build di immagini** da parte del chart o del backend. Il chart si installa dal checkout
+  o dal pacchetto OCI su GHCR (non provato in CI: richiede un tag vero).
 - `configuration` dell'ambiente non ha opzioni su Kubernetes: qualunque chiave è rifiutata.
 - Nessuna pulizia automatica dei PVC archiviati (vedi sopra); dimensione e StorageClass dei PVC
   dei Work sono solo nei values, uguali per ogni Work.
