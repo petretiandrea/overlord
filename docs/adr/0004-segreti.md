@@ -1,8 +1,8 @@
-# 0004 Segreti mai nei prompt né in argv
+# 0004 Secrets never in prompts or argv
 
-**Contesto.** Gli agenti eseguono comandi in ambienti che non vanno considerati fidati.
-**Scelta.** Le credenziali restano nel controller; l'agente ottiene token a vita breve tramite broker
-(GitHub App per repository), passati per variabile d'ambiente o file privato, mai in argv. L'output è
-redatto. Credenziali consentite solo se elencate in `allowedCredentials`. Le istruzioni fidate
-vengono solo da configurazione amministrativa, mai da issue o repository.
-**Conseguenze.** Il broker può negare i token (es. approvazione piano pendente).
+**Context.** Agents run commands in environments that must not be treated as trusted.
+**Decision.** Credentials stay in the controller; the agent obtains short-lived tokens through a
+broker (GitHub App, per repository), passed through an environment variable or a private file, never
+in argv. Output is redacted. Credentials are allowed only if listed in `allowedCredentials`. Trusted
+instructions come only from administrative configuration, never from issues or repositories.
+**Consequences.** The broker can deny tokens (e.g. pending plan approval).

@@ -1,40 +1,42 @@
-# 0009 Login Codex in lease: una sola esecuzione Codex alla volta
+# 0009 Codex login lease: one Codex execution at a time
 
-## Contesto
+## Context
 
-Codex si autentica con il login ChatGPT (`auth.json` da `codex login --device-auth`). Il refresh
-token ruota e il riuso viene rifiutato (`refresh_token_reused`); OpenAI chiede di non condividere lo
-stesso file tra job concorrenti. Oggi ogni ambiente riceve una copia dell'`auth.json` del controller,
-Codex la rinnova dentro l'ambiente e il token nuovo non torna mai indietro: con più Work Codex in
-parallelo (già con Docker, `maxConcurrent` = 2) il primo refresh invalida le altre copie, compresa
-quella del controller. Le alternative stateless (`CODEX_API_KEY`, `CODEX_ACCESS_TOKEN`) sono state
-scartate: Overlord usa solo i login degli agenti (ChatGPT per Codex, token OAuth per Claude).
+Codex authenticates with the ChatGPT login (`auth.json` from `codex login --device-auth`). The
+refresh token rotates and reuse is rejected (`refresh_token_reused`); OpenAI asks not to share the
+same file between concurrent jobs. Today every environment receives a copy of the controller's
+`auth.json`, Codex refreshes it inside the environment and the new token never comes back: with
+several Codex Works in parallel (already the case with Docker, `maxConcurrent` = 2) the first
+refresh invalidates the other copies, including the controller's. The stateless alternatives
+(`CODEX_API_KEY`, `CODEX_ACCESS_TOKEN`) were discarded: Overlord uses only the agents' logins
+(ChatGPT for Codex, OAuth token for Claude).
 
-## Decisione
+## Decision
 
-1. **Un login per agente**: Codex = login ChatGPT, Claude = token OAuth (`CLAUDE_CODE_OAUTH_TOKEN`).
-   Nessuna API key: `ANTHROPIC_API_KEY` esce da `ClaudeCredentials`, `CODEX_API_KEY` e
-   `CODEX_ACCESS_TOKEN` non entrano.
-2. **Lease per esecuzione**: al più un'esecuzione Codex attiva per login ChatGPT. Il lease si prende
-   all'avvio dell'esecuzione e si rilascia dopo il write-back, non per tutta la vita del Work.
-3. **Attesa nello scheduler**: il lease è uno slot di capacità (fisso a 1, non configurabile); chi
-   non lo ottiene resta in coda con un motivo visibile, non fallisce.
-4. **Copia fresca e write-back**: a ogni avvio il controller sovrascrive l'`auth.json`
-   dell'ambiente con la propria copia; a fine esecuzione (successo, errore o cancel) lo rilegge e lo
-   salva in modo atomico se valido e più recente (`last_refresh`).
-5. **Write-back perso = nuovo login**: se il refresh avviene e il write-back no (Pod morto, restart
-   del controller, exec caduto), l'errore di autenticazione segna il login come "login richiesto"
-   (UI e `ReadinessCheck`) e l'esecuzione fallisce come `policy_denied`, non ritentabile. Nessun
-   recupero dal PVC.
-6. **Nessun keep-alive**: il token resta fresco grazie alle esecuzioni; il refresh dal controller
-   è rimandato alla research sul broker.
-7. **Indipendente dal backend**: vive nel livello credenziali del controller; i backend ricevono
-   solo ciò che il controller passa (env o Secret del Work).
+1. **One login per agent**: Codex = ChatGPT login, Claude = OAuth token (`CLAUDE_CODE_OAUTH_TOKEN`).
+   No API key: `ANTHROPIC_API_KEY` is removed from `ClaudeCredentials`; `CODEX_API_KEY` and
+   `CODEX_ACCESS_TOKEN` do not come in.
+2. **Lease per execution**: at most one active Codex execution per ChatGPT login. The lease is taken
+   when the execution starts and released after the write-back, not for the whole life of the Work.
+3. **Wait in the scheduler**: the lease is a capacity slot (fixed at 1, not configurable); an
+   execution that does not obtain it stays queued with a visible reason, it does not fail.
+4. **Fresh copy and write-back**: at every start the controller overwrites the environment's
+   `auth.json` with its own copy; at the end of the execution (success, error or cancel) it reads it
+   back and saves it atomically if valid and newer (`last_refresh`).
+5. **Lost write-back = new login**: if the refresh happens and the write-back does not (Pod dead,
+   controller restart, exec dropped), the authentication error marks the login as "login required"
+   (UI and `ReadinessCheck`) and the execution fails as `policy_denied`, not retryable. No recovery
+   from the PVC.
+6. **No keep-alive**: the token stays fresh thanks to executions; refreshing from the controller is
+   deferred to the research on the broker.
+7. **Backend-independent**: it lives in the controller's credentials layer; backends receive only
+   what the controller passes (env or the Work's Secret).
 
-## Conseguenze
+## Consequences
 
-- I Work Codex sono serializzati tra loro; Claude e gli altri agenti restano paralleli.
-- La UI mostra lo stato del login Codex (attivo / in uso dal Work X / login richiesto) e il pulsante
-  per il login device-code; per Claude solo il campo del token OAuth.
-- Un broker (refresh solo nel controller, Pod con il solo access token) renderebbe Codex parallelo:
-  dipende da fatti su Codex ancora da verificare, vedi la research dedicata sulla mappa Kubernetes.
+- Codex Works are serialized among themselves; Claude and the other agents stay parallel.
+- The UI shows the Codex login state (active / in use by Work X / login required) and the button for
+  the device-code login; for Claude, only the OAuth token field.
+- A broker (refresh only in the controller, Pods with only the access token) would make Codex
+  parallel: it depends on facts about Codex still to be verified, see the dedicated research on the
+  Kubernetes map.

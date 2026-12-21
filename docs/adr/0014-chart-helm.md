@@ -1,78 +1,79 @@
-# 0014 Chart Helm di Overlord: wrapper su `stakater/application`, rilascio unico, push OCI su GHCR
+# 0014 Overlord Helm chart: wrapper over `stakater/application`, single release, OCI push to GHCR
 
-## Contesto
+## Context
 
-Le decisioni della mappa Kubernetes (ADR 0008, 0010–0013) chiedono un chart che installi il
-controller e prepari il namespace agenti su qualunque cluster conforme (≥ 1.30), con Pod Security
-`restricted`, RBAC namespace-scoped, NetworkPolicy opzionali e un rilascio con drain. Oggi non ci
-sono tag di rilascio né immagini pubblicate dalla CI. Scrivere a mano Deployment, Service, Ingress,
-PVC, probe e securityContext duplica ciò che un chart generico già offre; ma un chart generico crea
-risorse in un solo namespace e non conosce la versione di Overlord.
+The decisions of the Kubernetes map (ADR 0008, 0010–0013) call for a chart that installs the
+controller and prepares the agents namespace on any conformant cluster (≥ 1.30), with Pod Security
+`restricted`, namespace-scoped RBAC, optional NetworkPolicies and a release with drain. Today there
+are no release tags or images published by CI. Hand-writing Deployment, Service, Ingress, PVC, probes
+and securityContext duplicates what a generic chart already offers; but a generic chart creates
+resources in a single namespace and does not know Overlord's version.
 
-## Decisione
+## Decision
 
-1. **Posizione**: `charts/overlord/` alla radice; `deploy/` resta di Compose.
-2. **Chart padre `stakater/application`** (`~9.3`) come dipendenza, con `Chart.lock` e il `.tgz`
-   **committati** in `charts/overlord/charts/`: `helm install ./charts/overlord` funziona dal
-   checkout senza `helm dependency build`. Aggiornarlo è un `helm dependency update` esplicito.
-   - Alias **`controller`**: Deployment (1 replica, `Recreate`, probe su `/health`, `preStop` con
-     drain, `terminationGracePeriodSeconds` 120), un Service, Ingress (spento di default, solo porta
-     `http`), PVC del controller con `keep` o `existingClaim`, ServiceAccount, ConfigMap del seed, e
-     il Job di drain `pre-upgrade` (`job.jobs.drain`, annotazioni hook sul Job).
-   - Alias **`cloudflared`**: secondo uso dello stesso chart, `condition: cloudflared.enabled`
-     (spento), token da `existingSecret`, tag immagine fisso.
-   - **Template nostri**: tutto il namespace agenti (Namespace con etichette PSS `restricted` e
-     `keep`, Role, RoleBinding verso il ServiceAccount del controller, ServiceAccount degli agenti
-     senza token, NetworkPolicy, ResourceQuota opzionale), la NetworkPolicy del controller, la
-     ConfigMap `kubernetes.json`, il Secret del token API generato con `lookup`, il `fail` su
-     StorageClass inesistente (saltato quando `lookup` è vuoto).
-3. **Un Service, due porte** (`http`, `execution`): `OVERLORD_EXECUTION_TOOLS_URL` =
-   `http://<release>.<namespace>.svc:<executionPort>`. Corregge il punto 1 dell'ADR 0010.
-4. **Namespace**: controller nel namespace della release (etichetta PSS documentata, non imposta);
-   namespace agenti creato dal chart (`<release>-agents`) o preesistente con
-   `agents.namespace.create: false` (etichette a carico di chi installa).
-5. **Configurazione del backend** in `kubernetes.json` (ConfigMap in `/etc/overlord/`, riletta a ogni
-   avvio, `checksum/config` sul Pod), non nel seed. Il seed di default registra solo il backend
-   `kubernetes`; nessun DinD.
-6. **Values**: struttura di `application` sotto `controller:`/`cloudflared:` con i default
-   `restricted` già impostati (nessun `runAsUser`); chiavi nostre al primo livello: `agents.*`,
+1. **Location**: `charts/overlord/` at the root; `deploy/` stays Compose's.
+2. **Parent chart `stakater/application`** (`~9.3`) as a dependency, with `Chart.lock` and the `.tgz`
+   **committed** in `charts/overlord/charts/`: `helm install ./charts/overlord` works from the
+   checkout without `helm dependency build`. Updating it is an explicit `helm dependency update`.
+   - Alias **`controller`**: Deployment (1 replica, `Recreate`, probe on `/health`, `preStop` with
+     drain, `terminationGracePeriodSeconds` 120), one Service, Ingress (off by default, `http` port
+     only), controller PVC with `keep` or `existingClaim`, ServiceAccount, seed ConfigMap, and the
+     `pre-upgrade` drain Job (`job.jobs.drain`, hook annotations on the Job).
+   - Alias **`cloudflared`**: second use of the same chart, `condition: cloudflared.enabled` (off),
+     token from `existingSecret`, pinned image tag.
+   - **Our own templates**: the whole agents namespace (Namespace with `restricted` PSS labels and
+     `keep`, Role, RoleBinding to the controller's ServiceAccount, agents ServiceAccount without
+     token, NetworkPolicy, optional ResourceQuota), the controller's NetworkPolicy, the
+     `kubernetes.json` ConfigMap, the API token Secret generated with `lookup`, the `fail` on a
+     nonexistent StorageClass (skipped when `lookup` is empty).
+3. **One Service, two ports** (`http`, `execution`): `OVERLORD_EXECUTION_TOOLS_URL` =
+   `http://<release>.<namespace>.svc:<executionPort>`. Corrects point 1 of ADR 0010.
+4. **Namespace**: controller in the release namespace (PSS label documented, not imposed); agents
+   namespace created by the chart (`<release>-agents`) or pre-existing with
+   `agents.namespace.create: false` (labels are the installer's responsibility).
+5. **Backend configuration** in `kubernetes.json` (ConfigMap in `/etc/overlord/`, re-read at every
+   start, `checksum/config` on the Pod), not in the seed. The default seed registers only the
+   `kubernetes` backend; no DinD.
+6. **Values**: `application`'s structure under `controller:`/`cloudflared:` with the `restricted`
+   defaults already set (no `runAsUser`); our own keys at the top level: `agents.*`,
    `networkPolicy.*` (`enabled`, `excludedCidrs`, `extraEgress`, `dns`), `upgrade.drainTimeout`
    (30m), `secrets.existingSecret`, `orchestration.*`, `executionPort`, `maxConcurrent`.
-7. **Segreti**: senza `existingSecret` il chart crea `<release>-secrets` con `OVERLORD_API_TOKEN`
-   generato e conservato via `lookup` + `keep`; con Argo CD/`helm template` va usato `existingSecret`.
-8. **Rilascio unico**: un tag `vX.Y.Z` pubblica su GHCR immagine del controller, immagine agente e
-   varianti. Chart `version` = `appVersion` = versione di Overlord. Poiché il subchart non vede
-   `appVersion`, `deploy/bump-version.mjs` aggiorna insieme `package.json`, `Chart.yaml` e i tag in
-   `values.yaml`; il job `lint` fallisce se divergono. `agents.image.tag: ""` = `appVersion`.
-9. **Push del chart come artefatto OCI** (rivista dopo la prima release): il job `chart` del
-   workflow di rilascio fa `helm package` e `helm push` su
-   `oci://ghcr.io/<owner>/charts/overlord`, con la stessa versione del tag e senza sovrascrivere
-   una versione già pubblicata. Resta possibile installare da un checkout del tag.
-10. **Upgrade**: `helm upgrade --atomic --timeout` maggiore di `upgrade.drainTimeout` (il default di
-    Helm, 5m, abbandonerebbe il drain); il Job chiama `/engine/resume` e fallisce se scade.
-11. **Compatibilità**: `kubeVersion: ">=1.30.0-0"`; `startupProbe` con margine di 2 minuti.
-12. **CI**: `helm lint` e `kubeconform` (values di default e "tutto acceso") nel job `lint`; nel job
-    `kubernetes` la fixture della contract suite applica `helm template --show-only` dei template
-    agenti (ADR 0013), poi `helm install` su kind con le immagini caricate, `/health` e
-    `helm upgrade --atomic` per esercitare l'hook di drain.
+7. **Secrets**: without `existingSecret` the chart creates `<release>-secrets` with a generated
+   `OVERLORD_API_TOKEN`, preserved via `lookup` + `keep`; with Argo CD/`helm template`,
+   `existingSecret` must be used.
+8. **Single release**: a `vX.Y.Z` tag publishes the controller image, the agent image and the
+   variants to GHCR. Chart `version` = `appVersion` = Overlord's version. Since the subchart does not
+   see `appVersion`, `deploy/bump-version.mjs` updates `package.json`, `Chart.yaml` and the tags in
+   `values.yaml` together; the `lint` job fails if they diverge. `agents.image.tag: ""` = `appVersion`.
+9. **Chart push as an OCI artifact** (revised after the first release): the `chart` job of the
+   release workflow runs `helm package` and `helm push` to `oci://ghcr.io/<owner>/charts/overlord`,
+   with the same version as the tag and without overwriting an already published version. Installing
+   from a checkout of the tag remains possible.
+10. **Upgrade**: `helm upgrade --atomic --timeout` greater than `upgrade.drainTimeout` (Helm's
+    default, 5m, would abandon the drain); the Job calls `/engine/resume` and fails if it times out.
+11. **Compatibility**: `kubeVersion: ">=1.30.0-0"`; `startupProbe` with a 2-minute margin.
+12. **CI**: `helm lint` and `kubeconform` (default values and "everything on") in the `lint` job; in
+    the `kubernetes` job the contract suite fixture applies `helm template --show-only` of the agent
+    templates (ADR 0013), then `helm install` on kind with the images loaded, `/health` and
+    `helm upgrade --atomic` to exercise the drain hook.
 
-## Conseguenze
+## Consequences
 
-- Il chart segue le scelte e i limiti di `stakater/application` (un solo Deployment e Service per
-  alias); ciò che non entra vive nei template nostri.
-- Una modifica solo al chart richiede comunque una patch di Overlord.
-- `helm install` può usare `oci://ghcr.io/<owner>/charts/overlord --version X.Y.Z` senza checkout;
-  la prima volta il pacchetto GHCR va reso pubblico a mano se serve installare senza login.
-- Il `.tgz` vendorizzato è un binario nel repo, aggiornato solo di proposito.
+- The chart follows the choices and limits of `stakater/application` (a single Deployment and
+  Service per alias); whatever does not fit lives in our own templates.
+- A chart-only change still requires an Overlord patch release.
+- `helm install` can use `oci://ghcr.io/<owner>/charts/overlord --version X.Y.Z` without a checkout;
+  the first time, the GHCR package must be made public by hand if installing without login is needed.
+- The vendored `.tgz` is a binary in the repo, updated only on purpose.
 
-> Nota (implementazione, ticket #41): un subchart non legge i values del padre (né `.Release`
-> del padre, né un checksum di ciò che il padre renderizza). Quindi: (1) il Service con le porte
-> `http` ed `execution` e il Job di drain sono template nostri, non `service`/`job.jobs` di
-> stakater, perché dipendono da `executionPort` e `upgrade.drainTimeout`; (2) l'ambiente
-> dipendente da più values (`OVERLORD_EXECUTION_PORT`, `OVERLORD_EXECUTION_TOOLS_URL`) sta nella
-> ConfigMap `<release>-env`, letta con `envFrom`; (3) al posto di `checksum/config` il Pod porta
-> `OVERLORD_RELEASE_REVISION`: ogni `helm upgrade` sostituisce il Pod e rilegge le ConfigMap;
-> (4) `secrets.existingSecret` va ripetuto come `global.secrets.existingSecret` (il chart rifiuta i
-> due valori diversi); (5) `kubernetes.json` è montato con `subPath` su `/overlord/data/` perché il
-> controller lo legge dalla data dir; (6) i tag Overlord sono tra doppi apici, quelli di terzi
-> (`cloudflared`) tra apici singoli, così `bump-version.mjs` li ignora.
+> Note (implementation, ticket #41): a subchart does not read the parent's values (nor the parent's
+> `.Release`, nor a checksum of what the parent renders). Therefore: (1) the Service with the `http`
+> and `execution` ports and the drain Job are our own templates, not stakater's `service`/`job.jobs`,
+> because they depend on `executionPort` and `upgrade.drainTimeout`; (2) the environment that depends
+> on several values (`OVERLORD_EXECUTION_PORT`, `OVERLORD_EXECUTION_TOOLS_URL`) lives in the
+> `<release>-env` ConfigMap, read via `envFrom`; (3) instead of `checksum/config` the Pod carries
+> `OVERLORD_RELEASE_REVISION`: every `helm upgrade` replaces the Pod and re-reads the ConfigMaps;
+> (4) `secrets.existingSecret` must be repeated as `global.secrets.existingSecret` (the chart rejects
+> the two differing values); (5) `kubernetes.json` is mounted with `subPath` on `/overlord/data/`
+> because the controller reads it from the data dir; (6) Overlord tags are in double quotes, third
+> parties' (`cloudflared`) in single quotes, so `bump-version.mjs` ignores them.
