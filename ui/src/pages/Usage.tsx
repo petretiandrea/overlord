@@ -27,42 +27,44 @@ export function UsagePage() {
   return (
     <>
       <PageHeader
-        eyebrow="Consumi"
-        title="Costi e consumi"
-        description="Token, tempo e costo per esecuzione, aggregati per agente e per lavoro. I limiti si impostano in execution.budget."
+        eyebrow="Usage"
+        title="Costs and usage"
+        description="Tokens, time and cost per execution, aggregated by agent and by Work. Limits are set in execution.budget."
       />
-      <Panel title="Totale">
+      <Panel title="Total">
         <p>
-          {report.total.executions} esecuzioni · {tokens(report.total.inputTokens)} token in ·{" "}
-          {tokens(report.total.outputTokens)} token out · {cost(report.total.costUsd)} ·{" "}
-          {minutes(report.total.durationMs)}
+          {report.total.executions} {report.total.executions === 1 ? "execution" : "executions"} ·{" "}
+          {tokens(report.total.inputTokens)} tokens in · {tokens(report.total.outputTokens)} tokens
+          out · {cost(report.total.costUsd)} · {minutes(report.total.durationMs)}
         </p>
       </Panel>
-      <Panel title="Per agente">
+      <Panel title="By agent">
         {report.agents.length ? (
           report.agents.map((agent) => (
             <p key={agent.agent}>
-              <strong>{agent.agent}</strong>: {agent.executions} esecuzioni ·{" "}
-              {tokens(agent.inputTokens + agent.outputTokens)} token · {cost(agent.costUsd)} ·{" "}
+              <strong>{agent.agent}</strong>: {agent.executions}{" "}
+              {agent.executions === 1 ? "execution" : "executions"} ·{" "}
+              {tokens(agent.inputTokens + agent.outputTokens)} tokens · {cost(agent.costUsd)} ·{" "}
               {minutes(agent.durationMs)}
             </p>
           ))
         ) : (
-          <Empty title="Nessun dato" description="Nessuna esecuzione ancora." />
+          <Empty title="No data" description="No executions yet." />
         )}
       </Panel>
-      <Panel title="Per lavoro">
+      <Panel title="By Work">
         {report.works.length ? (
           report.works.map((work) => (
             <p key={work.id}>
               <a href={"/app/dashboard?work=" + work.id}>{work.title}</a>{" "}
-              <Badge value={work.status} /> · {work.executions} esecuzioni ·{" "}
-              {tokens(work.inputTokens + work.outputTokens)} token · {cost(work.costUsd)} ·{" "}
+              <Badge value={work.status} /> · {work.executions}{" "}
+              {work.executions === 1 ? "execution" : "executions"} ·{" "}
+              {tokens(work.inputTokens + work.outputTokens)} tokens · {cost(work.costUsd)} ·{" "}
               {minutes(work.durationMs)}
             </p>
           ))
         ) : (
-          <Empty title="Nessun lavoro" description="Nessun lavoro registrato." />
+          <Empty title="No Works" description="No Works recorded." />
         )}
       </Panel>
     </>

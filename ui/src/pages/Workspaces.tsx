@@ -55,22 +55,22 @@ export function WorkspacesPage() {
   return (
     <>
       <PageHeader
-        eyebrow="LAVORO"
-        title="File dei lavori"
-        description="Ogni lavoro ha una cartella propria con i repository scaricati dall'agente e le sue modifiche. Qui vedi cosa è conservato e puoi archiviare i file dei lavori chiusi: l'archivio non cancella nulla e i file tornano alla prossima esecuzione."
+        eyebrow="WORKS"
+        title="Work Files"
+        description="Each Work has its own folder with the repositories the agent cloned and its changes. Here you can see what is kept and archive the files of closed Works: archiving deletes nothing, and the files come back on the next execution."
       />
       {error && <Notice tone="error">{error}</Notice>}
       <details>
-        <summary>Spazio file per nuovi lavori</summary>
+        <summary>File space for new Works</summary>
         <p className="helper">
-          Definisce dove conservare file, senza collegamenti obbligatori a repository. Ogni lavoro
-          riceve cartella isolata; agente può aggiungere zero, uno o più repository durante
-          esecuzione. Modifiche valgono per nuovi lavori.
+          Defines where files are kept, with no mandatory repository links. Each work gets an
+          isolated folder; the agent can add zero, one or more repositories during execution.
+          Changes apply to new Works.
         </p>
         <div className="actions-row">
           {catalog?.workspaces.map((item) => (
             <button className="button" key={item.id} onClick={() => setDefinition(item)}>
-              {item.id} · {item.provider === "directory" ? "Locale" : item.provider}
+              {item.id} · {item.provider === "directory" ? "Local" : item.provider}
             </button>
           ))}
           <button
@@ -79,7 +79,7 @@ export function WorkspacesPage() {
               setDefinition({ id: "", version: 1, provider: "directory", isolation: "per_work" })
             }
           >
-            Nuovo spazio file
+            New file space
           </button>
         </div>
         <form
@@ -98,7 +98,7 @@ export function WorkspacesPage() {
           }}
         >
           <label>
-            Nome spazio file
+            File space name
             <input
               required
               pattern="[A-Za-z0-9_.:-]+"
@@ -107,12 +107,12 @@ export function WorkspacesPage() {
             />
           </label>
           <label>
-            Dove conservare file
+            Where to keep files
             <select
               value={definition.provider ?? "directory"}
               onChange={(event) => setDefinition({ ...definition, provider: event.target.value })}
             >
-              <option value="directory">Locale · volume Compose</option>
+              <option value="directory">Local · Compose volume</option>
               {catalog?.sshBackends.map((backend) => (
                 <option key={backend.id} value={backend.id}>
                   SSH · {backend.id}
@@ -121,41 +121,42 @@ export function WorkspacesPage() {
             </select>
           </label>
           <p className="helper">
-            Locale usa volume persistente Compose. SSH usa host registrato e richiede ambiente sullo
-            stesso backend. Nessun campo repository: selezione avviene durante lavoro.
+            Local uses a persistent Compose volume. SSH uses a registered host and requires an
+            environment on the same backend. There is no repository field: repositories are selected
+            during the Work.
           </p>
           <button className="button button-primary" disabled={busy || !catalog}>
-            Salva spazio file
+            Save file space
           </button>
         </form>
       </details>
       <label>
-        Quali file mostrare
+        Which files to show
         <select value={filter} onChange={(e) => setFilter(e.target.value)}>
-          <option value="ready">Disponibili</option>
-          <option value="archived">Archiviati</option>
-          <option value="all">Tutti</option>
+          <option value="ready">Available</option>
+          <option value="archived">Archived</option>
+          <option value="all">All</option>
         </select>
       </label>
       <p className="helper">
-        Disponibili: file pronti per ripresa. Archiviati: file conservati e ripristinati
-        automaticamente alla prossima esecuzione. Tutti: entrambe categorie.
+        Available: files ready to resume. Archived: files kept and restored automatically on the
+        next execution. All: both categories.
       </p>
-      <Panel title="File dei lavori">
+      <Panel title="Work Files">
         {!visible.length && (
-          <Empty
-            title="Nessun workspace"
-            description="File vengono creati alla prima esecuzione."
-          />
+          <Empty title="No workspaces" description="Files are created on the first execution." />
         )}
         {visible.map((row) => (
           <article className="orchestration-card" key={row.workId}>
             <strong>{row.workspace.definitionId}</strong>{" "}
             <Badge value={row.workspace.state ?? "ready"} />
             <p>
-              Lavoro {row.workId} · <Badge value={row.workStatus} />
+              Work {row.workId} · <Badge value={row.workStatus} />
             </p>
-            <p>{row.workspace.repositories?.length ?? 0} repository collegati</p>
+            <p>
+              {row.workspace.repositories?.length ?? 0} linked{" "}
+              {row.workspace.repositories?.length === 1 ? "repository" : "repositories"}
+            </p>
             {row.workspace.repositories?.map((repo) => (
               <div key={repo.id}>
                 <strong>{repo.fullName}</strong>
@@ -164,19 +165,19 @@ export function WorkspacesPage() {
               </div>
             ))}
             <details>
-              <summary>Percorso file</summary>
+              <summary>File path</summary>
               <code>{row.workspace.artifactRef ?? row.workspace.location}</code>
             </details>
             <p className="helper">
-              Archiviazione disponibile dopo chiusura e scadenza conservazione, senza ambienti
-              attivi.
+              Archiving is available after the Work closes and its retention period expires, with no
+              active environments.
             </p>
             <button
               className="button"
               disabled={busy || !row.retention.archive}
               onClick={() => void archive(row.workId)}
             >
-              Archivia file
+              Archive files
             </button>
           </article>
         ))}

@@ -109,7 +109,7 @@ export function IntegrationsPage() {
     try {
       const { url } = await api<{ url: string }>(path);
       if (popup) popup.location.href = url;
-      else setMessage(`Apri: ${url}`);
+      else setMessage(`Open: ${url}`);
     } catch (reason) {
       popup?.close();
       setError(String(reason));
@@ -126,7 +126,7 @@ export function IntegrationsPage() {
           body: JSON.stringify({ origin: location.origin, name: githubName, owner: githubOwner }),
         },
       );
-      if (!popup) throw new Error("Abilita i popup per creare la GitHub App");
+      if (!popup) throw new Error("Enable popups to create the GitHub App");
       const form = document.createElement("form");
       form.method = "POST";
       form.action = action;
@@ -139,7 +139,7 @@ export function IntegrationsPage() {
       document.body.append(form);
       form.submit();
       form.remove();
-      setMessage("Completa la creazione su GitHub. L’app verrà collegata al callback.");
+      setMessage("Complete the creation on GitHub. The app will be linked through the callback.");
     } catch (reason) {
       popup?.close();
       setError(String(reason));
@@ -148,7 +148,7 @@ export function IntegrationsPage() {
 
   async function createLinearApp() {
     if (!publicUrl) {
-      setError("Inserisci l’URL pubblico HTTPS");
+      setError("Enter the public HTTPS URL");
       return;
     }
     await openUrl(`/linear/manifest-url?publicUrl=${encodeURIComponent(publicUrl)}`);
@@ -157,9 +157,9 @@ export function IntegrationsPage() {
   return (
     <>
       <PageHeader
-        eyebrow="COLLEGAMENTI"
-        title="Connessioni"
-        description="Collega i servizi che Overlord usa: i motori degli agenti (Codex, Claude Code), GitHub per il codice e Linear per i ticket. Le credenziali restano sul server e non vengono mai mostrate. Slack e webhook generici si gestiscono in Automazioni."
+        eyebrow="CONNECTIONS"
+        title="Connections"
+        description="Connect the services Overlord uses: the agent engines (Codex, Claude Code), GitHub for code and Linear for tickets. Credentials stay on the server and are never shown. Slack and generic webhooks are managed under Automations."
       />
       {error && <Notice tone="error">{error}</Notice>}
       {message && <Notice tone="success">{message}</Notice>}
@@ -170,24 +170,24 @@ export function IntegrationsPage() {
             <Badge
               value={
                 codexLogin?.state === "login_required"
-                  ? "Login richiesto"
+                  ? "Login required"
                   : codex
-                    ? "Connesso"
-                    : "Da connettere"
+                    ? "Connected"
+                    : "Not connected"
               }
             />
           }
         >
           <p className="panel-description">
-            Usa il tuo abbonamento ChatGPT. Il login è condiviso tra i workspace Overlord.
+            Uses your ChatGPT subscription. The login is shared across Overlord workspaces.
           </p>
           {codexLogin && (
             <p className="panel-description">
               {codexLogin.state === "login_required"
-                ? "Login richiesto: il login salvato non è più valido, rinnovalo."
+                ? "Login required: the saved login is no longer valid, renew it."
                 : codexLogin.state === "in_use"
-                  ? `In uso dal Work ${codexLogin.workId ?? ""}. Gli altri Work Codex restano in coda.`
-                  : "Login attivo: libero per la prossima esecuzione."}
+                  ? `In use by Work ${codexLogin.workId ?? ""}. Other Codex Works stay queued.`
+                  : "Login active: free for the next execution."}
             </p>
           )}
           <div className="actions-row">
@@ -197,11 +197,11 @@ export function IntegrationsPage() {
               onClick={() =>
                 void perform(async () => {
                   await api("/setup/login/codex", { method: "POST" });
-                  setMessage("Login avviato. Attendi il codice dispositivo.");
+                  setMessage("Login started. Wait for the device code.");
                 })
               }
             >
-              {codex ? "Rinnova login" : "Collega Codex"}
+              {codex ? "Renew login" : "Connect Codex"}
             </button>
             {job?.state === "running" && (
               <button
@@ -212,7 +212,7 @@ export function IntegrationsPage() {
                   })
                 }
               >
-                Interrompi
+                Stop
               </button>
             )}
           </div>
@@ -220,17 +220,17 @@ export function IntegrationsPage() {
             <div className="connection-detail">
               <strong>
                 {job.state === "running"
-                  ? "Autenticazione in corso"
+                  ? "Authentication in progress"
                   : job.state === "done"
-                    ? "Login completato"
-                    : "Login fallito"}
+                    ? "Login completed"
+                    : "Login failed"}
               </strong>
               {job.deviceCode && job.state === "running" && (
                 <div className="device-code">
                   <code>{job.deviceCode}</code>
                   <button
                     className="button button-secondary"
-                    aria-label="Copia codice"
+                    aria-label="Copy code"
                     onClick={() => void navigator.clipboard.writeText(job.deviceCode!)}
                   >
                     <Copy size={16} />
@@ -242,10 +242,10 @@ export function IntegrationsPage() {
                 target="_blank"
                 rel="noopener noreferrer"
               >
-                Apri pagina Codex <ExternalLink size={14} />
+                Open Codex page <ExternalLink size={14} />
               </a>
               <details>
-                <summary>Output CLI</summary>
+                <summary>CLI output</summary>
                 <pre>{job.output}</pre>
               </details>
             </div>
@@ -253,19 +253,19 @@ export function IntegrationsPage() {
         </Panel>
         <Panel
           title="Claude Code"
-          action={<Badge value={claude.configured ? "Connesso" : "Da connettere"} />}
+          action={<Badge value={claude.configured ? "Connected" : "Not connected"} />}
         >
           <p className="panel-description">
-            Usa il tuo abbonamento Claude tramite il token di setup-token. La credenziale resta sul
-            server di Overlord e non viene mai mostrata né passata al repository.
+            Uses your Claude subscription through the setup-token token. The credential stays on the
+            Overlord server and is never shown or passed to the repository.
           </p>
           {claude.remedy && <p className="helper">{claude.remedy}</p>}
           {claude.configured && (
             <p className="connected-line">
-              <CheckCircle2 size={17} /> Token dell'abbonamento ·{" "}
+              <CheckCircle2 size={17} /> Subscription token ·{" "}
               {claude.source === "stored"
-                ? "salvata da questa pagina"
-                : "letta dall'ambiente del server"}
+                ? "saved from this page"
+                : "read from the server environment"}
             </p>
           )}
           <form
@@ -280,7 +280,7 @@ export function IntegrationsPage() {
                   }),
                 );
                 setClaudeSecret("");
-                setMessage("Credenziale Claude Code salvata.");
+                setMessage("Claude Code credential saved.");
               });
             }}
           >
@@ -291,15 +291,13 @@ export function IntegrationsPage() {
                 autoComplete="off"
                 value={claudeSecret}
                 onChange={(event) => setClaudeSecret(event.target.value)}
-                placeholder={
-                  claude.source === "stored" ? "Già salvata: incolla per sostituirla" : ""
-                }
+                placeholder={claude.source === "stored" ? "Already saved: paste to replace it" : ""}
                 required
               />
             </label>
             <div className="form-actions">
               <button className="button button-primary" disabled={busy}>
-                Salva credenziale
+                Save credential
               </button>
               {claude.source === "stored" && (
                 <button
@@ -309,51 +307,50 @@ export function IntegrationsPage() {
                   onClick={() =>
                     void perform(async () => {
                       setClaude(await api<ClaudeStatus>("/setup/claude", { method: "DELETE" }));
-                      setMessage("Credenziale rimossa.");
+                      setMessage("Credential removed.");
                     })
                   }
                 >
-                  Rimuovi
+                  Remove
                 </button>
               )}
             </div>
           </form>
           <details className="subsection">
-            <summary>Come ottengo il token dell'abbonamento?</summary>
+            <summary>How do I get the subscription token?</summary>
             <ol>
-              <li>Sul tuo computer installa Claude Code e accedi con il tuo account.</li>
+              <li>On your computer, install Claude Code and sign in with your account.</li>
               <li>
-                Esegui <code>claude setup-token</code> in un terminale: stampa un token di lunga
-                durata.
+                Run <code>claude setup-token</code> in a terminal: it prints a long-lived token.
               </li>
-              <li>Incollalo qui sopra. Per cambiare account, ripeti e sostituisci.</li>
+              <li>Paste it above. To change accounts, repeat and replace it.</li>
             </ol>
             <p className="helper">
-              Un token salvato qui ha la precedenza su <code>CLAUDE_CODE_OAUTH_TOKEN</code>{" "}
-              dell'ambiente del server. Per usare Claude Code scegli il motore "Claude Code" in{" "}
-              <a href="/app/agents">Agenti</a>.
+              A token saved here takes precedence over <code>CLAUDE_CODE_OAUTH_TOKEN</code> in the
+              server environment. To use Claude Code, choose the "Claude Code" engine under{" "}
+              <a href="/app/agents">Agents</a>.
             </p>
           </details>
         </Panel>
         <Panel
           title="GitHub App"
-          action={<Badge value={github?.configured ? "Connesso" : "Da connettere"} />}
+          action={<Badge value={github?.configured ? "Connected" : "Not connected"} />}
         >
           <p className="panel-description">
-            Clonazione, push e pull request usano l’identità della GitHub App nei container.
+            Cloning, push and pull requests use the GitHub App identity inside the containers.
           </p>
           {github?.configured && (
             <p className="connected-line">
-              <CheckCircle2 size={17} /> {github.slug ?? "App configurata"}
+              <CheckCircle2 size={17} /> {github.slug ?? "App configured"}
             </p>
           )}
           <div className="form-grid">
             <label>
-              Nome app
+              App name
               <input value={githubName} onChange={(event) => setGithubName(event.target.value)} />
             </label>
             <label>
-              Organizzazione GitHub <span className="optional">facoltativa</span>
+              GitHub organization <span className="optional">optional</span>
               <input
                 value={githubOwner}
                 onChange={(event) => setGithubOwner(event.target.value)}
@@ -363,30 +360,30 @@ export function IntegrationsPage() {
           </div>
           <div className="actions-row">
             <button className="button button-primary" onClick={() => void createGitHubApp()}>
-              Crea GitHub App
+              Create GitHub App
             </button>
             <button
               className="button button-secondary"
               disabled={!github?.configured}
               onClick={() => void openUrl("/github/app/install-url")}
             >
-              Installa sui repository <ExternalLink size={15} />
+              Install on repositories <ExternalLink size={15} />
             </button>
           </div>
           <details className="subsection">
-            <summary>Collega un’app già esistente</summary>
+            <summary>Connect an existing app</summary>
             <form
               className="stack compact"
               onSubmit={(event) => {
                 event.preventDefault();
                 void perform(async () => {
-                  if (!pem) throw new Error("Seleziona la chiave PEM");
+                  if (!pem) throw new Error("Select the PEM key");
                   await api("/github/app/config", {
                     method: "POST",
                     body: JSON.stringify({ appId, privateKey: await pem.text() }),
                   });
                   setPem(null);
-                  setMessage("GitHub App collegata.");
+                  setMessage("GitHub App connected.");
                 });
               }}
             >
@@ -395,7 +392,7 @@ export function IntegrationsPage() {
                 <input value={appId} onChange={(event) => setAppId(event.target.value)} required />
               </label>
               <label>
-                Chiave privata PEM
+                Private key (PEM)
                 <input
                   type="file"
                   accept=".pem"
@@ -404,7 +401,7 @@ export function IntegrationsPage() {
                 />
               </label>
               <button className="button button-secondary" disabled={busy}>
-                Collega app
+                Connect app
               </button>
             </form>
           </details>
@@ -414,12 +411,12 @@ export function IntegrationsPage() {
               void perform(async () => setGithubProjects(await api("/github/app/projects")))
             }
           >
-            Verifica accesso ai progetti <RefreshCw size={14} />
+            Check access to projects <RefreshCw size={14} />
           </button>
           {githubProjects.map((project) => (
             <p className="status-row" key={project.id}>
               {project.installed ? <CheckCircle2 size={16} /> : <Unplug size={16} />} {project.id} ·{" "}
-              {project.installed ? "accesso verificato" : project.error}
+              {project.installed ? "access verified" : project.error}
             </p>
           ))}
         </Panel>
@@ -429,17 +426,16 @@ export function IntegrationsPage() {
             <Badge
               value={
                 linear.length
-                  ? "Connesso"
+                  ? "Connected"
                   : linearConfig?.configured
-                    ? "Da installare"
-                    : "Da configurare"
+                    ? "Not installed"
+                    : "Not configured"
               }
             />
           }
         >
           <p className="panel-description">
-            Linear attiva i task e riceve gli aggiornamenti. La gestione dei workspace resta in
-            Overlord.
+            Linear triggers tasks and receives updates. Workspace management stays in Overlord.
           </p>
           {linear.length > 0 && (
             <p className="connected-line">
@@ -448,7 +444,7 @@ export function IntegrationsPage() {
           )}
           <div className="form-grid">
             <label>
-              URL pubblico HTTPS
+              Public HTTPS URL
               <input
                 type="url"
                 value={publicUrl}
@@ -458,7 +454,7 @@ export function IntegrationsPage() {
             </label>
             <div className="form-inline-action">
               <button className="button button-secondary" onClick={() => void createLinearApp()}>
-                Crea app Agent <ExternalLink size={15} />
+                Create Agent app <ExternalLink size={15} />
               </button>
             </div>
           </div>
@@ -478,7 +474,7 @@ export function IntegrationsPage() {
                 });
                 setClientSecret("");
                 setWebhookSecret("");
-                setMessage("App Linear salvata.");
+                setMessage("Linear app saved.");
               });
             }}
           >
@@ -497,7 +493,7 @@ export function IntegrationsPage() {
                 value={clientSecret}
                 onChange={(event) => setClientSecret(event.target.value)}
                 placeholder={
-                  linearConfig?.hasClientSecret ? "Già configurato: reinserisci per aggiornare" : ""
+                  linearConfig?.hasClientSecret ? "Already configured: re-enter to update" : ""
                 }
                 required
               />
@@ -509,16 +505,14 @@ export function IntegrationsPage() {
                 value={webhookSecret}
                 onChange={(event) => setWebhookSecret(event.target.value)}
                 placeholder={
-                  linearConfig?.hasWebhookSecret
-                    ? "Già configurato: reinserisci per aggiornare"
-                    : ""
+                  linearConfig?.hasWebhookSecret ? "Already configured: re-enter to update" : ""
                 }
                 required
               />
             </label>
             <div className="form-actions">
               <button className="button button-primary" disabled={busy}>
-                Salva app Linear
+                Save Linear app
               </button>
             </div>
           </form>
@@ -528,12 +522,12 @@ export function IntegrationsPage() {
               disabled={!linearConfig?.configured}
               onClick={() => void openUrl("/linear/install-url")}
             >
-              Connetti workspace <ExternalLink size={15} />
+              Connect workspace <ExternalLink size={15} />
             </button>
           </div>
           <p className="helper">
-            Modello e ragionamento si scelgono in <a href="/app/agents">Agenti</a>. Eventi e
-            assegnazioni si configurano solo in <a href="/app/orchestration">Regole Linear</a>.
+            Model and reasoning are chosen under <a href="/app/agents">Agents</a>. Events and
+            assignments are configured only under <a href="/app/orchestration">Linear Rules</a>.
           </p>
         </Panel>
       </div>

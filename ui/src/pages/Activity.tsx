@@ -149,22 +149,22 @@ export function ActivityPage() {
     ? (rows.find((row) => row.id === selected)?.title ??
       detail?.work.resource.title ??
       detail?.work.resource.display ??
-      "Lavoro")
-    : "Nuovo lavoro";
+      "Work")
+    : "New Work";
   return (
     <>
       <PageHeader
-        eyebrow="LAVORI"
+        eyebrow="WORKS"
         title={title}
         description={
           selected
-            ? "Conversazione, piano e risultati dello stesso incarico."
-            : "Descrivi cosa deve fare l'agente: raccoglie il contesto, lavora in un ambiente isolato e ti restituisce il risultato."
+            ? "Conversation, plan and results of the same assignment."
+            : "Describe what the agent should do: it gathers context, works in an isolated environment and returns the result to you."
         }
         action={
           selected ? (
             <button className="button" onClick={() => select("")}>
-              Nuovo lavoro
+              New Work
             </button>
           ) : undefined
         }
@@ -173,23 +173,23 @@ export function ActivityPage() {
       {!selected && <GettingStarted />}
       {!enabled && (
         <Notice>
-          Motore in pausa: richieste vengono conservate in coda. Abilitazione disponibile nella
-          configurazione Compose.
+          Engine paused: requests are kept in the queue. It can be enabled in the Compose
+          configuration.
         </Notice>
       )}
       <div className="work-layout">
-        <aside className="work-navigation" aria-label="Elenco lavori">
-          <Panel title="Lavori">
+        <aside className="work-navigation" aria-label="Works list">
+          <Panel title="Works">
             <button className="button button-primary work-new" onClick={() => select("")}>
-              + Nuovo lavoro
+              + New Work
             </button>
             <label className="work-search">
-              Cerca lavoro
+              Search Works
               <input
                 type="search"
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
-                placeholder="Titolo o issue"
+                placeholder="Title or issue"
               />
             </label>
             <div className="work-list">
@@ -216,26 +216,26 @@ export function ActivityPage() {
                               : row.status
                         }
                       />
-                      <small>{row.resource.provider === "manual" ? "Manuale" : "Linear"}</small>
+                      <small>{row.resource.provider === "manual" ? "Manual" : "Linear"}</small>
                     </span>
                   </a>
                 ))
               ) : (
                 <Empty
-                  title={search ? "Nessun risultato" : "Nessun lavoro"}
+                  title={search ? "No results" : "No Works"}
                   description={
                     search
-                      ? "Prova titolo o identificativo diverso."
-                      : "Inizia da richiesta oppure da issue Linear."
+                      ? "Try a different title or identifier."
+                      : "Start from a request or a Linear issue."
                   }
                 />
               )}
             </div>
           </Panel>
         </aside>
-        <section className="work-content" aria-label="Lavoro selezionato">
+        <section className="work-content" aria-label="Selected Work">
           {!selected ? (
-            <Panel title="Cosa vuoi ottenere?">
+            <Panel title="What do you want to achieve?">
               <form
                 className="stack"
                 onSubmit={(event) => {
@@ -262,7 +262,7 @@ export function ActivityPage() {
                 }}
               >
                 <label htmlFor="work-request">
-                  Richiesta
+                  Request
                   <textarea
                     id="work-request"
                     required
@@ -273,16 +273,16 @@ export function ActivityPage() {
                       setPrompt(event.target.value);
                       creationKey.current = crypto.randomUUID();
                     }}
-                    placeholder="Esempio: analizza dipendenze vulnerabili e proponi aggiornamenti. Apri PR separate per servizio e collega risultati a Linear."
+                    placeholder="Example: analyze vulnerable dependencies and propose updates. Open separate PRs per service and link the results to Linear."
                   />
                 </label>
                 <p className="helper">
-                  Descrivi obiettivo e criteri di riuscita. Puoi chiedere analisi, modifiche, PR o
-                  aggiornamenti Linear nella stessa conversazione.
+                  Describe the goal and the success criteria. You can ask for analysis, changes, PRs
+                  or Linear updates in the same conversation.
                 </p>
                 <div className="form-grid">
                   <label>
-                    Agente
+                    Agent
                     <select
                       required
                       value={agentId}
@@ -291,7 +291,7 @@ export function ActivityPage() {
                         creationKey.current = crypto.randomUUID();
                       }}
                     >
-                      <option value="">Seleziona…</option>
+                      <option value="">Select…</option>
                       {catalog?.agents.map((agent) => (
                         <option key={agent.id} value={agent.id} disabled={agent.enabled === false}>
                           {agent.name ?? agent.id}
@@ -300,7 +300,7 @@ export function ActivityPage() {
                     </select>
                   </label>
                   <label>
-                    Ambiente
+                    Environment
                     <select
                       required
                       value={environmentId}
@@ -310,7 +310,7 @@ export function ActivityPage() {
                         creationKey.current = crypto.randomUUID();
                       }}
                     >
-                      <option value="">Seleziona…</option>
+                      <option value="">Select…</option>
                       {catalog?.environments.map((environment) => (
                         <option key={environment.id} value={environment.id}>
                           {environment.id} · {environment.backend}
@@ -320,14 +320,14 @@ export function ActivityPage() {
                   </label>
                 </div>
                 <p className="helper">
-                  Agente definisce istruzioni e modello; ambiente fornisce strumenti di esecuzione.
-                  Configura profili in <a href="/app/agents">Agenti</a>.
+                  The agent defines instructions and model; the environment provides the execution
+                  tools. Configure profiles under <a href="/app/agents">Agents</a>.
                 </p>
                 <details className="work-setup">
-                  <summary>Repository e spazio file · facoltativi</summary>
+                  <summary>Repositories and file space · optional</summary>
                   <div className="stack compact">
                     <label>
-                      Repository di riferimento
+                      Reference repositories
                       <input
                         value={hints}
                         onChange={(event) => {
@@ -338,12 +338,12 @@ export function ActivityPage() {
                       />
                     </label>
                     <p className="helper">
-                      Indizi separati da virgole. Agente può cercare e aggiungere zero, uno o più
-                      repository durante lavoro.
+                      Hints separated by commas. The agent can search for and add zero, one or more
+                      repositories during the Work.
                     </p>
                     {workspaces.length > 1 && (
                       <label>
-                        Spazio file
+                        File space
                         <select
                           value={chosenWorkspace?.id ?? ""}
                           onChange={(event) => {
@@ -361,9 +361,9 @@ export function ActivityPage() {
                     )}
                     <p className="helper">
                       {chosenWorkspace
-                        ? `Cartella: ${chosenWorkspace.id}. Cartella isolata creata automaticamente per questo lavoro.`
-                        : "Nessuno spazio file compatibile con ambiente. Configuralo in File dei lavori."}{" "}
-                      File e repository rimangono disponibili tra turni.
+                        ? `Folder: ${chosenWorkspace.id}. An isolated folder is created automatically for this work.`
+                        : "No file space compatible with the environment. Configure one under Work Files."}{" "}
+                      Files and repositories remain available between turns.
                     </p>
                   </div>
                 </details>
@@ -372,18 +372,18 @@ export function ActivityPage() {
                     className="button button-primary"
                     disabled={busy || !catalog || !chosenWorkspace || !agentId || !environmentId}
                   >
-                    {busy ? "Creazione…" : "Avvia lavoro"}
+                    {busy ? "Creating…" : "Start Work"}
                   </button>
                   {!enabled && (
                     <small className="helper">
-                      Richiesta resterà in coda finché motore è in pausa.
+                      The request will stay queued while the engine is paused.
                     </small>
                   )}
                 </div>
               </form>
             </Panel>
           ) : !detail ? (
-            <Notice>Caricamento lavoro…</Notice>
+            <Notice>Loading Work…</Notice>
           ) : (
             <WorkDetailView
               key={detail.work.id}

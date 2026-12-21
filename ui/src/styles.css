@@ -862,14 +862,14 @@ pre {
 .badge-running,
 .badge-ready,
 .badge-enabled,
-.badge-connesso {
+.badge-connected {
   background: #e5f7ee;
   color: #18754c;
 }
 .badge-queued,
 .badge-reconnecting,
 .badge-planned,
-.badge-da-installare {
+.badge-not-installed {
   background: #fef3d9;
   color: #906411;
 }
