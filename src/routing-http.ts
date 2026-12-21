@@ -29,7 +29,7 @@ export function routingHttp(
     router[method]("/definitions/:collection/:id", async (request, response) => {
       const collection = String(request.params.collection);
       if (collection !== "workspaces" && collection !== "environments") {
-        response.status(404).json({ error: "Catalogo non trovato" });
+        response.status(404).json({ error: "Catalog not found" });
         return;
       }
       if (!Number.isSafeInteger(request.body?.expectedRevision)) {
@@ -40,19 +40,19 @@ export function routingHttp(
       const next = await configuration.updateRouting((config) => {
         const previous = config[collection].find((entry) => entry.id === id);
         if (method === "delete") {
-          if (!previous) throw new EnvironmentError("not_found", "Definizione non trovata");
+          if (!previous) throw new EnvironmentError("not_found", "Definition not found");
           if (collection === "workspaces")
             config.workspaces = config.workspaces.filter((entry) => entry.id !== id);
           else config.environments = config.environments.filter((entry) => entry.id !== id);
         } else {
           const definition = request.body.definition;
           if (!definition || definition.id !== id)
-            throw new EnvironmentError("policy_denied", "ID definizione non corrisponde");
+            throw new EnvironmentError("policy_denied", "Definition ID does not match");
           if (collection === "environments" && backends?.requiresBlueprint(definition.backend)) {
             if (!definition.blueprint)
               throw new EnvironmentError(
                 "policy_denied",
-                "Questo ambiente si definisce con il suo blueprint (immagine di base, installazione, setup, verifica).",
+                "This environment is defined by its blueprint (base image, install, setup, verification).",
               );
           }
           if (collection === "environments") {
@@ -79,7 +79,7 @@ export function routingHttp(
   ] as const)
     router.post("/engine/" + path, (_request, response) => {
       if (!control) {
-        response.status(409).json({ error: "Motore non attivo" });
+        response.status(409).json({ error: "Engine not active" });
         return;
       }
       control.setDraining(value);

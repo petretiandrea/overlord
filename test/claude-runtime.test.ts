@@ -119,7 +119,7 @@ test("Claude Code runtime runs a turn, reports activity, stores handle and redac
     activity.map((entry) =>
       entry.kind === "tool" ? `${entry.status}:${entry.label}` : entry.kind,
     ),
-    ["message", "running:Terminale", "completed:Strumento agente"],
+    ["message", "running:Terminal", "completed:Agent tool"],
   );
 });
 

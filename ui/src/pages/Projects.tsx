@@ -16,26 +16,26 @@ export function ProjectsPage() {
   return (
     <>
       <PageHeader
-        eyebrow="CONFIGURAZIONE"
-        title="Repository accessibili"
-        description="Elenco dei repository a cui la GitHub App ha accesso (si gestisce in Connessioni). Non serve registrarli: indica il nome nella richiesta e l'agente lo scarica nel proprio lavoro."
+        eyebrow="CONFIGURATION"
+        title="Accessible repositories"
+        description="Repositories the GitHub App can access (managed under Connections). You don't need to register them: name the repository in the request and the agent clones it into its own Work."
       />
       {error && <Notice tone="error">{error}</Notice>}
       <label>
-        Cerca repository
+        Search repositories
         <input
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="owner/nome oppure parte del nome"
+          placeholder="owner/name or part of the name"
         />
       </label>
-      <Panel title="Catalogo">
+      <Panel title="Catalog">
         {loading ? (
-          <Notice>Caricamento repository…</Notice>
+          <Notice>Loading repositories…</Notice>
         ) : !rows.length ? (
           <Empty
-            title="Nessun repository accessibile"
-            description="Collega la GitHub App in Connessioni e concedile l'accesso ai repository necessari."
+            title="No accessible repositories"
+            description="Connect the GitHub App under Connections and grant it access to the repositories you need."
           />
         ) : (
           rows
@@ -43,13 +43,13 @@ export function ProjectsPage() {
             .map((row) => (
               <article className="orchestration-card" key={row.cloneUrl}>
                 <strong>{row.fullName}</strong>
-                <p>Branch predefinito: {row.defaultBranch}</p>
+                <p>Default branch: {row.defaultBranch}</p>
                 <a href={row.cloneUrl.replace(/\.git$/, "")} target="_blank" rel="noreferrer">
-                  Apri su GitHub
+                  Open on GitHub
                 </a>
                 <p className="helper">
-                  Indica nome nella richiesta o nei riferimenti della regola. Ambiguità richiedono
-                  scelta; ogni lavoro conserva checkout e branch propri.
+                  Name it in the request or in the rule's references. Ambiguous names require a
+                  choice; each Work keeps its own checkout and branch.
                 </p>
               </article>
             ))

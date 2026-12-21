@@ -35,17 +35,17 @@ export function workProgress(detail: WorkDetail): { steps: ProgressStep[]; next:
   const checks = work.verifications ?? [];
 
   const steps: ProgressStep[] = [
-    { id: "request", label: "Richiesta ricevuta", state: "done" },
+    { id: "request", label: "Request received", state: "done" },
     {
       id: "environment",
-      label: "Ambiente pronto",
+      label: "Environment ready",
       state: started ? "done" : failed && !started ? "failed" : provisioning ? "current" : "todo",
     },
     ...(work.approval
       ? [
           {
             id: "approval",
-            label: "Piano approvato",
+            label: "Plan approved",
             state:
               work.approval.status === "approved"
                 ? ("done" as const)
@@ -57,14 +57,14 @@ export function workProgress(detail: WorkDetail): { steps: ProgressStep[]; next:
       : []),
     {
       id: "agent",
-      label: "Agente al lavoro",
+      label: "Agent working",
       state: running ? "current" : ran || closed ? "done" : failed && started ? "failed" : "todo",
     },
     ...(checks.length
       ? [
           {
             id: "verify",
-            label: "Verifiche",
+            label: "Checks",
             state: checks.some((check) => check.status === "failed")
               ? ("failed" as const)
               : checks.every((check) => check.status === "passed")
@@ -75,7 +75,7 @@ export function workProgress(detail: WorkDetail): { steps: ProgressStep[]; next:
       : []),
     {
       id: "delivery",
-      label: "Risultato consegnato",
+      label: "Result delivered",
       state: deliveryFailed
         ? "failed"
         : delivering
@@ -90,57 +90,57 @@ export function workProgress(detail: WorkDetail): { steps: ProgressStep[]; next:
   if (pendingApproval)
     next = {
       who: "you",
-      title: "Approva o rifiuta il piano",
-      text: "L'agente ha proposto un piano e aspetta la tua decisione prima di pubblicare qualcosa. Trovi il piano nel riquadro «Approvazione piano richiesta» qui sotto.",
+      title: "Approve or reject the plan",
+      text: "The agent has proposed a plan and is waiting for your decision before publishing anything. You can find the plan in the “Plan approval required” box below.",
     };
   else if (failed) {
     const error = last?.error ?? "";
     next = /blueprint|Docker environment|configuration accepts/i.test(error)
       ? {
           who: "you",
-          title: "Correggi l'ambiente e riprova",
-          text: "L'ambiente scelto ha una definizione non più valida (manca il blueprint). Aprilo in Ambienti, salvalo con un blueprint, poi premi «Riprova richiesta»: il lavoro riparte con l'ambiente aggiornato.",
+          title: "Fix the environment and retry",
+          text: "The selected environment has a definition that is no longer valid (the blueprint is missing). Open it under Environments, save it with a blueprint, then press “Retry request”: the Work restarts with the updated environment.",
         }
       : {
           who: "you",
-          title: "Leggi l'errore e riprova",
-          text: `${error || "Il lavoro si è fermato."} Quando hai risolto la causa, premi «Riprova richiesta»: la richiesta e la cronologia restano salvate.`,
+          title: "Read the error and retry",
+          text: `${error || "The Work stopped."} Once you have fixed the cause, press “Retry request”: the request and its history are kept.`,
         };
   } else if (deliveryFailed)
     next = {
       who: "you",
-      title: "Una consegna non è andata a buon fine",
-      text: "Il lavoro è finito ma il risultato non è arrivato a destinazione. Nei punti di recupero trovi come ritentare senza rifare il lavoro.",
+      title: "A delivery did not succeed",
+      text: "The Work finished but the result did not reach its destination. The recovery points show how to retry without redoing the Work.",
     };
   else if (closed)
     next = {
       who: "you",
-      title: "Finito: controlla il risultato",
-      text: "Guarda i risultati qui sotto. Per continuare scrivi un nuovo messaggio: il lavoro riparte con gli stessi file.",
+      title: "Finished: review the result",
+      text: "Review the results below. To continue, write a new message: the Work restarts with the same files.",
     };
   else if (running)
     next = {
       who: "nobody",
-      title: "Nulla da fare per ora",
-      text: "L'agente sta lavorando. Puoi aggiungere contesto: sarà letto al prossimo turno.",
+      title: "Nothing to do for now",
+      text: "The agent is working. You can add context: it will be read on the next turn.",
     };
   else if (provisioning)
     next = {
       who: "nobody",
-      title: "Nulla da fare per ora",
-      text: "Sto preparando l'ambiente. La prima volta può richiedere alcuni minuti (costruzione dell'immagine).",
+      title: "Nothing to do for now",
+      text: "Preparing the environment. The first time can take a few minutes (building the image).",
     };
   else if (delivering)
     next = {
       who: "nobody",
-      title: "Nulla da fare per ora",
-      text: "Sto consegnando il risultato (commento, pull request).",
+      title: "Nothing to do for now",
+      text: "Delivering the result (comment, pull request).",
     };
   else
     next = {
       who: "nobody",
-      title: "In attesa del turno",
-      text: "Il lavoro è in coda e partirà appena c'è capacità libera.",
+      title: "Waiting for a turn",
+      text: "The Work is queued and will start as soon as there is free capacity.",
     };
   return { steps, next };
 }
@@ -159,7 +159,7 @@ const icon = (state: StepState) =>
 export function WorkProgress({ detail }: { detail: WorkDetail }) {
   const { steps, next } = workProgress(detail);
   return (
-    <section className="work-progress" aria-label="Avanzamento del lavoro">
+    <section className="work-progress" aria-label="Work progress">
       <ol className="progress-steps">
         {steps.map((step) => (
           <li key={step.id} className={`progress-step progress-${step.state}`}>
@@ -168,7 +168,7 @@ export function WorkProgress({ detail }: { detail: WorkDetail }) {
         ))}
       </ol>
       <p className={`next-action next-${next.who}`}>
-        <strong>{next.who === "you" ? "Tocca a te: " : ""}</strong>
+        <strong>{next.who === "you" ? "Your turn: " : ""}</strong>
         <strong>{next.title}.</strong> {next.text}
       </p>
     </section>

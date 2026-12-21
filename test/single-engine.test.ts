@@ -64,7 +64,7 @@ test("manual Work needs objective, agent and environment; storage resolves autom
     assert.equal(f.runtime.calls.length, 0);
     await assert.rejects(
       f.service.create({ ...request, outcome: "pull-request" }),
-      /Richiesta lavoro non valida/,
+      /Invalid Work request/,
     );
     assert.equal(f.repository.listWorks().length, 1);
   } finally {
@@ -78,7 +78,7 @@ test("manual and signed-normalized Linear use one durable scheduler, pin routes 
   try {
     const first = await f.service.create(manual);
     assert.equal((await f.service.create(manual)).id, first.id);
-    await assert.rejects(f.service.create({ ...manual, prompt: "Changed" }), /già usata/);
+    await assert.rejects(f.service.create({ ...manual, prompt: "Changed" }), /already used/);
     await f.service.followUp(first.id, "Continue research", "follow-one");
     await f.service.followUp(first.id, "Continue research", "follow-one");
     assert.equal(f.repository.listInputs(first.id).length, 2);
@@ -465,7 +465,7 @@ test("Linear session links exact Work; failed link retries without duplicating i
     assert.equal(links.length, 2);
     assert.deepEqual(links[1], {
       session: "session",
-      label: "Apri Overlord",
+      label: "Open Overlord",
       url: "https://overlord.example/app/dashboard?work=" + work.id,
     });
     await f.scheduler.tick();
@@ -552,7 +552,7 @@ test("fresh Linear prompt resumes same closed Work; stale deliveries and duplica
       adapter,
     );
     assert.equal(replies.at(-1)?.type, "error");
-    assert.match(replies.at(-1)!.body, /precedente|precede|nuovo messaggio/);
+    assert.match(replies.at(-1)!.body, /before the Work was closed|new message/);
     assert.equal(f.repository.getWork(work.id)?.status, "completed");
     assert.equal(f.repository.listInputs(work.id).length, 1);
     await bridge.ingest(payload("first", "prompted"), "second-delivery", adapter);
@@ -602,10 +602,7 @@ test("fresh Linear prompt resumes same closed Work; stale deliveries and duplica
       adapter,
     );
     assert.equal(replies.at(-1)?.type, "error");
-    assert.match(
-      replies.at(-1)!.body,
-      /Nessuna regola|No binding|No matching binding|Controlla Regole/,
-    );
+    assert.match(replies.at(-1)!.body, /No binding|No matching binding|Check Rules/);
     assert.equal(f.repository.listWorks().length, 1);
   } finally {
     await adapter.close();

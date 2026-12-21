@@ -108,7 +108,7 @@ export function OrchestrationPage({ view }: { view: "rules" | "environments" }) 
     try {
       await operation();
       await refresh();
-      setMessage("Operazione completata.");
+      setMessage("Operation completed.");
     } catch (reason) {
       setError(String(reason));
     } finally {
@@ -138,41 +138,41 @@ export function OrchestrationPage({ view }: { view: "rules" | "environments" }) 
   return (
     <>
       <PageHeader
-        eyebrow={view === "rules" ? "AVVIO AUTOMATICO" : "CONFIGURAZIONE"}
-        title={view === "rules" ? "Regole Linear" : "Ambienti"}
+        eyebrow={view === "rules" ? "AUTO-START" : "CONFIGURATION"}
+        title={view === "rules" ? "Linear Rules" : "Environments"}
         description={
           view === "rules"
-            ? "Quando un ticket Linear viene assegnato all'agente o lo menziona, una regola decide quale agente lavora, con quali file e in quale ambiente. Senza una regola corrispondente il ticket resta in attesa. I lavori avviati a mano dalla pagina Lavori non passano da qui."
-            : "Un ambiente è la macchina isolata in cui lavora l'agente. Qui definisci con quali strumenti nasce (immagine, installazione, test) e vedi quelli attivi in questo momento."
+            ? "When a Linear ticket is assigned to the agent or mentions it, a rule decides which agent works, with which files and in which environment. Without a matching rule the ticket stays waiting. Works started manually from the Works page do not go through here."
+            : "An environment is the isolated machine the agent works in. Here you define which tools it starts with (image, installation, tests) and see the ones active right now."
         }
         action={
           <button className="button" disabled={busy || loading} onClick={() => void run(refresh)}>
-            Aggiorna
+            Refresh
           </button>
         }
       />
       {error && <Notice tone="error">{error}</Notice>}
       {message && <Notice tone="success">{message}</Notice>}
       {loading ? (
-        <Notice>Caricamento orchestrazione…</Notice>
+        <Notice>Loading orchestration…</Notice>
       ) : !catalog ? (
         <Empty
-          title="Configurazione non disponibile"
-          description="Per uso quotidiano apri Lavori o Agenti. Questa sezione richiede configurazione amministrativa di orchestration.json."
+          title="Configuration unavailable"
+          description="For everyday use, open Works or Agents. This section requires the administrative configuration in orchestration.json."
         />
       ) : (
         <>
           {view === "rules" && unassigned.length > 0 && (
-            <Panel title="Richieste senza regola">
-              <p>Nessun agente è partito. Correggi regola, poi rielabora richiesta.</p>
+            <Panel title="Requests without a rule">
+              <p>No agent started. Fix the rule, then reprocess the request.</p>
               {unassigned.map((record) => (
                 <article className="orchestration-card" key={record.event.id}>
                   <strong>{record.event.resource.display ?? record.event.resource.id}</strong>
                   <p>
                     {record.reason === "No configured binding matches resource"
-                      ? "Nessuna regola attiva corrisponde a questa richiesta."
+                      ? "No active rule matches this request."
                       : record.reason === "Ambiguous bindings at equal specificity and priority"
-                        ? "Più regole hanno stesso ambito e priorità: rendi scelta univoca."
+                        ? "Several rules have the same scope and priority: make the choice unambiguous."
                         : record.reason}
                   </p>
                   <button
@@ -182,7 +182,7 @@ export function OrchestrationPage({ view }: { view: "rules" | "environments" }) 
                       void run(() => post(`/routing/events/${path(record.event.id)}/retry`))
                     }
                   >
-                    Rielabora dopo correzione
+                    Reprocess after fixing
                   </button>
                 </article>
               ))}
@@ -190,27 +190,27 @@ export function OrchestrationPage({ view }: { view: "rules" | "environments" }) 
           )}
           {view === "rules" && (
             <Panel
-              title="Regole di assegnazione"
+              title="Assignment rules"
               action={
                 <button
                   className="button"
                   disabled={!catalog.editable || busy}
                   onClick={() => edit()}
                 >
-                  Nuova regola
+                  New rule
                 </button>
               }
             >
               <Notice>
-                Ogni regola collega ingresso, agente, workspace e ambiente. Modifiche valgono per
-                nuovi lavori. Crea o modifica agenti in <a href="/app/agents">Agenti</a>; repository
-                sono disponibili dal catalogo GitHub; ambienti nella pagina{" "}
-                <a href="/app/environments">Ambienti</a>.
+                Each rule links an entry point, agent, workspace and environment. Changes apply to
+                new Works. Create or edit agents under <a href="/app/agents">Agents</a>;
+                repositories come from the GitHub catalog; environments are on the{" "}
+                <a href="/app/environments">Environments</a> page.
               </Notice>
               {new URLSearchParams(location.search).get("agent") && (
                 <Notice>
-                  Filtro agente: {agentLabel(new URLSearchParams(location.search).get("agent")!)}.{" "}
-                  <a href="/app/orchestration">Mostra tutte le regole</a>
+                  Agent filter: {agentLabel(new URLSearchParams(location.search).get("agent")!)}.{" "}
+                  <a href="/app/orchestration">Show all rules</a>
                 </Notice>
               )}
               {catalog.configuration.bindings
@@ -224,38 +224,38 @@ export function OrchestrationPage({ view }: { view: "rules" | "environments" }) 
                     <div className="actions-row">
                       <strong>
                         {binding.match.attributes?.trigger === "linear.project-comment"
-                          ? "Menzione in progetto Linear"
+                          ? "Mention in Linear project"
                           : binding.match.attributes?.trigger === "linear.issue"
-                            ? "Issue assegnata al bot Linear"
+                            ? "Issue assigned to the Linear bot"
                             : binding.id}
                       </strong>
                       <Badge value={binding.enabled ? "enabled" : "disabled"} />
                       <span>
                         {binding.match.project
-                          ? `Progetto ${binding.match.project}`
+                          ? `Project ${binding.match.project}`
                           : binding.match.team
                             ? `Team ${binding.match.team}`
-                            : "Tutti gli eventi di questo ingresso"}{" "}
-                        · priorità {binding.priority}
+                            : "All events from this entry point"}{" "}
+                        · priority {binding.priority}
                       </span>
                       <button
                         className="button"
                         disabled={!catalog.editable || busy}
                         onClick={() => edit(binding)}
                       >
-                        Modifica
+                        Edit
                       </button>
                     </div>
                     <p>
-                      Agente <strong>{agentLabel(binding.agentId)}</strong> · workspace{" "}
-                      <strong>{binding.workspaceId}</strong> · ambiente{" "}
+                      Agent <strong>{agentLabel(binding.agentId)}</strong> · workspace{" "}
+                      <strong>{binding.workspaceId}</strong> · environment{" "}
                       <strong>{binding.environmentId}</strong>
                     </p>
                     {catalog.configuration.agents.find((agent) => agent.id === binding.agentId)
                       ?.enabled === false && (
                       <p className="helper">
-                        Agente disattivato: questa regola non avvia nuovi lavori finché non lo
-                        riattivi in Agenti.
+                        Agent disabled: this rule does not start new Works until you re-enable it
+                        under Agents.
                       </p>
                     )}
                   </div>
@@ -275,7 +275,7 @@ export function OrchestrationPage({ view }: { view: "rules" | "environments" }) 
                   }}
                 >
                   <label>
-                    Nome della regola (ID)
+                    Rule name (ID)
                     <input
                       required
                       disabled={editing}
@@ -285,10 +285,10 @@ export function OrchestrationPage({ view }: { view: "rules" | "environments" }) 
                   </label>
                   {(
                     [
-                      ["integrationId", "integrations", "Ingresso delle richieste"],
-                      ["agentId", "agents", "Agente"],
+                      ["integrationId", "integrations", "Request entry point"],
+                      ["agentId", "agents", "Agent"],
                       ["workspaceId", "workspaces", "Workspace"],
-                      ["environmentId", "environments", "Ambiente"],
+                      ["environmentId", "environments", "Environment"],
                     ] as const
                   ).map(([field, collection, label]) => (
                     <label key={field}>
@@ -326,12 +326,12 @@ export function OrchestrationPage({ view }: { view: "rules" | "environments" }) 
                                       catalog.configuration.workspaces.find(
                                         (workspace) => workspace.id === entry.id,
                                       )?.provider === "directory"
-                                    ? "Workspace locale · " + entry.id
+                                    ? "Local workspace · " + entry.id
                                     : entry.id}
                               {collection === "agents" &&
                               catalog.configuration.agents.find((agent) => agent.id === entry.id)
                                 ?.enabled === false
-                                ? " (disattivato)"
+                                ? " (disabled)"
                                 : ""}
                             </option>
                           ))}
@@ -339,7 +339,7 @@ export function OrchestrationPage({ view }: { view: "rules" | "environments" }) 
                     </label>
                   ))}
                   <label>
-                    Repository di riferimento · facoltativi
+                    Reference repositories · optional
                     <input
                       value={(form.repositoryHints ?? []).join(", ")}
                       onChange={(event) =>
@@ -355,11 +355,12 @@ export function OrchestrationPage({ view }: { view: "rules" | "environments" }) 
                     />
                   </label>
                   <p className="helper">
-                    Workspace gestisce file e isolamento. Questi riferimenti guidano agente:
-                    repository possono essere cercati e aggiunti durante lavoro, anche più di uno.
+                    The workspace manages files and isolation. These references guide the agent:
+                    repositories can be searched for and added during the Work, more than one if
+                    needed.
                   </p>
                   <label>
-                    Quando avviare
+                    When to start
                     <select
                       value={form.match.attributes?.trigger ?? ""}
                       onChange={(event) =>
@@ -379,21 +380,21 @@ export function OrchestrationPage({ view }: { view: "rules" | "environments" }) 
                         })
                       }
                     >
-                      <option value="">Ogni richiesta compatibile</option>
-                      <option value="linear.issue">Issue assegnata al bot Linear</option>
+                      <option value="">Any matching request</option>
+                      <option value="linear.issue">Issue assigned to the Linear bot</option>
                       <option value="linear.project-comment">
-                        Menzione nei commenti di progetto Linear
+                        Mention in Linear project comments
                       </option>
                     </select>
                   </label>
                   <p className="helper">
-                    Issue: parte quando bot viene delegato su issue. Menzione: parte da commento di
-                    progetto che cita bot. Ogni richiesta: entrambi tipi. Ingresso identifica
-                    organizzazione connessa in Integrazioni.
+                    Issue: starts when the bot is delegated on an issue. Mention: starts from a
+                    project comment that mentions the bot. Any request: both types. The entry point
+                    identifies the organization connected under Connections.
                   </p>
                   <p className="helper">
-                    Obiettivo viene dalla richiesta e dalle istruzioni dell’agente. PR e
-                    aggiornamenti Linear vengono completati tramite tool durante lavoro.
+                    The goal comes from the request and the agent's instructions. PRs and Linear
+                    updates are completed through tools during the Work.
                   </p>
                   <label className="checkbox-row">
                     <input
@@ -412,12 +413,12 @@ export function OrchestrationPage({ view }: { view: "rules" | "environments" }) 
                         })
                       }
                     />
-                    Pubblica risposta anche su Linear
+                    Also post the reply on Linear
                   </label>
                   <p className="helper">
-                    Ambito più specifico prevale. A parità di ambito, priorità più alta; parità
-                    completa blocca avvio e richiede correzione. Modifiche valgono per nuovi lavori.
-                    Richieste successive riprendono impostazioni iniziali.
+                    The most specific scope wins. With equal scope, the higher priority wins; a
+                    complete tie blocks the start and needs fixing. Changes apply to new Works.
+                    Later requests resume the initial settings.
                   </p>
                   {(["project", "team"] as const).map((field) => {
                     const organization = linear.organizations.find(
@@ -429,7 +430,7 @@ export function OrchestrationPage({ view }: { view: "rules" | "environments" }) 
                     const selected = form.match[field] ?? "";
                     return (
                       <label key={field}>
-                        {field === "project" ? "Progetto Linear" : "Team Linear"} · facoltativo
+                        {field === "project" ? "Linear project" : "Linear team"} · optional
                         {options.length ? (
                           <select
                             value={selected}
@@ -440,9 +441,9 @@ export function OrchestrationPage({ view }: { view: "rules" | "environments" }) 
                               })
                             }
                           >
-                            <option value="">Qualsiasi</option>
+                            <option value="">Any</option>
                             {selected && !options.some((option) => option.id === selected) && (
-                              <option value={selected}>{selected} · fuori catalogo</option>
+                              <option value={selected}>{selected} · not in catalog</option>
                             )}
                             {options.map((option) => (
                               <option key={option.id} value={option.id}>
@@ -452,7 +453,7 @@ export function OrchestrationPage({ view }: { view: "rules" | "environments" }) 
                           </select>
                         ) : (
                           <input
-                            placeholder="ID Linear oppure vuoto per tutti"
+                            placeholder="Linear ID, or empty for all"
                             value={selected}
                             onChange={(event) =>
                               setForm({
@@ -466,11 +467,11 @@ export function OrchestrationPage({ view }: { view: "rules" | "environments" }) 
                     );
                   })}
                   <p className="helper">
-                    Progetto e team limitano eventi a cui applicare regola. Vuoti: vale per tutto
-                    l’ingresso selezionato. ID progetto Linear non è nome del repository.
+                    Project and team limit the events the rule applies to. If empty, it applies to
+                    the whole selected entry point. A Linear project ID is not a repository name.
                   </p>
                   <label>
-                    Priorità
+                    Priority
                     <input
                       type="number"
                       required
@@ -481,7 +482,7 @@ export function OrchestrationPage({ view }: { view: "rules" | "environments" }) 
                     />
                   </label>
                   <label>
-                    Come riusare ambiente
+                    How to reuse the environment
                     <select
                       aria-describedby="lifecycle-help"
                       value={form.policies.environmentLifecycle.mode}
@@ -509,7 +510,7 @@ export function OrchestrationPage({ view }: { view: "rules" | "environments" }) 
                     selected={form.policies.environmentLifecycle.mode}
                   />
                   <label>
-                    Spegni dopo inattività (minuti)
+                    Shut down after inactivity (minutes)
                     <input
                       type="number"
                       min="0"
@@ -522,7 +523,7 @@ export function OrchestrationPage({ view }: { view: "rules" | "environments" }) 
                     />
                   </label>
                   <label>
-                    Durata massima ambiente (ore)
+                    Maximum environment lifetime (hours)
                     <input
                       type="number"
                       min="0"
@@ -537,15 +538,15 @@ export function OrchestrationPage({ view }: { view: "rules" | "environments" }) 
                     />
                   </label>
                   <p className="helper">
-                    Entrambi i limiti devono essere maggiori di zero. Allo scadere ambiente viene
-                    spento, ma file vengono conservati. Ambienti persistenti hanno durata massima di
-                    720 ore (30 giorni).
+                    Both limits must be greater than zero. When a limit is reached the environment
+                    is shut down, but files are kept. Persistent environments have a maximum
+                    lifetime of 720 hours (30 days).
                   </p>
                   {form.policies.environmentLifecycle.persistent &&
                     (
                       [
-                        ["key", "Nome della riserva persistente"],
-                        ["principalId", "Identità del responsabile"],
+                        ["key", "Persistent reservation name"],
+                        ["principalId", "Owner identity"],
                       ] as const
                     ).map(([field, label]) => (
                       <label key={field}>
@@ -571,14 +572,14 @@ export function OrchestrationPage({ view }: { view: "rules" | "environments" }) 
                       checked={form.enabled}
                       onChange={(event) => setForm({ ...form, enabled: event.target.checked })}
                     />{" "}
-                    Attivo
+                    Enabled
                   </label>
                   <div className="actions-row">
                     <button className="button button-primary" disabled={busy}>
-                      Salva
+                      Save
                     </button>
                     <button type="button" className="button" onClick={() => setForm(undefined)}>
-                      Chiudi editor
+                      Close editor
                     </button>
                     {editing && (
                       <button
@@ -595,7 +596,7 @@ export function OrchestrationPage({ view }: { view: "rules" | "environments" }) 
                           })
                         }
                       >
-                        Elimina regola
+                        Delete rule
                       </button>
                     )}
                   </div>
@@ -607,21 +608,21 @@ export function OrchestrationPage({ view }: { view: "rules" | "environments" }) 
             <>
               <EnvironmentDefinitions />
               <Panel
-                title="Ambienti in esecuzione"
+                title="Running environments"
                 action={
                   <button
                     className="button"
                     disabled={busy}
                     onClick={() => void run(() => post("/orchestration/reconcile"))}
                   >
-                    Verifica stato e scadenze
+                    Check status and expiry
                   </button>
                 }
               >
                 {!environments.length && (
                   <Empty
-                    title="Nessun ambiente"
-                    description="Ambienti vengono creati quando richieste vengono eseguite. "
+                    title="No environments"
+                    description="Environments are created when requests run."
                   />
                 )}
                 {environments.map((record) => (
@@ -631,15 +632,15 @@ export function OrchestrationPage({ view }: { view: "rules" | "environments" }) 
                       <Badge value={record.instance.state} />
                     </div>
                     <p>
-                      Lavoro{" "}
+                      Work{" "}
                       {works.find((work) => work.id === record.workId)?.resource.display ??
                         record.workId}
                     </p>
-                    <p>Scadenza {new Date(record.instance.expiresAt).toLocaleString("it-IT")}</p>
+                    <p>Expires {new Date(record.instance.expiresAt).toLocaleString("en-US")}</p>
                     <details>
-                      <summary>Identificativi tecnici</summary>
+                      <summary>Technical identifiers</summary>
                       <p>
-                        ID ambiente: <code>{record.instance.id}</code>
+                        Environment ID: <code>{record.instance.id}</code>
                       </p>
                       <p>
                         Scope: <code>{record.instance.scope.key}</code>
@@ -658,7 +659,7 @@ export function OrchestrationPage({ view }: { view: "rules" | "environments" }) 
                           )
                         }
                       >
-                        Arresta ambiente
+                        Stop environment
                       </button>
                       {record.instance.state === "busy" && (
                         <button
@@ -673,22 +674,22 @@ export function OrchestrationPage({ view }: { view: "rules" | "environments" }) 
                             )
                           }
                         >
-                          Forza arresto esecuzione
+                          Force-stop execution
                         </button>
                       )}
                     </div>
                   </div>
                 ))}
               </Panel>
-              <Panel title="Riserve di ambienti persistenti">
+              <Panel title="Persistent environment reservations">
                 <Notice>
-                  Una riserva appartiene a singolo lavoro e responsabile. Puoi liberarla solo dopo
-                  aver chiuso lavoro e arrestato tutti i suoi ambienti.
+                  A reservation belongs to a single Work and owner. You can release it only after
+                  closing the Work and stopping all of its environments.
                 </Notice>
                 {!scopes.length && (
                   <Empty
-                    title="Nessuna riserva persistente"
-                    description="Le riserve compaiono quando esegui lavoro con regola Persistente e riservato."
+                    title="No persistent reservations"
+                    description="Reservations appear when you run a Work with a Persistent and dedicated rule."
                   />
                 )}
                 {scopes.map((scope) => (
@@ -698,15 +699,14 @@ export function OrchestrationPage({ view }: { view: "rules" | "environments" }) 
                   >
                     <strong>{scope.key}</strong>
                     <p>
-                      Integrazione {scope.tenantId} · responsabile {scope.principalId} · lavoro{" "}
-                      {scope.workId}
+                      Integration {scope.tenantId} · owner {scope.principalId} · Work {scope.workId}
                     </p>
                     <button
                       className="button"
                       disabled={busy}
                       onClick={() => void run(() => post("/orchestration/scopes/release", scope))}
                     >
-                      Libera riserva
+                      Release reservation
                     </button>
                   </div>
                 ))}

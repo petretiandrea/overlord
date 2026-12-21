@@ -44,7 +44,7 @@ process.stdin.on('end',async()=>{try{
  }
  if(p.op==='published'){
    if(!p.allowLocal&&!p.token)throw Error('credential');
-   if(await git([...args,'status','--porcelain']))throw Error('Commit modifiche prima del push');
+   if(await git([...args,'status','--porcelain']))throw Error('Commit changes before pushing');
    const head=await git([...args,'rev-parse','HEAD']);
    if(await git([...args,'rev-parse','--is-shallow-repository'])!=='false')throw Error('shallow');
    await git([...args,'merge-base','--is-ancestor',initialHead,head]);
@@ -108,27 +108,27 @@ export class GitCheckouts implements CheckoutOperations {
     if (result.exitCode === 3)
       throw new EnvironmentError(
         "policy_denied",
-        "Pubblicazione rifiutata: autore e committer di ogni nuovo commit devono essere bot della GitHub App",
+        "Publication rejected: the author and committer of every new commit must be the GitHub App bot",
       );
     if (result.exitCode === 4)
       throw new EnvironmentError(
         "conflict",
-        "Branch non pubblicata: il commit corrente non coincide con la branch remota. Esegui git push origin HEAD:refs/heads/<branch assegnata> senza force-push e riprova.",
+        "Branch not published: the current commit does not match the remote branch. Run git push origin HEAD:refs/heads/<assigned branch> without force-push and try again.",
       );
     if (result.exitCode === 5)
       throw new EnvironmentError(
         "policy_denied",
-        "Branch base del checkout inesistente: ref deve indicare una branch upstream esistente. Ometti ref per usare default; crea nuova branch dopo checkout con Git nativo.",
+        "Checkout base branch does not exist: ref must name an existing upstream branch. Omit ref to use the default; create a new branch after checkout with native Git.",
       );
     if (result.exitCode === 6)
       throw new EnvironmentError(
         "conflict",
-        "Checkout esistente usa base diversa: file conservati. Ripristina ref originale o usa Git nativo per recuperare modifiche.",
+        "Existing checkout uses a different base: files preserved. Restore the original ref or use native Git to recover changes.",
       );
     if (result.exitCode !== 0)
       throw new EnvironmentError(
         "infrastructure",
-        "Checkout/push non riuscito: verifica accesso, branch e file committati",
+        "Checkout/push failed: verify access, branch and committed files",
       );
     try {
       return JSON.parse(result.output.trim()) as T;

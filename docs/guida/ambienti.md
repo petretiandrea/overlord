@@ -1,8 +1,8 @@
-# Ambienti
+# Environments
 
-Un ambiente docker si definisce in **un solo modo**: il suo `blueprint`, dentro la voce
-`environments` di `orchestration.json` (o dalla console, pagina Regole → Ambienti). Il blueprint riunisce
-toolchain, setup, verifica e limiti. Non esistono più immagini indicate a mano né ricette per repository.
+A Docker environment is defined in **exactly one way**: its `blueprint`, inside the `environments`
+entry of `orchestration.json` (or from the console, Rules → Environments page). The blueprint brings together
+toolchain, setup, verification and limits. There are no longer hand-specified images or per-repository recipes.
 
 ```json
 "environments": [
@@ -26,91 +26,91 @@ toolchain, setup, verifica e limiti. Non esistono più immagini indicate a mano 
 ]
 ```
 
-| Campo            | Quando agisce      | Significato                                                                                                                                                             |
-| ---------------- | ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `base`           | build              | Immagine di partenza, qualsiasi toolchain. Deve avere `git`, `gh`, `node` e la CLI dell'agente. Il seed usa `overlord-default:codex-node24` (preparata da Compose).     |
-| `initialize`     | build, una volta   | Comandi di shell come root con rete (runtime, pacchetti di sistema). Mai in sessione.                                                                                   |
-| `setup`          | per checkout       | Eseguito una volta per checkout e revisione dei comandi, subito dopo `checkout_repository`. L'esito è nella risposta; non blocca l'agente.                              |
-| `verify`         | `run_verification` | Eseguita da Overlord, risultato e SHA registrati sul Work. Con `execution.requireVerification` le PR sono negate finché tutti i comandi non passano sull'ultimo commit. |
-| `env`            | ogni comando       | Variabili non segrete.                                                                                                                                                  |
-| `cache`          | ogni comando       | Volume persistente su `/cache` con npm, pnpm, yarn, pip, uv, go, cargo, gradle e maven già puntati lì.                                                                  |
-| `timeoutMs`      | setup/verify       | Timeout per comando (default 600000).                                                                                                                                   |
-| `cpus`, `memory` | runtime            | Limiti del container (default 2 e 4g).                                                                                                                                  |
-| `maxAgeHours`    | avvio              | Ricostruisce l'immagine se più vecchia (default 168).                                                                                                                   |
+| Field            | When it applies    | Meaning                                                                                                                                                                  |
+| ---------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `base`           | build              | Starting image, any toolchain. Must have `git`, `gh`, `node` and the agent CLI. The seed uses `overlord-default:codex-node24` (prepared by Compose).                     |
+| `initialize`     | build, once        | Shell commands as root with network (runtime, system packages). Never in a session.                                                                                       |
+| `setup`          | per checkout       | Run once per checkout and per revision of the commands, right after `checkout_repository`. The outcome is in the response; it does not block the agent.                  |
+| `verify`         | `run_verification` | Run by Overlord, result and SHA recorded on the Work. With `execution.requireVerification`, PRs are denied until all commands pass on the latest commit.                  |
+| `env`            | every command      | Non-secret variables.                                                                                                                                                     |
+| `cache`          | every command      | Persistent volume at `/cache` with npm, pnpm, yarn, pip, uv, go, cargo, gradle and maven already pointed there.                                                          |
+| `timeoutMs`      | setup/verify       | Per-command timeout (default 600000).                                                                                                                                     |
+| `cpus`, `memory` | runtime            | Container limits (default 2 and 4g).                                                                                                                                      |
+| `maxAgeHours`    | startup            | Rebuilds the image if older (default 168).                                                                                                                                |
 
-Il browser non è un'immagine a parte: un ambiente con `capabilities: ["exec", "browser"]` deve
-installarlo nel proprio `initialize`, per esempio
-`npm install -g @playwright/mcp && npx --yes playwright install --with-deps chromium` con
-`PLAYWRIGHT_BROWSERS_PATH=/opt/playwright` in `env`. Senza `playwright-mcp` l'esecuzione fallisce con
+The browser is not a separate image: an environment with `capabilities: ["exec", "browser"]` must
+install it in its own `initialize`, for example
+`npm install -g @playwright/mcp && npx --yes playwright install --with-deps chromium` with
+`PLAYWRIGHT_BROWSERS_PATH=/opt/playwright` in `env`. Without `playwright-mcp` the execution fails with
 `unsupported_capability`.
 
-## Come diventa un'immagine
+## How it becomes an image
 
-- L'immagine è **derivata e content-addressed**: `overlord-blueprint:<hash>` del Dockerfile generato da
-  `base` e `initialize`. Cambiare solo `setup`, `verify`, `env` o `cache` non ricostruisce nulla.
-- All'avvio Overlord prepara le immagini di tutti gli ambienti (e rifà quelle più vecchie di
-  `maxAgeHours`). Se aggiungi o modifichi un ambiente a caldo, la prima esecuzione la costruisce: la
-  build è condivisa e continua anche se quell'allocazione va in timeout, quindi il tentativo
-  successivo la trova pronta.
-- Funziona anche sui backend SSH con docker remoto: il Dockerfile viaggia su stdin, senza contesto.
+- The image is **derived and content-addressed**: `overlord-blueprint:<hash>` of the Dockerfile generated from
+  `base` and `initialize`. Changing only `setup`, `verify`, `env` or `cache` rebuilds nothing.
+- At startup Overlord prepares the images of all environments (and rebuilds those older than
+  `maxAgeHours`). If you add or change an environment while running, the first execution builds it: the
+  build is shared and continues even if that allocation times out, so the next
+  attempt finds it ready.
+- It also works on SSH backends with remote Docker: the Dockerfile travels over stdin, with no context.
 
-## Verifica prima dello spawn
+## Check before spawn
 
-In **Ambienti**, aprendo un ambiente Docker, «Verifica ambiente» risponde a «un agente può partire
-qui?» senza avviare nulla. Controlla insieme: definizione (blueprint valido), permessi e credenziali
-degli agenti attivi (`claude.login`/`codex.login` e l'accesso collegato), immagine (costruita,
-aggiornata rispetto alla base, con `git`, `gh`, `node` e il programma dell'agente) e GitHub. Ogni
-problema ha la sua frase e cosa fare; GitHub mancante è un avviso, non un blocco. Se l'immagine non
-c'è, «Costruisci immagine» la prepara in background. Stessa risposta da API:
+In **Environments**, opening a Docker environment, "Environment check" answers "can an agent start
+here?" without starting anything. It checks together: definition (valid blueprint), permissions and credentials
+of the active agents (`claude.login`/`codex.login` and the linked access), image (built,
+up to date with respect to the base, with `git`, `gh`, `node` and the agent program) and GitHub. Each
+problem has its own sentence and what to do; missing GitHub is a warning, not a block. If the image
+is missing, "Build image" prepares it in the background. Same answer from the API:
 `GET /spawn-check?environmentId=…&agentId=…`.
 
-L'immagine derivata registra l'identità della base da cui è nata: se la base viene ricostruita, la
-prima esecuzione (o la verifica) lo rileva e ricostruisce anche quella derivata.
+The derived image records the identity of the base it came from: if the base is rebuilt, the
+first execution (or the check) detects it and also rebuilds the derived one.
 
-## Un ambiente, una toolchain
+## One environment, one toolchain
 
-`setup` e `verify` valgono per **ogni** repository del lavoro. Repository con comandi diversi vanno su
-ambienti diversi (e regole diverse). Non c'è un livello organizzazione/repository come in Devin.
+`setup` and `verify` apply to **every** repository of the Work. Repositories with different commands go on
+different environments (and different rules). There is no organization/repository level as in Devin.
 
-## Toolchain rilevata dal repository
+## Toolchain detected from the repository
 
-Quando nasce un lavoro che nomina un repository GitHub (un URL nel testo, o un «repository di
-riferimento» nella regola), Overlord legge pochi file di versione con un token di sola lettura della
-App e aggiunge all'ambiente i passi di installazione della toolchain trovata:
+When a Work is created that names a GitHub repository (a URL in the text, or a "reference repository"
+in the rule), Overlord reads a few version files with a read-only token of the
+App and adds to the environment the installation steps for the toolchain found:
 
-| File                                                    | Toolchain | Cosa viene aggiunto                                                                         |
-| ------------------------------------------------------- | --------- | ------------------------------------------------------------------------------------------- |
-| `go.mod`, `.go-version`                                 | Go        | Go 1.24 in `/usr/local`; un `go.mod` più recente è servito dal download automatico di Go    |
-| `package.json`, `.nvmrc`, `.node-version`               | Node      | niente: Node 24 è già nell'immagine di base                                                 |
-| `.python-version`, `pyproject.toml`, `requirements.txt` | Python    | `python3`, `pip`, `venv` di Debian (la versione richiesta è letta ma non ancora rispettata) |
+| File                                                    | Toolchain | What is added                                                                                |
+| ------------------------------------------------------- | --------- | -------------------------------------------------------------------------------------------- |
+| `go.mod`, `.go-version`                                 | Go        | Go 1.24 in `/usr/local`; a newer `go.mod` is served by Go's automatic download               |
+| `package.json`, `.nvmrc`, `.node-version`               | Node      | nothing: Node 24 is already in the base image                                                |
+| `.python-version`, `pyproject.toml`, `requirements.txt` | Python    | Debian's `python3`, `pip`, `venv` (the requested version is read but not yet honored)        |
 
-Il contenuto del repository sceglie solo **uno dei preset fissi**: nessun comando viene mai preso dal
-repository. Il lavoro conserva l'ambiente così esteso, quindi l'immagine è quella che gli serve
-(diventa un'immagine nuova, costruita al primo lavoro) e un lavoro già nato non cambia. Un
-repository non visibile alla App, un errore o più di 10 secondi non aggiungono nulla. Si spegne con
-`execution.detectToolchains: false`. Se l'ambiente installa già la toolchain a mano, i passi non
-vengono duplicati solo se identici ai preset.
+The repository content only chooses **one of the fixed presets**: no command is ever taken from the
+repository. The Work keeps the environment thus extended, so the image is the one it needs
+(it becomes a new image, built at the first Work) and an already created Work does not change. A
+repository not visible to the App, an error or more than 10 seconds add nothing. It is turned off with
+`execution.detectToolchains: false`. If the environment already installs the toolchain by hand, the steps are
+not duplicated only if identical to the presets.
 
-## Cache condivisa: rischio
+## Shared cache: risk
 
-Il volume `/cache` è condiviso tra i lavori che usano la stessa immagine. Una cache avvelenata da un
-repository ostile può essere letta da un altro. Usa blueprint (e quindi cache) distinti per
-repository con fiducia diversa, oppure `cache: false`.
+The `/cache` volume is shared among Works that use the same image. A cache poisoned by a
+hostile repository can be read by another. Use distinct blueprints (and therefore caches) for
+repositories with different trust levels, or `cache: false`.
 
-## Confronto con Devin
+## Comparison with Devin
 
-| Devin                                        | Overlord                                                                            |
-| -------------------------------------------- | ----------------------------------------------------------------------------------- |
-| Blueprint, build, snapshot                   | `blueprint`, build, immagine `overlord-blueprint:<hash>`                            |
-| `initialize`                                 | `initialize`                                                                        |
-| `maintenance`                                | `setup`                                                                             |
-| `knowledge` (riferimenti, non eseguiti)      | note per repository e playbook/skill; `verify` è invece **eseguito** da Overlord    |
-| Livelli enterprise/organizzazione/repository | un livello: l'ambiente                                                              |
-| Snapshot con repository e dipendenze dentro  | non fatto: i repository si clonano a ogni lavoro, la cache accorcia l'installazione |
-| Segreti cifrati                              | non fatto                                                                           |
+| Devin                                        | Overlord                                                                              |
+| -------------------------------------------- | ------------------------------------------------------------------------------------- |
+| Blueprint, build, snapshot                   | `blueprint`, build, `overlord-blueprint:<hash>` image                                 |
+| `initialize`                                 | `initialize`                                                                          |
+| `maintenance`                                | `setup`                                                                               |
+| `knowledge` (references, not executed)       | per-repository notes and playbooks/skills; `verify` is instead **executed** by Overlord |
+| Enterprise/organization/repository levels    | one level: the environment                                                            |
+| Snapshot with repositories and dependencies  | not done: repositories are cloned for every Work, the cache shortens installation      |
+| Encrypted secrets                            | not done                                                                              |
 
-## Non fatto
+## Not done
 
-Snapshot con repository già dentro, servizi di appoggio (database, code), Docker dentro l'ambiente,
-segreti di progetto, blueprint dentro il repository (contenuto non fidato: servirebbe approvazione),
-più livelli e build differenziali.
+Snapshots with repositories already inside, support services (databases, queues), Docker inside the environment,
+project secrets, blueprints inside the repository (untrusted content: approval would be needed),
+multiple levels and differential builds.

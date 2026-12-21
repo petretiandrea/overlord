@@ -394,10 +394,10 @@ export class CodexRuntime implements AgentRuntime {
             id: item.id ?? item.type,
             label:
               item.type === "command_execution"
-                ? "Terminale"
+                ? "Terminal"
                 : item.type === "mcp_tool_call"
-                  ? "Strumento collegato"
-                  : "Strumento agente",
+                  ? "Connected tool"
+                  : "Agent tool",
             status: event.type === "item.started" ? "running" : "completed",
           });
         }

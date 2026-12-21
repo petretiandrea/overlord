@@ -21,7 +21,7 @@ async function fixture() {
   const store = new AgentStore(database);
   store.saveAgent({
     id: "developer",
-    name: "Sviluppatore",
+    name: "Developer",
     instructions: "Initial trusted instructions",
     agentSelection: { provider: "codex", model: "gpt-6", effort: "high" },
     enabled: true,
@@ -83,7 +83,7 @@ test("canonical agent edits create immutable future versions; existing work reta
     f.store.saveAgent({ ...f.store.getAgent("developer")!, enabled: false });
     const disabled = await f.configuration.load();
     assert.equal(snapshotBinding(disabled.bindings[0], disabled, "test").outcome, "unroutable");
-    assert.throws(() => f.catalog.assertCanDelete("developer"), /regole|work/);
+    assert.throws(() => f.catalog.assertCanDelete("developer"), /rules|Work/);
     assert.deepEqual(JSON.parse(await readFile(f.path, "utf8")).agents, []);
   } finally {
     await f.close();
@@ -108,7 +108,7 @@ test("Agenti API and routing use same IDs and names without another registry", a
       method: "POST",
       headers,
       body: JSON.stringify({
-        name: "Ricerca",
+        name: "Research",
         instructions: "Research carefully",
         agentSelection: null,
         enabled: true,
@@ -118,7 +118,7 @@ test("Agenti API and routing use same IDs and names without another registry", a
     const agent = (await created.json()) as { id: string };
     assert.equal(
       (await f.configuration.load()).agents.find((entry) => entry.id === agent.id)?.name,
-      "Ricerca",
+      "Research",
     );
     const renamed = await fetch(base + "/agents/" + agent.id, {
       method: "PUT",

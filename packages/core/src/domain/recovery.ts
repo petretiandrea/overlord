@@ -28,34 +28,34 @@ export function diagnoseRecovery(input: {
   if (["failed", "needs_attention"].includes(input.work.status))
     items.push({
       kind: "retry_work",
-      label: "Riprova richiesta",
-      detail: "Riapre il Work; il nuovo turno riceve input e contesto falliti una sola volta.",
+      label: "Retry request",
+      detail: "Reopens the Work; the new turn receives the failed input and context exactly once.",
     });
   if (input.outbox.some((record) => ["failed", "needs_attention"].includes(record.status)))
     items.push({
       kind: "reconcile",
-      label: "Verifica stato reale",
+      label: "Check actual state",
       detail:
-        "Controlla sul provider se le consegne incerte sono già avvenute; conferma o rimette in coda solo quelle verificate.",
+        "Checks on the provider whether uncertain deliveries already happened; confirms or requeues only the verified ones.",
     });
   for (const record of input.outbox)
     if (["failed", "needs_attention"].includes(record.status))
       items.push({
         kind: "retry_action",
         id: record.action.id,
-        label: "Ritenta consegna " + record.action.kind,
-        detail: record.error ?? "Consegna non completata",
+        label: "Retry delivery " + record.action.kind,
+        detail: record.error ?? "Delivery not completed",
       });
   for (const checkout of input.workspace?.repositories ?? [])
     if (checkout.status === "preparing")
       items.push({
         kind: "checkout_incomplete",
         id: checkout.id,
-        label: "Checkout incompleto: " + checkout.fullName,
+        label: "Incomplete checkout: " + checkout.fullName,
         detail:
-          "Preparazione non riuscita (base: " +
+          "Preparation failed (base: " +
           checkout.ref +
-          "). File conservati: invia un messaggio indicando la branch base corretta.",
+          "). Files preserved: send a message naming the correct base branch.",
       });
   return items;
 }

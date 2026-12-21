@@ -99,14 +99,14 @@ export function AgentsPage() {
   return (
     <>
       <PageHeader
-        eyebrow="AGENTI"
+        eyebrow="AGENTS"
         title="Agenti"
-        description="Per un primo agente completo usa la Configurazione guidata. Un agente è un ruolo con istruzioni proprie e un motore (Codex o Claude Code). Lo scegli quando avvii un lavoro dalla pagina Lavori; per i ticket Linear lo assegna una regola in Regole Linear."
+        description="For a first complete agent, use the Guided Setup. An agent is a role with its own instructions and an engine (Codex or Claude Code). You choose it when you start a Work from the Works page; for Linear tickets, a rule under Linear Rules assigns it."
       />
       {error && <Notice tone="error">{error}</Notice>}
       <div className="activity-grid">
         <Panel
-          title="Agenti disponibili"
+          title="Available agents"
           action={
             <button
               className="button button-secondary"
@@ -114,7 +114,7 @@ export function AgentsPage() {
                 setSelected(null);
               }}
             >
-              Nuovo agente
+              New agent
             </button>
           }
         >
@@ -133,22 +133,23 @@ export function AgentsPage() {
                   <Badge value={entry.enabled ? "enabled" : "disabled"} />
                 </span>
                 <small>
-                  {entry.id === "default" ? "Predefinito" : "Personalizzato"} ·{" "}
-                  {entry.orchestrationBindingCount ?? 0} regole
+                  {entry.id === "default" ? "Default" : "Custom"} ·{" "}
+                  {entry.orchestrationBindingCount ?? 0}{" "}
+                  {entry.orchestrationBindingCount === 1 ? "rule" : "rules"}
                 </small>
               </button>
             ))}
           </div>
         </Panel>
         <div className="stack">
-          <Panel title={agent ? `Configura ${agent.name}` : "Nuovo agente"}>
+          <Panel title={agent ? `Configure ${agent.name}` : "New agent"}>
             <p className="section-intro">
-              Agente condiviso da avvii manuali e Linear. Modifiche valgono per nuovi lavori; quelli
-              esistenti conservano impostazioni iniziali.
+              The agent is shared by manual starts and Linear. Changes apply to new Works; existing
+              Works keep its initial settings.
             </p>
             <form className="stack compact" onSubmit={saveAgent}>
               <label>
-                Nome
+                Name
                 <input
                   value={name}
                   onChange={(event) => setName(event.target.value)}
@@ -157,17 +158,17 @@ export function AgentsPage() {
                 />
               </label>
               <label>
-                Istruzioni
+                Instructions
                 <textarea
                   value={instructions}
                   onChange={(event) => setInstructions(event.target.value)}
                   rows={5}
                   maxLength={20000}
-                  placeholder="Ruolo e modo di lavorare"
+                  placeholder="Role and way of working"
                 />
               </label>
               <label>
-                Motore
+                Engine
                 <select
                   value={provider}
                   onChange={(event) => {
@@ -181,7 +182,7 @@ export function AgentsPage() {
                 </select>
               </label>
               <label>
-                {provider === "claude" ? "Modello Claude" : "Modello Codex"}
+                {provider === "claude" ? "Claude model" : "Codex model"}
                 <select
                   value={model}
                   onChange={(event) => {
@@ -193,7 +194,7 @@ export function AgentsPage() {
                   {model &&
                     !(
                       provider === "claude" ? claudeModels : models.map((entry) => entry.id)
-                    ).includes(model) && <option value={model}>{model} · configurato</option>}
+                    ).includes(model) && <option value={model}>{model} · configured</option>}
                   {provider === "claude"
                     ? claudeModels.map((id) => (
                         <option key={id} value={id}>
@@ -214,7 +215,7 @@ export function AgentsPage() {
                   <select value={effort} onChange={(event) => setEffort(event.target.value)}>
                     <option value="">Default</option>
                     {effort && !efforts.includes(effort) && (
-                      <option value={effort}>{effort} · configurato</option>
+                      <option value={effort}>{effort} · configured</option>
                     )}
                     {efforts.map((item) => (
                       <option key={item} value={item}>
@@ -231,12 +232,12 @@ export function AgentsPage() {
                     checked={enabled}
                     onChange={(event) => setEnabled(event.target.checked)}
                   />{" "}
-                  Agente attivo
+                  Agent enabled
                 </label>
               )}
               <div className="actions-row">
                 <button className="button button-primary" disabled={busy || !name.trim()}>
-                  Salva agente
+                  Save agent
                 </button>
                 {agent && agent.id !== "default" && (
                   <button
@@ -245,22 +246,22 @@ export function AgentsPage() {
                     disabled={busy}
                     onClick={() => void deleteAgent()}
                   >
-                    Elimina
+                    Delete
                   </button>
                 )}
               </div>
             </form>
           </Panel>
-          <Panel title="Avvio automatico">
+          <Panel title="Auto-start">
             <p>
-              Le regole Linear decidono quando questo agente parte da un ticket e con quali file e
-              ambiente. Per webhook, pianificazioni e Slack usa Automazioni.
+              Linear Rules decide when this agent starts from a ticket, and with which files and
+              environment. For webhooks, schedules and Slack, use Automations.
             </p>
             <a
               className="button"
               href={`/app/orchestration?agent=${encodeURIComponent(selected ?? "")}`}
             >
-              Apri le regole Linear di questo agente
+              Open this agent’s Linear Rules
             </a>
           </Panel>
         </div>

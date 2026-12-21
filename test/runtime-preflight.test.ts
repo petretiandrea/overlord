@@ -105,7 +105,7 @@ test("shared path probe reports a problem, not an exception, and hides daemon ou
     );
     assert.equal(checks.length, 1);
     assert.equal(checks[0]!.status, "problem");
-    assert.match(checks[0]!.detail, /cannot access shared|non riesce/i);
+    assert.match(checks[0]!.detail, /cannot access shared|cannot read/i);
     assert.ok(!JSON.stringify(checks).includes("sensitive"));
     assert.ok(checks[0]!.fix);
     assert.deepEqual(readdirSync(join(directory, "v2-workspaces")), []);
@@ -117,7 +117,7 @@ test("shared path probe reports a problem, not an exception, and hides daemon ou
 test("a Docker backend runs the injected shared path probe as its preflight", async () => {
   const check = {
     id: "shared-paths",
-    label: "Percorsi condivisi",
+    label: "Shared paths",
     status: "ok" as const,
     detail: "ok",
   };

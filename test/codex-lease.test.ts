@@ -88,7 +88,7 @@ test("only one Codex execution holds the login lease; the other waits visibly wh
     const [first, second] = f.works.slice(0, 2).map((w) => f.repository.listExecutions(w.id)[0]);
     const waiting = [first, second].find((e) => e.status === "queued")!;
     assert.ok(waiting, "one Codex execution stays queued");
-    assert.equal(waiting.decision, "in attesa del login Codex");
+    assert.equal(waiting.decision, "waiting for Codex login");
     assert.equal(f.lease.status().state, "in_use");
     assert.equal(f.lease.status().heldBy, f.runtimes.codex.calls[0].request.executionId);
 

@@ -1,36 +1,36 @@
-# Usare Overlord
+# Using Overlord
 
-Avvia servizi con [Compose](../compose.md). Apri http://127.0.0.1:3000/ e inserisci token amministrativo.
+Start the services with [Compose](../compose.md). Open http://127.0.0.1:3000/ and enter the admin token.
 
-## Avvio manuale
+## Manual start
 
-In Agenti configura istruzioni e modello. In Lavori descrivi richiesta e scegli:
+In Agents, configure instructions and model. In Works, describe the request and choose:
 
-- Agente: istruzioni e modello riutilizzabili.
-- Spazio file: storage persistente, indipendente dai repository. Configurazione disponibile in File dei lavori.
-- Repository di riferimento: facoltativi, anche più di uno. Agente cerca nel catalogo GitHub App e aggiunge checkout durante lavoro.
-- Ambiente: immagine e backend con strumenti necessari.
+- Agent: reusable instructions and model.
+- File space: persistent storage, independent of repositories. Configuration is available in Work files.
+- Reference repositories: optional, more than one is allowed. The agent searches the GitHub App catalog and adds checkouts during the Work.
+- Environment: image and backend with the necessary tools.
 
-Premi Avvia lavoro. Nuovo Work compare nello stesso elenco delle richieste Linear.
-Repository e spazio file sono opzioni facoltative; storage compatibile viene scelto automaticamente.
-Non serve scegliere tipo di consegna: indica nella richiesta analisi, modifiche, PR o aggiornamenti desiderati.
-Nessuna pianificazione futura o ricorrenza è disponibile.
+Press Start Work. The new Work appears in the same list as Linear requests.
+Repositories and file space are optional; compatible storage is chosen automatically.
+You do not need to choose a delivery type: state in the request whether you want analysis, changes, a PR or updates.
+No future scheduling or recurrence is available.
 
-Seleziona lavoro per conversazione, piano, verifiche e link confermati. Piano viene aggiornato dall’agente per attività a più passaggi;
-verifiche mostrano controlli registrati con comando ed esito. Assenza di verifiche non indica superamento.
-Continua conversazione invia messaggio nello stesso contesto. Durante esecuzione viene accodato per prossimo turno.
-Gestisci lavoro permette riprova dopo errore, chiusura o interruzione. Riapri lavoro mantiene file e conversazione.
+Select a Work to see the conversation, plan, verification and confirmed links. The plan is updated by the agent for multi-step tasks;
+verification shows recorded checks with command and result. The absence of verification does not mean it passed.
+Continue conversation sends a message in the same context. While running, it is queued for the next turn.
+Manage Work allows retrying after an error, closing or interrupting. Reopen Work keeps files and conversation.
 
 ## Linear
 
-Configura connessione in Connessioni e collegamento evento/agente/file/ambiente in Regole Linear.
-Issue delegata al bot o menzione nei commenti progetto produce Work nello stesso motore.
-Più sessioni della stessa issue riprendono stesso Work.
-Nessuna regola o regole ambigue: nessun agente parte; richiesta compare in Regole Linear per correzione e rielaborazione.
+Configure the connection in Connections and the event/agent/file/environment link in Linear Rules.
+An issue delegated to the bot or a mention in project comments produces a Work in the same engine.
+Multiple sessions of the same issue resume the same Work.
+No rules, or ambiguous rules: no agent starts; the request appears in Linear Rules for correction and reprocessing.
 
-## File e ambienti
+## Files and environments
 
-File dei lavori mostra le cartelle dei lavori: più lavori producono più cartelle.
-Disponibili mostra file pronti, Archiviati mostra file conservati, Tutti unisce entrambe categorie.
-Arrestare ambiente non elimina file. Archivio viene ripristinato quando lavoro riparte.
-Definizioni e ambienti in esecuzione sono nella pagina Ambienti.
+Work files shows the Work folders: more Works produce more folders.
+Available shows ready files, Archived shows preserved files, All combines both categories.
+Stopping an environment does not delete files. The archive is restored when the Work restarts.
+Definitions and running environments are on the Environments page.

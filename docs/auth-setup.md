@@ -1,26 +1,26 @@
-# Credenziali
+# Credentials
 
 ## Codex
 
-Completa login ChatGPT con Codex CLI oppure flusso dispositivo in Integrazioni.
-Compose monta CODEX_AUTH_FILE read-only; copia privata aggiornata vive nel volume dati.
-Compute riceve solo credenziale Codex necessaria alla propria esecuzione.
+Complete the ChatGPT login with the Codex CLI or the device flow in Integrations.
+Compose mounts CODEX_AUTH_FILE read-only; the updated private copy lives in the data volume.
+Compute receives only the Codex credential needed for its own execution.
 
 ## GitHub App
 
-In Integrazioni crea App tramite manifest oppure inserisci App ID e chiave privata PEM.
-Installa App sui repository richiesti. Permessi: contents write e pull_requests write.
-Chiave privata resta nel controller. Solo processo checkout/push e publisher ricevono token limitato
-al repository scelto; agente riceve token strumenti limitato all'esecuzione.
-Autore e committer: `<app-slug>[bot]`, email `<bot-user-id>+<app-slug>[bot]@users.noreply.github.com`.
-ID utente bot viene letto da GitHub. Push rifiuta nuovi commit con autore o committer diverso.
-Lookup identità usa token di installazione autenticato, anche prima della scelta dei repository;
-non dipende dal limite API anonimo. Token rimane nel controller.
+In Integrations create the App via manifest or enter the App ID and PEM private key.
+Install the App on the required repositories. Permissions: contents write and pull_requests write.
+The private key stays in the controller. Only the checkout/push process and the publisher receive a token limited
+to the chosen repository; the agent receives a tools token limited to the execution.
+Author and committer: `<app-slug>[bot]`, email `<bot-user-id>+<app-slug>[bot]@users.noreply.github.com`.
+The bot user ID is read from GitHub. Push rejects new commits with a different author or committer.
+The identity lookup uses an authenticated installation token, even before repositories are chosen;
+it does not depend on the anonymous API limit. The token stays in the controller.
 
 ## Linear
 
-Configura URL pubblico HTTPS, client ID, client secret e webhook secret in Integrazioni.
-Manifest usa callback /linear/callback e webhook /linear/webhook.
-Completa installazione OAuth con actor=app e scope read, write, app:assignable, app:mentionable.
-Credenziali installazione sono associate all'organizzazione; regole vanno create esplicitamente.
-Firma HMAC e timestamp del payload vengono verificati prima di registrare consegna.
+Configure the public HTTPS URL, client ID, client secret and webhook secret in Integrations.
+The manifest uses callback /linear/callback and webhook /linear/webhook.
+Complete the OAuth installation with actor=app and scopes read, write, app:assignable, app:mentionable.
+Installation credentials are tied to the organization; rules must be created explicitly.
+The HMAC signature and payload timestamp are verified before recording a delivery.

@@ -20,7 +20,7 @@ test("progress follows the Work from environment to delivery", () => {
   const provisioning = detail({}, [{ status: "provisioning" }]);
   assert.equal(state(provisioning, "environment"), "current");
   assert.equal(workProgress(provisioning).next.who, "nobody");
-  assert.match(workProgress(provisioning).next.text, /prima volta/);
+  assert.match(workProgress(provisioning).next.text, /first time/);
 
   const running = detail({}, [{ status: "running" }]);
   assert.equal(state(running, "environment"), "done");
@@ -42,12 +42,12 @@ test("progress follows the Work from environment to delivery", () => {
 test("what the person must do is spelled out", () => {
   const approval = detail({ approval: { status: "pending" } }, [{ status: "succeeded" }]);
   assert.equal(workProgress(approval).next.who, "you");
-  assert.match(workProgress(approval).next.title, /piano/);
+  assert.match(workProgress(approval).next.title, /plan/);
   assert.equal(state(approval, "approval"), "current");
 
   const failed = detail({ status: "failed" }, [{ status: "failed", error: "Connection reset" }]);
   assert.match(workProgress(failed).next.text, /Connection reset/);
-  assert.match(workProgress(failed).next.title, /riprova/i);
+  assert.match(workProgress(failed).next.title, /retry/i);
 
   const legacy = detail({ status: "failed" }, [
     {
@@ -55,8 +55,8 @@ test("what the person must do is spelled out", () => {
       error: "Docker environments are defined by their blueprint; configuration accepts only user",
     },
   ]);
-  assert.match(workProgress(legacy).next.title, /Correggi l'ambiente/);
-  assert.match(workProgress(legacy).next.text, /Riprova richiesta/);
+  assert.match(workProgress(legacy).next.title, /Fix the environment/);
+  assert.match(workProgress(legacy).next.text, /Retry request/);
   assert.equal(
     state(legacy, "environment"),
     "done",
@@ -73,7 +73,7 @@ test("what the person must do is spelled out", () => {
 
   const deliveryFailed = detail({}, [{ status: "succeeded" }], [{ status: "failed" }]);
   assert.equal(state(deliveryFailed, "delivery"), "failed");
-  assert.match(workProgress(deliveryFailed).next.title, /consegna/i);
+  assert.match(workProgress(deliveryFailed).next.title, /delivery/i);
 });
 
 test("every guided-setup toolchain produces a blueprint the configuration accepts", async () => {
@@ -114,6 +114,6 @@ test("every guided-setup toolchain produces a blueprint the configuration accept
   }
   assert.ok(
     roles.developer.instructions.length > 20 &&
-      roles.reviewer.instructions.includes("Non modificare"),
+      roles.reviewer.instructions.includes("Do not modify"),
   );
 });

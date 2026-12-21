@@ -66,7 +66,7 @@ export function createGitHubAuthIntegration(
     response
       .type("html")
       .send(
-        '<!doctype html><html lang="it"><meta charset="utf-8"><title>GitHub App connessa</title><body><h1>GitHub App connessa</h1><p>Torna alla scheda Overlord setup e installa app sui repository.</p></body></html>',
+        '<!doctype html><html lang="en"><meta charset="utf-8"><title>GitHub App connected</title><body><h1>GitHub App connected</h1><p>Return to the Overlord setup tab and install the app on your repositories.</p></body></html>',
       );
   });
 

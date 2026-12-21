@@ -10,18 +10,18 @@ const defaultBase = "overlord-default:codex-node24";
 
 export const roles = {
   developer: {
-    label: "Sviluppatore",
-    name: "Sviluppatore",
+    label: "Developer",
+    name: "Developer",
     instructions:
-      "Sei uno sviluppatore software. Leggi il codice prima di modificarlo, fai cambiamenti piccoli e verificabili, esegui i test del progetto e descrivi cosa hai fatto e perché.",
+      "You are a software developer. Read the code before changing it, make small, verifiable changes, run the project's tests and describe what you did and why.",
   },
   reviewer: {
-    label: "Revisore di codice",
-    name: "Revisore",
+    label: "Code reviewer",
+    name: "Reviewer",
     instructions:
-      "Sei un revisore di codice. Leggi le modifiche e il codice circostante, cerca bug, regressioni e test mancanti e rispondi con osservazioni concrete ordinate per gravità. Non modificare il codice.",
+      "You are a code reviewer. Read the changes and the surrounding code, look for bugs, regressions and missing tests, and reply with concrete findings ordered by severity. Do not modify the code.",
   },
-  custom: { label: "Personalizzato", name: "", instructions: "" },
+  custom: { label: "Custom", name: "", instructions: "" },
 } as const;
 export type Role = keyof typeof roles;
 
@@ -31,19 +31,19 @@ export const toolchains: Record<Toolchain, { label: string; initialize: string[]
     node: {
       label: "Node.js / TypeScript",
       initialize: [],
-      hint: "Node 24, npm, git e GitHub CLI sono già nell'immagine di base.",
+      hint: "Node 24, npm, git and the GitHub CLI are already in the base image.",
     },
     python: {
       label: "Python",
       initialize: [
         "apt-get update && apt-get install -y python3 python3-pip python3-venv && rm -rf /var/lib/apt/lists/*",
       ],
-      hint: "Aggiunge Python 3, pip e venv all'immagine di base.",
+      hint: "Adds Python 3, pip and venv to the base image.",
     },
     custom: {
-      label: "Altro (comandi miei)",
+      label: "Other (my own commands)",
       initialize: [],
-      hint: "Scrivi tu i comandi di installazione. Vengono eseguiti una volta, con rete e come root, quando si costruisce l'immagine.",
+      hint: "You write the installation commands. They run once, with network access and as root, when the image is built.",
     },
   };
 
@@ -59,7 +59,7 @@ const slug = (value: string) =>
     .replace(/^-|-$/g, "")
     .slice(0, 40);
 
-const titles = ["Motore", "Agente", "Ambiente", "Prova"];
+const titles = ["Engine", "Agent", "Environment", "Test"];
 
 export function SetupPage() {
   const [step, setStep] = useState(0);
@@ -73,7 +73,7 @@ export function SetupPage() {
   const [config, setConfig] = useState<OrchestrationConfig & { revision: number }>();
   const [envMode, setEnvMode] = useState<"existing" | "new">("existing");
   const [envId, setEnvId] = useState("");
-  const [envName, setEnvName] = useState("progetto");
+  const [envName, setEnvName] = useState("project");
   const [toolchain, setToolchain] = useState<Toolchain>("node");
   const [initialize, setInitialize] = useState("");
   const [setup, setSetup] = useState("");
@@ -104,7 +104,7 @@ export function SetupPage() {
   }, []);
 
   const engineReady = engine === "codex" ? codexOk : claudeOk;
-  const newEnvId = slug(envName) || "progetto";
+  const newEnvId = slug(envName) || "project";
   const blueprint: EnvironmentBlueprint = {
     base: defaultBase,
     initialize: toolchain === "custom" ? lines(initialize) : toolchains[toolchain].initialize,
@@ -137,11 +137,11 @@ export function SetupPage() {
           agentSelection: { provider: engine },
         }),
       });
-      done.push(`Agente «${agent.name}» creato.`);
+      done.push(`Agent “${agent.name}” created.`);
       setLog([...done]);
       if (envMode === "new") {
         if (config?.environments.some((env) => env.id === newEnvId))
-          throw new Error(`Esiste già un ambiente «${newEnvId}»: scegli un altro nome.`);
+          throw new Error(`An environment “${newEnvId}” already exists: choose another name.`);
         await api(`/definitions/environments/${encodeURIComponent(newEnvId)}`, {
           method: "PUT",
           body: JSON.stringify({
@@ -157,7 +157,7 @@ export function SetupPage() {
             },
           }),
         });
-        done.push(`Ambiente «${newEnvId}» creato.`);
+        done.push(`Environment “${newEnvId}” created.`);
         setLog([...done]);
       }
       if (runTest) {
@@ -165,7 +165,7 @@ export function SetupPage() {
           method: "POST",
           body: JSON.stringify({
             prompt:
-              "Presentati in due righe, poi controlla l'ambiente: mostra le versioni di git, node e degli strumenti principali del progetto e scrivi un breve riepilogo. Non modificare nulla.",
+              "Introduce yourself in two lines, then check the environment: show the versions of git, node and the project's main tools and write a short summary. Do not change anything.",
             agentId: agent.id,
             environmentId: environmentLabel,
             idempotencyKey: crypto.randomUUID(),
@@ -179,7 +179,7 @@ export function SetupPage() {
     } catch (reason) {
       setError(
         (reason instanceof Error ? reason.message : String(reason)) +
-          (done.length ? ` Già fatto: ${done.join(" ")}` : ""),
+          (done.length ? ` Already done: ${done.join(" ")}` : ""),
       );
     } finally {
       setBusy(false);
@@ -189,12 +189,12 @@ export function SetupPage() {
   return (
     <>
       <PageHeader
-        eyebrow="CONFIGURAZIONE"
-        title="Configurazione guidata"
-        description="In quattro passi hai un agente pronto: scegli il motore, descrivi l'agente, prepara il suo ambiente e prova subito con un lavoro che non modifica nulla."
+        eyebrow="CONFIGURATION"
+        title="Guided Setup"
+        description="In four steps you get a ready agent: choose the engine, describe the agent, prepare its environment and try it right away with a Work that changes nothing."
       />
       {error && <Notice tone="error">{error}</Notice>}
-      <ol className="progress-steps" aria-label="Passi">
+      <ol className="progress-steps" aria-label="Steps">
         {titles.map((title, index) => (
           <li
             key={title}
@@ -205,10 +205,10 @@ export function SetupPage() {
         ))}
       </ol>
       {step === 0 && (
-        <Panel title="1. Quale motore farà il lavoro?">
+        <Panel title="1. Which engine will do the work?">
           <p className="panel-description">
-            Il motore è il programma che ragiona e scrive il codice. Usa il tuo abbonamento: non
-            servono altre chiavi.
+            The engine is the program that reasons and writes the code. It uses your subscription:
+            no other keys are needed.
           </p>
           <div className="form-grid">
             <label>
@@ -217,7 +217,7 @@ export function SetupPage() {
                 checked={engine === "codex"}
                 onChange={() => setEngine("codex")}
               />{" "}
-              Codex (abbonamento ChatGPT) {codexOk ? "· collegato" : "· da collegare"}
+              Codex (ChatGPT subscription) {codexOk ? "· connected" : "· not connected"}
             </label>
             <label>
               <input
@@ -225,17 +225,17 @@ export function SetupPage() {
                 checked={engine === "claude"}
                 onChange={() => setEngine("claude")}
               />{" "}
-              Claude Code (abbonamento Claude o chiave API){" "}
-              {claudeOk ? "· collegato" : "· da collegare"}
+              Claude Code (Claude subscription or API key){" "}
+              {claudeOk ? "· connected" : "· not connected"}
             </label>
           </div>
           {engine === "codex" && !codexOk && (
             <Notice>
-              Codex richiede un accesso con codice dispositivo. Aprilo in{" "}
+              Codex requires a device-code sign-in. Open it in{" "}
               <a href="/app/integrations" target="_blank" rel="noreferrer">
-                Connessioni
+                Connections
               </a>
-              , completa l'accesso e torna qui: questa pagina si aggiorna da sola.
+              , complete the sign-in and come back here: this page updates by itself.
             </Notice>
           )}
           {engine === "claude" && !claudeOk && (
@@ -258,7 +258,7 @@ export function SetupPage() {
               }}
             >
               <p className="helper">
-                Sul tuo computer esegui <code>claude setup-token</code> e incolla qui il token.
+                On your computer run <code>claude setup-token</code> and paste the token here.
               </p>
               <label>
                 Token
@@ -271,21 +271,21 @@ export function SetupPage() {
                 />
               </label>
               <button className="button button-primary" disabled={busy}>
-                Salva token
+                Save token
               </button>
             </form>
           )}
         </Panel>
       )}
       {step === 1 && (
-        <Panel title="2. Che ruolo ha l'agente?">
+        <Panel title="2. What role does the agent have?">
           <p className="panel-description">
-            Le istruzioni dicono all'agente come lavorare. Puoi cambiarle quando vuoi dalla pagina
-            Agenti.
+            The instructions tell the agent how to work. You can change them any time from the
+            Agents page.
           </p>
           <div className="form-grid">
             <label>
-              Ruolo di partenza
+              Starting role
               <select
                 value={role}
                 onChange={(event) => {
@@ -305,7 +305,7 @@ export function SetupPage() {
               </select>
             </label>
             <label>
-              Nome
+              Name
               <input
                 required
                 maxLength={100}
@@ -314,7 +314,7 @@ export function SetupPage() {
               />
             </label>
             <label>
-              Istruzioni
+              Instructions
               <textarea
                 rows={6}
                 maxLength={20000}
@@ -325,17 +325,17 @@ export function SetupPage() {
           </div>
           {role === "reviewer" && (
             <p className="helper">
-              Il ruolo di revisore è solo nelle istruzioni: l'impossibilità di pubblicare non è
-              ancora imposta dal sistema.
+              The reviewer role exists only in the instructions: the system does not yet enforce
+              that the agent cannot publish.
             </p>
           )}
         </Panel>
       )}
       {step === 2 && (
-        <Panel title="3. In quale ambiente lavora?">
+        <Panel title="3. Which environment does it work in?">
           <p className="panel-description">
-            L'ambiente è la macchina isolata con gli strumenti del tuo progetto. Se non li conosci
-            ancora, parti da quello di base: puoi modificarlo in Ambienti.
+            The environment is the isolated machine with your project's tools. If you don't know
+            them yet, start with the default one: you can change it under Environments.
           </p>
           {!!config?.environments.length && (
             <div className="form-grid">
@@ -345,7 +345,7 @@ export function SetupPage() {
                   checked={envMode === "existing"}
                   onChange={() => setEnvMode("existing")}
                 />{" "}
-                Usa un ambiente che c'è già
+                Use an existing environment
               </label>
               {envMode === "existing" && (
                 <select value={envId} onChange={(event) => setEnvId(event.target.value)}>
@@ -362,18 +362,18 @@ export function SetupPage() {
                   checked={envMode === "new"}
                   onChange={() => setEnvMode("new")}
                 />{" "}
-                Creane uno nuovo
+                Create a new one
               </label>
             </div>
           )}
           {envMode === "new" && (
             <div className="form-grid">
               <label>
-                Nome (diventa l'identificativo: <code>{newEnvId}</code>)
+                Name (becomes the identifier: <code>{newEnvId}</code>)
                 <input value={envName} onChange={(event) => setEnvName(event.target.value)} />
               </label>
               <label>
-                Con quali strumenti?
+                With which tools?
                 <select
                   value={toolchain}
                   onChange={(event) => setToolchain(event.target.value as Toolchain)}
@@ -388,7 +388,7 @@ export function SetupPage() {
               <p className="helper">{toolchains[toolchain].hint}</p>
               {toolchain === "custom" && (
                 <label>
-                  Installazione (un comando per riga)
+                  Installation (one command per line)
                   <textarea
                     value={initialize}
                     onChange={(event) => setInitialize(event.target.value)}
@@ -396,7 +396,7 @@ export function SetupPage() {
                 </label>
               )}
               <label>
-                Preparazione del progetto <span className="optional">facoltativa</span>
+                Project preparation <span className="optional">optional</span>
                 <textarea
                   placeholder="npm ci"
                   value={setup}
@@ -404,11 +404,11 @@ export function SetupPage() {
                 />
               </label>
               <p className="helper">
-                Eseguita una volta per ogni repository scaricato, dentro la sua cartella (per
-                esempio installare le dipendenze).
+                Run once for each cloned repository, inside its folder (for example to install
+                dependencies).
               </p>
               <label>
-                Verifica <span className="optional">facoltativa</span>
+                Verification <span className="optional">optional</span>
                 <textarea
                   placeholder={"npm test\nnpm run lint"}
                   value={verify}
@@ -416,26 +416,25 @@ export function SetupPage() {
                 />
               </label>
               <p className="helper">
-                Comandi che Overlord esegue da sé per controllare il lavoro dell'agente prima di una
-                pull request.
+                Commands Overlord runs itself to check the agent's work before a pull request.
               </p>
             </div>
           )}
         </Panel>
       )}
       {step === 3 && (
-        <Panel title="4. Riepilogo e prova">
+        <Panel title="4. Summary and test">
           <p>
-            Creo l'agente <strong>{agentName}</strong> con il motore{" "}
+            Creating the agent <strong>{agentName}</strong> with the engine{" "}
             <strong>{engine === "codex" ? "Codex" : "Claude Code"}</strong>
             {envMode === "new" ? (
               <>
-                , insieme a un nuovo ambiente <strong>{newEnvId}</strong> (
+                , together with a new environment <strong>{newEnvId}</strong> (
                 {toolchains[toolchain].label})
               </>
             ) : (
               <>
-                , nell'ambiente <strong>{envId}</strong>
+                , in the environment <strong>{envId}</strong>
               </>
             )}
             .
@@ -446,22 +445,22 @@ export function SetupPage() {
               checked={runTest}
               onChange={(event) => setRunTest(event.target.checked)}
             />{" "}
-            Avvia subito un lavoro di prova
+            Start a test Work right away
           </label>
           <p className="helper">
-            La prova chiede all'agente di presentarsi e di mostrare le versioni degli strumenti,
-            senza modificare nulla. La prima volta costruisce l'immagine dell'ambiente e può
-            richiedere alcuni minuti; useranno un po' del tuo abbonamento.
+            The test asks the agent to introduce itself and show the tool versions, without changing
+            anything. The first time it builds the environment image and can take a few minutes; it
+            will use a little of your subscription.
           </p>
           {!!log.length && <Notice tone="success">{log.join(" ")}</Notice>}
         </Panel>
       )}
       {step === 4 && (
-        <Panel title="Fatto">
-          <p>{log.join(" ")} L'agente è pronto.</p>
+        <Panel title="Done">
+          <p>{log.join(" ")} The agent is ready.</p>
           <p>
             <a className="button button-primary" href="/app/dashboard">
-              Avvia un lavoro
+              Start a Work
             </a>
           </p>
         </Panel>
@@ -470,7 +469,7 @@ export function SetupPage() {
         <div className="actions-row">
           {step > 0 && (
             <button className="button" disabled={busy} onClick={() => setStep(step - 1)}>
-              Indietro
+              Back
             </button>
           )}
           {step < 3 ? (
@@ -479,15 +478,15 @@ export function SetupPage() {
               disabled={!canNext}
               onClick={() => setStep(step + 1)}
             >
-              Avanti
+              Next
             </button>
           ) : (
             <button className="button button-primary" disabled={busy} onClick={() => void finish()}>
-              {busy ? "Creazione…" : runTest ? "Crea e avvia la prova" : "Crea"}
+              {busy ? "Creating…" : runTest ? "Create and start the test" : "Create"}
             </button>
           )}
           {step === 0 && !engineReady && (
-            <span className="helper">Collega il motore per continuare.</span>
+            <span className="helper">Connect the engine to continue.</span>
           )}
         </div>
       )}

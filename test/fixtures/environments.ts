@@ -37,7 +37,7 @@ export class FakeBackend implements ExecutionBackend {
   }
   /** Fake accepts no configuration keys at all. */
   validateDefinition(definition: EnvironmentDefinition) {
-    return Object.keys(definition.configuration).map((key) => `Chiave non supportata: ${key}`);
+    return Object.keys(definition.configuration).map((key) => `Unsupported key: ${key}`);
   }
   /** Readiness problems the test wants preflight to report; none by default. */
   preflightChecks: ReadinessCheck[] = [

@@ -53,22 +53,22 @@ export function SpawnCheckPanel({ environmentId }: { environmentId: string }) {
   }
 
   const needsBuild = result?.checks.some(
-    (check) => check.id === "image" && check.status === "problem" && /costruit/.test(check.detail),
+    (check) => check.id === "image" && check.status === "problem" && /built/.test(check.detail),
   );
   return (
-    <section className="spawn-check" aria-label="Verifica prima di avviare">
-      <h3>Verifica prima di avviare</h3>
+    <section className="spawn-check" aria-label="Check before starting">
+      <h3>Check before starting</h3>
       <p className="helper">
-        Controlla tutto quello che serve a un agente per partire in «{environmentId}»: ambiente,
-        accessi, immagine e GitHub. Non avvia nulla e non costa nulla.
+        Checks everything an agent needs to start in “{environmentId}”: environment, credentials,
+        image and GitHub. It starts nothing and costs nothing.
       </p>
       <div className="actions-row">
         <button className="button" disabled={busy} onClick={() => void run(false)}>
-          {busy ? "Controllo…" : "Verifica ambiente"}
+          {busy ? "Checking…" : "Environment check"}
         </button>
         {needsBuild && (
           <button className="button" disabled={busy} onClick={() => void run(true)}>
-            Costruisci immagine
+            Build image
           </button>
         )}
       </div>
@@ -77,8 +77,8 @@ export function SpawnCheckPanel({ environmentId }: { environmentId: string }) {
         <>
           <Notice tone={result.ready ? "success" : "error"}>
             {result.ready
-              ? "Un agente può partire."
-              : "Un agente non può ancora partire: sistema i punti segnati."}
+              ? "An agent can start."
+              : "An agent cannot start yet: fix the items flagged below."}
           </Notice>
           <ul className="spawn-check-list">
             {result.checks.map((check, index) => (

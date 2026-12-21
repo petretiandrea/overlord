@@ -67,33 +67,33 @@ export class PullRequestFollower {
 
   private describe(event: string, p: Payload): string | null {
     if (p.sender?.type === "Bot") return null;
-    const user = p.sender?.login ?? "utente";
+    const user = p.sender?.login ?? "user";
     const clip = (text: unknown) => String(text ?? "").slice(0, 6000);
     if (event === "pull_request_review" && p.action === "submitted") {
       const state = String(p.review?.state ?? "").toLowerCase();
       if (state === "approved" && !p.review?.body) return null;
       return (
-        `Review su ${p.pull_request.html_url} da ${user} (${state}).\n` +
+        `Review on ${p.pull_request.html_url} by ${user} (${state}).\n` +
         clip(p.review?.body) +
-        "\nLeggi i commenti, correggi e aggiorna la PR."
+        "\nRead the comments, fix the code and update the PR."
       );
     }
     if (event === "pull_request_review_comment" && p.action === "created")
       return (
-        `Commento inline su ${p.pull_request.html_url} da ${user} (${p.comment?.path}):\n` +
+        `Inline comment on ${p.pull_request.html_url} by ${user} (${p.comment?.path}):\n` +
         clip(p.comment?.body)
       );
     if (event === "issue_comment" && p.action === "created")
-      return `Commento su ${p.issue.html_url} da ${user}:\n` + clip(p.comment?.body);
+      return `Comment on ${p.issue.html_url} by ${user}:\n` + clip(p.comment?.body);
     if (event === "check_run" && p.action === "completed") {
       const run = p.check_run;
       if (!["failure", "timed_out", "action_required"].includes(run?.conclusion)) return null;
       return (
-        `CI fallita: check "${run.name}" = ${run.conclusion} (${run.html_url ?? run.details_url}).\n` +
+        `CI failed: check "${run.name}" = ${run.conclusion} (${run.html_url ?? run.details_url}).\n` +
         clip(run.output?.title) +
         "\n" +
         clip(run.output?.summary) +
-        "\nIndaga, correggi e fai push."
+        "\nInvestigate, fix and push."
       );
     }
     return null;

@@ -74,7 +74,7 @@ export function createSetupIntegration(
     }
 
     const [bin, args] = codexCommand(["login", "--device-auth"]);
-    const current: LoginJob = { provider: "codex", state: "running", output: "Avvio login…" };
+    const current: LoginJob = { provider: "codex", state: "running", output: "Starting login…" };
     job = current;
     child = spawn(bin, args, {
       env: codexEnv,

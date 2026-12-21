@@ -52,23 +52,23 @@ export function EnvironmentDefinitions() {
   const setBlueprint = (change: Partial<EnvironmentBlueprint>) =>
     setForm({ ...form, blueprint: { ...blueprint, ...change } });
   return (
-    <Panel title="Ambienti disponibili per nuovi lavori">
+    <Panel title="Environments available for new Works">
       <p>
-        Ambiente definisce toolchain (immagine), setup e verifica insieme. Durata e riuso si
-        configurano nella regola. Backend SSH devono essere registrati da amministratore.
+        An environment defines the toolchain (image), setup and verification together. Duration and
+        reuse are configured in the rule. SSH backends must be registered by an administrator.
       </p>
       {error && <Notice tone="error">{error}</Notice>}
       {editing &&
         usesBlueprint &&
         Object.keys(form.configuration).some((key) => key !== "user") && (
           <Notice tone="error">
-            Questo ambiente usa impostazioni vecchie (
+            This environment uses outdated settings (
             {Object.keys(form.configuration)
               .filter((key) => key !== "user")
               .join(", ")}
-            ) e i lavori che lo usano falliscono. Controlla il blueprint e premi «Salva ambiente»:
-            le impostazioni vecchie vengono rimosse. Poi apri il lavoro fallito e premi «Riprova
-            richiesta»: userà l'ambiente aggiornato.
+            ) and Works that use it fail. Check the blueprint and press “Save environment”: the
+            outdated settings are removed. Then open the failed Work and press “Retry request”: it
+            will use the updated environment.
           </Notice>
         )}
       <div className="actions-row">
@@ -99,7 +99,7 @@ export function EnvironmentDefinitions() {
             });
           }}
         >
-          Nuovo ambiente
+          New environment
         </button>
       </div>
       <form
@@ -128,7 +128,7 @@ export function EnvironmentDefinitions() {
         }}
       >
         <label>
-          Nome identificativo
+          Identifier
           <input
             required
             disabled={editing}
@@ -137,7 +137,7 @@ export function EnvironmentDefinitions() {
           />
         </label>
         <label>
-          Immagine di base
+          Base image
           <input
             required
             value={blueprint.base}
@@ -145,24 +145,24 @@ export function EnvironmentDefinitions() {
           />
         </label>
         <p className="helper">
-          Deve contenere git, gh, node e la CLI dell'agente. Predefinita: preparata da Compose.
+          Must contain git, gh, node and the agent's CLI. The default is prepared by Compose.
         </p>
         <label>
-          Installazione (una riga per comando, eseguita solo in build)
+          Installation (one command per line, run at build time only)
           <textarea
             value={blueprint.initialize.join("\n")}
             onChange={(e) => setBlueprint({ initialize: lines(e.target.value) })}
           />
         </label>
         <label>
-          Setup per repository (una volta per checkout)
+          Per-repository setup (once per checkout)
           <textarea
             value={blueprint.setup.join("\n")}
             onChange={(e) => setBlueprint({ setup: lines(e.target.value) })}
           />
         </label>
         <label>
-          Verifica (eseguita da Overlord, es. test e lint)
+          Verification (run by Overlord, e.g. tests and lint)
           <textarea
             value={blueprint.verify.join("\n")}
             onChange={(e) => setBlueprint({ verify: lines(e.target.value) })}
@@ -174,10 +174,10 @@ export function EnvironmentDefinitions() {
             checked={blueprint.cache}
             onChange={(e) => setBlueprint({ cache: e.target.checked })}
           />{" "}
-          Cache pacchetti condivisa
+          Shared package cache
         </label>
         <button className="button button-primary" disabled={busy || !config || !backends.length}>
-          Salva ambiente
+          Save environment
         </button>
       </form>
       {editing && usesBlueprint && <SpawnCheckPanel environmentId={form.id} />}

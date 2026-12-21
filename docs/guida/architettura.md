@@ -1,28 +1,28 @@
-# Architettura
+# Architecture
 
 ```mermaid
 flowchart LR
-  M[API manuale] --> I[IngestEvent]
-  L[Webhook Linear] --> I
-  I --> B[Binding e Work]
+  M[Manual API] --> I[IngestEvent]
+  L[Linear webhook] --> I
+  I --> B[Binding and Work]
   B --> DB[(SQLite)]
-  DB --> S[Unico ExecutionScheduler]
+  DB --> S[Single ExecutionScheduler]
   S --> W[WorkspaceManager]
-  S --> E[ExecutionBackend Docker o SSH]
+  S --> E[ExecutionBackend Docker or SSH]
   S --> R[CodexRuntime]
-  S --> O[Outbox Linear e GitHub]
+  S --> O[Linear and GitHub outbox]
 ```
 
-Core esagonale: dominio puro, use case e porte in packages/core. Adapter persistono SQLite,
-normalizzano Linear, preparano Git/cartella vuota, gestiscono Docker/SSH e invocano Codex.
+Hexagonal core: pure domain, use cases and ports in packages/core. Adapters persist to SQLite,
+normalize Linear, prepare Git/empty folders, manage Docker/SSH and invoke Codex.
 
-Agente definisce identità, istruzioni e modello. Binding collega ingresso, evento, agente,
-sorgente file, ambiente e policy. Work conserva snapshot iniziale e risorsa esterna stabile.
-Session conserva continuità; Execution è singolo tentativo.
-File workspace sono durevoli; compute può essere terminato e ricreato.
+An Agent defines identity, instructions and model. A Binding links entry point, event, agent,
+file source, environment and policy. A Work keeps an initial snapshot and a stable external resource.
+A Session keeps continuity; an Execution is a single attempt.
+Workspace files are durable; compute can be terminated and recreated.
 
-Unico scheduler gestisce manuale e Linear.
-Nessun repository viene dedotto dal contenuto: serve scelta manuale o regola configurata.
-Eventi duplicati non producono input duplicati. Lease e vincoli SQLite impediscono esecuzioni concorrenti nello stesso Work.
+A single scheduler handles both manual and Linear requests.
+No repository is inferred from the content: a manual choice or a configured rule is required.
+Duplicate events do not produce duplicate inputs. Leases and SQLite constraints prevent concurrent executions in the same Work.
 
-[Dettagli, migrazione e API](design-v2.md).
+[Details, migration and API](design-v2.md).

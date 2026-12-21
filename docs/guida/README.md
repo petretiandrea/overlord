@@ -1,17 +1,17 @@
-# Guida a Overlord
+# Overlord Guide
 
-Unico motore v2 per richieste manuali e Linear. Unico catalogo Agenti e unica pagina Regole.
+A single v2 engine for manual and Linear requests. A single Agents catalog and a single Rules page.
 
-| Obiettivo                          | Guida                            |
+| Goal                               | Guide                            |
 | ---------------------------------- | -------------------------------- |
-| Avvio sempre via Compose           | [Docker Compose](../compose.md)  |
-| Installare su Kubernetes (Helm)    | [Kubernetes](kubernetes.md)      |
-| Avviare lavori e seguire risultati | [Utilizzo](utilizzo.md)          |
-| Collegare Linear agli agenti       | [Agenti e Regole](trigger.md)    |
-| Avviare Work da altri servizi      | [Webhook e provider](webhook.md) |
-| Comprendere componenti             | [Architettura](architettura.md)  |
-| API, Docker/SSH e retention        | [Design v2](design-v2.md)        |
+| Always start via Compose           | [Docker Compose](../compose.md)  |
+| Install on Kubernetes (Helm)       | [Kubernetes](kubernetes.md)      |
+| Start Works and follow results      | [Usage](utilizzo.md)             |
+| Connect Linear to agents           | [Agents and Rules](trigger.md)   |
+| Start Work from other services     | [Webhooks and providers](webhook.md) |
+| Understand the components          | [Architecture](architettura.md)  |
+| API, Docker/SSH and retention      | [Design v2](design-v2.md)        |
 
-Work raccoglie richieste e risultati. Workspace conserva file di quel Work.
-Ambiente esegue agente; spegnerlo conserva file. Agente contiene istruzioni e modello;
-regola sceglie agente, file e ambiente per evento Linear.
+A Work collects requests and results. A Workspace holds the files of that Work.
+An Environment runs the agent; stopping it keeps the files. An Agent holds instructions and model;
+a rule chooses the agent, files and environment for each Linear event.

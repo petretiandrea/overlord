@@ -125,20 +125,20 @@ export class KubernetesExecutionBackend implements ExecutionBackend {
     const problems: string[] = [];
     const extra = Object.keys(definition.configuration ?? {});
     if (extra.length)
-      problems.push(`Impostazioni non supportate dal backend Kubernetes: ${extra.join(", ")}.`);
+      problems.push(`Settings not supported by the Kubernetes backend: ${extra.join(", ")}.`);
     const blueprint = definition.blueprint;
     // Kubernetes never builds: the image is ready-made, so build-time settings have no meaning.
     if (blueprint?.initialize.length)
       problems.push(
-        "`initialize` non è supportato dal backend Kubernetes, che non costruisce immagini: indica in `base` un'immagine propria che contenga già quei passi.",
+        "`initialize` is not supported by the Kubernetes backend, which does not build images: set `base` to your own image that already contains those steps.",
       );
     if (blueprint?.maxAgeHours !== undefined)
       problems.push(
-        "`maxAgeHours` non è supportato dal backend Kubernetes, che non ricostruisce immagini: usa un'immagine propria in `base` e aggiorna il tag.",
+        "`maxAgeHours` is not supported by the Kubernetes backend, which does not rebuild images: use your own image in `base` and update the tag.",
       );
     if ((definition.network ?? "isolated") === "isolated" && !this.options.networkPolicies)
       problems.push(
-        "La rete 'isolated' richiede le NetworkPolicy del chart (networkPolicy.enabled=true): senza, Kubernetes non può isolare l'agente. Usa 'egress' o abilitale.",
+        "The 'isolated' network requires the chart's NetworkPolicies (networkPolicy.enabled=true): without them, Kubernetes cannot isolate the agent. Use 'egress' or enable them.",
       );
     return problems;
   }
@@ -172,16 +172,16 @@ export class KubernetesExecutionBackend implements ExecutionBackend {
       missing.length
         ? {
             id: "kubernetes-access",
-            label: "Permessi sul cluster",
+            label: "Cluster permissions",
             status: "problem",
-            detail: `Al ServiceAccount di Overlord mancano nel namespace degli agenti: ${missing.join(", ")}.`,
-            fix: "Applica il Role del chart (agents-role) e verifica il RoleBinding.",
+            detail: `The Overlord ServiceAccount lacks these permissions in the agents namespace: ${missing.join(", ")}.`,
+            fix: "Apply the chart's Role (agents-role) and check the RoleBinding.",
           }
         : {
             id: "kubernetes-access",
-            label: "Permessi sul cluster",
+            label: "Cluster permissions",
             status: "ok",
-            detail: "Il Role del namespace degli agenti copre tutti i verbi usati.",
+            detail: "The agents namespace Role covers every verb used.",
           },
     ];
   }
@@ -259,15 +259,15 @@ export class KubernetesExecutionBackend implements ExecutionBackend {
         (full ? warnings : problems).push(text);
       }
     }
-    const label = "Ammissione nel cluster";
+    const label = "Cluster admission";
     if (problems.length)
       return [
         {
           id: "kubernetes-admission",
           label,
           status: "problem",
-          detail: `Il cluster rifiuta le risorse dell'ambiente: ${problems.join(" | ")}`,
-          fix: "Correggi la policy del namespace degli agenti (Pod Security, quota) o l'ambiente.",
+          detail: `The cluster rejects the environment's resources: ${problems.join(" | ")}`,
+          fix: "Fix the agents namespace policy (Pod Security, quota) or the environment.",
         },
       ];
     if (warnings.length)
@@ -276,8 +276,8 @@ export class KubernetesExecutionBackend implements ExecutionBackend {
           id: "kubernetes-admission",
           label,
           status: "warning",
-          detail: `La quota del namespace è piena adesso: ${warnings.join(" | ")}`,
-          fix: "Libera risorse o alza la ResourceQuota; il Work riproverà da solo.",
+          detail: `The namespace quota is full right now: ${warnings.join(" | ")}`,
+          fix: "Free up resources or raise the ResourceQuota; the Work will retry on its own.",
         },
       ];
     return [
@@ -285,7 +285,7 @@ export class KubernetesExecutionBackend implements ExecutionBackend {
         id: "kubernetes-admission",
         label,
         status: "ok",
-        detail: "Il cluster accetta Pod, PVC e Secret dell'ambiente.",
+        detail: "The cluster accepts the environment's Pods, PVCs and Secrets.",
       },
     ];
   }

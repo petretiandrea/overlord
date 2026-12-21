@@ -29,26 +29,26 @@ export function GettingStarted() {
       setSteps([
         {
           done: codex.codex || claude.configured,
-          title: "Collega un motore per gli agenti",
-          detail: "Codex (abbonamento ChatGPT) o Claude Code (abbonamento Claude o chiave API).",
+          title: "Connect an engine for the agents",
+          detail: "Codex (ChatGPT subscription) or Claude Code (Claude subscription or API key).",
           href: "/app/integrations",
-          action: "Apri Connessioni",
+          action: "Open Connections",
         },
         {
           done: github.configured,
-          title: "Collega GitHub",
+          title: "Connect GitHub",
           detail:
-            "Serve se l'agente deve leggere o modificare codice. Senza, lavora solo su cartelle vuote.",
+            "Needed if the agent has to read or change code. Without it, the agent only works in empty folders.",
           href: "/app/integrations",
-          action: "Apri Connessioni",
+          action: "Open Connections",
         },
         {
           done: (config?.configuration.environments.length ?? 0) > 0,
-          title: "Controlla l'ambiente",
+          title: "Check the environment",
           detail:
-            "È la macchina isolata in cui lavora l'agente. Ne esiste uno di base: verifica che abbia gli strumenti del tuo progetto.",
+            "This is the isolated machine the agent works in. A default one exists: check that it has your project's tools.",
           href: "/app/environments",
-          action: "Apri Ambienti",
+          action: "Open Environments",
         },
       ]),
     );
@@ -56,7 +56,7 @@ export function GettingStarted() {
   if (dismissed || !steps || steps.every((step) => step.done)) return null;
   return (
     <Panel
-      title="Per iniziare"
+      title="Getting Started"
       action={
         <button
           className="text-button"
@@ -65,15 +65,15 @@ export function GettingStarted() {
             setDismissed(true);
           }}
         >
-          Nascondi
+          Hide
         </button>
       }
     >
       <p className="panel-description">
-        Prima di avviare il primo lavoro mancano ancora alcune cose. La configurazione guidata le
-        sistema in quattro passi e finisce con un lavoro di prova.{" "}
+        A few things are still missing before you can run your first Work. The Guided Setup fixes
+        them in four steps and ends with a test Work.{" "}
         <a className="button button-primary" href="/app/setup">
-          Avvia la configurazione guidata
+          Start the Guided Setup
         </a>
       </p>
       {steps.map((step) => (
@@ -81,7 +81,7 @@ export function GettingStarted() {
           {step.done ? <CheckCircle2 size={16} /> : <Circle size={16} />}{" "}
           <span>
             <strong>{step.title}</strong>
-            {step.done ? " · fatto" : ` — ${step.detail} `}
+            {step.done ? " · done" : ` — ${step.detail} `}
             {!step.done && <a href={step.href}>{step.action}</a>}
           </span>
         </p>

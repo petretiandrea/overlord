@@ -12,10 +12,10 @@ const capabilities = {
 };
 const problem: ReadinessCheck = {
   id: "shared-filesystem",
-  label: "Filesystem condiviso",
+  label: "Shared filesystem",
   status: "problem",
-  detail: "Il worker non vede i dati di Overlord.",
-  fix: "Monta gli stessi percorsi sul worker.",
+  detail: "The worker cannot see the Overlord data.",
+  fix: "Mount the same paths on the worker.",
 };
 const signal = () => AbortSignal.timeout(5000);
 
@@ -42,7 +42,7 @@ test("a preflight with problems is logged and shown in the spawn check, without 
   const logged: string[] = [];
   await catalog.runPreflights(signal(), (line) => logged.push(line));
   assert.equal(logged.length, 1);
-  assert.match(logged[0]!, /compute-x.*Filesystem condiviso/);
+  assert.match(logged[0]!, /compute-x.*Shared filesystem/);
   const result = await spawnCheck(deps(catalog), { environmentId: "env" }, signal());
   assert.equal(result.ready, false);
   assert.deepEqual(

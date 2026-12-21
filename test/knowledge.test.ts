@@ -111,8 +111,8 @@ test("notes, agent memory and playbooks reach later Works as trusted-vs-unverifi
       AbortSignal.timeout(1000),
     );
     assert.equal(unrelated[0].relevant, false, "listed, but not flagged for an unrelated request");
-    assert.match(instructions, /amministratore\)\n- \[acme\/backend\] Use pnpm/);
-    assert.match(instructions, /non verificati[\s\S]*docker compose up db/);
+    assert.match(instructions, /administrator\)\n- \[acme\/backend\] Use pnpm/);
+    assert.match(instructions, /unverified[\s\S]*docker compose up db/);
 
     // A Work without the repository hint sees neither repository note.
     const other = await new KnowledgeInstructions(

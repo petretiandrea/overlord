@@ -54,9 +54,9 @@ export class BackendCatalog {
         checks = [
           {
             id: "preflight",
-            label: "Verifica del backend",
+            label: "Backend check",
             status: "problem",
-            detail: `Il preflight non è riuscito: ${error instanceof Error ? error.message : String(error)}`,
+            detail: `The preflight failed: ${error instanceof Error ? error.message : String(error)}`,
           },
         ];
       }
@@ -86,9 +86,9 @@ export class BackendCatalog {
       return [
         {
           id: "environment-probe",
-          label: "Verifica dell'ambiente sul backend",
+          label: "Environment check on the backend",
           status: "warning",
-          detail: `La verifica non è riuscita: ${error instanceof Error ? error.message : String(error)}`,
+          detail: `The check failed: ${error instanceof Error ? error.message : String(error)}`,
         },
       ];
     }

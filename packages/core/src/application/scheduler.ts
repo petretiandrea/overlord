@@ -536,7 +536,7 @@ export class ExecutionScheduler {
         this.repository.listExecutions(work.id).filter((entry) => entry.id !== execution.id),
       );
       if (exceeded)
-        throw new ExecutionFailure("policy_denied", "Budget del lavoro superato: " + exceeded);
+        throw new ExecutionFailure("policy_denied", "Work budget exceeded: " + exceeded);
       const runStartedAt = this.clock();
       let session = this.repository.getExecutionSession(work.id);
       if (session.instructionsSnapshot === null) {

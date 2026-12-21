@@ -144,7 +144,7 @@ test("only exhausted retries enqueue one durable failure notification, never int
     assert.equal(notification.action.idempotencyKey, failed.id + ":failure");
     assert.equal(notification.action.attributes.severity, "error");
     assert.match(notification.action.attributes.body, /GitHub App API failed \(403\)/);
-    assert.match(notification.action.attributes.body, /Tentativo 3/);
+    assert.match(notification.action.attributes.body, /Attempt 3/);
     assert.equal(f.repository.getExecutionSession(f.work.id).consumedThrough, 0);
     await step(f.scheduler);
     await step(f.scheduler);
@@ -198,10 +198,7 @@ test("timeout sends final error notification; explicit cancellation does not rep
   try {
     await step(timed.scheduler);
     assert.equal(timed.repository.listExecutions()[0].status, "timed_out");
-    assert.match(
-      timed.repository.listOutbox()[0].action.attributes.body,
-      /tempo massimo raggiunto/,
-    );
+    assert.match(timed.repository.listOutbox()[0].action.attributes.body, /maximum time reached/);
   } finally {
     await timed.scheduler.close();
     await timed.resources.close();

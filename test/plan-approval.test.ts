@@ -99,14 +99,14 @@ test("plan approval blocks publication until a human approves, then resumes the 
     );
     stored = f.repository.getWork(work.id)!;
     assert.equal(stored.approval?.status, "rejected");
-    assert.match(approval.blocked(stored)!, /rifiutato/);
+    assert.match(approval.blocked(stored)!, /rejected/);
     assert.equal(
       (await post(`/work/${work.id}/approval`, { decision: "approve" })).status,
       409,
       "a decided approval cannot be decided twice",
     );
     assert.ok(
-      f.repository.listInputs(work.id).at(-1)!.input.includes("Piano rifiutato. Motivo: Too broad"),
+      f.repository.listInputs(work.id).at(-1)!.input.includes("Plan rejected. Reason: Too broad"),
     );
 
     // Agent asks again; user approves; the follow-up turn proceeds.

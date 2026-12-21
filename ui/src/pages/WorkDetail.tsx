@@ -21,7 +21,7 @@ export type WorkDetail = {
 };
 const time = (value?: string | null) =>
   value
-    ? new Date(value).toLocaleString("it-IT", {
+    ? new Date(value).toLocaleString("en-US", {
         day: "2-digit",
         month: "short",
         hour: "2-digit",
@@ -81,38 +81,37 @@ export function workState(detail: WorkDetail): {
     status = detail.work.status;
   if (status === "completed")
     return {
-      label: "Lavoro chiuso",
-      description: "File e conversazione conservati. Invia nuovo messaggio per riprendere lavoro.",
+      label: "Work closed",
+      description: "Files and conversation are kept. Send a new message to resume the Work.",
       tone: "completed",
     };
   if (status === "canceled")
     return {
-      label: "Lavoro interrotto",
-      description: "File conservati. Invia nuovo messaggio per riprendere lavoro.",
+      label: "Work stopped",
+      description: "Files are kept. Send a new message to resume the Work.",
       tone: "canceled",
     };
   if (["failed", "needs_attention"].includes(status))
     return {
-      label: "Serve intervento",
-      description:
-        last?.error ?? "Controlla conversazione e azioni non riuscite prima di riprovare.",
+      label: "Needs attention",
+      description: last?.error ?? "Check the conversation and failed actions before retrying.",
       tone: "failed",
     };
   if (last?.status === "provisioning")
     return {
-      label: "Preparazione ambiente",
-      description: "Sto preparando strumenti e spazio file per agente.",
+      label: "Preparing environment",
+      description: "Preparing tools and file space for the agent.",
       tone: "provisioning",
     };
   if (last?.status === "running")
     return {
-      label: "Agente al lavoro",
+      label: "Agent working",
       description:
         (last.activity?.tool
-          ? `${last.activity.tool.label}: ${last.activity.tool.status === "running" ? "in corso" : "completato"}. Ultima attività ${time(last.activity.updatedAt)}.`
+          ? `${last.activity.tool.label}: ${last.activity.tool.status === "running" ? "in progress" : "completed"}. Last activity ${time(last.activity.updatedAt)}.`
           : undefined) ??
         detail.work.plan?.steps.find((step) => step.status === "in_progress")?.title ??
-        "Esecuzione in corso. Puoi aggiungere contesto: messaggio verrà elaborato nel turno successivo.",
+        "Execution in progress. You can add context: the message will be processed in the next turn.",
       tone: "running",
     };
   if (
@@ -122,40 +121,39 @@ export function workState(detail: WorkDetail): {
     )
   )
     return {
-      label: "Invio risultati",
-      description: "Lavoro eseguito; sto completando pubblicazioni e aggiornamenti collegati.",
+      label: "Sending results",
+      description: "Work done; finishing publications and related updates.",
       tone: "running",
     };
   if ((detail.inputs.at(-1)?.sequence ?? 0) > (last?.inputWatermark ?? 0))
     return {
-      label: "In coda",
-      description: "Nuovo messaggio registrato. Sarà elaborato nel prossimo turno.",
+      label: "Queued",
+      description: "New message recorded. It will be processed in the next turn.",
       tone: "queued",
     };
   if (last?.status === "succeeded")
     return {
-      label: "Risposta disponibile",
-      description:
-        "Leggi risultato e verifiche. Puoi chiedere modifiche nella stessa conversazione.",
+      label: "Response available",
+      description: "Read the result and checks. You can ask for changes in the same conversation.",
       tone: "succeeded",
     };
   if (last?.status === "queued" || status === "open" || status === "waiting")
     return {
-      label: "In coda",
-      description: "Richiesta registrata. Agente partirà appena disponibile uno slot.",
+      label: "Queued",
+      description: "Request recorded. The agent will start as soon as a slot is available.",
       tone: "queued",
     };
   return {
-    label: "Serve intervento",
-    description: last?.error ?? "Controlla esito ultimo turno prima di proseguire.",
+    label: "Needs attention",
+    description: last?.error ?? "Check the outcome of the last turn before continuing.",
     tone: "failed",
   };
 }
 const actionLabels: Record<string, string> = {
   "pull_request.ensure": "Pull request",
-  "resource.link": "Collegamento Linear",
-  "resource.update": "Issue aggiornata",
-  "resource.comment": "Messaggio inviato",
+  "resource.link": "Linear link",
+  "resource.update": "Issue updated",
+  "resource.comment": "Message sent",
 };
 
 type Diff = {
@@ -170,7 +168,7 @@ function ChangesPanel({ workId, running }: { workId: string; running: boolean })
   const [error, setError] = useState("");
   if (!running) return null;
   return (
-    <Panel title="Modifiche in corso (sola lettura)">
+    <Panel title="Changes in progress (read-only)">
       <button
         onClick={() =>
           void api<{ diffs: Diff[] }>(`/work/${encodeURIComponent(workId)}/diff`)
@@ -181,14 +179,14 @@ function ChangesPanel({ workId, running }: { workId: string; running: boolean })
             .catch((reason: unknown) => setError(String(reason)))
         }
       >
-        Aggiorna modifiche
+        Refresh changes
       </button>
       {error && <p className="helper">{error}</p>}
       {diffs?.map((entry) => (
         <div key={entry.checkoutId}>
           <strong>{entry.repository}</strong> <code>{entry.branch}</code>
-          <pre className="diff">{entry.diff || "Nessuna modifica"}</pre>
-          {entry.truncated && <p className="helper">Output troncato.</p>}
+          <pre className="diff">{entry.diff || "No changes"}</pre>
+          {entry.truncated && <p className="helper">Output truncated.</p>}
         </div>
       ))}
     </Panel>
@@ -237,8 +235,8 @@ export function WorkDetailView({
                   url,
                   label:
                     item.action.kind === "pull_request.ensure"
-                      ? "Apri pull request"
-                      : (item.action.attributes.title ?? "Apri collegamento"),
+                      ? "Open pull request"
+                      : (item.action.attributes.title ?? "Open link"),
                 },
               ] as const,
             ]
@@ -262,9 +260,9 @@ export function WorkDetailView({
       </section>
       <WorkProgress detail={detail} />
       {detail.work.approval?.status === "pending" && (
-        <Panel title="Approvazione piano richiesta">
+        <Panel title="Plan approval required">
           <p className="helper">
-            L&apos;agente attende la tua decisione prima di pubblicare (push, PR).
+            The agent is waiting for your decision before publishing (push, PR).
           </p>
           {detail.work.approval.note && <Message text={detail.work.approval.note} />}
           {!!detail.work.plan?.steps.length && (
@@ -275,7 +273,7 @@ export function WorkDetailView({
             </ol>
           )}
           <label htmlFor="approval-note">
-            Nota (facoltativa)
+            Note (optional)
             <textarea
               id="approval-note"
               rows={2}
@@ -290,23 +288,23 @@ export function WorkDetailView({
               disabled={busy || !enabled}
               onClick={() => void onDecide("approve", approvalNote)}
             >
-              Approva
+              Approve
             </button>
             <button
               className="button"
               disabled={busy || !enabled}
               onClick={() => void onDecide("reject", approvalNote)}
             >
-              Rifiuta
+              Reject
             </button>
           </div>
         </Panel>
       )}
       <div className="work-body">
         <div className="stack work-conversation">
-          <Panel title="Conversazione">
+          <Panel title="Conversation">
             <p className="helper">
-              Ogni messaggio continua stesso lavoro, con contesto e file conservati.
+              Every message continues the same Work, with context and files kept.
             </p>
             <div className="work-messages">
               {detail.inputs.map((input) => {
@@ -320,15 +318,15 @@ export function WorkDetailView({
                       <header>
                         <strong>
                           {detail.work.resource.provider === "linear"
-                            ? "Richiesta da Linear"
-                            : "Tu"}
+                            ? "Request from Linear"
+                            : "You"}
                         </strong>
                         <time>{time(input.receivedAt)}</time>
                       </header>
                       <Message text={context?.[1] ?? input.input} />
                       {context && (
                         <details>
-                          <summary>Contesto ricevuto da Linear</summary>
+                          <summary>Context received from Linear</summary>
                           <Message text={input.input} />
                         </details>
                       )}
@@ -338,7 +336,7 @@ export function WorkDetailView({
                       .map((execution) => (
                         <article className="work-message work-message-agent" key={execution.id}>
                           <header>
-                            <strong>{detail.work.route.agent.name ?? "Agente"}</strong>
+                            <strong>{detail.work.route.agent.name ?? "Agent"}</strong>
                             <time>{time(execution.finishedAt ?? execution.createdAt)}</time>
                             <Badge value={execution.status} />
                           </header>
@@ -346,7 +344,7 @@ export function WorkDetailView({
                             .filter((message) => message.text !== execution.output)
                             .map((message) => (
                               <div className="work-progress" key={message.id}>
-                                <small className="helper">Aggiornamento · {time(message.at)}</small>
+                                <small className="helper">Update · {time(message.at)}</small>
                                 <Message text={message.text} />
                               </div>
                             ))}
@@ -357,12 +355,12 @@ export function WorkDetailView({
                           ) : (
                             <p className="helper">
                               {execution.status === "running"
-                                ? "Agente sta elaborando richiesta."
+                                ? "The agent is processing the request."
                                 : execution.status === "provisioning"
-                                  ? "Preparazione ambiente in corso."
+                                  ? "Preparing the environment."
                                   : execution.status === "queued"
-                                    ? "Richiesta in coda."
-                                    : "Turno terminato senza risposta."}
+                                    ? "Request queued."
+                                    : "Turn ended without a response."}
                             </p>
                           )}
                         </article>
@@ -373,8 +371,8 @@ export function WorkDetailView({
             </div>
             {(closed || attention) && (
               <Notice>
-                Nuovo messaggio riprende questo lavoro, mantenendo file e contesto. Puoi indicare
-                correzioni prima del nuovo tentativo.
+                A new message resumes this Work, keeping files and context. You can describe
+                corrections before the next attempt.
               </Notice>
             )}
             {
@@ -391,7 +389,7 @@ export function WorkDetailView({
                 }}
               >
                 <label htmlFor="work-reply">
-                  Continua conversazione
+                  Continue conversation
                   <textarea
                     id="work-reply"
                     required
@@ -402,28 +400,30 @@ export function WorkDetailView({
                       setReply(event.target.value);
                       setMessageKey(crypto.randomUUID());
                     }}
-                    placeholder="Aggiungi contesto, chiedi modifica o indica prossimo passo"
+                    placeholder="Add context, request a change or suggest the next step"
                   />
                 </label>
                 <div className="actions-row">
                   <button className="button button-primary" disabled={busy || !reply.trim()}>
                     {busy
-                      ? "Invio…"
+                      ? "Sending…"
                       : active
-                        ? "Accoda messaggio"
+                        ? "Queue message"
                         : closed || attention
-                          ? "Riprendi e invia"
-                          : "Invia messaggio"}
+                          ? "Resume and send"
+                          : "Send message"}
                   </button>
-                  {active && <span className="helper">Verrà elaborato dopo turno corrente.</span>}
+                  {active && (
+                    <span className="helper">It will be processed after the current turn.</span>
+                  )}
                 </div>
               </form>
             }
           </Panel>
           <details className="work-controls">
-            <summary>Gestisci lavoro</summary>
+            <summary>Manage Work</summary>
             {!!detail.recovery?.length && (
-              <div className="stack" aria-label="Recupero">
+              <div className="stack" aria-label="Recovery">
                 {detail.recovery.map((item) => (
                   <div className="work-action-row" key={item.kind + ("id" in item ? item.id : "")}>
                     <span>
@@ -437,7 +437,7 @@ export function WorkDetailView({
                         disabled={busy || !enabled}
                         onClick={() => void onRecover(item)}
                       >
-                        Esegui
+                        Run
                       </button>
                     )}
                   </div>
@@ -451,7 +451,7 @@ export function WorkDetailView({
                   disabled={busy || !enabled}
                   onClick={() => void onCommand("retry")}
                 >
-                  Riapri lavoro
+                  Reopen Work
                 </button>
               )}
               {attention && !active && (
@@ -460,7 +460,7 @@ export function WorkDetailView({
                   disabled={busy || !enabled}
                   onClick={() => void onCommand("retry")}
                 >
-                  Riprova richiesta
+                  Retry request
                 </button>
               )}
               {!closed && (
@@ -470,7 +470,7 @@ export function WorkDetailView({
                     disabled={busy || !enabled}
                     onClick={() => void onCommand("close")}
                   >
-                    Chiudi lavoro
+                    Close Work
                   </button>
                   {active && (
                     <button
@@ -478,29 +478,27 @@ export function WorkDetailView({
                       disabled={busy || !enabled}
                       onClick={() => void onCommand("cancel")}
                     >
-                      Interrompi esecuzione
+                      Stop execution
                     </button>
                   )}
                 </>
               )}
             </div>
-            <p className="helper">
-              Chiusura e interruzione conservano file. Riapertura mantiene contesto.
-            </p>
+            <p className="helper">Closing and stopping keep files. Reopening keeps context.</p>
           </details>
           <details className="work-technical">
-            <summary>Dettagli tecnici</summary>
+            <summary>Technical details</summary>
             <dl>
-              <dt>Agente</dt>
+              <dt>Agent</dt>
               <dd>
-                {detail.work.route.agent.name ?? detail.work.route.agent.id} · versione{" "}
+                {detail.work.route.agent.name ?? detail.work.route.agent.id} · version{" "}
                 {detail.work.route.agent.version}
               </dd>
-              <dt>Ambiente</dt>
+              <dt>Environment</dt>
               <dd>{detail.work.route.environment.id}</dd>
-              <dt>Spazio file</dt>
+              <dt>File space</dt>
               <dd>{detail.work.route.workspace.id}</dd>
-              <dt>ID lavoro</dt>
+              <dt>Work ID</dt>
               <dd>
                 <code>{detail.work.id}</code>
               </dd>
@@ -512,7 +510,7 @@ export function WorkDetailView({
                   Branch: <code>{repository.branch}</code>
                 </p>
                 <p>
-                  Percorso: <code>/workspace/{repository.directory}</code>
+                  Path: <code>/workspace/{repository.directory}</code>
                 </p>
               </div>
             ))}
@@ -525,9 +523,9 @@ export function WorkDetailView({
             ))}
           </details>
         </div>
-        <aside className="stack work-context" aria-label="Piano, verifiche e risultati">
+        <aside className="stack work-context" aria-label="Plan, checks and results">
           <Panel
-            title="Piano"
+            title="Plan"
             action={
               steps.length ? (
                 <small>
@@ -548,10 +546,10 @@ export function WorkDetailView({
                         <strong>{step.title}</strong>
                         <small>
                           {step.status === "completed"
-                            ? "Completato"
+                            ? "Completed"
                             : step.status === "in_progress"
-                              ? "In corso"
-                              : "Da fare"}
+                              ? "In progress"
+                              : "To do"}
                         </small>
                       </div>
                     </li>
@@ -560,17 +558,17 @@ export function WorkDetailView({
                 {detail.work.plan?.explanation && (
                   <p className="helper">{detail.work.plan.explanation}</p>
                 )}
-                <small className="helper">Aggiornato {time(detail.work.plan?.updatedAt)}</small>
+                <small className="helper">Updated {time(detail.work.plan?.updatedAt)}</small>
               </>
             ) : (
               <p className="helper">
-                Nessun piano registrato. Per attività a più passaggi, agente può mantenerlo qui e
-                aggiornarlo durante lavoro.
+                No plan recorded. For multi-step tasks, the agent can keep it here and update it
+                during the Work.
               </p>
             )}
           </Panel>
           <ChangesPanel workId={detail.work.id} running={detail.work.status === "in_progress"} />
-          <Panel title="Verifiche">
+          <Panel title="Checks">
             {checks.length ? (
               <div className="stack compact">
                 {checks.map((check) => (
@@ -584,12 +582,12 @@ export function WorkDetailView({
               </div>
             ) : (
               <p className="helper">
-                Nessuna verifica registrata. Qui compaiono controlli e relativi esiti; assenza non
-                indica superamento.
+                No checks recorded. Checks and their outcomes appear here; their absence does not
+                mean they passed.
               </p>
             )}
           </Panel>
-          <Panel title="Risultati">
+          <Panel title="Results">
             {links.map((link) => (
               <a
                 className="work-result-link"
@@ -606,15 +604,15 @@ export function WorkDetailView({
               <article className="work-repository" key={repository.id}>
                 <strong>{repository.fullName}</strong>
                 <small>
-                  {repository.publishedHead ? "Commit pubblicato" : "File nel workspace"}
+                  {repository.publishedHead ? "Published commit" : "Files in the workspace"}
                 </small>
                 {repository.publishedHead && <code>{repository.publishedHead.slice(0, 8)}</code>}
               </article>
             ))}
             {!links.length && !detail.workspace?.repositories?.length && (
               <Empty
-                title="Nessun artefatto ancora"
-                description="Repository preparati, commit pubblicati e PR confermate compariranno qui. Risposte restano nella conversazione."
+                title="No artifacts yet"
+                description="Prepared repositories, published commits and confirmed PRs will appear here. Replies stay in the conversation."
               />
             )}
           </Panel>
