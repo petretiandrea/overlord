@@ -48,7 +48,7 @@ export class GitHubIssueIntake {
       payload.action === "labeled" &&
       String(payload.label?.name ?? "").toLowerCase() === "overlord"
     )
-      request = "Risolvi questa issue.";
+      request = "Resolve this issue.";
     else return { status: "ignored", reason: "not relevant" };
     if (!allowed(channel.allowedUsers, user))
       return { status: "ignored", reason: "user not allowed" };
@@ -58,10 +58,10 @@ export class GitHubIssueIntake {
       prompt:
         `Repository: ${repository}\nIssue #${issue.number}: ${String(issue.title ?? "").slice(0, 300)}\n` +
         `URL: ${issue.html_url}\n\n${String(issue.body ?? "").slice(0, 8000)}\n\n` +
-        `Richiesta di ${user}: ${request || "Risolvi questa issue."}` +
+        `Request from ${user}: ${request || "Resolve this issue."}` +
         (channel.reply === false
-          ? "\n\nQuando hai finito, commenta il risultato sull'issue con `gh issue comment`."
-          : "\n\n(La risposta finale viene pubblicata automaticamente come commento sull'issue.)"),
+          ? "\n\nWhen you are done, comment the result on the issue with `gh issue comment`."
+          : "\n\n(The final answer is published automatically as a comment on the issue.)"),
       agentId: channel.agentId,
       environmentId: channel.environmentId,
       workspaceId: channel.workspaceId,
@@ -165,7 +165,7 @@ export function slackHttp(options: {
       const work = await options.create({
         prompt:
           prompt +
-          "\n\n(Richiesta da Slack: non hai accesso a Slack. La tua risposta finale viene pubblicata nel thread.)",
+          "\n\n(Request from Slack: you have no access to Slack. Your final answer is published in the thread.)",
         agentId: channel.agentId,
         environmentId: channel.environmentId,
         workspaceId: channel.workspaceId,
@@ -181,7 +181,7 @@ export function slackHttp(options: {
           options.botToken,
           String(event.channel),
           String(event.thread_ts ?? event.ts),
-          `Preso in carico (lavoro ${work.id}).`,
+          `Picked up (Work ${work.id}).`,
         ).catch(() => {});
       res.json({ status: "created", workId: work.id });
     },

@@ -126,13 +126,13 @@ export class UnifiedWorkService {
     if (!parsed.success)
       throw new EnvironmentError(
         "policy_denied",
-        "Richiesta lavoro non valida: " +
+        "Invalid Work request: " +
           parsed.error.issues.map((issue) => issue.path.join(".") + " " + issue.message).join("; "),
       );
     const input = parsed.data;
     const config = await this.configuration.load();
     if (!config.integrations.some((entry) => entry.id === "manual" && entry.provider === "manual"))
-      throw new EnvironmentError("policy_denied", "Ingresso manuale non configurato");
+      throw new EnvironmentError("policy_denied", "Manual entry not configured");
     const environment = config.environments.find((entry) => entry.id === input.environmentId);
     const workspace = config.workspaces.find((entry) =>
       input.workspaceId
@@ -144,15 +144,14 @@ export class UnifiedWorkService {
     if (!workspace || !environment || !agent)
       throw new EnvironmentError(
         "policy_denied",
-        "Seleziona agente, workspace e ambiente configurati",
+        "Select a configured agent, workspace and environment",
       );
     if (providerOf(workspace) !== this.backends.workspaceProviderOf(environment.backend))
-      throw new EnvironmentError("policy_denied", "Workspace e backend non corrispondono");
+      throw new EnvironmentError("policy_denied", "Workspace and backend do not match");
     const preset = input.bindingId
       ? config.bindings.find((entry) => entry.id === input.bindingId && entry.enabled)
       : undefined;
-    if (input.bindingId && !preset)
-      throw new EnvironmentError("not_found", "Regola non disponibile");
+    if (input.bindingId && !preset) throw new EnvironmentError("not_found", "Rule not available");
     const policies: PolicySet = structuredClone(preset?.policies ?? defaultPolicySet);
     policies.postExecution = { comment: false, ...(input.reply ? { reply: input.reply } : {}) };
     if (
@@ -163,10 +162,10 @@ export class UnifiedWorkService {
           (hint) => typeof hint !== "string" || !hint.trim() || hint.length > 512,
         ))
     )
-      throw new EnvironmentError("policy_denied", "Repository di riferimento non validi");
+      throw new EnvironmentError("policy_denied", "Invalid reference repositories");
     const resourceId = input.idempotencyKey ?? randomUUID();
     if (!/^[A-Za-z0-9_-]{1,128}$/.test(resourceId))
-      throw new EnvironmentError("policy_denied", "Chiave idempotenza non valida");
+      throw new EnvironmentError("policy_denied", "Invalid idempotency key");
     const binding: Binding = {
       id: `manual:${resourceId}`,
       version: 1,
@@ -207,7 +206,7 @@ export class UnifiedWorkService {
         )
           throw new EnvironmentError(
             "conflict",
-            "Chiave idempotenza già usata con richiesta diversa",
+            "Idempotency key already used with a different request",
           );
       }
       this.repository.savePayload(event.payloadRef, input.prompt);
@@ -223,12 +222,9 @@ export class UnifiedWorkService {
   }
   async followUp(id: string, prompt: string, key: string = randomUUID()) {
     const work = this.repository.getWork(id);
-    if (!work) throw new EnvironmentError("not_found", "Lavoro non trovato");
+    if (!work) throw new EnvironmentError("not_found", "Work not found");
     if (!prompt?.trim() || prompt.length > 100000)
-      throw new EnvironmentError(
-        "policy_denied",
-        "Richiesta obbligatoria, massimo 100000 caratteri",
-      );
+      throw new EnvironmentError("policy_denied", "Request required, at most 100000 characters");
     const event = this.event(
       work.integrationId,
       work.resource.provider,
@@ -302,7 +298,7 @@ export function unifiedWorkHttp(
       .listEvents()
       .find((entry) => entry.event.id === String(request.params.id));
     if (!record || record.status !== "unroutable")
-      throw new EnvironmentError("not_found", "Richiesta non trovata tra ingressi senza regola");
+      throw new EnvironmentError("not_found", "Request not found among entries without a rule");
     const existing = service.repository.findWork(record.event.integrationId, record.event.resource);
     if (existing) {
       response.json({ workId: existing.id });
@@ -402,7 +398,7 @@ export function unifiedWorkHttp(
   router.get("/work/:id", (request, response) => {
     const work = service.repository.getWork(String(request.params.id));
     if (!work) {
-      response.status(404).json({ error: "Lavoro non trovato" });
+      response.status(404).json({ error: "Work not found" });
       return;
     }
     response.json(detail(work));
@@ -411,7 +407,7 @@ export function unifiedWorkHttp(
   router.get("/work/:id/events", (request, response) => {
     const id = String(request.params.id);
     if (!service.repository.getWork(id)) {
-      response.status(404).json({ error: "Lavoro non trovato" });
+      response.status(404).json({ error: "Work not found" });
       return;
     }
     response.writeHead(200, {
@@ -439,8 +435,7 @@ export function unifiedWorkHttp(
   // Read-only diff of the live workspace; only possible while an execution holds the environment.
   router.get("/work/:id/diff", async (request, response) => {
     const id = String(request.params.id);
-    if (!service.repository.getWork(id))
-      throw new EnvironmentError("not_found", "Lavoro non trovato");
+    if (!service.repository.getWork(id)) throw new EnvironmentError("not_found", "Work not found");
     const running = service.repository
       .listExecutions(id)
       .find((execution) => execution.status === "running");
@@ -450,7 +445,7 @@ export function unifiedWorkHttp(
     if (!running || !checkouts.length)
       throw new EnvironmentError(
         "conflict",
-        "Le modifiche sono leggibili solo mentre l'agente lavora in un repository",
+        "Changes are readable only while the agent works in a repository",
       );
     const signal = AbortSignal.timeout(20000);
     const diffs = [];
@@ -481,7 +476,7 @@ export function unifiedWorkHttp(
   });
   router.post("/work/:id/reconcile", async (request, response) => {
     if (!reconciler) {
-      response.status(503).json({ error: "Riconciliazione non disponibile" });
+      response.status(503).json({ error: "Reconciliation not available" });
       return;
     }
     response.json(
@@ -493,12 +488,12 @@ export function unifiedWorkHttp(
     const decision = request.body?.decision;
     const note = typeof request.body?.note === "string" ? request.body.note.slice(0, 4000) : "";
     if (decision !== "approve" && decision !== "reject")
-      throw new EnvironmentError("policy_denied", "decision deve essere approve o reject");
+      throw new EnvironmentError("policy_denied", "decision must be approve or reject");
     service.repository.transaction(() => {
       const work = service.repository.getWork(id);
-      if (!work) throw new EnvironmentError("not_found", "Lavoro non trovato");
+      if (!work) throw new EnvironmentError("not_found", "Work not found");
       if (work.approval?.status !== "pending")
-        throw new EnvironmentError("conflict", "Nessuna approvazione in attesa");
+        throw new EnvironmentError("conflict", "No approval pending");
       work.approval = {
         ...work.approval,
         status: decision === "approve" ? "approved" : "rejected",
@@ -511,11 +506,11 @@ export function unifiedWorkHttp(
     await service.followUp(
       id,
       decision === "approve"
-        ? "Piano approvato. Procedi con l'implementazione e la pubblicazione." +
-            (note ? " Nota: " + note : "")
-        : "Piano rifiutato." +
-            (note ? " Motivo: " + note : "") +
-            " Rivedi il piano e chiedi di nuovo approvazione.",
+        ? "Plan approved. Proceed with the implementation and publication." +
+            (note ? " Note: " + note : "")
+        : "Plan rejected." +
+            (note ? " Reason: " + note : "") +
+            " Revise the plan and ask for approval again.",
       randomUUID(),
     );
     response.status(202).json({ decided: decision });

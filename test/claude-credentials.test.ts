@@ -53,8 +53,11 @@ test("a stored Claude credential wins over the environment and is never exposed"
       environment.save("api_key" as "oauth", "sk-ant-api-key-000000000000"),
       /oauth/,
     );
-    await assert.rejects(environment.save("oauth", "short"), /non valida/);
-    await assert.rejects(environment.save("oauth", "has space in it 0000000000"), /non valida/);
+    await assert.rejects(environment.save("oauth", "short"), /Invalid credential/);
+    await assert.rejects(
+      environment.save("oauth", "has space in it 0000000000"),
+      /Invalid credential/,
+    );
 
     await environment.clear();
     assert.equal((await environment.status()).source, "environment");

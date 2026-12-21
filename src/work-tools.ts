@@ -285,7 +285,7 @@ export class WorkTools {
       const found = this.resources
         .workspace(work.id)
         ?.repositories?.find((item) => item.id === checkoutId);
-      if (!found || found.status !== "ready") throw new Error("Checkout non pronto");
+      if (!found || found.status !== "ready") throw new Error("Checkout not ready");
       let checkout: RepositoryCheckout = found;
       const blocked = this.approval?.blocked(work);
       if (blocked) throw new Error(blocked);

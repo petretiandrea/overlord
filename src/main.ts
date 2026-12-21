@@ -141,7 +141,7 @@ let providerHost!: ProviderHost;
         ),
     });
     const backends = new Map<string, ExecutionBackend>([["docker", localDocker]]);
-    // Image ports registered per backend key beside the backend (ADR 0007, punto 2).
+    // Image ports registered per backend key beside the backend (ADR 0007, point 2).
     const backendImages = new Map<string, EnvironmentImages>([
       [
         "docker",
@@ -240,7 +240,7 @@ let providerHost!: ProviderHost;
           toolchainVariants: backendToolchainVariants.get(key),
         }),
       );
-    // Problems found at startup are logged and shown in "Verifica ambiente"; they never stop the controller.
+    // Problems found at startup are logged and shown in "Environment check"; they never stop the controller.
     void backendCatalog
       .runPreflights(AbortSignal.timeout(300_000), (line) => console.warn(line))
       .catch((error) => console.error("Backend preflight failed:", error));
@@ -456,7 +456,7 @@ if (activeSettings.execution.enabled) {
     const images = backendCatalog.imagesOf(environment.backend);
     if (images && environment.blueprint)
       // A failed prebuild must not keep the controller down: the first Work retries the build and
-      // "Verifica ambiente" reports the missing image.
+      // "Environment check" reports the missing image.
       await images
         .prepare(environment.blueprint, AbortSignal.timeout(3_600_000), { refresh: true })
         .catch((error) => console.error(`Image prebuild failed for ${environment.id}:`, error));

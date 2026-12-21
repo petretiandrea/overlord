@@ -143,13 +143,13 @@ test("run_verification records authoritative results and gates PRs on the curren
   const { f, work, execution, state, checks } = await setup();
   try {
     // Nothing verified yet → denied.
-    await assert.rejects(checks.assertVerified(execution.id, checkout, signal()), /non eseguita/);
+    await assert.rejects(checks.assertVerified(execution.id, checkout, signal()), /was not run/);
     // Dirty tree is denied even if verification ran.
     const passed = await checks.verify(execution.id, "c1", signal());
     assert.equal(passed.passed, true);
     assert.equal(passed.head, state.head);
     state.dirty = " M file.ts\n";
-    await assert.rejects(checks.assertVerified(execution.id, checkout, signal()), /non committate/);
+    await assert.rejects(checks.assertVerified(execution.id, checkout, signal()), /uncommitted/);
     state.dirty = "";
     await checks.assertVerified(execution.id, checkout, signal());
     const stored = f.repository.getWork(work.id)!.verifications!;
@@ -162,12 +162,12 @@ test("run_verification records authoritative results and gates PRs on the curren
     );
     // New commit invalidates earlier results.
     state.head = "2".repeat(40);
-    await assert.rejects(checks.assertVerified(execution.id, checkout, signal()), /ultimo commit/);
+    await assert.rejects(checks.assertVerified(execution.id, checkout, signal()), /latest commit/);
     // A failing check blocks, even if everything else passed.
     state.results.set("npm run lint", 1);
     const failed = await checks.verify(execution.id, "c1", signal());
     assert.equal(failed.passed, false);
-    await assert.rejects(checks.assertVerified(execution.id, checkout, signal()), /fallita/);
+    await assert.rejects(checks.assertVerified(execution.id, checkout, signal()), /failed/);
     // Agent-reported verification can never satisfy the gate.
     state.results.clear();
     const fresh = f.repository.getWork(work.id)!;
@@ -185,7 +185,7 @@ test("run_verification records authoritative results and gates PRs on the curren
       },
     ];
     f.repository.saveWorkState(fresh);
-    await assert.rejects(checks.assertVerified(execution.id, checkout, signal()), /non eseguita/);
+    await assert.rejects(checks.assertVerified(execution.id, checkout, signal()), /was not run/);
   } finally {
     await f.close();
   }
@@ -213,10 +213,7 @@ test("verification gate is off without requireVerification or checks; tool is ex
     // An environment whose blueprint has no verify commands exposes no tool.
     withBlueprint(f, work.id, { setup: [], verify: [] });
     assert.ok(!tools(checks).includes("run_verification"));
-    await assert.rejects(
-      checks.verify(execution.id, "missing", signal()),
-      /Checkout (non pronto|not ready)/,
-    );
+    await assert.rejects(checks.verify(execution.id, "missing", signal()), /Checkout not ready/);
   } finally {
     await f.close();
   }

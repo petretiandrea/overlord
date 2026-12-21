@@ -51,7 +51,7 @@ export class FileBindingConfigurationStore implements BindingConfigurationStore 
     if (this.agents && raw.agents?.length)
       throw new EnvironmentError(
         "policy_denied",
-        "Manage agents in Agenti; shared configuration must not define a second agent catalog",
+        "Manage agents in Agents; shared configuration must not define a second agent catalog",
       );
     const current = orchestrationConfigSchema.parse(
       this.agents ? { ...raw, agents: this.agents() } : raw,

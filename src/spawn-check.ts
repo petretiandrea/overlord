@@ -47,10 +47,10 @@ export async function spawnCheck(
   if (!environment) {
     add({
       id: "environment",
-      label: "Ambiente",
+      label: "Environment",
       status: "problem",
-      detail: `L'ambiente «${input.environmentId}» non esiste.`,
-      fix: "Sceglilo o crealo in Ambienti.",
+      detail: `Environment "${input.environmentId}" does not exist.`,
+      fix: "Choose or create it in Environments.",
     });
     return { ready: false, checks };
   }
@@ -61,10 +61,10 @@ export async function spawnCheck(
   if (input.agentId && !agents.length)
     add({
       id: "agent",
-      label: "Agente",
+      label: "Agent",
       status: "problem",
-      detail: `L'agente «${input.agentId}» non esiste o è disattivato.`,
-      fix: "Attivalo o sceglilo in Agenti.",
+      detail: `Agent "${input.agentId}" does not exist or is disabled.`,
+      fix: "Enable or choose it in Agents.",
     });
   const providers = [...new Set(agents.map((agent) => agent.provider))];
 
@@ -76,25 +76,25 @@ export async function spawnCheck(
   if (blueprintRequired && !environment.blueprint)
     add({
       id: "environment",
-      label: "Ambiente",
+      label: "Environment",
       status: "problem",
-      detail: "Manca il blueprint: un ambiente di questo backend è definito solo da quello.",
-      fix: "Apri l'ambiente in Ambienti, imposta immagine di base e comandi, poi salva.",
+      detail: "Blueprint missing: an environment on this backend is defined only by its blueprint.",
+      fix: "Open the environment in Environments, set the base image and commands, then save.",
     });
   else if (blueprintRequired && extra.length)
     add({
       id: "environment",
-      label: "Ambiente",
+      label: "Environment",
       status: "problem",
-      detail: `Impostazioni non ammesse: ${extra.join(", ")}.`,
-      fix: "Rimuovile e salva l'ambiente.",
+      detail: `Settings not allowed: ${extra.join(", ")}.`,
+      fix: "Remove them and save the environment.",
     });
   else
     add({
       id: "environment",
-      label: "Ambiente",
+      label: "Environment",
       status: "ok",
-      detail: `«${environment.id}» ha una definizione valida.`,
+      detail: `"${environment.id}" has a valid definition.`,
     });
 
   // What the backend's own startup preflight found (shared filesystem, cluster access...).
@@ -116,28 +116,28 @@ export async function spawnCheck(
     if (!policy.allowedCredentials.includes(loginCredential[provider]))
       add({
         id: `allowed-${provider}`,
-        label: `Permesso ${name}`,
+        label: `${name} permission`,
         status: "problem",
-        detail: `La configurazione non permette l'accesso a ${name} (manca ${loginCredential[provider]} in execution.allowedCredentials).`,
-        fix: "Aggiungilo alla configurazione e riavvia Overlord.",
+        detail: `The configuration does not allow access to ${name} (${loginCredential[provider]} is missing from execution.allowedCredentials).`,
+        fix: "Add it to the configuration and restart Overlord.",
       });
     const present =
       provider === "claude" ? await deps.claudeConfigured() : await deps.codexLoggedIn();
     add({
       id: `login-${provider}`,
-      label: `Accesso ${name}`,
+      label: `${name} login`,
       status: present ? "ok" : "problem",
-      detail: present ? `${name} è collegato.` : `${name} non ha credenziali.`,
-      ...(present ? {} : { fix: "Collegalo in Connessioni." }),
+      detail: present ? `${name} is connected.` : `${name} has no credentials.`,
+      ...(present ? {} : { fix: "Connect it in Connections." }),
     });
   }
   if (input.agentId === undefined && !providers.length)
     add({
       id: "agent",
-      label: "Agente",
+      label: "Agent",
       status: "problem",
-      detail: "Non c'è nessun agente attivo.",
-      fix: "Creane uno in Agenti.",
+      detail: "There is no active agent.",
+      fix: "Create one in Agents.",
     });
 
   // 3. The image: built, current, and carrying the tools the agent runs.
@@ -158,36 +158,36 @@ export async function spawnCheck(
     if (image.state === "building")
       add({
         id: "image",
-        label: "Immagine",
+        label: "Image",
         status: "building",
-        detail: "L'immagine è in costruzione: la prima volta può richiedere alcuni minuti.",
-        fix: "Aspetta e ripeti la verifica.",
+        detail: "The image is being built: the first time it can take a few minutes.",
+        fix: "Wait and run the check again.",
       });
     else if (image.state === "missing" || image.state === "stale")
       add({
         id: "image",
-        label: "Immagine",
+        label: "Image",
         status: "problem",
         detail:
           image.state === "missing"
-            ? "L'immagine non è ancora stata costruita."
-            : "L'immagine è costruita su una base che nel frattempo è cambiata.",
-        fix: "Premi «Costruisci immagine»: parte in background.",
+            ? "The image has not been built yet."
+            : "The image was built on a base that has since changed.",
+        fix: 'Press "Build image": it runs in the background.',
       });
     else if (image.missing.length)
       add({
         id: "image",
-        label: "Immagine",
+        label: "Image",
         status: "problem",
-        detail: `Nell'immagine mancano: ${image.missing.join(", ")}.`,
-        fix: "Usa come base overlord-default:codex-node24, oppure installali nei comandi di preparazione.",
+        detail: `Missing from the image: ${image.missing.join(", ")}.`,
+        fix: "Use overlord-default:codex-node24 as the base, or install them in the setup commands.",
       });
     else
       add({
         id: "image",
-        label: "Immagine",
+        label: "Image",
         status: "ok",
-        detail: "Costruita e aggiornata, con git, gh, node e il programma dell'agente.",
+        detail: "Built and up to date, with git, gh, node and the agent program.",
       });
   }
 
@@ -203,13 +203,13 @@ export async function spawnCheck(
     status: github && allowed ? "ok" : "warning",
     detail:
       github && allowed
-        ? "L'agente può clonare, pubblicare e usare gh con un token temporaneo."
+        ? "The agent can clone, publish and use gh with a temporary token."
         : !github
-          ? "La GitHub App non è configurata: l'agente non può usare i repository."
-          : "La configurazione non permette l'uso di GitHub all'agente (github.write, repository.write, github.cli).",
+          ? "The GitHub App is not configured: the agent cannot use repositories."
+          : "The configuration does not allow the agent to use GitHub (github.write, repository.write, github.cli).",
     ...(github && allowed
       ? {}
-      : { fix: "Collega la App in Connessioni o completa la configurazione." }),
+      : { fix: "Connect the App in Connections or complete the configuration." }),
   });
 
   return { ready: checks.every((check) => check.status !== "problem"), checks };
@@ -222,7 +222,7 @@ export function spawnCheckHttp(deps: SpawnCheckDeps) {
       const environmentId =
         typeof req.query.environmentId === "string" ? req.query.environmentId : "";
       if (!environmentId) {
-        res.status(400).json({ error: "environmentId richiesto" });
+        res.status(400).json({ error: "environmentId required" });
         return;
       }
       res.json(

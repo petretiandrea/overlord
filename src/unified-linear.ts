@@ -169,12 +169,12 @@ export function createLinearIntake(
             agentEvent.sessionId,
             result.record.status === "routed" ? "thought" : "error",
             result.record.status === "routed"
-              ? "Richiesta ricevuta e accodata per esecuzione."
+              ? "Request received and queued for execution."
               : result.record.reason === "Request predates Work closure; send new input to resume"
-                ? "Messaggio ricevuto prima della chiusura del lavoro. Invia nuovo messaggio per riprenderlo nella stessa conversazione."
-                : "Avvio non eseguito: " +
+                ? "Message received before the Work was closed. Send a new message to resume it in the same conversation."
+                : "Start not executed: " +
                   result.record.reason +
-                  ". Controlla Regole nella console Overlord.",
+                  ". Check Rules in the Overlord console.",
           )
           .catch(() => {});
       }

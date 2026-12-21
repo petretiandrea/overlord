@@ -115,7 +115,7 @@ test("GitHub issues and Slack mentions start Work only for allowed users", async
     assert.deepEqual(work.route.repositoryHints, ["https://github.com/acme/backend.git"]);
     assert.match(
       f.repository.listInputs(work.id)[0].input,
-      /fix the crash[\s\S]*pubblicata automaticamente/,
+      /fix the crash[\s\S]*published automatically/,
     );
     // Redelivery of the same webhook does not duplicate the Work.
     assert.equal(
@@ -153,7 +153,7 @@ test("GitHub issues and Slack mentions start Work only for allowed users", async
     const ok = await (await slack(mention("U123"))).json();
     assert.equal(ok.status, "created");
     assert.match(f.repository.listInputs(ok.workId)[0].input, /^update the docs/);
-    assert.deepEqual(posted, ["1.1:Preso in carico (lavoro " + ok.workId + ")."]);
+    assert.deepEqual(posted, ["1.1:Picked up (Work " + ok.workId + ")."]);
     assert.equal(verifySlackSignature(Buffer.from("x"), "abc", "v0=0", "sl"), false);
     assert.equal(defaultExecutionConfig.channels, undefined);
   } finally {
