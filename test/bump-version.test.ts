@@ -70,3 +70,16 @@ test("toolchain image installs the same steps as the Environment presets", async
     for (const step of toolchainPreset(language))
       assert.ok(dockerfile.includes(step), `${language}: ${step}`);
 });
+
+test("bump keeps package-lock.json in step and check catches a stale lock", () => {
+  const lock = (version: string) =>
+    JSON.stringify({ name: "overlord", version, packages: { "": { name: "overlord", version } } }, null, 2) + "\n";
+  const root = repo({ "package.json": pkg("0.1.0"), "package-lock.json": lock("0.1.0") });
+  bump(root, "1.0.1");
+  const parsed = JSON.parse(read(root, "package-lock.json"));
+  assert.equal(parsed.version, "1.0.1");
+  assert.equal(parsed.packages[""].version, "1.0.1");
+  assert.deepEqual(check(root), []);
+  writeFileSync(join(root, "package-lock.json"), lock("0.1.0"));
+  assert.ok(check(root).some((p: string) => p.includes("package-lock.json")));
+});

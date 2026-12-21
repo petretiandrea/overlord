@@ -1,0 +1,42 @@
+name: Semantic release
+
+# On every push to `main`, Conventional Commits decide whether there is a release and which version
+# (fix -> patch, feat -> minor, `!` or BREAKING CHANGE -> major). The version is written to
+# package.json, package-lock.json and the chart, committed, tagged and published as a GitHub
+# Release. A tag pushed with GITHUB_TOKEN does not start other workflows, so the image and chart
+# release (release.yml) is started explicitly. See docs/releasing.md.
+on:
+  push:
+    branches: [main]
+
+concurrency:
+  group: semantic-release
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  issues: write
+  pull-requests: write
+  actions: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Semantic release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: >
+          npx --yes
+          -p semantic-release@24
+          -p @semantic-release/exec@7
+          -p @semantic-release/git@10
+          semantic-release

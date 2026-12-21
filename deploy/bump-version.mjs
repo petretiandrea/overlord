@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// One version for the whole release (ADR 0014): package.json, charts/overlord/Chart.yaml
+// One version for the whole release (ADR 0014): package.json, package-lock.json, charts/overlord/Chart.yaml
 // (`version` and `appVersion`) and the pinned image tags in charts/overlord/values.yaml.
 //   node deploy/bump-version.mjs X.Y.Z   update all of them
 //   node deploy/bump-version.mjs --check fail if they diverge (run by `npm run lint`)
@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const semver = /^\d+\.\d+\.\d+$/;
+const lockFile = "package-lock.json";
 const chartFile = "charts/overlord/Chart.yaml";
 const valuesFile = "charts/overlord/values.yaml";
 const chartLine = /^(version|appVersion):\s*"?([^"\s#]*)"?\s*$/gm;
@@ -22,6 +23,13 @@ export function bump(root, version) {
   const pkg = JSON.parse(read(root, "package.json"));
   pkg.version = version;
   writeFileSync(join(root, "package.json"), JSON.stringify(pkg, null, 2) + "\n");
+  const lock = optional(root, lockFile);
+  if (lock !== null) {
+    const parsed = JSON.parse(lock);
+    parsed.version = version;
+    if (parsed.packages?.[""]) parsed.packages[""].version = version;
+    writeFileSync(join(root, lockFile), JSON.stringify(parsed, null, 2) + "\n");
+  }
   const chart = optional(root, chartFile);
   if (chart !== null)
     writeFileSync(
@@ -40,6 +48,8 @@ export function check(root) {
   const expect = (where, found) => {
     if (found !== expected) problems.push(`${where}: ${found} (package.json: ${expected})`);
   };
+  const lock = optional(root, lockFile);
+  if (lock !== null) expect(`${lockFile} version`, JSON.parse(lock).version);
   const chart = optional(root, chartFile);
   if (chart !== null)
     for (const [, key, found] of chart.matchAll(chartLine)) expect(`${chartFile} ${key}`, found);

@@ -7,6 +7,9 @@ name: Release
 on:
   push:
     tags: ["v*"]
+  # Started by semantic-release (a tag pushed with GITHUB_TOKEN triggers no workflow), or by hand
+  # on an existing tag: run it with the tag selected as the ref.
+  workflow_dispatch:
 
 permissions:
   contents: read
