@@ -1,8 +1,8 @@
-# 0001 Motore unico ed esagonale
+# 0001 Single hexagonal engine
 
-**Contesto.** Lavori manuali e Linear usavano percorsi di routing e consegna paralleli.
-**Scelta.** Un solo motore (`Work` → `ScheduledExecution`) in `packages/core` con dominio e casi d'uso
-senza dipendenze esterne; adapter (SQLite, Docker, SSH, Codex, Claude, GitHub, Linear) alle porte.
-Composizione solo in `src/main.ts`.
-**Conseguenze.** Un nuovo canale o runtime è un adapter, non una modifica al motore. Nessuna
-migrazione né retrocompatibilità con il vecchio motore.
+**Context.** Manual jobs and Linear used parallel routing and delivery paths.
+**Decision.** One engine (`Work` → `ScheduledExecution`) in `packages/core`, with the domain and use
+cases free of external dependencies; adapters (SQLite, Docker, SSH, Codex, Claude, GitHub, Linear)
+sit at the ports. Composition happens only in `src/main.ts`.
+**Consequences.** A new channel or runtime is an adapter, not a change to the engine. No migration
+or backward compatibility with the old engine.

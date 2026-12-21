@@ -1,35 +1,35 @@
-# 0006 Provider: un contratto, nessun cablaggio nel core
+# 0006 Providers: one contract, no wiring in the core
 
-## Contesto
+## Context
 
-Linear, GitHub e Slack erano cablati a mano in `src/main.ts` (webhook, publisher dell'outbox, intake).
-Aggiungere un servizio voleva dire modificare il composition root e più file, e non c'era un modo
-per ricevere eventi da un servizio qualunque senza scrivere codice.
+Linear, GitHub and Slack were hand-wired in `src/main.ts` (webhook, outbox publishers, intake).
+Adding a service meant changing the composition root and several files, and there was no way to
+receive events from an arbitrary service without writing code.
 
-## Decisione
+## Decision
 
-Due livelli, entrambi dentro il confine di fiducia esistente.
+Two levels, both inside the existing trust boundary.
 
-1. **Contratto `Provider`** (`src/providers.ts`): un provider dichiara, tutte opzionali,
-   - `publishers(host)`: registra i publisher usati dall'outbox (lato uscita);
-   - `http(host)`: espone le rotte in ingresso (webhook, OAuth).
-     `ProviderHost` offre solo ciò che serve (policy attiva, creazione/prosecuzione di un Work,
-     repository, segreti dall'ambiente, mappa dei publisher). `main.ts` registra i provider e non li
-     conosce oltre. GitHub, Linear, Slack e le sorgenti webhook sono provider built-in
-     (`src/builtin-providers.ts`).
-2. **Sorgenti webhook generiche** (`execution.webhooks`, provider `webhooks`): ogni servizio che
-   firma il corpo con HMAC-SHA256 si aggiunge per configurazione, senza codice. Una sorgente definisce
-   segreto (nome di variabile d'ambiente), header della firma, filtro su percorsi del payload,
-   template del compito e chiave di idempotenza.
+1. **`Provider` contract** (`src/providers.ts`): a provider declares, all optional,
+   - `publishers(host)`: registers the publishers used by the outbox (outbound side);
+   - `http(host)`: exposes the inbound routes (webhook, OAuth).
+     `ProviderHost` offers only what is needed (active policy, creating/continuing a Work,
+     repositories, secrets from the environment, the publisher map). `main.ts` registers the
+     providers and knows nothing more about them. GitHub, Linear, Slack and the webhook sources are
+     built-in providers (`src/builtin-providers.ts`).
+2. **Generic webhook sources** (`execution.webhooks`, `webhooks` provider): any service that signs
+   the body with HMAC-SHA256 is added through configuration, without code. A source defines the
+   secret (environment variable name), the signature header, a filter on payload paths, the task
+   template and the idempotency key.
 
-## Conseguenze
+## Consequences
 
-- Il segreto non sta mai in configurazione, database o prompt; un secret mancante e una sorgente
-  sconosciuta rispondono entrambi 404.
-- Il payload è testo non fidato: il template è scritto dall'amministratore, i valori sostituiti
-  vengono troncati e la richiesta dichiara all'agente che sono dati e non istruzioni.
-- Una sorgente generica è a senso unico: avvia un Work ma non risponde al servizio. Rispondere
-  richiede un provider (livello 1), che porta anche i propri tool e credenziali.
-- Un provider è codice del controller, non un plugin caricabile: l'estensione da terzi resta fuori
-  scopo finché non si decide un modello di fiducia per il codice esterno.
-- Ogni evento di una sorgente generica avvia un nuovo Work: non c'è raggruppamento per risorsa.
+- The secret is never in configuration, the database or prompts; a missing secret and an unknown
+  source both answer 404.
+- The payload is untrusted text: the template is written by the administrator, substituted values
+  are truncated, and the request tells the agent they are data, not instructions.
+- A generic source is one-way: it starts a Work but does not reply to the service. Replying
+  requires a provider (level 1), which also carries its own tools and credentials.
+- A provider is controller code, not a loadable plugin: third-party extension stays out of scope
+  until a trust model for external code is decided.
+- Every event from a generic source starts a new Work: there is no grouping by resource.

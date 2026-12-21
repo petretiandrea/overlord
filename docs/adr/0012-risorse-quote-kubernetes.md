@@ -1,49 +1,51 @@
-# 0012 Risorse e quote dei Work su Kubernetes: Guaranteed, "mai" contro "ora"
+# 0012 Work resources and quotas on Kubernetes: Guaranteed, "never" versus "now"
 
-## Contesto
+## Context
 
-Su Docker `blueprint.cpus`/`memory` sono limiti duri (`--cpus`, `--memory`, default 2 / 4g) e un
-container parte subito o non parte. Su Kubernetes un Pod può restare `Pending` per risorse
-mancanti, essere evicted per pressione sul nodo o ucciso per OOM, e il namespace agenti può avere
-una ResourceQuota. Il controller ha RBAC solo sul namespace agenti: non legge i Node, quindi non sa
-se un Pod entrerebbe in qualche nodo. Il dominio (`WorkspaceDefinition`, regole) non si tocca.
+On Docker, `blueprint.cpus`/`memory` are hard limits (`--cpus`, `--memory`, default 2 / 4g) and a
+container either starts immediately or does not start. On Kubernetes a Pod can stay `Pending` for
+lack of resources, be evicted under node pressure or killed for OOM, and the agents namespace may
+have a ResourceQuota. The controller has RBAC only on the agents namespace: it does not read Nodes,
+so it does not know whether a Pod would fit on any node. The domain (`WorkspaceDefinition`, rules)
+is not touched.
 
-## Decisione
+## Decision
 
-1. **QoS Guaranteed**: `blueprint.cpus`/`memory` → `limits`, con `requests` = `limits`. Default nei
-   values del chart (`agents.resources`, 2 CPU / 4Gi come Docker); il blueprint li sovrascrive.
-   Niente Burstable né rapporto requests/limits.
-2. **Ephemeral storage dichiarato**: `requests` = `limits.ephemeral-storage` = somma dei `sizeLimit`
-   di `/tmp` e `/cache` più un margine per i log (values). Riempire il disco porta all'eviction del
-   Pod, non al degrado del nodo.
-3. **ResourceQuota opzionale** dal chart (`agents.quota.enabled: false` di default) su `requests.cpu`,
-   `requests.memory`, `pods`, `persistentvolumeclaims`, `requests.storage`. Nessun `LimitRange`: ogni
-   Pod dichiara già le sue risorse. Il Role del controller aggiunge `resourcequotas` get/list.
-4. **"Non entrerà mai" contro "non entra ora"**:
-   - *mai*: `requests` dell'ambiente > `hard` della ResourceQuota. Il readiness check per ambiente dà
-     `problem`; `provision` fallisce come `policy_denied`, nessun retry.
-   - *ora*: `exceeded quota` alla `create`, o `Unschedulable` oltre il timeout (5 min, ADR 0008) →
-     `infrastructure` con `safeToRetry: true`, backoff del core fino a `maxAttempts`.
-   - Un Pod troppo grande per qualunque nodo non si distingue da "cluster pieno ora": è trattato come
-     *ora*, il messaggio dello scheduler va nell'errore.
-5. **Fallimenti durante un'esecuzione** (Pod `unhealthy`, ADR 0008):
-   - `Evicted` (pressione sul nodo, preemption) → `infrastructure`, ritentabile;
-   - `OOMKilled` → `infrastructure` **non** ritentabile, messaggio "alzare `blueprint.memory`";
-   - `DeadlineExceeded` → come la scadenza su Docker.
-6. **Pending consuma vita utile**: `activeDeadlineSeconds` = `expiresAt - now` alla `create`; il Pod
-   non vive mai oltre `expiresAt`. Il core non cambia.
-7. **PVC del workspace**: dimensione e StorageClass solo dai values (default 10Gi), nessun override per
-   `WorkspaceDefinition`; crescere = espansione manuale (`allowVolumeExpansion`).
-8. **Nessuna pulizia automatica dei PVC archiviati**, come oggi per le cartelle: si documenta
-   `kubectl delete pvc -l overlord.io/archived=true`. Gli archiviati contano nella quota PVC.
-9. **Parallelismo**: `maxConcurrent` resta globale (values del chart); nessuno scheduler consapevole
-   della capacità del cluster. Un cluster pieno produce errori ritentabili (punto 4); le NOTES
-   suggeriscono capacità ÷ risorse per Work.
+1. **QoS Guaranteed**: `blueprint.cpus`/`memory` → `limits`, with `requests` = `limits`. Defaults in
+   the chart values (`agents.resources`, 2 CPU / 4Gi as Docker); the blueprint overrides them. No
+   Burstable and no requests/limits ratio.
+2. **Declared ephemeral storage**: `requests` = `limits.ephemeral-storage` = sum of the `sizeLimit`s
+   of `/tmp` and `/cache` plus a margin for logs (values). Filling the disk leads to eviction of the
+   Pod, not to node degradation.
+3. **Optional ResourceQuota** from the chart (`agents.quota.enabled: false` by default) on
+   `requests.cpu`, `requests.memory`, `pods`, `persistentvolumeclaims`, `requests.storage`. No
+   `LimitRange`: every Pod already declares its resources. The controller's Role adds
+   `resourcequotas` get/list.
+4. **"Will never fit" versus "does not fit now"**:
+   - *never*: the environment's `requests` > the ResourceQuota's `hard`. The per-environment
+     readiness check reports `problem`; `provision` fails as `policy_denied`, no retry.
+   - *now*: `exceeded quota` on `create`, or `Unschedulable` beyond the timeout (5 min, ADR 0008) →
+     `infrastructure` with `safeToRetry: true`, core backoff up to `maxAttempts`.
+   - A Pod too large for any node is indistinguishable from "cluster full right now": it is treated
+     as *now*, and the scheduler's message goes into the error.
+5. **Failures during an execution** (Pod `unhealthy`, ADR 0008):
+   - `Evicted` (node pressure, preemption) → `infrastructure`, retryable;
+   - `OOMKilled` → `infrastructure` **not** retryable, message "raise `blueprint.memory`";
+   - `DeadlineExceeded` → same as expiry on Docker.
+6. **Pending consumes useful life**: `activeDeadlineSeconds` = `expiresAt - now` at `create`; the Pod
+   never lives beyond `expiresAt`. The core does not change.
+7. **Workspace PVC**: size and StorageClass only from the values (default 10Gi), no override per
+   `WorkspaceDefinition`; growing = manual expansion (`allowVolumeExpansion`).
+8. **No automatic cleanup of archived PVCs**, as today for folders: `kubectl delete pvc -l overlord.io/archived=true`
+   is documented. Archived ones count toward the PVC quota.
+9. **Parallelism**: `maxConcurrent` stays global (chart values); no scheduler aware of cluster
+   capacity. A full cluster produces retryable errors (point 4); the NOTES suggest capacity ÷
+   resources per Work.
 
-## Conseguenze
+## Consequences
 
-- Su un nodo piccolo entrano pochi Work (ogni Work riserva 2 CPU / 4Gi), ma non ci sono eviction per
-  memoria né throttling imprevedibili.
-- Un blueprint troppo grande per ogni nodo si scopre solo dopo i retry, leggendo il messaggio dello
-  scheduler, non in anticipo.
-- Senza retention, i PVC archiviati si accumulano: la pulizia è manuale.
+- On a small node few Works fit (each Work reserves 2 CPU / 4Gi), but there are no memory evictions
+  or unpredictable throttling.
+- A blueprint too large for every node is discovered only after the retries, by reading the
+  scheduler's message, not in advance.
+- Without retention, archived PVCs accumulate: cleanup is manual.

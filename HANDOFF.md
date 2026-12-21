@@ -1,168 +1,168 @@
-# Handoff per agente subentrante
+# Handoff for the incoming agent
 
-Aggiornato: 17 novembre 2026. Repository: `E:\Projects\overlord`.
-Documento operativo per continuare lavoro sul progetto; non è guida utente.
+Updated: November 17, 2026. Repository: `E:\Projects\overlord`.
+Operational document for continuing work on the project; it is not a user guide.
 
-## Leggere prima di agire
+## Read before acting
 
-1. Leggi questo documento e istruzioni `AGENTS.md` fornite nella sessione.
-2. Controlla `git status --short`. Il lavoro è committato su `main` (nessun PR: si pusha direttamente). Non fare reset, clean o ripristino massivo.
-3. Leggi [design originale](overlord-design-v2.md) e [stato implementato](docs/guida/design-v2.md).
-4. Verifica stato Compose prima di modificare servizi o avviare nuovi turni.
-5. Segui nuova richiesta utente. Le funzionalità descritte qui sono già implementate; non ripartire dal vecchio design né ripetere recuperi di pubblicazione.
+1. Read this document and the `AGENTS.md` instructions provided in the session.
+2. Check `git status --short`. The work is committed on `main` (no PRs: pushes go directly). Do not reset, clean or mass-restore.
+3. Read the [original design](overlord-design-v2.md) and the [implemented state](docs/guida/design-v2.md).
+4. Check the Compose state before changing services or starting new turns.
+5. Follow the new user request. The features described here are already implemented; do not start over from the old design or repeat publication recoveries.
 
-**Fonti dello stato corrente** (questo file non lo duplica): [roadmap e avanzamento](docs/roadmap-tasks.md), [stato implementato](docs/guida/design-v2.md), [API](docs/api.md), [decisioni](docs/adr/README.md). Le sezioni sotto sono preferenze, vincoli operativi e cronologia: in caso di conflitto vincono quei documenti e il codice.
+**Sources of the current state** (this file does not duplicate it): [roadmap and progress](docs/roadmap-tasks.md), [implemented state](docs/guida/design-v2.md), [API](docs/api.md), [decisions](docs/adr/README.md). The sections below are preferences, operational constraints and history: in case of conflict, those documents and the code win.
 
-## Preferenze e decisioni dell'utente
+## User preferences and decisions
 
-- Risposte in italiano, molto concise. Azione ed evidenza prima delle spiegazioni.
-- Proseguire autonomamente sulle attività autorizzate; evitare richieste di conferma ripetute.
-- Applicazione sempre utilizzabile via Docker Compose.
-- Unico motore per lavori manuali e Linear. Non reintrodurre routing, cataloghi agenti o consegne paralleli.
-- Progetto nuovo: niente migrazioni o strati di retrocompatibilità con vecchio motore.
-- Agente e workspace non sono legati a un repository. Ogni Work può usare zero, uno o più repository.
-- Agente deve poter completare azioni richieste tramite tool, senza rispondere «aspetta Overlord/outbox».
-- Identità Git dei nuovi commit: GitHub App, non utente umano o identità generica.
-- Non avviare AI reale o scritture provider per test ordinari. Recuperi di produzione sono operazioni distinte, da motivare e verificare.
-- Non riavviare controller durante esecuzioni attive. Non usare `docker compose down -v` sui dati esistenti.
+- Replies in Italian, very concise. Action and evidence before explanations.
+- Proceed autonomously on authorized activities; avoid repeated requests for confirmation.
+- The application must always be usable via Docker Compose.
+- Single engine for manual jobs and Linear. Do not reintroduce routing, agent catalogs or deliveries in parallel.
+- New project: no migrations or backward-compatibility layers with the old engine.
+- Agent and workspace are not tied to a repository. Each Work can use zero, one or more repositories.
+- The agent must be able to complete requested actions through tools, without replying "wait for Overlord/outbox".
+- Git identity of new commits: the GitHub App, not a human user or a generic identity.
+- Do not start real AI or provider writes for regular tests. Production recoveries are separate operations, to be justified and verified.
+- Do not restart the controller during active executions. Do not use `docker compose down -v` on existing data.
 
-Workflow globale richiesto dall'utente: `development-orchestrator` per routing, handoff e operazioni Linear; skill specializzate per fasi già definite. Skill globali sotto directory Codex dell'utente. Non avviare subagenti senza istruzione applicabile che autorizzi delega.
+Global workflow requested by the user: `development-orchestrator` for routing, handoff and Linear operations; specialized skills for already-defined phases. Global skills live under the user's Codex directory. Do not start subagents without an applicable instruction authorizing delegation.
 
-## Stato e verifiche: distinguere date
+## State and checks: tell the dates apart
 
-**Ultimo rilascio verificato: 14 novembre 2026.**
+**Last verified release: November 14, 2026.**
 
-- Feature più recente: link `Apri Overlord` nelle Agent Session Linear.
-- Compose ricreato solo dopo conclusione del turno BEAES-1; container risultava healthy.
-- Health HTTP 200; pagina pubblica del Work HTTP 200.
-- Link verificato tramite API Linear, senza duplicati.
-- Suite: 119 test totali, 114 passati, 5 integrazioni saltate. Build/typecheck e lint passati.
-- Evidenze locali: `.tmp-linear-session-links-tests.log`, `.tmp-linear-session-links-lint.log`, `.tmp-linear-session-links-build.log`. Sono log di sessione, non documentazione canonica.
+- Most recent feature: `Open Overlord` link in Linear Agent Sessions.
+- Compose was recreated only after the BEAES-1 turn finished; the container was healthy.
+- Health HTTP 200; public Work page HTTP 200.
+- Link verified through the Linear API, with no duplicates.
+- Suite: 119 tests in total, 114 passed, 5 integrations skipped. Build/typecheck and lint passed.
+- Local evidence: `.tmp-linear-session-links-tests.log`, `.tmp-linear-session-links-lint.log`, `.tmp-linear-session-links-build.log`. These are session logs, not canonical documentation.
 
-**Controllo del 17 novembre 2026:** Docker non raggiungibile. Errore:
+**Check of November 17, 2026:** Docker not reachable. Error:
 
 ```text
 failed to connect to the docker API at npipe:////./pipe/dockerDesktopLinuxEngine; check if the path is correct and if the daemon is running: open //./pipe/dockerDesktopLinuxEngine: The system cannot find the file specified.
 ```
 
-Stato live di servizi, Work, PR e CI non aggiornato in questa data. Non dichiarare servizio attualmente sano sulla sola base del rilascio precedente. Docker Desktop non è stato avviato per preparare questo documento.
+The live state of services, Works, PRs and CI was not updated on this date. Do not declare the service currently healthy based only on the previous release. Docker Desktop was not started to prepare this document.
 
-## Architettura attuale
+## Current architecture
 
 ```text
-UI / API manuale / webhook Linear
-  → normalizzazione TriggerEvent e inbox durevole
-  → routing Binding e Work stabile
-  → scheduler, lease, input serializzati per Work
-  → workspace durevole + compute Docker/SSH
-  → runtime Codex + tool GitHub/Linear
-  → risultati e consegne alla sorgente
+UI / manual API / Linear webhook
+  → TriggerEvent normalization and durable inbox
+  → Binding routing and stable Work
+  → scheduler, lease, inputs serialized per Work
+  → durable workspace + Docker/SSH compute
+  → Codex runtime + GitHub/Linear tools
+  → results and deliveries to the source
 ```
 
-- Work Linear identificato da organizzazione/integrazione + risorsa esterna. Nuove Agent Session della stessa issue continuano stesso Work.
-- Route e versione agente sono fissate al Work. Modifiche a regole o agente valgono per lavori nuovi.
-- Workspace conserva file; ambiente è compute temporaneo/riutilizzabile. Modalità `per_execution`, `per_work`, `persistent`.
-- Handle Codex riusato solo quando valido e compatibile con ambiente; altrimenti contesto ricostruito da input e risultati.
-- Lease perso dopo invocazione con esito incerto non autorizza rilancio cieco del modello.
-- Catalogo agenti unico; eliminato selettore «Consegna predefinita». Obiettivo e azioni dipendono dalla richiesta.
+- A Linear Work is identified by organization/integration + external resource. New Agent Sessions of the same issue continue the same Work.
+- Route and agent version are fixed on the Work. Changes to rules or agent apply to new works.
+- The workspace keeps files; the environment is temporary/reusable compute. Modes `per_execution`, `per_work`, `persistent`.
+- A Codex handle is reused only when valid and compatible with the environment; otherwise the context is rebuilt from inputs and results.
+- A lease lost after an invocation with an uncertain outcome does not authorize a blind rerun of the model.
+- Single agent catalog; the "Default delivery" selector was removed. Goal and actions depend on the request.
 
-### Persistenza e configurazione
+### Persistence and configuration
 
-| Percorso nel controller | Contenuto |
+| Path in the controller | Content |
 | --- | --- |
-| `/overlord/data/execution.db` | Work, input, esecuzioni, lease, outbox, catalogo agenti, ambienti e workspace |
-| `/overlord/data/state.db` | OAuth, inbox Linear, associazioni sessione/issue e ledger consegne |
-| `/overlord/data/orchestration.json` | Configurazione attiva |
-| `/overlord/data/v2-workspaces/<hash>/files` | File durevoli del Work |
-| `/overlord/data/v2-archives/<hash>` | Archivi workspace |
+| `/overlord/data/execution.db` | Works, inputs, executions, leases, outbox, agent catalog, environments and workspaces |
+| `/overlord/data/state.db` | OAuth, Linear inbox, session/issue associations and delivery ledger |
+| `/overlord/data/orchestration.json` | Active configuration |
+| `/overlord/data/v2-workspaces/<hash>/files` | Durable files of the Work |
+| `/overlord/data/v2-archives/<hash>` | Workspace archives |
 
-`deploy/orchestration.json` è seed copiato solo al primo avvio. Modificarlo non aggiorna configurazione già persistita. Permessi e runtime/backend richiedono restart; regole/cataloghi modificabili dalla console secondo rispettivi vincoli.
+`deploy/orchestration.json` is a seed copied only on first start. Changing it does not update configuration that is already persisted. Permissions and runtime/backend require a restart; rules/catalogs can be edited from the console subject to their respective constraints.
 
-## Fix già implementati: non rifarli
+## Fixes already implemented: do not redo them
 
-### Ripresa e progressi
+### Resumption and progress
 
-- Nuovo messaggio nella stessa conversazione riprende Work `completed`, `canceled`, `failed` o `needs_attention`.
-- Corretto messaggio che chiamava «chiuso» un Work in `needs_attention` e impediva ripresa anche da nuova sessione.
-- Consegne precedenti alla chiusura e webhook duplicati non riaprono lavoro.
-- Retry esplicito accorpa input fallito e nuove istruzioni fino all'ultimo watermark, evitando due esecuzioni successive dello stesso tentativo.
-- Fallimento definitivo/timeout accoda una notifica Linear `error`, quando risposta abilitata. Retry intermedi non inviano errori ripetuti.
-- Runtime conserva causa strutturata di `turn.failed`/`error`, con redazione dei segreti conosciuti.
-- Messaggi pubblici intermedi e stato strumenti persistono sul Work. Linear riceve aggiornamenti `thought`, risposta finale `response`.
-- Ragionamento interno e argomenti/output grezzi degli strumenti non vengono inoltrati come progressi.
+- A new message in the same conversation resumes a Work that is `completed`, `canceled`, `failed` or `needs_attention`.
+- Fixed a message that called a Work in `needs_attention` "closed" and prevented resumption even from a new session.
+- Deliveries prior to closure and duplicate webhooks do not reopen work.
+- An explicit retry merges the failed input and new instructions up to the last watermark, avoiding two successive executions of the same attempt.
+- A final failure/timeout enqueues a Linear `error` notification, when reply is enabled. Intermediate retries do not send repeated errors.
+- The runtime keeps the structured cause of `turn.failed`/`error`, with redaction of known secrets.
+- Intermediate public messages and tool state persist on the Work. Linear receives `thought` updates and the final `response`.
+- Internal reasoning and raw tool arguments/output are not forwarded as progress.
 
-### Linear MCP ufficiale
+### Official Linear MCP
 
-- Runtime espone server MCP `linear` attraverso proxy `/execution-linear`.
-- Proxy usa OAuth della App per organizzazione del Work; token App resta nel controller. Grant temporaneo identifica esecuzione attiva.
-- Catalogo ufficiale permette ricerca, creazione e modifica di issue/progetti/commenti; rimosso vecchio set limitato alla sola issue corrente.
-- `linear.read` abilita connessione. Scritture richiedono `linear.write` e azione `linear.mcp`; altrimenti endpoint ufficiale readonly.
-- Proxy gestisce JSON/streaming e isolamento sessioni. Non ripete automaticamente scritture con esito incerto.
+- The runtime exposes the `linear` MCP server through the `/execution-linear` proxy.
+- The proxy uses the App's OAuth for the Work's organization; the App token stays in the controller. A temporary grant identifies the active execution.
+- The official catalog allows searching, creating and editing issues/projects/comments; the old set limited to the current issue only was removed.
+- `linear.read` enables the connection. Writes require `linear.write` and the `linear.mcp` action; otherwise the official endpoint is read-only.
+- The proxy handles JSON/streaming and session isolation. It does not automatically repeat writes with an uncertain outcome.
 
-### GitHub App, Git e gh
+### GitHub App, Git and gh
 
-- Bot osservato: `overlordagent[bot]`.
-- Email osservata: `345999177+overlordagent[bot]@users.noreply.github.com`.
-- Lookup identità bot autenticato tramite installazione App: precedente lookup anonimo poteva restituire 403 e impedire avvio Codex.
-- Runtime inietta autore e committer bot per nuovi commit.
-- `gh` e Git HTTPS nativi usano token App temporanei per singolo repository, ottenuti da `/execution-github-credentials`.
-- Broker richiede esecuzione attiva e repository selezionato/autorizzato nel Work. **Non richiede checkout `ready`**: stato `preparing` non deve impedire recupero di clone fallito.
-- Permessi: azione `github.cli`, credenziali `github.write` e `repository.write`.
-- Da checkout: normali `git push` e `gh pr create`. Fuori checkout: `GH_REPO=owner/repository`.
-- Chiave privata App e token amministrativo restano nel controller. Token installazione non viene salvato dagli helper su disco.
-- Push gestito valida commit locali escludendo snapshot iniziale e storico della base upstream aggiornata.
-- Branch remota divergente restituisce errore esplicito `non-fast-forward`; non risolvere con force-push non autorizzato. Pubblicare su nuova branch con Git nativo.
-- `checkout_repository.ref` è **branch base upstream esistente**, non nuova branch da creare. Ometterlo usa default.
-- Preparazione fallita senza base registrata è ritentabile con `ref` corretto. File esistenti vengono conservati; checkout pronto mantiene base fissata.
+- Observed bot: `overlordagent[bot]`.
+- Observed email: `345999177+overlordagent[bot]@users.noreply.github.com`.
+- The bot identity lookup is authenticated through the App installation: the previous anonymous lookup could return 403 and prevent Codex from starting.
+- The runtime injects the bot as author and committer for new commits.
+- Native `gh` and Git HTTPS use temporary App tokens scoped to a single repository, obtained from `/execution-github-credentials`.
+- The broker requires an active execution and a repository selected/authorized in the Work. **It does not require a `ready` checkout**: the `preparing` state must not prevent recovery from a failed clone.
+- Permissions: `github.cli` action, `github.write` and `repository.write` credentials.
+- From a checkout: normal `git push` and `gh pr create`. Outside a checkout: `GH_REPO=owner/repository`.
+- The App private key and the admin token stay in the controller. The installation token is not saved to disk by the helpers.
+- Managed push validates local commits, excluding the initial snapshot and the history of the updated upstream base.
+- A diverged remote branch returns an explicit `non-fast-forward` error; do not resolve it with an unauthorized force-push. Publish to a new branch with native Git.
+- `checkout_repository.ref` is an **existing upstream base branch**, not a new branch to create. Omitting it uses the default.
+- A failed preparation with no recorded base is retryable with the correct `ref`. Existing files are kept; a ready checkout keeps its fixed base.
 
-Le scritture native `gh` e quelle MCP Linear sono dirette al provider: non presumere che passino tutte dall'outbox o aggiornino automaticamente metadati del checkout gestito. Confermare SHA/URL reali prima di dichiarare pubblicazione.
+Native `gh` writes and Linear MCP writes go straight to the provider: do not assume they all pass through the outbox or automatically update the managed checkout's metadata. Confirm the real SHA/URLs before declaring publication.
 
-### Link Apri Overlord
+### Open Overlord link
 
-- `LinearClient.addSessionExternalUrl` conserva altri link con `addedExternalUrls`; legge stato provider per evitare duplicati.
-- `LinearAdapter.linkExecutionSession` deriva origine pubblica dalla callback configurata, verifica organizzazione e genera `/app/dashboard?work=<id>`.
-- Intake aggiunge link dopo routing. Errore del collegamento viene ritentato dall'inbox; deduplica dell'evento impedisce nuovi input/turni.
-- Sessioni nuove e successivi follow-up ricevono link. Stop e richieste non instradate non lo aggiungono.
-- Nessun token nell'URL. Accesso segue autenticazione abituale della console.
-- Non confondere questa integrazione esterna con Coding Sessions native ospitate da Linear. Non è stata implementata sostituzione del sandbox Linear con Overlord.
+- `LinearClient.addSessionExternalUrl` keeps other links with `addedExternalUrls`; it reads provider state to avoid duplicates.
+- `LinearAdapter.linkExecutionSession` derives the public origin from the configured callback, verifies the organization and generates `/app/dashboard?work=<id>`.
+- Intake adds the link after routing. A link failure is retried by the inbox; event deduplication prevents new inputs/turns.
+- New sessions and later follow-ups receive the link. Stop and unrouted requests do not add it.
+- No token in the URL. Access follows the usual console authentication.
+- Do not confuse this external integration with native Coding Sessions hosted by Linear. Replacing the Linear sandbox with Overlord has not been implemented.
 
-## File da conoscere
+## Files to know
 
-| Area | File |
+| Area | Files |
 | --- | --- |
 | Composition root | `src/main.ts` |
-| Intake e conversazione | `src/unified-work.ts`, `src/unified-linear.ts` |
-| Scheduler e ripresa | `packages/core/src/application/scheduler.ts`, `ingest.ts` |
-| Repository del Work | `packages/core/src/application/repositories.ts` |
-| Persistenza | `packages/core/src/adapters/sqlite-*.ts`, `directory-workspaces.ts` |
-| Git gestito | `packages/core/src/adapters/git-checkouts.ts` |
-| Runtime e autenticazione CLI | `packages/codex/src/runtime.ts`, `github-access.ts` |
-| Grant e tool | `src/repository-tools.ts`, `src/work-tools.ts`, `src/linear-mcp.ts` |
+| Intake and conversation | `src/unified-work.ts`, `src/unified-linear.ts` |
+| Scheduler and resumption | `packages/core/src/application/scheduler.ts`, `ingest.ts` |
+| Work repositories | `packages/core/src/application/repositories.ts` |
+| Persistence | `packages/core/src/adapters/sqlite-*.ts`, `directory-workspaces.ts` |
+| Managed Git | `packages/core/src/adapters/git-checkouts.ts` |
+| Runtime and CLI authentication | `packages/codex/src/runtime.ts`, `github-access.ts` |
+| Grants and tools | `src/repository-tools.ts`, `src/work-tools.ts`, `src/linear-mcp.ts` |
 | GitHub App | `packages/github/src/auth.ts` |
 | Linear | `packages/linear/src/client.ts`, `adapter.ts`, `managed.ts`, `execution-publisher.ts` |
-| UI Work | `ui/src/pages/Activity.tsx`, `WorkDetail.tsx` |
+| Work UI | `ui/src/pages/Activity.tsx`, `WorkDetail.tsx` |
 
-Test rilevanti: `single-engine.test.ts`, `execution-runtime-v3.test.ts`, `execution-scheduler-v3.test.ts`, `execution-outbox-v3.test.ts`, `repository-tools.test.ts`, `git-checkouts.test.ts`, `github-access.test.ts`, `linear-work-tools.test.ts`, `linear-http.test.ts` sotto `test/`.
+Relevant tests: `single-engine.test.ts`, `execution-runtime-v3.test.ts`, `execution-scheduler-v3.test.ts`, `execution-outbox-v3.test.ts`, `repository-tools.test.ts`, `git-checkouts.test.ts`, `github-access.test.ts`, `linear-work-tools.test.ts`, `linear-http.test.ts` under `test/`.
 
-## Casi reali e recuperi effettuati
+## Real cases and recoveries performed
 
-Stati seguenti sono storici; verificare provider prima di nuove azioni.
+The following states are historical; verify the provider before new actions.
 
-| Issue | Work ID | Esito osservato |
+| Issue | Work ID | Observed outcome |
 | --- | --- | --- |
-| BEAES-1 | `efdb080a-2433-473d-8883-c13ba7e82ed0` | Link Apri Overlord verificato il 14/11. Turno attivo lasciato terminare prima del rilascio. |
-| BEAES-6 | `9fdc5e39-d74b-4cd3-ade5-17e21b2e2f13` | Recuperati commit `61efd4f` e `1c31a2e` su nuova branch; risultato registrato in Work e Linear. |
-| BEAES-14 | `d5acd170-e5e1-4634-87ac-434fd399dc6e` | Richiesta creazione issue aveva rivelato limite dei vecchi tool Linear; risolto con MCP ufficiale. |
-| BEAES-16 | `3eb8a469-50f2-4466-b19e-7e116124b685` | Recuperato commit `8ecb161`; aperta PR #168 in bozza e collegata a Linear. |
+| BEAES-1 | `efdb080a-2433-473d-8883-c13ba7e82ed0` | Open Overlord link verified on 11/14. Active turn left to finish before release. |
+| BEAES-6 | `9fdc5e39-d74b-4cd3-ade5-17e21b2e2f13` | Commits `61efd4f` and `1c31a2e` recovered onto a new branch; result recorded in Work and Linear. |
+| BEAES-14 | `d5acd170-e5e1-4634-87ac-434fd399dc6e` | An issue-creation request had revealed the limit of the old Linear tools; fixed with the official MCP. |
+| BEAES-16 | `3eb8a469-50f2-4466-b19e-7e116124b685` | Commit `8ecb161` recovered; draft PR #168 opened and linked to Linear. |
 
-- BEAES-6: [branch pubblicata](https://github.com/beaesthetic/beaesthetic-backend/tree/overlord/beaes-6-dependabot-go-tidy-1c31a2e), SHA verificato `1c31a2e4e681253281ceeaa5b808c1681752afe1`. In quel recupero utente aveva chiesto solo branch: **nessuna PR aperta**. PR #116 è riferimento storico, non nuova PR del recupero.
-- BEAES-16: [PR #168](https://github.com/beaesthetic/beaesthetic-backend/pull/168), SHA verificato `8ecb161cfdcc94cd02b0073ad90a07a3011e02a1`. Modifica 16 prefissi Dependabot da `chore(scope)` a `fix(scope)` per Release Please. Stato corrente PR/CI non verificato il 17/11.
-- BEAES-16 aveva clone manuale in `/workspace/beaesthetic-backend` dopo fallimento checkout gestito. Non presumere che tutte le modifiche siano esclusivamente sotto `repos/`.
-- I recuperi amministrativi hanno aggiornato piano e consegne con evidenze reali; non sono stati creati report di test fittizi o riavviati agenti per simulare successo.
+- BEAES-6: [published branch](https://github.com/beaesthetic/beaesthetic-backend/tree/overlord/beaes-6-dependabot-go-tidy-1c31a2e), verified SHA `1c31a2e4e681253281ceeaa5b808c1681752afe1`. In that recovery the user had asked for a branch only: **no PR opened**. PR #116 is a historical reference, not a new PR from the recovery.
+- BEAES-16: [PR #168](https://github.com/beaesthetic/beaesthetic-backend/pull/168), verified SHA `8ecb161cfdcc94cd02b0073ad90a07a3011e02a1`. It changes 16 Dependabot prefixes from `chore(scope)` to `fix(scope)` for Release Please. Current PR/CI state not verified on 11/17.
+- BEAES-16 had a manual clone in `/workspace/beaesthetic-backend` after the managed checkout failed. Do not assume all changes are exclusively under `repos/`.
+- The administrative recoveries updated the plan and deliveries with real evidence; no fictitious test reports were created and no agents were restarted to simulate success.
 
-## Ripartenza operativa
+## Operational restart
 
-Ambiente host: Windows, PowerShell, Node >=22. Runtime immagine corrente usa Node 24 e Codex CLI `0.164.0` nel Dockerfile. Per dettagli seguire [Compose](docs/compose.md).
+Host environment: Windows, PowerShell, Node >=22. The current image runtime uses Node 24 and Codex CLI `0.164.0` in the Dockerfile. For details follow [Compose](docs/compose.md).
 
 ```powershell
 git status --short
@@ -171,17 +171,17 @@ docker compose ps
 docker compose logs --tail 100 overlord
 ```
 
-Quando Docker è disponibile, verificare tramite API autenticata almeno:
+When Docker is available, verify through the authenticated API at least:
 
-- `GET /health`: salute servizio.
-- `GET /engine/status`: stato motore.
-- `GET /orchestration/executions`: nessuna esecuzione `queued`, `provisioning` o `running` prima di restart.
-- `GET /work/<id>`: input, esecuzioni, ultimo errore, progressi e outbox.
+- `GET /health`: service health.
+- `GET /engine/status`: engine state.
+- `GET /orchestration/executions`: no `queued`, `provisioning` or `running` execution before a restart.
+- `GET /work/<id>`: inputs, executions, last error, progress and outbox.
 
-Console locale: `http://127.0.0.1:3000/`. Host pubblico osservato: `https://overlord.sbriccohouse.org`.
-Credenziali in configurazione/volumi esistenti: non stamparle, non copiarle nel documento e non inserirle nei link.
+Local console: `http://127.0.0.1:3000/`. Observed public host: `https://overlord.sbriccohouse.org`.
+Credentials are in existing configuration/volumes: do not print them, do not copy them into the document and do not put them in links.
 
-Verifiche locali ordinarie:
+Regular local checks:
 
 ```powershell
 npm test
@@ -189,23 +189,23 @@ npm run lint
 npm run typecheck
 ```
 
-Test ordinari usano provider finti. Integrazioni Docker/SSH richiedono flag espliciti; non abilitarle indiscriminatamente.
-Su questa macchina sandbox può bloccare spawn Node o accesso Docker: usare escalation prevista dagli strumenti, senza aggirarla.
+Regular tests use fake providers. Docker/SSH integrations require explicit flags; do not enable them indiscriminately.
+On this machine the sandbox may block Node spawn or Docker access: use the escalation provided by the tools, without circumventing it.
 
-Rilascio autorizzato, **solo a stato inattivo verificato**:
+Authorized release, **only once an idle state is verified**:
 
 ```powershell
 docker compose build overlord
 docker compose up -d --wait --wait-timeout 900 overlord
 ```
 
-Durante sessione precedente, build rediretta su log talvolta riportava exit 1 nello strumento pur terminando con `Image overlord-overlord Built`. In quel caso controllare log e artefatto, poi health: non ignorare errori autentici.
+During a previous session, a build redirected to a log sometimes reported exit 1 in the tool while still ending with `Image overlord-overlord Built`. In that case check the log and the artifact, then health: do not ignore genuine errors.
 
-## Checklist per prossimo agente
+## Checklist for the next agent
 
-1. Non usare riepiloghi storici come diagnosi attuale: leggere ultimo errore e stato provider.
-2. In caso di push bloccato: controllare checkout effettivo, modifiche, identità commit, base, divergenza remota, grant e permessi. Non confondere 403 del broker Overlord con rifiuto GitHub.
-3. Prima di riprovare scritture, verificare se branch/PR/issue esiste già. Mai creare duplicati o riscrivere storia per aggirare un errore.
-4. Rispettare ultima istruzione della specifica issue: «pubblica branch, PR la apro io» prevale su precedente richiesta PR.
-5. Conservare working tree e volumi. Nessun ripristino di file legacy cancellati per rendere verde una vecchia suite.
-6. Modificare solo quanto richiesto dalla prossima attività. Al termine riportare cosa è stato cambiato, verifiche reali e cosa resta non verificato.
+1. Do not use historical summaries as a current diagnosis: read the latest error and the provider state.
+2. If a push is blocked: check the actual checkout, changes, commit identity, base, remote divergence, grants and permissions. Do not confuse a 403 from the Overlord broker with a GitHub rejection.
+3. Before retrying writes, check whether the branch/PR/issue already exists. Never create duplicates or rewrite history to get around an error.
+4. Respect the last instruction in the issue's specification: "publish branch, I'll open the PR" takes precedence over an earlier PR request.
+5. Preserve the working tree and volumes. Do not restore deleted legacy files to make an old suite green.
+6. Change only what the next task requires. At the end, report what was changed, the real checks and what remains unverified.

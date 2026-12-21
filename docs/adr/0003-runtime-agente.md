@@ -1,8 +1,9 @@
-# 0003 Runtime agente come porta
+# 0003 Agent runtime as a port
 
-**Contesto.** Servono più agenti (Codex, Claude Code) con gli stessi strumenti e vincoli.
-**Scelta.** `AgentRuntime` (start/resume/cancel/validateHandle) è una porta; il contesto fidato e gli
-strumenti MCP sono condivisi in `agent-context.ts`. Il runtime si sceglie per agente (`runtime`).
-Sessioni riprendibili tramite handle opaco; se invalido si riparte con reidratazione degli input.
-**Conseguenze.** Aggiungere un runtime non tocca scheduler né strumenti. L'uso (token, costo) è
-restituito nel risultato e salvato per esecuzione.
+**Context.** Several agents (Codex, Claude Code) are needed, with the same tools and constraints.
+**Decision.** `AgentRuntime` (start/resume/cancel/validateHandle) is a port; the trusted context and
+the MCP tools are shared in `agent-context.ts`. The runtime is chosen per agent (`runtime`).
+Sessions are resumable through an opaque handle; if the handle is invalid, the run restarts by
+rehydrating the inputs.
+**Consequences.** Adding a runtime touches neither the scheduler nor the tools. Usage (tokens, cost)
+is returned in the result and stored per execution.

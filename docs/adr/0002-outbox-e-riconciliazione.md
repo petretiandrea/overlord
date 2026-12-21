@@ -1,8 +1,9 @@
-# 0002 Consegna esterna: outbox, idempotenza, riconciliazione
+# 0002 External delivery: outbox, idempotency, reconciliation
 
-**Contesto.** Una consegna a un provider può riuscire senza che Overlord lo sappia (crash, timeout).
-**Scelta.** Ogni scrittura esterna è un record durevole in outbox con lease, chiave di idempotenza e
-ricevuta. Se l'esito è incerto non si rinvia automaticamente (`needs_attention`), salvo publisher
-idempotenti. `verify()` in sola lettura e `WorkReconciler` stabiliscono se la consegna è avvenuta.
-**Conseguenze.** Garanzia at-least-once con duplicati evitati dall'idempotenza; il recupero è
-un'azione esplicita dell'operatore (`diagnoseRecovery`), mai un rinvio cieco.
+**Context.** A delivery to a provider can succeed without Overlord knowing (crash, timeout).
+**Decision.** Every external write is a durable outbox record with a lease, an idempotency key and a
+receipt. If the outcome is uncertain it is not resent automatically (`needs_attention`), except for
+idempotent publishers. A read-only `verify()` and `WorkReconciler` determine whether the delivery
+happened.
+**Consequences.** At-least-once guarantee, with duplicates avoided by idempotency; recovery is an
+explicit operator action (`diagnoseRecovery`), never a blind resend.
