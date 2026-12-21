@@ -1,47 +1,47 @@
-# 0013 Contract suite del backend Kubernetes su kind
+# 0013 Kubernetes backend contract suite on kind
 
-## Contesto
+## Context
 
-La contract suite di `ExecutionBackend` (§567 del design) gira senza modifiche su Fake e Docker, ma
-riceve come workspace una cartella sull'host: su Kubernetes il workspace è un PVC che il controller
-non monta mai (ADR 0008). Le research su exec, rete e quote hanno solo letto la documentazione: il
-comportamento reale (stdin/EOF v5, riaggancio dello stream, NetworkPolicy, Pod Security `restricted`,
-Pending, dry-run) va provato su un cluster vero in CI, senza registry e senza cloud.
+The `ExecutionBackend` contract suite (§567 of the design) runs unchanged on Fake and Docker, but
+receives a folder on the host as workspace: on Kubernetes the workspace is a PVC that the controller
+never mounts (ADR 0008). The research on exec, networking and quotas only read the documentation:
+real behavior (stdin/EOF v5, stream reattach, NetworkPolicy, Pod Security `restricted`, Pending,
+dry-run) must be proven on a real cluster in CI, without a registry and without a cloud.
 
-## Decisione
+## Decision
 
-1. **Una sola suite comune**, spostata in un modulo riusabile: ogni backend fornisce la coppia
-   backend + workspace di prova (cartella per Docker/Fake, PVC creato dalla fixture per Kubernetes).
-   Le asserzioni restano identiche.
-2. **La suite comune cresce** con i casi della porta `exec` validi ovunque: stdin con EOF, exit code
-   diverso da zero, cancel che uccide l'intero process group (figli inclusi). Girano su Fake, Docker
-   e Kubernetes.
-3. **Suite solo Kubernetes** per il resto: NetworkPolicy (`isolated` senza rete; `egress` verso
-   internet sì, reti private e `169.254.169.254` no, controller solo sulla porta d'esecuzione), Pod
-   Security `restricted` applicata, PVC `WaitForFirstConsumer`, "mai" (`policy_denied` con
-   ResourceQuota piccola), "ora" (Unschedulable → `infrastructure` ritentabile, timeout di test
-   corto), OOMKilled non ritentabile, pull fallito su tag inesistente, dry-run del readiness check,
-   nessun segreto in argv o `/proc/*/cmdline`.
-4. **Permessi reali**: il backend gira dal runner con il token di un ServiceAccount che ha solo il
-   Role namespace-scoped degli agenti, nel namespace etichettato `enforce: restricted`. Namespace,
-   Role ed etichette vengono dagli stessi manifest che il chart riusa. Il controller non è nel cluster:
-   la suite prova il backend, l'installazione Helm si prova a parte.
-5. **Riaggancio dello stream** provato con un proxy TCP in Node, dentro il test, tra backend e API
-   server: il test taglia le connessioni durante un `exec` lungo e verifica output completo, senza
-   duplicati, ed exit code corretto.
-6. **Cluster**: kind a un nodo, CNI kindnet di default (applica le NetworkPolicy da kind v0.24);
-   Calico solo se un caso di rete fallisce. Immagine agente costruita nel job e caricata con
-   `kind load docker-image` (`imagePullPolicy: IfNotPresent`); immagini pubbliche con pull normale.
-7. **CI**: job `kubernetes` accanto a `docker`, su ogni push e PR, `timeout-minutes: 30`, matrice
-   sulla versione minima supportata (**Kubernetes 1.30**: exec WebSocket v5 di default, Pod Security
-   admission GA) e sull'ultima disponibile su kind.
+1. **A single common suite**, moved into a reusable module: each backend supplies the test
+   backend + workspace pair (a folder for Docker/Fake, a PVC created by the fixture for Kubernetes).
+   The assertions stay identical.
+2. **The common suite grows** with `exec` port cases valid everywhere: stdin with EOF, non-zero exit
+   code, cancel that kills the whole process group (children included). They run on Fake, Docker and
+   Kubernetes.
+3. **Kubernetes-only suite** for the rest: NetworkPolicy (`isolated` without network; `egress` to
+   the internet yes, private networks and `169.254.169.254` no, controller only on the execution
+   port), Pod Security `restricted` enforced, PVC `WaitForFirstConsumer`, "never" (`policy_denied`
+   with a small ResourceQuota), "now" (Unschedulable → retryable `infrastructure`, short test
+   timeout), non-retryable OOMKilled, failed pull on a nonexistent tag, readiness check dry-run, no
+   secret in argv or `/proc/*/cmdline`.
+4. **Real permissions**: the backend runs from the runner with the token of a ServiceAccount that has
+   only the agents' namespace-scoped Role, in the namespace labeled `enforce: restricted`. Namespace,
+   Role and labels come from the same manifests the chart reuses. The controller is not in the
+   cluster: the suite tests the backend, the Helm installation is tested separately.
+5. **Stream reattach** proven with a TCP proxy in Node, inside the test, between the backend and the
+   API server: the test cuts the connections during a long `exec` and verifies complete output, no
+   duplicates, and the correct exit code.
+6. **Cluster**: single-node kind, default kindnet CNI (enforces NetworkPolicies since kind v0.24);
+   Calico only if a network case fails. Agent image built in the job and loaded with
+   `kind load docker-image` (`imagePullPolicy: IfNotPresent`); public images with a normal pull.
+7. **CI**: `kubernetes` job alongside `docker`, on every push and PR, `timeout-minutes: 30`, matrix
+   on the minimum supported version (**Kubernetes 1.30**: exec WebSocket v5 by default, Pod Security
+   admission GA) and on the latest available on kind.
 
-## Conseguenze
+## Consequences
 
-- Kubernetes < 1.30 non è supportato.
-- Restano non verificati, e la guida Kubernetes lo dice in una sezione "Compatibilità" (verificato
-  in CI / non verificato): timeout idle di load balancer e proxy davanti all'API server sugli exec
-  lunghi, GKE Autopilot, OpenShift, RWOP, CNI diversi da kindnet, multi-nodo.
-- Vincolo per OpenShift (SCC con UID casuale): immagini e manifest non assumono un UID fisso, niente
-  `runAsUser` obbligatorio.
-- Il Role usato dai test e quello del chart non possono divergere: vengono dalla stessa sorgente.
+- Kubernetes < 1.30 is not supported.
+- Still unverified, and the Kubernetes guide says so in a "Compatibility" section (verified in CI /
+  not verified): idle timeouts of load balancers and proxies in front of the API server on long
+  execs, GKE Autopilot, OpenShift, RWOP, CNIs other than kindnet, multi-node.
+- Constraint for OpenShift (SCC with random UID): images and manifests do not assume a fixed UID, no
+  mandatory `runAsUser`.
+- The Role used by the tests and the chart's Role cannot diverge: they come from the same source.
