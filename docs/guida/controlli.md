@@ -1,56 +1,56 @@
-# Controlli e agenti avanzati
+# Controls and advanced agents
 
-Configurazione sotto `execution` in `orchestration.json` (o dalla console). Cambiare un valore
-vale per i lavori successivi; permessi e backend richiedono riavvio.
+Configuration under `execution` in `orchestration.json` (or from the console). Changing a value
+applies to subsequent jobs; permissions and backend require a restart.
 
-## Setup e verifica
+## Setup and verification
 
-Si definiscono nel blueprint dell'ambiente (`setup`, `verify`): vedi [Ambienti](ambienti.md).
-Qui resta il criterio di pubblicazione:
+They are defined in the environment blueprint (`setup`, `verify`): see [Environments](ambienti.md).
+What remains here is the publication criterion:
 
 ```json
 "execution": { "requireVerification": true }
 ```
 
-- **`run_verification {checkoutId}`**: Overlord esegue i comandi `verify` nel checkout e registra sul
-  Work risultato, esito e SHA del commit (`source: "overlord"`), non auto-dichiarati dall'agente.
-- **`requireVerification`**: `create_pull_request` è negata finché ogni comando non è passato
-  sull'**ultimo commit** e l'albero è pulito.
-- Limite: `git push` e `gh pr create` nativi non passano dal gate. Per bloccarli serve
-  `requirePlanApproval` (nega i token) e, soprattutto, una protezione del branch su GitHub.
-- I comandi vengono solo dalla configurazione amministrativa, mai dal modello.
+- **`run_verification {checkoutId}`**: Overlord runs the `verify` commands in the checkout and records on the
+  Work the result, outcome and commit SHA (`source: "overlord"`), not self-declared by the agent.
+- **`requireVerification`**: `create_pull_request` is denied until every command has passed
+  on the **latest commit** and the tree is clean.
+- Limitation: native `git push` and `gh pr create` do not go through the gate. To block them you need
+  `requirePlanApproval` (denies the tokens) and, above all, branch protection on GitHub.
+- Commands come only from the admin configuration, never from the model.
 
-## Approvazione del piano
+## Plan approval
 
 ```json
 "execution": { "requirePlanApproval": true }
 ```
 
-L'agente ottiene `request_plan_approval`: deve prima `update_work_plan`, poi chiedere approvazione
-e terminare il turno. Finché non c'è approvazione sono negati push gestito, PR gestita e **token
-GitHub per `git`/`gh` nativi**. In console compare il pannello "Approvazione piano richiesta";
-`POST /work/:id/approval {decision: "approve"|"reject", note}` avvia il turno successivo.
-Un rifiuto torna all'agente con la nota; può proporre un nuovo piano.
+The agent gets `request_plan_approval`: it must first `update_work_plan`, then ask for approval
+and end the turn. Until approval is given, managed push, managed PR and the **GitHub
+token for native `git`/`gh`** are denied. The console shows the "Plan approval required" panel;
+`POST /work/:id/approval {decision: "approve"|"reject", note}` starts the next turn.
+A rejection returns to the agent with the note; it can propose a new plan.
 
-Limite: l'approvazione governa la **pubblicazione**, non le modifiche locali nel workspace isolato.
+Limitation: approval governs **publication**, not local changes in the isolated workspace.
 
-## Browser nell'ambiente
+## Browser in the environment
 
-Un ambiente con `capabilities: ["exec", "browser"]` installa Playwright nel proprio blueprint (vedi
-[Ambienti](ambienti.md)). Gli agenti ricevono il server MCP `playwright-mcp` (Chromium headless).
-Screenshot in `/workspace/.overlord/screenshots`; **non** vengono caricati su Work o PR. Se
-l'immagine non contiene `playwright-mcp` l'esecuzione fallisce con `unsupported_capability`.
+An environment with `capabilities: ["exec", "browser"]` installs Playwright in its blueprint (see
+[Environments](ambienti.md)). Agents receive the `playwright-mcp` MCP server (headless Chromium).
+Screenshots go to `/workspace/.overlord/screenshots`; they are **not** uploaded to the Work or PR. If
+the image does not contain `playwright-mcp`, the execution fails with `unsupported_capability`.
 
-## Agente Claude Code
+## Claude Code agent
 
-Nella pagina Agenti scegli «Claude Code» (modelli: `sonnet`, `opus`, `haiku`; nessun effort).
+On the Agents page choose "Claude Code" (models: `sonnet`, `opus`, `haiku`; no effort).
 
-- Credenziale: si incolla in **Connessioni → Claude Code** (token da `claude setup-token`). Viene salvata nel controller in un file `0600`, mai in DB/config, e non è mai restituita dalle
-  API. In alternativa, variabile `CLAUDE_CODE_OAUTH_TOKEN` dell'ambiente del
-  controller (la credenziale salvata ha la precedenza). `ANTHROPIC_API_KEY` non è supportata (ADR 0009):
-  con la sola chiave API il controllo di prontezza indica di impostare il token OAuth.
-- `execution.allowedCredentials` deve includere `claude.login` (il seed lo contiene; configurazioni
-  già persistite vanno aggiornate).
-- La `base` del blueprint deve contenere la CLI (`@anthropic-ai/claude-code`): ricostruire
-  `overlord-default:codex-node24` se creata prima di questa versione.
-- Stessi strumenti di Codex: repository, Linear MCP, `gh`/Git con token App, piano e verifiche.
+- Credential: paste it in **Connections → Claude Code** (token from `claude setup-token`). It is saved in the controller in a `0600` file, never in the DB/config, and is never returned by the
+  API. Alternatively, the `CLAUDE_CODE_OAUTH_TOKEN` variable in the controller's environment (the saved
+  credential takes precedence). `ANTHROPIC_API_KEY` is not supported (ADR 0009):
+  with only the API key the readiness check says to set the OAuth token.
+- `execution.allowedCredentials` must include `claude.login` (the seed contains it; already persisted
+  configurations must be updated).
+- The blueprint `base` must contain the CLI (`@anthropic-ai/claude-code`): rebuild
+  `overlord-default:codex-node24` if it was created before this version.
+- Same tools as Codex: repositories, Linear MCP, `gh`/Git with App token, plan and verification.
