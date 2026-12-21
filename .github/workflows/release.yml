@@ -92,3 +92,20 @@ jobs:
           build -go 1 0
           build -python 0 1
           build -go-python 1 1
+
+  chart:
+    needs: version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+      - name: Log in to GHCR
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | helm registry login "$REGISTRY" --username "${{ github.actor }}" --password-stdin
+      - name: Refuse to overwrite a published chart
+        run: |
+          chart="oci://$REGISTRY/${{ needs.version.outputs.owner }}/charts/overlord"
+          if helm show chart "$chart" --version "${{ needs.version.outputs.version }}" >/dev/null 2>&1; then echo "$chart:${{ needs.version.outputs.version }} already exists"; exit 1; fi
+      - name: Package and push
+        run: |
+          helm package charts/overlord --destination "$RUNNER_TEMP"
+          helm push "$RUNNER_TEMP/overlord-${{ needs.version.outputs.version }}.tgz" "oci://$REGISTRY/${{ needs.version.outputs.owner }}/charts"
