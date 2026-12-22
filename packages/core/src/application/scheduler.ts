@@ -45,6 +45,9 @@ export interface ExecutionRepository {
   listInputs(workId: string): WorkInput[];
   getExecutionSession(workId: string): ExecutionSession;
   saveExecutionSession(session: ExecutionSession): void;
+  /** The session of a Task; without a Task id, the Work's own session. */
+  getTaskSession(workId: string, taskId?: string): ExecutionSession;
+  saveTaskSession(session: ExecutionSession, taskId?: string): void;
   saveWorkState(work: Work): void;
   recordMigration(record: WorkMigrationRecord): void;
   listMigrations(workId: string): WorkMigrationRecord[];
@@ -366,6 +369,14 @@ export class ExecutionScheduler {
     }
   }
 
+  /** The session an execution runs in: its Task's, or the Work's own when it has no Task. */
+  private sessionOf(execution: ScheduledExecution): ExecutionSession {
+    return this.repository.getTaskSession(execution.workId, execution.taskId);
+  }
+  private saveSessionOf(session: ExecutionSession, execution: ScheduledExecution): void {
+    this.repository.saveTaskSession(session, execution.taskId);
+  }
+
   private enqueueInputs(): void {
     this.repository.transaction(() => {
       for (const work of this.repository.listWorks()) {
@@ -538,14 +549,14 @@ export class ExecutionScheduler {
       if (exceeded)
         throw new ExecutionFailure("policy_denied", "Work budget exceeded: " + exceeded);
       const runStartedAt = this.clock();
-      let session = this.repository.getExecutionSession(work.id);
+      let session = this.sessionOf(execution);
       if (session.instructionsSnapshot === null) {
         const snapshot = await this.bounded(this.instructions.load(work, signal), signal);
         if (
           !this.repository.withExecutionClaim(execution.id, owner, this.clock(), () => {
-            session = this.repository.getExecutionSession(work.id);
+            session = this.sessionOf(execution);
             session.instructionsSnapshot ??= snapshot;
-            this.repository.saveExecutionSession(session);
+            this.saveSessionOf(session, execution);
           })
         )
           throw new ExecutionFailure(
@@ -661,7 +672,7 @@ export class ExecutionScheduler {
       this.repository.withExecutionClaim(execution.id, owner, this.clock(), () => {
         const current = this.repository.getExecution(execution.id)!;
         const freshWork = this.repository.getWork(work.id)!;
-        session = this.repository.getExecutionSession(work.id);
+        session = this.sessionOf(execution);
         if (current.cancelRequested || !openStates.includes(freshWork.status)) {
           allocated = true;
           current.status = "canceled";
@@ -691,7 +702,7 @@ export class ExecutionScheduler {
         current.finishedAt = new Date(this.clock()).toISOString();
         current.lease = null;
         this.repository.saveExecution(current);
-        this.repository.saveExecutionSession(session);
+        this.saveSessionOf(session, execution);
         this.repository.saveWorkState(freshWork);
       });
     } catch (error) {
@@ -725,7 +736,7 @@ export class ExecutionScheduler {
       this.repository.withExecutionClaim(execution.id, owner, this.clock(), () => {
         const current = this.repository.getExecution(execution.id)!;
         const work = this.repository.getWork(current.workId)!;
-        const session = this.repository.getExecutionSession(work.id);
+        const session = this.sessionOf(execution);
         const stopped = current.cancelRequested || !openStates.includes(work.status);
         current.status = stopped ? "canceled" : timeout.aborted ? "timed_out" : "failed";
         current.error = stopped ? "Execution canceled" : failure.message;
@@ -736,7 +747,7 @@ export class ExecutionScheduler {
         session.handle = null;
         session.handleEnvironmentId = null;
         this.repository.saveExecution(current);
-        this.repository.saveExecutionSession(session);
+        this.saveSessionOf(session, execution);
         if (!stopped) {
           const delay =
             !recovering &&

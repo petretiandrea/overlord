@@ -58,6 +58,29 @@ export class MemoryExecutionRepository
   saveExecutionSession(session: ExecutionSession) {
     this.sessions.set(session.workId, structuredClone(session));
   }
+  readonly taskSessions = new Map<string, ExecutionSession>();
+  getTaskSession(workId: string, taskId?: string) {
+    if (!taskId) return this.getExecutionSession(workId);
+    const key = workId + "\u0000" + taskId;
+    const existing = this.taskSessions.get(key);
+    if (existing) return structuredClone(existing);
+    const work = this.getExecutionSession(workId);
+    const session: ExecutionSession = {
+      ...work,
+      id: workId + ":" + taskId,
+      handle: null,
+      status: "idle",
+      consumedThrough: 0,
+      handleEnvironmentId: null,
+      instructionsSnapshot: null,
+    };
+    this.taskSessions.set(key, structuredClone(session));
+    return session;
+  }
+  saveTaskSession(session: ExecutionSession, taskId?: string) {
+    if (!taskId) return this.saveExecutionSession(session);
+    this.taskSessions.set(session.workId + "\u0000" + taskId, structuredClone(session));
+  }
   saveWorkState(work: Work) {
     this.works.set(work.id, structuredClone(work));
   }
