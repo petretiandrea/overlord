@@ -5,6 +5,7 @@ import {
   EnvironmentService,
   ExecutionScheduler,
   IngestEvent,
+  type TaskExecution,
   type TaskPlanStore,
 } from "@overlord/core/application";
 import {
@@ -563,6 +564,7 @@ function task(id: string, status: Task["status"], dependsOn: string[] = []): Tas
 function withPlan(
   tasks: Task[],
   overrides: Partial<ExecutionConfig> = {},
+  integrate?: TaskExecution["integrate"],
 ): ReturnType<typeof fixture> & { plan: ReturnType<typeof planFixture> } {
   const f = fixture("per_work", overrides);
   const plan = planFixture(f, tasks);
@@ -581,7 +583,7 @@ function withPlan(
     f.clock,
     undefined,
     [],
-    { plans: plan.store, context: (_work, entry) => `TASK ${entry.id}` },
+    { plans: plan.store, context: (_work, entry) => `TASK ${entry.id}`, integrate },
   );
   const session = f.repository.getExecutionSession(f.work.id);
   session.consumedThrough = 1;
@@ -731,6 +733,74 @@ test("an infrastructure retry of a Task execution stays on its Task", async () =
     assert.equal(executions.length, 2);
     assert.ok(executions.every((execution) => execution.taskId === "a"));
     assert.equal(f.plan.current().tasks[0].status, "done");
+  } finally {
+    await f.scheduler.close();
+    await f.resources.close();
+  }
+});
+
+test("a finished Task is integrated one at a time and is done only once merged", async () => {
+  let running = 0;
+  let peak = 0;
+  const merged: string[] = [];
+  const f = withPlan(
+    [task("a", "ready"), task("b", "ready")],
+    { maxParallelTasks: 2 },
+    async (_work, entry) => {
+      running++;
+      peak = Math.max(peak, running);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      running--;
+      merged.push(entry.id);
+      return { outcome: "merged" };
+    },
+  );
+  try {
+    await f.scheduler.tick();
+    await f.scheduler.drain();
+    await f.scheduler.tick();
+    await f.scheduler.drain();
+    assert.equal(peak, 1);
+    assert.deepEqual([...merged].sort(), ["a", "b"]);
+    assert.deepEqual(
+      f.plan.current().tasks.map((entry) => entry.status),
+      ["done", "done"],
+    );
+  } finally {
+    await f.scheduler.close();
+    await f.resources.close();
+  }
+});
+
+test("an integration conflict marks the Task conflict, records why and never merges", async () => {
+  const f = withPlan([task("a", "ready"), task("b", "pending", ["a"])], {}, async () => ({
+    outcome: "conflict",
+    message: "src/x.ts: both modified",
+  }));
+  try {
+    await f.scheduler.tick();
+    await f.scheduler.drain();
+    assert.deepEqual(
+      f.plan.current().tasks.map((entry) => `${entry.id}:${entry.status}`),
+      ["a:conflict", "b:pending"],
+    );
+    assert.match(taskExecutions(f)[0].error ?? "", /Integration conflict: src\/x\.ts/);
+    assert.equal(f.repository.getWork(f.work.id)?.status, "needs_attention");
+  } finally {
+    await f.scheduler.close();
+    await f.resources.close();
+  }
+});
+
+test("an integration that throws fails the Task instead of marking it done", async () => {
+  const f = withPlan([task("a", "ready")], {}, async () => {
+    throw new Error("git exploded");
+  });
+  try {
+    await f.scheduler.tick();
+    await f.scheduler.drain();
+    assert.equal(f.plan.current().tasks[0].status, "failed");
+    assert.equal(f.repository.getWork(f.work.id)?.status, "needs_attention");
   } finally {
     await f.scheduler.close();
     await f.resources.close();
