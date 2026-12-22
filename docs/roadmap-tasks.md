@@ -191,7 +191,8 @@ and T21; T13 (Costs and limits) is extended by T22.
 
 ### T22 Profile and Intake rule (ADR 0017)
 
-- [ ] Profile (autonomy, budget, allowed agents, coordinator, default environment, repository overrides) and Intake rule replace the Binding
+- [x] Profile and Intake rule model (`packages/core/src/domain/profiles.ts`: validation, `effectiveProfile`, `resolveIntake`, `agentAllowed`), versioned storage (`SqliteProfileRepository`) and admin API (`/profiles`, `/intake-rules`); tests `test/profiles*.test.ts`
+- [ ] Replace the Binding in routing: `RouteSnapshot` records Profile id and version, the routing policy uses `resolveIntake`, the config store and the console Rules page move to Profiles and rules
 - [ ] Live read of autonomy and budget on running Works; manual start picks a Profile
 - [ ] Budget counts all Tasks and correction Tasks
 

@@ -46,6 +46,8 @@ import { SqliteTaskRepository } from "@overlord/core/adapters/sqlite-tasks";
 import { SqliteRequirementRepository } from "@overlord/core/adapters/sqlite-requirements";
 import { SqliteApprovalRepository } from "@overlord/core/adapters/sqlite-approvals";
 import { stepDecisionsHttp } from "./step-decisions.js";
+import { SqliteProfileRepository } from "@overlord/core/adapters/sqlite-profiles";
+import { profilesHttp } from "./profiles-http.js";
 import { SharedAgentCatalog } from "@overlord/core/adapters/shared-agents";
 import { GitCheckouts } from "@overlord/core/adapters/git-checkouts";
 import { repositoryTools } from "./repository-tools.js";
@@ -86,6 +88,7 @@ let environmentRepository!: SqliteExecutionRepository;
 let taskPlans!: SqliteTaskRepository;
 let requirementStore!: SqliteRequirementRepository;
 let approvalStore!: SqliteApprovalRepository;
+let profileStore!: SqliteProfileRepository;
 let sharedAgents: SharedAgentCatalog | undefined;
 let resources!: EnvironmentService;
 let scheduler!: ExecutionScheduler;
@@ -113,6 +116,7 @@ let providerHost!: ProviderHost;
     const executions = new SqliteExecutionRepository(databasePath);
     taskPlans = new SqliteTaskRepository(databasePath);
     approvalStore = new SqliteApprovalRepository(databasePath);
+    profileStore = new SqliteProfileRepository(databasePath);
     requirementStore = new SqliteRequirementRepository(
       databasePath,
       () => "req-" + randomUUID().slice(0, 8),
@@ -502,6 +506,7 @@ const { server, executionServer, close } = createOverlordServer(
       close: async () => {},
     },
     { protectedRouter: stepDecisionsHttp(work, approvalStore), close: async () => {} },
+    { protectedRouter: profilesHttp(profileStore), close: async () => {} },
     {
       protectedRouter: routingHttp(configuration, environmentRepository, scheduler, backendCatalog),
       health: () => {
@@ -578,6 +583,7 @@ async function shutdown() {
   taskPlans.close();
   requirementStore.close();
   approvalStore.close();
+  profileStore.close();
   sharedAgents?.close();
   linearStore.close();
   store.close();
