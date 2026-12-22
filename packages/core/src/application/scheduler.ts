@@ -93,7 +93,11 @@ export interface TaskExecution {
   plans: TaskPlanStore;
   /** The prompt of one Task (rules excluded: they travel as the instructions). */
   context(work: Work, task: Task, plan: TaskPlan): string;
+  /** Merges the Task's commits into the Work's branch; absent means there is nothing to integrate. */
+  integrate?(work: Work, task: Task, signal: AbortSignal): Promise<TaskIntegrationResult>;
 }
+export type TaskIntegrationResult =
+  { outcome: "merged" } | { outcome: "conflict"; message: string };
 /** The slice of the plan store the scheduler needs to start Tasks. */
 export interface TaskPlanStore {
   getPlan(workId: string): TaskPlan;
@@ -109,6 +113,7 @@ export class ExecutionScheduler {
   private pumping = false;
   private draining = false;
   private readonly finalizing = new Set<string>();
+  private readonly integrations = new Map<string, Promise<unknown>>();
   private lastError: string | null = null;
   readonly config: ExecutionConfig;
   private readonly outboxDelivery: OutboxDelivery;
@@ -498,13 +503,17 @@ export class ExecutionScheduler {
    * A finished Task execution settles its Task. A failed Task keeps the Work waiting while other Tasks can still
    * run, and needs attention only when nothing is left to start or run. Runs outside the execution claim.
    */
-  private settleTask(execution: ScheduledExecution, outcome: "done" | "failed"): void {
+  private async settleTask(
+    execution: ScheduledExecution,
+    outcome: "done" | "failed",
+  ): Promise<void> {
     const plans = this.tasks?.plans;
     if (!plans || !execution.taskId) return;
-    const now = new Date(this.clock()).toISOString();
     try {
-      const plan = plans.moveTask(execution.workId, execution.taskId, outcome, now);
-      if (outcome !== "failed") return;
+      const final = outcome === "done" ? await this.integrate(execution) : outcome;
+      const now = new Date(this.clock()).toISOString();
+      const plan = plans.moveTask(execution.workId, execution.taskId, final, now);
+      if (final === "done") return;
       const work = this.repository.getWork(execution.workId);
       if (!work || !openStates.includes(work.status)) return;
       const moving = plan.tasks.some(
@@ -519,6 +528,47 @@ export class ExecutionScheduler {
       }
     } catch {
       this.lastError = "Task status update requires reconciliation";
+    }
+  }
+  /**
+   * Brings a finished Task into the Work's branch (ADR 0018), one Task at a time per Work. Without an integration
+   * port the Task is simply done. A merge git cannot do makes the Task `conflict`; nothing is resolved by itself.
+   */
+  private async integrate(execution: ScheduledExecution): Promise<"done" | "failed" | "conflict"> {
+    const integrate = this.tasks?.integrate;
+    if (!integrate || !execution.taskId) return "done";
+    const work = this.repository.getWork(execution.workId);
+    const task = this.tasks?.plans
+      .getPlan(execution.workId)
+      .tasks.find((candidate) => candidate.id === execution.taskId);
+    if (!work || !task) return "failed";
+    const previous = this.integrations.get(work.id) ?? Promise.resolve();
+    const run = previous
+      .catch(() => {})
+      .then(async (): Promise<"done" | "failed" | "conflict"> => {
+        try {
+          const result = await integrate(
+            work,
+            task,
+            AbortSignal.any([this.shutdown.signal, AbortSignal.timeout(120000)]),
+          );
+          if (result.outcome === "merged") return "done";
+          const finished = this.repository.getExecution(execution.id);
+          if (finished) {
+            finished.error = `Integration conflict: ${result.message}`.slice(0, 2000);
+            this.repository.saveExecution(finished);
+          }
+          return "conflict";
+        } catch {
+          this.lastError = "Task integration failed; review required";
+          return "failed";
+        }
+      });
+    this.integrations.set(work.id, run);
+    try {
+      return await run;
+    } finally {
+      if (this.integrations.get(work.id) === run) this.integrations.delete(work.id);
     }
   }
   private queued(
@@ -820,7 +870,7 @@ export class ExecutionScheduler {
         this.repository.saveWorkState(freshWork);
         if (current.status === "succeeded") settle = "done";
       });
-      if (settle) this.settleTask(execution, settle);
+      if (settle) await this.settleTask(execution, settle);
     } catch (error) {
       // Before retrying or accepting a stale completion, stop any possibly live command.
       await this.bounded(progressTail, signal).catch(() => {});
@@ -899,7 +949,7 @@ export class ExecutionScheduler {
           }
         }
       });
-      if (settle) this.settleTask(execution, settle);
+      if (settle) await this.settleTask(execution, settle);
     } finally {
       clearInterval(heartbeat);
       // The runtime has already written the refreshed login back; only now can another run start.
