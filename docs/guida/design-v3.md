@@ -93,15 +93,15 @@ Each step has an autonomy mode (section 3). To write: state machine of the Work 
 
 ## ADRs (0015 to 0021, proposed)
 
-| ADR  | Decision                                                                                                                                                           |
-| ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| 0015 | [Work, Task and executions](../adr/0015-work-task-esecuzioni.md): Tasks under the Work, parallel executions, per-Task branch, checkout and session                 |
-| 0016 | [Autonomy per step](../adr/0016-autonomia-per-passo.md): per-step mode, single approval event; merge always human                                                  |
-| 0017 | [Profile and Intake rule](../adr/0017-profilo-e-regola-di-ingresso.md) replace the Binding                                                                         |
-| 0018 | [Integration of Task branches](../adr/0018-integrazione-branch-task.md): Integration of Task branches: deterministic, one at a time, conflicts never auto-resolved |
-| 0019 | [Agent registry](../adr/0019-registry-agenti.md): Agent registry: versioned entities, files as import/export, DB as execution source                               |
-| 0020 | [Context and memory](../adr/0020-contesto-e-memoria.md): Memory is untrusted hints; three context layers                                                           |
-| 0021 | [Feedback signals](../adr/0021-segnali-di-feedback.md): Feedback signals as events; trusted-sender rule                                                            |
+| ADR  | Decision                                                                                                                                           |
+| ---- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 0015 | [Work, Task and executions](../adr/0015-work-task-esecuzioni.md): Tasks under the Work, parallel executions, per-Task branch, checkout and session |
+| 0016 | [Autonomy per step](../adr/0016-autonomia-per-passo.md): per-step mode, single approval event; merge always human                                  |
+| 0017 | [Profile and Intake rule](../adr/0017-profilo-e-regola-di-ingresso.md) replace the Binding                                                         |
+| 0018 | [Integration of Task branches](../adr/0018-integrazione-branch-task.md): deterministic, one at a time, conflicts never auto-resolved               |
+| 0019 | [Agent registry](../adr/0019-registry-agenti.md): versioned entities, files as import/export, DB as execution source                               |
+| 0020 | [Context and memory](../adr/0020-contesto-e-memoria.md): three layers, memory is untrusted hints                                                   |
+| 0021 | [Feedback signals](../adr/0021-segnali-di-feedback.md): signals are events, trusted-sender rule                                                    |
 
 ## Left open
 
