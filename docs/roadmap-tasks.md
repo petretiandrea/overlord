@@ -184,7 +184,8 @@ and T21; T13 (Costs and limits) is extended by T22.
 - [x] Per-Task sessions in storage (`getTaskSession`/`saveTaskSession`, table `orchestration_task_sessions`); no Task id means the Work's own session, so the single-Task path is unchanged
 - [x] Storage keys for workspace instance, environment lease and active allocation by Work and Task (`taskId` optional on `EnvironmentLease`, `WorkspaceInstance`, `Allocation`); no Task id keeps the Work's own implicit Task
 - [x] `EnvironmentService` takes the Task (`allocate(..., taskId?)`, `workspace(workId, taskId?)`, task-scoped lease, environment record and allocation; release, abort, terminate, reconcile and finalize use the Task's lease); `WorkspaceManager.materialize(..., taskId?)`: the directory provider gives each Task its own directory, Kubernetes and SSH refuse (no shared volume in disguise)
-- [ ] Per-Task workspaces on Kubernetes (one PVC per Task) and SSH; the scheduler passing the Task to `allocate`
+- [x] `ExecutionScheduler.execute` passes the execution's Task to `allocate` and `workspace` (`test/execution-scheduler-v3.test.ts`: a Task execution gets its own workspace and allocation)
+- [ ] Per-Task workspaces on Kubernetes (one PVC per Task) and SSH
 - [ ] Wire the decision into `ExecutionScheduler` (executions per Task, workspace/session/lease keyed by Task, drop `serial_per_work` and `orchestration_one_pending_execution`), removal of `update_work_plan` once approval moves to the `plan` step (T21)
 
 ### T21 Autonomy per step and approval event (ADR 0016)

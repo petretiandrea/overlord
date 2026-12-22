@@ -215,16 +215,22 @@ export class MemoryEnvironmentRepository implements EnvironmentRepository {
     if (!current || current.owner !== lease.owner || current.expiresAt <= now)
       throw new EnvironmentError("conflict", "Environment operation lease lost");
   }
-  getWorkspaceInstance(id: string) {
-    return structuredClone(this.workspaces.get(id) ?? null);
+  getWorkspaceInstance(id: string, taskId?: string) {
+    return structuredClone(this.workspaces.get(taskId ? `${id}:${taskId}` : id) ?? null);
   }
   saveWorkspaceInstance(workspace: WorkspaceInstance, lease: EnvironmentLease, now: number) {
     this.guard(lease, now);
-    this.workspaces.set(workspace.workId, structuredClone(workspace));
+    this.workspaces.set(
+      workspace.taskId ? `${workspace.workId}:${workspace.taskId}` : workspace.workId,
+      structuredClone(workspace),
+    );
   }
   updateWorkspaceInstance(workspace: WorkspaceInstance, lease: EnvironmentLease, now: number) {
     this.guard(lease, now);
-    this.workspaces.set(workspace.workId, structuredClone(workspace));
+    this.workspaces.set(
+      workspace.taskId ? `${workspace.workId}:${workspace.taskId}` : workspace.workId,
+      structuredClone(workspace),
+    );
   }
   listEnvironments(workId?: string) {
     return structuredClone(

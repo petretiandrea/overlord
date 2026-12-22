@@ -564,7 +564,12 @@ export class ExecutionScheduler {
             "Execution lease lost before instructions snapshot",
           );
       }
-      const prepared = await this.resources.allocate(work.id, execution.id, signal);
+      const prepared = await this.resources.allocate(
+        work.id,
+        execution.id,
+        signal,
+        execution.taskId,
+      );
       allocated = true;
       const request: AgentRunRequest = {
         executionId: execution.id,
@@ -696,7 +701,7 @@ export class ExecutionScheduler {
           this.enqueuePostExecution(
             freshWork,
             current,
-            this.resources.workspace(work.id) ?? prepared.workspace,
+            this.resources.workspace(work.id, execution.taskId) ?? prepared.workspace,
           );
         }
         current.finishedAt = new Date(this.clock()).toISOString();
@@ -774,7 +779,11 @@ export class ExecutionScheduler {
               ),
             );
           else {
-            this.enqueuePostExecution(work, current, this.resources.workspace(work.id));
+            this.enqueuePostExecution(
+              work,
+              current,
+              this.resources.workspace(work.id, execution.taskId),
+            );
             this.repository.saveExecution(current);
             this.repository.saveWorkState(work);
           }
