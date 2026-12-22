@@ -28,6 +28,10 @@
       "types": "./dist/adapters/sqlite-executions.d.ts",
       "default": "./dist/adapters/sqlite-executions.js"
     },
+    "./adapters/sqlite-tasks": {
+      "types": "./dist/adapters/sqlite-tasks.d.ts",
+      "default": "./dist/adapters/sqlite-tasks.js"
+    },
     "./adapters/file-instructions": {
       "types": "./dist/adapters/file-instructions.d.ts",
       "default": "./dist/adapters/file-instructions.js"
