@@ -6,7 +6,7 @@ Operational document for continuing work on the project; it is not a user guide.
 ## Read before acting
 
 1. Read this document and the `AGENTS.md` instructions provided in the session.
-2. Check `git status --short`. The work is committed on `main` (no PRs: pushes go directly). Do not reset, clean or mass-restore.
+2. Check `git status --short`. Work goes through PRs to `main` (see AGENTS.md). Do not reset, clean or mass-restore.
 3. Read the [original design](overlord-design-v2.md) and the [implemented state](docs/guida/design-v2.md).
 4. Check the Compose state before changing services or starting new turns.
 5. Follow the new user request. The features described here are already implemented; do not start over from the old design or repeat publication recoveries.
