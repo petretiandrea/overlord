@@ -1,0 +1,115 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  ProfileError,
+  agentAllowed,
+  effectiveProfile,
+  resolveIntake,
+  validateProfile,
+  type IntakeRule,
+  type Profile,
+  type TriggerEvent,
+} from "@overlord/core/domain";
+
+const profile = (overrides: Record<string, unknown> = {}): Profile =>
+  validateProfile({
+    id: "careful",
+    name: "Careful",
+    coordinator: "planner",
+    defaultEnvironment: "docker",
+    allowedAgents: ["developer", "reviewer"],
+    autonomy: { plan: "approve", pr: "approve" },
+    ...overrides,
+  });
+
+const event = (context: Record<string, string>): TriggerEvent =>
+  ({ integrationId: "linear:main", context }) as unknown as TriggerEvent;
+const rule = (overrides: Partial<IntakeRule>): IntakeRule => ({
+  id: "r",
+  version: 1,
+  enabled: true,
+  integrationId: "linear:main",
+  match: {},
+  priority: 0,
+  profileId: "careful",
+  ...overrides,
+});
+
+test("a valid Profile is normalised and defaults come from effectiveProfile", () => {
+  const p = profile({ repositories: { "Acme/Backend": { autonomy: { pr: "auto" } } } });
+  assert.deepEqual(Object.keys(p.repositories!), ["acme/backend"]);
+  const base = effectiveProfile(p);
+  assert.equal(base.maxParallelTasks, 2);
+  assert.equal(base.maxFeedbackCorrections, 3);
+  assert.equal(base.reminderAfterMs, 24 * 60 * 60 * 1000);
+  assert.equal(base.autonomy.pr, "approve");
+  const repo = effectiveProfile(p, "ACME/backend");
+  assert.equal(repo.autonomy.pr, "auto");
+  assert.equal(repo.autonomy.plan, "approve");
+  assert.equal(effectiveProfile(p, "other/repo").autonomy.pr, "approve");
+});
+
+test("invalid Profiles are rejected", () => {
+  assert.throws(() => validateProfile(null), ProfileError);
+  assert.throws(() => profile({ id: "" }), /Invalid id/);
+  assert.throws(() => profile({ coordinator: undefined }), /Invalid coordinator/);
+  assert.throws(() => profile({ autonomy: { merge: "auto" } }), /merge cannot be auto/);
+  assert.throws(() => profile({ maxParallelTasks: 0 }), /Invalid maxParallelTasks/);
+  assert.throws(() => profile({ budget: { maxTokens: -1 } }), /Invalid budget/);
+  assert.throws(() => profile({ budget: { dollars: 1 } }), /Invalid budget/);
+  assert.throws(() => profile({ repositories: { "not a repo": {} } }), /Invalid repository/);
+  assert.throws(() => profile({ allowedAgents: "all" }), /Invalid allowedAgents/);
+});
+
+test("the most specific rule wins, then priority; ties fail closed", () => {
+  const profiles = [profile(), profile({ id: "bold", name: "Bold" })];
+  const rules = [
+    rule({ id: "any" }),
+    rule({ id: "team", match: { team: "core" }, profileId: "bold" }),
+    rule({ id: "project", match: { project: "p1" } }),
+  ];
+  const byProject = resolveIntake(event({ project: "p1", team: "core" }), rules, profiles);
+  assert.equal(byProject.outcome === "routed" && byProject.rule.id, "project");
+  const byTeam = resolveIntake(event({ team: "core" }), rules, profiles);
+  assert.equal(byTeam.outcome === "routed" && byTeam.profile.id, "bold");
+  const fallback = resolveIntake(event({ team: "other" }), rules, profiles);
+  assert.equal(fallback.outcome === "routed" && fallback.rule.id, "any");
+  const tie = resolveIntake(event({}), [rule({ id: "a" }), rule({ id: "b" })], profiles);
+  assert.deepEqual(tie, {
+    outcome: "unroutable",
+    reason: "Ambiguous intake rules at equal specificity and priority",
+  });
+  const higher = resolveIntake(
+    event({}),
+    [rule({ id: "a" }), rule({ id: "b", priority: 5 })],
+    profiles,
+  );
+  assert.equal(higher.outcome === "routed" && higher.rule.id, "b");
+});
+
+test("disabled rules, other integrations, attributes and missing Profiles do not route", () => {
+  const profiles = [profile()];
+  assert.equal(
+    resolveIntake(event({}), [rule({ enabled: false })], profiles).outcome,
+    "unroutable",
+  );
+  assert.equal(
+    resolveIntake(event({}), [rule({ integrationId: "github:x" })], profiles).outcome,
+    "unroutable",
+  );
+  const attr = rule({ match: { attributes: { label: "ai" } } });
+  assert.equal(resolveIntake(event({ label: "ai" }), [attr], profiles).outcome, "routed");
+  assert.equal(resolveIntake(event({ label: "no" }), [attr], profiles).outcome, "unroutable");
+  assert.deepEqual(resolveIntake(event({}), [rule({ profileId: "ghost" })], profiles), {
+    outcome: "unroutable",
+    reason: "Intake rule references a missing Profile",
+  });
+});
+
+test("allowed agents: the coordinator, listed ids and listed roles", () => {
+  const p = profile({ allowedAgents: ["developer", "role:review"] });
+  assert.equal(agentAllowed(p, "planner"), true);
+  assert.equal(agentAllowed(p, "developer"), true);
+  assert.equal(agentAllowed(p, "stranger"), false);
+  assert.equal(agentAllowed(p, "stranger", "role:review"), true);
+});
