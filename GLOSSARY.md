@@ -55,3 +55,37 @@ _Avoid_: API key, access token
 **Codex login lease**:
 The exclusive right, held by one Codex execution at a time, to use and refresh the ChatGPT login.
 _Avoid_: lock, mutex
+
+## Work
+
+**Work**:
+The stable unit of work tied to one external resource (an issue or a project comment thread, or a manual start); it keeps its files and context across turns.
+_Avoid_: job, task
+
+**TriggerEvent**:
+The normalised form of anything that asks Overlord to act: a tracker webhook, a console start, a schedule, a PR follow-up.
+_Avoid_: webhook, message
+
+**Task**:
+A session-sized unit of a Work with its own dependencies, branch, agent and session; a Work with no plan has one implicit Task.
+_Avoid_: job, step (a step is a free checklist line inside a Task)
+
+**Requirement**:
+An acceptance criterion of a Work, drafted by an agent and approved by the owner, with a simple status (open, done, waived).
+_Avoid_: ticket, story
+
+**Profile**:
+A named, reusable set of working policies for a Work: autonomy per step, budget, allowed agents, default coordinator and default environment.
+_Avoid_: binding, preset
+
+**Intake rule**:
+The routing rule that says when a TriggerEvent starts a Work (integration, project, team, attributes, priority) and which Profile applies.
+_Avoid_: binding, route
+
+**Agent Session**:
+A conversation on the tracker side that continues the same Work; a new one reopens a completed or cancelled Work.
+_Avoid_: run
+
+**Workspace**:
+The file space of a Work, holding zero or more repository checkouts, distinct from the temporary environment that runs the agent.
+_Avoid_: sandbox, checkout (a checkout is one repository inside it)
