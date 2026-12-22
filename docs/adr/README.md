@@ -19,3 +19,7 @@ One short page per decision: context, decision, consequences. New decisions: a n
 - [0015 Work, Task and executions: Tasks under the Work, parallel and isolated](0015-work-task-esecuzioni.md)
 - [0016 Autonomy per step and one approval event](0016-autonomia-per-passo.md)
 - [0017 Profile and Intake rule replace the Binding](0017-profilo-e-regola-di-ingresso.md)
+- [0018 Integration of Task branches: deterministic, one at a time](0018-integrazione-branch-task.md)
+- [0019 Agent registry: versioned entities, files as import/export](0019-registry-agenti.md)
+- [0020 Three context layers; memory is untrusted hints](0020-contesto-e-memoria.md)
+- [0021 Feedback signals are events; only trusted senders start work](0021-segnali-di-feedback.md)
