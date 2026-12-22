@@ -16,6 +16,8 @@ export interface EnvironmentRecord {
   instance: EnvironmentInstance;
   definition: EnvironmentDefinition;
   workId: string;
+  /** The Task this environment serves; absent for the Work's own (implicit) Task. */
+  taskId?: string;
   workspaceId: string;
   idleTimeoutMs: number;
   idleSince: string | null;

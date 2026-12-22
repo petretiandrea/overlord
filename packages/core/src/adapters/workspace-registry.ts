@@ -14,8 +14,8 @@ export class WorkspaceRegistry implements WorkspaceManager {
       throw new EnvironmentError("unsupported_capability", "Workspace provider not registered");
     return provider;
   }
-  materialize(work: Work, definition: WorkspaceDefinition, signal: AbortSignal) {
-    return this.get(work).materialize(work, definition, signal);
+  materialize(work: Work, definition: WorkspaceDefinition, signal: AbortSignal, taskId?: string) {
+    return this.get(work).materialize(work, definition, signal, taskId);
   }
   restore(work: Work, workspace: WorkspaceInstance, signal: AbortSignal) {
     return this.get(work).restore(work, workspace, signal);
