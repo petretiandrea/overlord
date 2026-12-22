@@ -23,6 +23,8 @@ export interface Task {
   /** Free text the agent keeps for itself, outside the graph. */
   notes: string;
   requirementIds: string[];
+  /** Short summary of what the Task produced, written by the agent; it feeds dependents (ADR 0020). */
+  outcome?: string;
   kind: "plan" | "correction";
   attempts: number;
   /** For example "maybe_stale" when a linked requirement changed. */
@@ -54,6 +56,7 @@ export type PlanOperation =
       title?: string;
       notes?: string;
       requirementIds?: string[];
+      outcome?: string;
       status?: TaskStatus;
     }
   | { op: "remove_task"; id: string }
@@ -182,6 +185,7 @@ export function applyPlanOperations(
       }
       if (operation.notes !== undefined) task.notes = operation.notes;
       if (operation.requirementIds !== undefined) task.requirementIds = operation.requirementIds;
+      if (operation.outcome !== undefined) task.outcome = operation.outcome;
       if (operation.status !== undefined) task.status = operation.status;
       task.updatedAt = now;
     } else if (operation.op === "remove_task") {
@@ -253,7 +257,7 @@ export function transitionTask(
 
 const OPERATION_KEYS: Record<PlanOperation["op"], readonly string[]> = {
   add_task: ["op", "id", "title", "dependsOn", "notes", "requirementIds", "agentRef", "kind"],
-  update_task: ["op", "id", "title", "notes", "requirementIds"],
+  update_task: ["op", "id", "title", "notes", "requirementIds", "outcome"],
   remove_task: ["op", "id"],
   set_depends_on: ["op", "id", "dependsOn"],
   set_agent: ["op", "id", "agentRef"],
@@ -317,6 +321,7 @@ export function parsePlanOperations(input: unknown): PlanOperation[] {
           ...(item.requirementIds !== undefined && {
             requirementIds: ids(item.requirementIds, "requirementIds"),
           }),
+          ...(item.outcome !== undefined && { outcome: text(item.outcome, 2000, "outcome") }),
         };
       case "remove_task":
         return { op: kind, id };

@@ -82,7 +82,7 @@ const progressTools: ExecutionTool[] = [
 const editPlanTool: ExecutionTool = {
   name: "edit_plan",
   description:
-    "Edit the Task plan of this Work with operations (add_task, update_task, remove_task, set_depends_on, set_agent). Pass the revision you read; if the plan changed meanwhile the call is rejected with stale_revision and the current plan, so re-read and retry. Tasks are session-sized units with dependencies; a Task becomes ready when its dependencies are done.",
+    "Edit the Task plan of this Work with operations (add_task, update_task, remove_task, set_depends_on, set_agent). Pass the revision you read; if the plan changed meanwhile the call is rejected with stale_revision and the current plan, so re-read and retry. Tasks are session-sized units with dependencies; a Task becomes ready when its dependencies are done. When you finish a Task, record a short outcome with update_task (what you did and what dependents need to know): dependents receive that summary instead of your transcript.",
   inputSchema: schema(
     {
       expectedRevision: { type: "integer", minimum: 0 },

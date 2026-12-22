@@ -10,3 +10,4 @@ export * from "./profiles.js";
 export * from "./registry.js";
 export * from "./feedback.js";
 export * from "./memory.js";
+export * from "./task-prompt.js";
