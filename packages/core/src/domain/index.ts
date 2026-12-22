@@ -7,3 +7,4 @@ export * from "./tasks.js";
 export * from "./requirements.js";
 export * from "./autonomy.js";
 export * from "./profiles.js";
+export * from "./registry.js";

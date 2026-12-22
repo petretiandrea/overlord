@@ -1,0 +1,156 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  RegistryError,
+  findAgents,
+  latestActive,
+  resolveAgent,
+  transitionState,
+  validateEntity,
+  type RegistryAgent,
+  type RegistrySkill,
+  type RegistryTool,
+} from "@overlord/core/domain";
+
+const agentDef = (overrides: Record<string, unknown> = {}) => ({
+  kind: "agent",
+  id: "reviewer",
+  name: "Reviewer",
+  role: "review",
+  runtime: "claude",
+  instructions: "Review the diff.",
+  capabilities: ["code-review"],
+  skills: [{ id: "checklist" }],
+  tools: [{ id: "github", version: 2 }],
+  ...overrides,
+});
+const fails = (code: string, run: () => unknown) =>
+  assert.throws(run, (error) => error instanceof RegistryError && error.code === code);
+const at = <T extends { version: number; state: string }>(
+  entity: T,
+  version: number,
+  state: string,
+) => ({ ...entity, version, state }) as T;
+
+test("an agent definition validates into a draft with latest as the default reference", () => {
+  const agent = validateEntity(agentDef()) as RegistryAgent;
+  assert.deepEqual([agent.kind, agent.version, agent.state], ["agent", 1, "draft"]);
+  assert.deepEqual(agent.skills, [{ id: "checklist", version: "latest" }]);
+  assert.deepEqual(agent.tools, [{ id: "github", version: 2 }]);
+});
+
+test("invalid definitions are rejected, including unknown fields and bad references", () => {
+  fails("invalid", () => validateEntity(null));
+  fails("invalid", () => validateEntity({ kind: "robot" }));
+  fails("invalid", () => validateEntity(agentDef({ id: "Bad Id" })));
+  fails("invalid", () => validateEntity(agentDef({ runtime: "gpt" })));
+  fails("invalid", () => validateEntity(agentDef({ extra: 1 })));
+  fails("invalid", () => validateEntity(agentDef({ skills: [{ id: "x", version: 0 }] })));
+  fails("invalid", () => validateEntity(agentDef({ instructions: " " })));
+});
+
+test("skills and tools validate; MCP servers need exactly one launcher and no secret values", () => {
+  const skill = validateEntity({
+    kind: "skill",
+    id: "checklist",
+    name: "Checklist",
+    description: "d",
+    body: "b",
+  });
+  assert.equal(skill.kind, "skill");
+  const mcp = { kind: "tool", id: "github", name: "GitHub", toolKind: "mcp" };
+  const ok = validateEntity({
+    ...mcp,
+    server: { command: "npx", args: ["x"], envRefs: ["GITHUB_TOKEN"] },
+  }) as RegistryTool;
+  assert.deepEqual(ok.server, { command: "npx", args: ["x"], envRefs: ["GITHUB_TOKEN"] });
+  fails("invalid", () => validateEntity({ ...mcp, server: { command: "npx", url: "https://x" } }));
+  fails("invalid", () => validateEntity({ ...mcp, server: {} }));
+  fails("secret_value", () =>
+    validateEntity({ ...mcp, server: { url: "https://x", envRefs: ["TOKEN=abc"] } }),
+  );
+  fails("invalid", () =>
+    validateEntity({
+      kind: "tool",
+      id: "t",
+      name: "T",
+      toolKind: "overlord",
+      server: { url: "https://x" },
+    }),
+  );
+});
+
+test("states move draft to active to retired and never back", () => {
+  assert.equal(transitionState("draft", "active"), "active");
+  assert.equal(transitionState("active", "retired"), "retired");
+  assert.equal(transitionState("draft", "retired"), "retired");
+  fails("invalid_transition", () => transitionState("retired", "active"));
+  fails("invalid_transition", () => transitionState("active", "draft"));
+});
+
+test("latest active picks the newest active version only", () => {
+  const skill = validateEntity({
+    kind: "skill",
+    id: "s",
+    name: "S",
+    description: "d",
+    body: "b",
+  }) as RegistrySkill;
+  const versions = [at(skill, 1, "retired"), at(skill, 2, "active"), at(skill, 3, "draft")];
+  assert.equal(latestActive(versions, "s")?.version, 2);
+  assert.equal(latestActive(versions, "other"), undefined);
+});
+
+test("references resolve at start: latest to the newest active, pinned versions must exist and not be drafts", () => {
+  const agent = validateEntity(agentDef()) as RegistryAgent;
+  const skill = validateEntity({
+    kind: "skill",
+    id: "checklist",
+    name: "C",
+    description: "d",
+    body: "b",
+  }) as RegistrySkill;
+  const tool = validateEntity({
+    kind: "tool",
+    id: "github",
+    name: "G",
+    toolKind: "overlord",
+  }) as RegistryTool;
+  const skills = [at(skill, 1, "retired"), at(skill, 2, "active")];
+  const resolved = resolveAgent(agent, skills, [at(tool, 2, "active")]);
+  assert.deepEqual([resolved.skills[0].version, resolved.tools[0].version], [2, 2]);
+  fails("reference_not_active", () => resolveAgent(agent, skills, [at(tool, 2, "draft")]));
+  fails("unknown_reference", () => resolveAgent(agent, skills, [at(tool, 1, "active")]));
+  fails("unknown_reference", () =>
+    resolveAgent(agent, [at(skill, 1, "retired")], [at(tool, 2, "active")]),
+  );
+  const pinned = { ...agent, skills: [{ id: "checklist", version: 1 as const }] };
+  assert.equal(resolveAgent(pinned, skills, [at(tool, 2, "active")]).skills[0].state, "retired");
+});
+
+test("agents are found by role, capability and runtime among active versions", () => {
+  const base = validateEntity(agentDef()) as RegistryAgent;
+  const agents = [
+    at(base, 1, "retired"),
+    at(base, 2, "active"),
+    at(
+      { ...base, id: "builder", role: "build", runtime: "codex" as const, capabilities: ["edit"] },
+      1,
+      "active",
+    ),
+    at({ ...base, id: "draft-one" }, 1, "draft"),
+  ];
+  assert.deepEqual(
+    findAgents(agents, {}).map((a) => a.id),
+    ["builder", "reviewer"],
+  );
+  assert.deepEqual(
+    findAgents(agents, { role: "review" }).map((a) => [a.id, a.version]),
+    [["reviewer", 2]],
+  );
+  assert.deepEqual(
+    findAgents(agents, { runtime: "codex" }).map((a) => a.id),
+    ["builder"],
+  );
+  assert.deepEqual(findAgents(agents, { capability: "code-review", role: "build" }), []);
+});
