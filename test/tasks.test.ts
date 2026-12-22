@@ -6,6 +6,8 @@ import {
   blockedByFailure,
   hasCycle,
   runnableTasks,
+  selectTasksToStart,
+  type TaskCapacity,
   transitionTask,
   type PlanOperation,
   type TaskPlan,
@@ -155,4 +157,75 @@ test("agent assignment and dependency edits are plan operations", () => {
   assert.equal(assigned.tasks[1].status, "pending");
   const cleared = plan([{ op: "set_agent", id: "b", agentRef: null }], assigned);
   assert.equal(cleared.tasks[1].agentRef, undefined);
+});
+
+const capacity = (overrides: Partial<TaskCapacity> = {}): TaskCapacity => ({
+  globalRunning: 0,
+  globalCap: 4,
+  workRunning: 0,
+  maxParallelTasks: 2,
+  codexLeaseHeld: false,
+  runtimeOf: () => "claude",
+  ...overrides,
+});
+const three = () =>
+  plan([
+    { op: "add_task", id: "a", title: "A" },
+    { op: "add_task", id: "b", title: "B" },
+    { op: "add_task", id: "c", title: "C" },
+  ]);
+
+test("scheduling starts ready Tasks up to the per-Work parallel limit and the rest wait", () => {
+  const decision = selectTasksToStart(three(), capacity());
+  assert.deepEqual(
+    decision.start.map((t) => t.id),
+    ["a", "b"],
+  );
+  assert.deepEqual(decision.waiting, [
+    { taskId: "c", reason: "parallel Task limit of this Work reached" },
+  ]);
+});
+
+test("the global cap counts executions of other Works", () => {
+  const decision = selectTasksToStart(three(), capacity({ globalRunning: 3 }));
+  assert.deepEqual(
+    decision.start.map((t) => t.id),
+    ["a"],
+  );
+  assert.match(decision.waiting[0].reason, /global/);
+});
+
+test("only one Codex Task runs at a time and none while the lease is held", () => {
+  const codex = capacity({ runtimeOf: (task) => (task.id === "c" ? "claude" : "codex") });
+  const first = selectTasksToStart(three(), codex);
+  assert.deepEqual(
+    first.start.map((t) => t.id),
+    ["a", "c"],
+  );
+  assert.deepEqual(
+    first.waiting.map((w) => w.taskId),
+    ["b"],
+  );
+  const held = selectTasksToStart(three(), { ...codex, codexLeaseHeld: true });
+  assert.deepEqual(
+    held.start.map((t) => t.id),
+    ["c"],
+  );
+  assert.equal(held.waiting.length, 2);
+});
+
+test("an exceeded budget starts nothing and asks for attention", () => {
+  const decision = selectTasksToStart(three(), capacity({ budgetExceeded: "cost limit" }));
+  assert.deepEqual(decision, { start: [], waiting: [], needsAttention: "cost limit" });
+});
+
+test("Tasks that are not ready never start", () => {
+  const dependent = plan([
+    { op: "add_task", id: "a", title: "A" },
+    { op: "add_task", id: "b", title: "B", dependsOn: ["a"] },
+  ]);
+  assert.deepEqual(
+    selectTasksToStart(dependent, capacity()).start.map((t) => t.id),
+    ["a"],
+  );
 });
