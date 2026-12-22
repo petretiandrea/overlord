@@ -20,6 +20,9 @@ import type {
   WorkspaceManager,
 } from "@overlord/core/application";
 
+const leaseKey = (lease: EnvironmentLease) =>
+  lease.taskId ? `${lease.workId}:${lease.taskId}` : lease.workId;
+
 export class FakeBackend implements ExecutionBackend {
   readonly resources = new Map<string, EnvironmentInstance>();
   provisions = 0;
@@ -196,22 +199,23 @@ export class MemoryEnvironmentRepository implements EnvironmentRepository {
     this.persistentScopes.delete(JSON.stringify([scope.tenantId, scope.principalId, scope.key]));
   }
   acquireEnvironmentLease(lease: EnvironmentLease, now: number, until: number) {
-    const prior = this.leases.get(lease.workId);
+    const prior = this.leases.get(leaseKey(lease));
     if (prior && prior.expiresAt > now) return false;
-    this.leases.set(lease.workId, { owner: lease.owner, expiresAt: until });
+    this.leases.set(leaseKey(lease), { owner: lease.owner, expiresAt: until });
     return true;
   }
   renewEnvironmentLease(lease: EnvironmentLease, now: number, until: number) {
-    const prior = this.leases.get(lease.workId);
+    const prior = this.leases.get(leaseKey(lease));
     if (!prior || prior.owner !== lease.owner || prior.expiresAt <= now) return false;
     prior.expiresAt = until;
     return true;
   }
   releaseEnvironmentLease(lease: EnvironmentLease) {
-    if (this.leases.get(lease.workId)?.owner === lease.owner) this.leases.delete(lease.workId);
+    if (this.leases.get(leaseKey(lease))?.owner === lease.owner)
+      this.leases.delete(leaseKey(lease));
   }
   private guard(lease: EnvironmentLease, now: number) {
-    const current = this.leases.get(lease.workId);
+    const current = this.leases.get(leaseKey(lease));
     if (!current || current.owner !== lease.owner || current.expiresAt <= now)
       throw new EnvironmentError("conflict", "Environment operation lease lost");
   }

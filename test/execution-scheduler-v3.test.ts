@@ -91,6 +91,7 @@ function fixture(
     scheduler,
     executionConfig,
     add,
+    clock: () => now,
     advance: (milliseconds: number) => {
       now += milliseconds;
     },
@@ -577,10 +578,10 @@ function withPlan(
     },
     randomUUID,
     f.executionConfig,
-    Date.now,
+    f.clock,
     undefined,
     [],
-    plan.store,
+    { plans: plan.store, context: (_work, entry) => `TASK ${entry.id}` },
   );
   const session = f.repository.getExecutionSession(f.work.id);
   session.consumedThrough = 1;
@@ -606,9 +607,9 @@ test("ready Tasks start up to the parallel limit, one execution each, and depend
       f.plan.current().tasks.map((entry) => `${entry.id}:${entry.status}`),
       ["a:running", "b:running", "c:pending"],
     );
-    await f.scheduler.drain();
     await f.scheduler.tick();
     assert.equal(taskExecutions(f).length, 2, "an already started Task is not started twice");
+    await f.scheduler.drain();
   } finally {
     await f.scheduler.close();
     await f.resources.close();
@@ -648,6 +649,88 @@ test("a running Task does not block the Work's own input execution", async () =>
     assert.equal(executions.filter((execution) => !execution.taskId).length, 1);
     release();
     await f.scheduler.drain();
+  } finally {
+    await f.scheduler.close();
+    await f.resources.close();
+  }
+});
+
+test("a Task execution runs with the Task's prompt and settles the Task as done", async () => {
+  const f = withPlan([task("a", "ready"), task("b", "pending", ["a"])]);
+  try {
+    await f.scheduler.tick();
+    await f.scheduler.drain();
+    assert.equal(f.runtime.calls[0].request.context, "TASK a");
+    assert.equal(f.repository.getExecution(taskExecutions(f)[0].id)?.status, "succeeded");
+    assert.deepEqual(
+      f.plan.current().tasks.map((entry) => `${entry.id}:${entry.status}`),
+      ["a:done", "b:ready"],
+    );
+    assert.equal(f.repository.getWork(f.work.id)?.status, "waiting");
+  } finally {
+    await f.scheduler.close();
+    await f.resources.close();
+  }
+});
+
+test("a failed Task keeps the Work waiting while another Task can still run", async () => {
+  const f = withPlan([task("a", "ready"), task("b", "ready")], { maxParallelTasks: 2 });
+  try {
+    f.runtime.run = async (request) => {
+      if (request.context === "TASK a") throw new ExecutionFailure("task", "boom");
+      return { output: "ok", handle: null };
+    };
+    await f.scheduler.tick();
+    await f.scheduler.drain();
+    await f.scheduler.tick();
+    await f.scheduler.drain();
+    const status = f.plan.current().tasks.map((entry) => `${entry.id}:${entry.status}`);
+    assert.deepEqual(status, ["a:failed", "b:done"]);
+    assert.equal(f.repository.getWork(f.work.id)?.status, "needs_attention");
+  } finally {
+    await f.scheduler.close();
+    await f.resources.close();
+  }
+});
+
+test("a failed Task with nothing left to run puts the Work in needs_attention", async () => {
+  const f = withPlan([task("a", "ready"), task("b", "pending", ["a"])]);
+  try {
+    f.runtime.run = async () => {
+      throw new ExecutionFailure("task", "boom");
+    };
+    await f.scheduler.tick();
+    await f.scheduler.drain();
+    assert.deepEqual(
+      f.plan.current().tasks.map((entry) => `${entry.id}:${entry.status}`),
+      ["a:failed", "b:pending"],
+    );
+    assert.equal(f.repository.getWork(f.work.id)?.status, "needs_attention");
+  } finally {
+    await f.scheduler.close();
+    await f.resources.close();
+  }
+});
+
+test("an infrastructure retry of a Task execution stays on its Task", async () => {
+  const f = withPlan([task("a", "ready")]);
+  try {
+    let calls = 0;
+    f.runtime.run = async () => {
+      calls++;
+      if (calls === 1) throw new ExecutionFailure("infrastructure", "blip", true);
+      return { output: "ok", handle: null };
+    };
+    await f.scheduler.tick();
+    await f.scheduler.drain();
+    assert.equal(f.plan.current().tasks[0].status, "running");
+    f.advance(10000);
+    await f.scheduler.tick();
+    await f.scheduler.drain();
+    const executions = taskExecutions(f);
+    assert.equal(executions.length, 2);
+    assert.ok(executions.every((execution) => execution.taskId === "a"));
+    assert.equal(f.plan.current().tasks[0].status, "done");
   } finally {
     await f.scheduler.close();
     await f.resources.close();
