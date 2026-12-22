@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { randomUUID } from "node:crypto";
-import { EnvironmentService, ExecutionScheduler, IngestEvent } from "@overlord/core/application";
+import {
+  EnvironmentService,
+  ExecutionScheduler,
+  IngestEvent,
+  type TaskPlanStore,
+} from "@overlord/core/application";
 import {
   defaultExecutionConfig,
   ExecutionFailure,
@@ -9,6 +14,9 @@ import {
   type ScheduledExecution,
   type ExecutionConfig,
   SessionUnavailable,
+  transitionTask,
+  type Task,
+  type TaskPlan,
 } from "@overlord/core/domain";
 import { config, event, MemoryIngestionRepository } from "./fixtures/orchestration.js";
 import { FakeBackend, FakeWorkspaces } from "./fixtures/environments.js";
@@ -521,6 +529,125 @@ test("an execution of a Task gets its own workspace and environment allocation",
     assert.equal(f.runtime.calls[0].request.workspace?.taskId, "t1");
     assert.equal(f.resources.workspace(f.work.id, "t1")?.taskId, "t1");
     assert.equal(f.resources.workspace(f.work.id), null);
+  } finally {
+    await f.scheduler.close();
+    await f.resources.close();
+  }
+});
+
+function planFixture(f: ReturnType<typeof fixture>, tasks: Task[]) {
+  let plan: TaskPlan = { workId: f.work.id, revision: 1, tasks };
+  const store: TaskPlanStore = {
+    getPlan: () => structuredClone(plan),
+    moveTask: (_workId, taskId, to, now) => (plan = transitionTask(plan, taskId, to, now)),
+  };
+  return { store, current: () => plan };
+}
+function task(id: string, status: Task["status"], dependsOn: string[] = []): Task {
+  return {
+    id,
+    workId: "",
+    title: id,
+    status,
+    dependsOn,
+    notes: "",
+    requirementIds: [],
+    kind: "plan",
+    attempts: 0,
+    flags: [],
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+  };
+}
+function withPlan(
+  tasks: Task[],
+  overrides: Partial<ExecutionConfig> = {},
+): ReturnType<typeof fixture> & { plan: ReturnType<typeof planFixture> } {
+  const f = fixture("per_work", overrides);
+  const plan = planFixture(f, tasks);
+  const scheduler = new ExecutionScheduler(
+    f.repository,
+    f.resources,
+    new Map([["runtime-x", f.runtime]]),
+    new Map(),
+    {
+      async load() {
+        return "Trusted instructions";
+      },
+    },
+    randomUUID,
+    f.executionConfig,
+    Date.now,
+    undefined,
+    [],
+    plan.store,
+  );
+  const session = f.repository.getExecutionSession(f.work.id);
+  session.consumedThrough = 1;
+  f.repository.saveExecutionSession(session);
+  return { ...f, scheduler, plan };
+}
+const taskExecutions = (f: ReturnType<typeof fixture>) =>
+  f.repository.listExecutions().filter((execution) => execution.taskId);
+
+test("ready Tasks start up to the parallel limit, one execution each, and dependents wait", async () => {
+  const f = withPlan([task("a", "ready"), task("b", "ready"), task("c", "pending", ["a"])], {
+    maxParallelTasks: 2,
+  });
+  try {
+    await f.scheduler.tick();
+    assert.deepEqual(
+      taskExecutions(f)
+        .map((execution) => execution.taskId)
+        .sort(),
+      ["a", "b"],
+    );
+    assert.deepEqual(
+      f.plan.current().tasks.map((entry) => `${entry.id}:${entry.status}`),
+      ["a:running", "b:running", "c:pending"],
+    );
+    await f.scheduler.drain();
+    await f.scheduler.tick();
+    assert.equal(taskExecutions(f).length, 2, "an already started Task is not started twice");
+  } finally {
+    await f.scheduler.close();
+    await f.resources.close();
+  }
+});
+
+test("the parallel Task limit defaults to one", async () => {
+  const f = withPlan([task("a", "ready"), task("b", "ready")]);
+  try {
+    await f.scheduler.tick();
+    assert.deepEqual(
+      taskExecutions(f).map((execution) => execution.taskId),
+      ["a"],
+    );
+    assert.equal(f.plan.current().tasks[1].status, "ready");
+  } finally {
+    await f.scheduler.close();
+    await f.resources.close();
+  }
+});
+
+test("a running Task does not block the Work's own input execution", async () => {
+  const f = withPlan([task("a", "ready")]);
+  try {
+    f.add("follow-up");
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    f.runtime.run = async () => {
+      await gate;
+      return { output: "done", handle: null };
+    };
+    await f.scheduler.tick();
+    const executions = f.repository.listExecutions();
+    assert.equal(executions.filter((execution) => execution.taskId).length, 1);
+    assert.equal(executions.filter((execution) => !execution.taskId).length, 1);
+    release();
+    await f.scheduler.drain();
   } finally {
     await f.scheduler.close();
     await f.resources.close();

@@ -26,6 +26,8 @@ import { SessionUnavailable, budgetExceeded } from "../domain/execution-policy.j
 import type { WorkMigrationRecord } from "../domain/execution-policy.js";
 import { snapshotBinding, type OrchestrationConfig } from "../domain/orchestration.js";
 import type { Work, WorkInput } from "../domain/orchestration.js";
+import { selectTasksToStart } from "../domain/tasks.js";
+import type { TaskPlan, TaskStatus } from "../domain/tasks.js";
 import type { ExternalAction, RuntimeActivity } from "../domain/execution.js";
 import type { WorkspaceInstance } from "../domain/execution.js";
 import type {
@@ -86,6 +88,11 @@ export interface SchedulerPolicies {
   postExecution: PostExecutionPolicy;
   concurrency: ConcurrencyPolicy;
 }
+/** The slice of the plan store the scheduler needs to start Tasks. */
+export interface TaskPlanStore {
+  getPlan(workId: string): TaskPlan;
+  moveTask(workId: string, taskId: string, to: TaskStatus, now: string): TaskPlan;
+}
 const activeStates = ["queued", "provisioning", "running"];
 const openStates = ["open", "in_progress", "waiting"];
 
@@ -118,6 +125,7 @@ export class ExecutionScheduler {
       concurrency: new SerialWorkConcurrency(),
     },
     private readonly loginLeases: readonly AgentLoginLease[] = [],
+    private readonly plans?: TaskPlanStore,
   ) {
     this.config = structuredClone(config);
     this.outboxDelivery = new OutboxDelivery({
@@ -298,6 +306,7 @@ export class ExecutionScheduler {
     this.pumping = true;
     try {
       this.enqueueInputs();
+      this.startTasks();
       this.outboxDelivery.recover();
       while (this.jobs.size < this.config.maxConcurrent) {
         const owner = this.newId();
@@ -382,7 +391,10 @@ export class ExecutionScheduler {
       for (const work of this.repository.listWorks()) {
         if (!openStates.includes(work.status)) continue;
         const history = this.repository.listExecutions(work.id);
-        if (history.some((execution) => activeStates.includes(execution.status))) continue;
+        if (
+          history.some((execution) => !execution.taskId && activeStates.includes(execution.status))
+        )
+          continue;
         const session = this.repository.getExecutionSession(work.id);
         const pending = this.repository
           .listInputs(work.id)
@@ -403,6 +415,56 @@ export class ExecutionScheduler {
         );
       }
     });
+  }
+  /**
+   * Creates one queued execution for each ready Task the limits allow (design v3 section 7). Without a plan store
+   * nothing happens. Idempotent: a Task that already has an active execution is skipped, so a failure between the
+   * insert and the status move heals on the next tick.
+   */
+  private startTasks(): void {
+    const plans = this.plans;
+    if (!plans || this.draining) return;
+    const now = new Date(this.clock()).toISOString();
+    const active = this.repository
+      .listExecutions()
+      .filter((execution) => activeStates.includes(execution.status));
+    for (const work of this.repository.listWorks()) {
+      if (!openStates.includes(work.status)) continue;
+      const plan = plans.getPlan(work.id);
+      if (plan.tasks.length === 0) continue;
+      const taken = new Set(
+        active
+          .filter((execution) => execution.workId === work.id && execution.taskId)
+          .map((execution) => execution.taskId),
+      );
+      const runtime = work.route.agent.runtime;
+      const decision = selectTasksToStart(
+        { ...plan, tasks: plan.tasks.filter((task) => !taken.has(task.id)) },
+        {
+          globalRunning: active.length,
+          globalCap: this.config.maxConcurrent,
+          workRunning: taken.size,
+          maxParallelTasks: this.config.maxParallelTasks ?? 1,
+          codexLeaseHeld: runtime === "codex" && active.length > 0,
+          runtimeOf: () => runtime,
+        },
+      );
+      const sequence = this.repository.listInputs(work.id).at(-1)?.sequence ?? 0;
+      for (const task of decision.start) {
+        const session = this.repository.getTaskSession(work.id, task.id);
+        const execution = this.queued(
+          work.id,
+          session.id,
+          sequence,
+          task.attempts + 1,
+          this.clock(),
+        );
+        execution.taskId = task.id;
+        this.repository.insertExecution(execution);
+        active.push(execution);
+        plans.moveTask(work.id, task.id, "running", now);
+      }
+    }
   }
   private queued(
     workId: string,
