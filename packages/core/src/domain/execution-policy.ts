@@ -171,6 +171,8 @@ export type GitHubPermissionSet = Partial<
 >;
 export interface ExecutionConfig {
   maxConcurrent: number;
+  /** Tasks of one Work that may run together when the Work has a plan (default 1). */
+  maxParallelTasks?: number;
   leaseMs: number;
   runTimeoutMs: number;
   maxAttempts: number;

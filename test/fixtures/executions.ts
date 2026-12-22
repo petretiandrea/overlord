@@ -109,7 +109,9 @@ export class MemoryExecutionRepository
       ["queued", "provisioning", "running"].includes(execution.status) &&
       this.listExecutions(execution.workId).some(
         (other) =>
-          other.id !== execution.id && ["queued", "provisioning", "running"].includes(other.status),
+          other.id !== execution.id &&
+          (other.taskId ?? "") === (execution.taskId ?? "") &&
+          ["queued", "provisioning", "running"].includes(other.status),
       )
     )
       throw new Error("Concurrent execution constraint");
