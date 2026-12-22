@@ -83,6 +83,8 @@ export interface Execution {
   id: string;
   workId: string;
   sessionId: string;
+  /** The Task this execution works on (ADR 0015); absent for a Work with no plan. */
+  taskId?: string;
   attempt: number;
   inputWatermark: number;
   environmentInstanceId: string | null;

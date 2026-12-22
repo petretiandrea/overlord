@@ -331,3 +331,57 @@ export function parsePlanOperations(input: unknown): PlanOperation[] {
     }
   });
 }
+
+export interface TaskCapacity {
+  /** Executions already provisioning or running across all Works. */
+  globalRunning: number;
+  globalCap: number;
+  /** Tasks of this Work already running. */
+  workRunning: number;
+  maxParallelTasks: number;
+  /** True when a Codex execution already holds the login lease (ADR 0009). */
+  codexLeaseHeld: boolean;
+  /** The runtime a Task would use (`codex`, `claude`, ...). */
+  runtimeOf: (task: Task) => string;
+  /** Set when the Work budget is exceeded: nothing starts and the Work needs attention. */
+  budgetExceeded?: string | null;
+}
+
+export interface TaskStartDecision {
+  start: Task[];
+  /** Tasks that are ready but wait, with the reason shown to the owner. */
+  waiting: { taskId: string; reason: string }[];
+  /** Set when the budget stops the Work. */
+  needsAttention?: string;
+}
+
+/**
+ * Which ready Tasks may start now (design v3 section 7). Pure: the scheduler applies the decision.
+ * Limits are checked in order for each Task, ready Tasks in plan order; a Task blocked by a limit waits, it
+ * does not fail. At most one Codex Task starts, and none while the login lease is held.
+ */
+export function selectTasksToStart(plan: TaskPlan, capacity: TaskCapacity): TaskStartDecision {
+  const ready = runnableTasks(plan);
+  if (capacity.budgetExceeded)
+    return { start: [], waiting: [], needsAttention: capacity.budgetExceeded };
+  const start: Task[] = [];
+  const waiting: { taskId: string; reason: string }[] = [];
+  let globalRunning = capacity.globalRunning;
+  let workRunning = capacity.workRunning;
+  let codex = capacity.codexLeaseHeld;
+  for (const task of ready) {
+    if (globalRunning >= capacity.globalCap) {
+      waiting.push({ taskId: task.id, reason: "global execution cap reached" });
+    } else if (workRunning >= capacity.maxParallelTasks) {
+      waiting.push({ taskId: task.id, reason: "parallel Task limit of this Work reached" });
+    } else if (capacity.runtimeOf(task) === "codex" && codex) {
+      waiting.push({ taskId: task.id, reason: "waiting for the Codex login lease" });
+    } else {
+      start.push(task);
+      globalRunning += 1;
+      workRunning += 1;
+      if (capacity.runtimeOf(task) === "codex") codex = true;
+    }
+  }
+  return { start, waiting };
+}
