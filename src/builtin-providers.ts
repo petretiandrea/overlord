@@ -90,7 +90,9 @@ export function githubProvider(
           ? [
               githubWebhookHttp(
                 [
-                  new PullRequestFollower(host.repository, host.followUp, host.execution),
+                  new PullRequestFollower(host.repository, host.followUp, host.execution, {
+                    plans: host.plans,
+                  }),
                   new GitHubIssueIntake(host.createWork, host.execution),
                 ],
                 secret,

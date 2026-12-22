@@ -144,6 +144,7 @@ let providerHost!: ProviderHost;
       followUp: (id, prompt, key) => work.followUp(id, prompt, key),
       work: () => work,
       repository: executions,
+      plans: taskPlans,
       secret: (name) => process.env[name],
       publishers,
     };

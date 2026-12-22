@@ -210,8 +210,10 @@ and T21; T13 (Costs and limits) is extended by T22.
 
 ### T25 Feedback signals (ADR 0021)
 
-- [ ] PR signals as ordinary events through intake and Profile; correction Tasks; cap in the Profile with `needs_attention`
-- [ ] Trusted-sender rule; dedup and coalescing; replaces `PullRequestFollower`
+- [x] Feedback model (`domain/feedback.ts`: trusted-sender rule, `planCorrection` with coalescing, dedup by delivery and a cap) and `PullRequestFollower` using it when the engine has plans: trusted feedback becomes a correction Task, strangers never start work, the cap sets `needs_attention`; `feedbackOwners` in the execution config; tests `test/feedback.test.ts`, `test/pr-follow-tasks.test.ts`
+- [ ] Signals as intake events through the Profile (cap `maxFeedbackCorrections` read from the Profile instead of `maxFollowUps`), reopening the Task that touched the failing files, showing untrusted signals on the Work
+- [x] Trusted-sender rule, dedup and coalescing (above)
+- [ ] Remove the legacy per-PR follow-up counter once plans are always present
 
 ### T26 Agent registry (ADR 0019)
 
