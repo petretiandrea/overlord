@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { randomUUID } from "node:crypto";
 import { EnvironmentService, ExecutionScheduler, IngestEvent } from "@overlord/core/application";
 import { SqliteExecutionRepository } from "@overlord/core/adapters/sqlite-executions";
-import { defaultExecutionConfig } from "@overlord/core/domain";
+import { defaultExecutionConfig, type ScheduledExecution } from "@overlord/core/domain";
 import { config, event } from "./fixtures/orchestration.js";
 import { FakeBackend, FakeWorkspaces } from "./fixtures/environments.js";
 import { FakeRuntime } from "./fixtures/executions.js";
@@ -125,6 +125,45 @@ test("durable stop event does not append task text or create another Work", () =
       ).duplicate,
       true,
     );
+  } finally {
+    repository.close();
+  }
+});
+
+test("pending executions are unique per Work and Task: serial without Tasks, parallel across Tasks", () => {
+  const repository = new SqliteExecutionRepository(":memory:");
+  try {
+    const workId = new IngestEvent(repository, config(), randomUUID).execute(event()).record
+      .workId!;
+    const sessionId = repository.getExecutionSession(workId).id;
+    const pending = (id: string, taskId?: string): ScheduledExecution => ({
+      id,
+      workId,
+      sessionId,
+      taskId,
+      attempt: 1,
+      inputWatermark: 1,
+      environmentInstanceId: null,
+      status: "queued",
+      lease: null,
+      createdAt: new Date(0).toISOString(),
+      availableAt: 0,
+      finishedAt: null,
+      output: null,
+      error: null,
+      failureClass: null,
+      cancelRequested: false,
+      continuity: null,
+      decision: null,
+    });
+    repository.insertExecution(pending("plain-1"));
+    assert.throws(() => repository.insertExecution(pending("plain-2")), /UNIQUE/);
+    repository.insertExecution(pending("api-1", "api"));
+    repository.insertExecution(pending("db-1", "db"));
+    assert.throws(() => repository.insertExecution(pending("api-2", "api")), /UNIQUE/);
+    repository.saveExecution({ ...pending("api-1", "api"), status: "succeeded" });
+    repository.insertExecution(pending("api-2", "api"));
+    assert.equal(repository.getExecution("api-2")?.taskId, "api");
   } finally {
     repository.close();
   }
