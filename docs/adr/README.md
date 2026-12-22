@@ -17,3 +17,4 @@ One short page per decision: context, decision, consequences. New decisions: a n
 - [0013 Kubernetes backend contract suite on kind](0013-contract-suite-kubernetes-kind.md)
 - [0014 Overlord Helm chart: wrapper over `stakater/application`, single release, OCI push to GHCR](0014-chart-helm.md)
 - [0015 Work, Task and executions: Tasks under the Work, parallel and isolated](0015-work-task-esecuzioni.md)
+- [0016 Autonomy per step and one approval event](0016-autonomia-per-passo.md)

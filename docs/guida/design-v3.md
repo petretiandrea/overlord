@@ -96,7 +96,7 @@ Each step has an autonomy mode (section 3). To write: state machine of the Work 
 | ADR  | Decision                                                                                                                                           |
 | ---- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 0015 | [Work, Task and executions](../adr/0015-work-task-esecuzioni.md): Tasks under the Work, parallel executions, per-Task branch, checkout and session |
-| 0016 | Autonomy per step and the single approval event; merge always human                                                                                |
+| 0016 | [Autonomy per step](../adr/0016-autonomia-per-passo.md): per-step mode, single approval event; merge always human                                  |
 | 0017 | Profile and Intake rule replace the Binding                                                                                                        |
 | 0018 | Integration of Task branches: deterministic, one at a time, conflicts never auto-resolved                                                          |
 | 0019 | Agent registry: versioned entities, files as import/export, DB as execution source                                                                 |
