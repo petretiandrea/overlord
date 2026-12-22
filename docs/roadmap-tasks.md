@@ -222,8 +222,10 @@ and T21; T13 (Costs and limits) is extended by T22.
 
 ### T27 Context and memory (ADR 0020)
 
-- [ ] Minimal per-Task prompt assembly; summaries of Task outcomes
-- [ ] Memory console page, optional expiry, size cap
+- [x] Per-Task prompt assembly as a pure function (`domain/task-prompt.ts`: rules, Task, dependencies' outcomes, linked requirements, short Work, untrusted notes last) and `Task.outcome` set through `update_task`; tests `test/task-prompt.test.ts`
+- [ ] Use `buildTaskPrompt` when a Task execution starts (with the scheduler of T23)
+- [x] Memory selection (`domain/memory.ts`): expiry, obsolete mark and a size cap (15% of `contextMaxChars`), newest first, repository-scoped; `PATCH /knowledge/:id`; tests `test/memory.test.ts`
+- [ ] Console page for notes (view, expire, mark obsolete, delete)
 
 ---
 
