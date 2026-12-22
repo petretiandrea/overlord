@@ -25,6 +25,11 @@ export class SqliteExecutionRepository
       CREATE UNIQUE INDEX IF NOT EXISTS orchestration_one_pending_per_task
         ON orchestration_executions(work_id, task_id) WHERE status IN ('queued','provisioning','running');
       CREATE INDEX IF NOT EXISTS orchestration_execution_queue ON orchestration_executions(status,available_at);
+      -- Sessions of explicit Tasks; the Work's own session (orchestration_sessions) serves the implicit Task.
+      CREATE TABLE IF NOT EXISTS orchestration_task_sessions (
+        work_id TEXT NOT NULL REFERENCES orchestration_works(id), task_id TEXT NOT NULL,
+        id TEXT NOT NULL UNIQUE, record TEXT NOT NULL, PRIMARY KEY (work_id, task_id)
+      );
       CREATE TABLE IF NOT EXISTS orchestration_outbox (
         id TEXT PRIMARY KEY, work_id TEXT NOT NULL REFERENCES orchestration_works(id),
         idempotency_key TEXT NOT NULL UNIQUE, status TEXT NOT NULL, available_at INTEGER NOT NULL,
@@ -45,6 +50,43 @@ export class SqliteExecutionRepository
       instructionsSnapshot: null,
       ...session,
     } as ExecutionSession;
+  }
+  /**
+   * The session of a Task. Without a Task id it is the Work's own session. A Task gets its own session on
+   * first use: same runtime, no resume handle, nothing consumed, and its own instructions snapshot.
+   */
+  getTaskSession(workId: string, taskId?: string): ExecutionSession {
+    if (!taskId) return this.getExecutionSession(workId);
+    const row = this.db
+      .prepare("SELECT record FROM orchestration_task_sessions WHERE work_id=? AND task_id=?")
+      .get(workId, taskId) as { record: string } | undefined;
+    if (row) return JSON.parse(row.record) as ExecutionSession;
+    const work = this.getExecutionSession(workId);
+    const session: ExecutionSession = {
+      id: `${workId}:${taskId}`,
+      workId,
+      runtime: work.runtime,
+      handle: null,
+      status: "idle",
+      consumedThrough: 0,
+      handleEnvironmentId: null,
+      instructionsSnapshot: null,
+    };
+    this.db
+      .prepare(
+        "INSERT INTO orchestration_task_sessions(work_id,task_id,id,record) VALUES (?,?,?,?)",
+      )
+      .run(workId, taskId, session.id, JSON.stringify(session));
+    return session;
+  }
+  saveTaskSession(session: ExecutionSession, taskId?: string): void {
+    if (!taskId) return this.saveExecutionSession(session);
+    const result = this.db
+      .prepare(
+        "UPDATE orchestration_task_sessions SET record=? WHERE work_id=? AND task_id=? AND id=?",
+      )
+      .run(JSON.stringify(session), session.workId, taskId, session.id);
+    if (!result.changes) throw new EnvironmentError("not_found", "Task session not found");
   }
   saveExecutionSession(session: ExecutionSession): void {
     const result = this.db
