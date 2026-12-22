@@ -8,6 +8,8 @@ import type { Work } from "../domain/orchestration.js";
 
 export interface EnvironmentLease {
   workId: string;
+  /** The Task the operation is for; absent means the Work's own (implicit) Task. */
+  taskId?: string;
   owner: string;
 }
 export interface EnvironmentRepository {
@@ -17,7 +19,7 @@ export interface EnvironmentRepository {
   acquireEnvironmentLease(lease: EnvironmentLease, now: number, until: number): boolean;
   renewEnvironmentLease(lease: EnvironmentLease, now: number, until: number): boolean;
   releaseEnvironmentLease(lease: EnvironmentLease): void;
-  getWorkspaceInstance(workId: string): WorkspaceInstance | null;
+  getWorkspaceInstance(workId: string, taskId?: string): WorkspaceInstance | null;
   saveWorkspaceInstance(workspace: WorkspaceInstance, lease: EnvironmentLease, now: number): void;
   updateWorkspaceInstance(workspace: WorkspaceInstance, lease: EnvironmentLease, now: number): void;
   claimPersistentScope(scope: PersistentScope): boolean;

@@ -16,20 +16,23 @@ export class SqliteEnvironmentRepository
     super(path);
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS orchestration_environment_leases (
-        work_id TEXT PRIMARY KEY, owner TEXT NOT NULL, expires_at INTEGER NOT NULL
+        work_id TEXT NOT NULL, task_id TEXT NOT NULL DEFAULT '', owner TEXT NOT NULL, expires_at INTEGER NOT NULL,
+        PRIMARY KEY (work_id, task_id)
       );
       CREATE TABLE IF NOT EXISTS orchestration_workspace_instances (
-        id TEXT PRIMARY KEY, work_id TEXT NOT NULL UNIQUE REFERENCES orchestration_works(id), record TEXT NOT NULL
+        id TEXT PRIMARY KEY, work_id TEXT NOT NULL REFERENCES orchestration_works(id), record TEXT NOT NULL,
+        task_id TEXT NOT NULL DEFAULT '', UNIQUE (work_id, task_id)
       );
       CREATE TABLE IF NOT EXISTS orchestration_environments (
         id TEXT PRIMARY KEY, work_id TEXT NOT NULL REFERENCES orchestration_works(id), record TEXT NOT NULL
       );
       CREATE TABLE IF NOT EXISTS orchestration_allocations (
         execution_id TEXT PRIMARY KEY, work_id TEXT NOT NULL REFERENCES orchestration_works(id),
-        environment_id TEXT NOT NULL REFERENCES orchestration_environments(id), status TEXT NOT NULL
+        environment_id TEXT NOT NULL REFERENCES orchestration_environments(id), status TEXT NOT NULL,
+        task_id TEXT NOT NULL DEFAULT ''
       );
-      CREATE UNIQUE INDEX IF NOT EXISTS orchestration_one_active_allocation
-        ON orchestration_allocations(work_id) WHERE status IN ('allocating','active');
+      CREATE UNIQUE INDEX IF NOT EXISTS orchestration_one_active_allocation_per_task
+        ON orchestration_allocations(work_id, task_id) WHERE status IN ('allocating','active');
       CREATE TABLE IF NOT EXISTS orchestration_environment_audit (
         id INTEGER PRIMARY KEY AUTOINCREMENT, work_id TEXT NOT NULL, instance_id TEXT,
         action TEXT NOT NULL, reason TEXT NOT NULL, at TEXT NOT NULL
@@ -46,42 +49,44 @@ export class SqliteEnvironmentRepository
     return (
       this.db
         .prepare(
-          `INSERT INTO orchestration_environment_leases VALUES (?,?,?)
-      ON CONFLICT(work_id) DO UPDATE SET owner=excluded.owner,expires_at=excluded.expires_at
+          `INSERT INTO orchestration_environment_leases(work_id,task_id,owner,expires_at) VALUES (?,?,?,?)
+      ON CONFLICT(work_id,task_id) DO UPDATE SET owner=excluded.owner,expires_at=excluded.expires_at
       WHERE orchestration_environment_leases.expires_at<=?`,
         )
-        .run(lease.workId, lease.owner, until, now).changes === 1
+        .run(lease.workId, lease.taskId ?? "", lease.owner, until, now).changes === 1
     );
   }
   renewEnvironmentLease(lease: EnvironmentLease, now: number, until: number): boolean {
     return (
       this.db
         .prepare(
-          "UPDATE orchestration_environment_leases SET expires_at=? WHERE work_id=? AND owner=? AND expires_at>?",
+          "UPDATE orchestration_environment_leases SET expires_at=? WHERE work_id=? AND task_id=? AND owner=? AND expires_at>?",
         )
-        .run(until, lease.workId, lease.owner, now).changes === 1
+        .run(until, lease.workId, lease.taskId ?? "", lease.owner, now).changes === 1
     );
   }
   releaseEnvironmentLease(lease: EnvironmentLease): void {
     this.db
-      .prepare("DELETE FROM orchestration_environment_leases WHERE work_id=? AND owner=?")
-      .run(lease.workId, lease.owner);
+      .prepare(
+        "DELETE FROM orchestration_environment_leases WHERE work_id=? AND task_id=? AND owner=?",
+      )
+      .run(lease.workId, lease.taskId ?? "", lease.owner);
   }
   private assertLease(lease: EnvironmentLease, now: number): void {
     if (
       !this.db
         .prepare(
-          "SELECT 1 FROM orchestration_environment_leases WHERE work_id=? AND owner=? AND expires_at>?",
+          "SELECT 1 FROM orchestration_environment_leases WHERE work_id=? AND task_id=? AND owner=? AND expires_at>?",
         )
-        .get(lease.workId, lease.owner, now)
+        .get(lease.workId, lease.taskId ?? "", lease.owner, now)
     )
       throw new EnvironmentError("conflict", "Environment operation lease lost");
   }
 
-  getWorkspaceInstance(workId: string): WorkspaceInstance | null {
+  getWorkspaceInstance(workId: string, taskId?: string): WorkspaceInstance | null {
     const row = this.db
-      .prepare("SELECT record FROM orchestration_workspace_instances WHERE work_id=?")
-      .get(workId) as { record: string } | undefined;
+      .prepare("SELECT record FROM orchestration_workspace_instances WHERE work_id=? AND task_id=?")
+      .get(workId, taskId ?? "") as { record: string } | undefined;
     return row ? (JSON.parse(row.record) as WorkspaceInstance) : null;
   }
   updateWorkspaceInstance(
@@ -91,10 +96,11 @@ export class SqliteEnvironmentRepository
   ): void {
     this.transaction(() => {
       this.assertLease(lease, now);
-      const previous = this.getWorkspaceInstance(lease.workId);
+      const previous = this.getWorkspaceInstance(lease.workId, lease.taskId);
       if (
         !previous ||
         workspace.workId !== lease.workId ||
+        (workspace.taskId ?? "") !== (lease.taskId ?? "") ||
         previous.id !== workspace.id ||
         previous.location !== workspace.location ||
         previous.definitionId !== workspace.definitionId
@@ -104,8 +110,10 @@ export class SqliteEnvironmentRepository
           "Workspace identity cannot change during restore/archive",
         );
       this.db
-        .prepare("UPDATE orchestration_workspace_instances SET record=? WHERE work_id=? AND id=?")
-        .run(JSON.stringify(workspace), lease.workId, workspace.id);
+        .prepare(
+          "UPDATE orchestration_workspace_instances SET record=? WHERE work_id=? AND task_id=? AND id=?",
+        )
+        .run(JSON.stringify(workspace), lease.workId, lease.taskId ?? "", workspace.id);
     });
   }
   claimPersistentScope(scope: PersistentScope): boolean {
@@ -143,11 +151,13 @@ export class SqliteEnvironmentRepository
   saveWorkspaceInstance(workspace: WorkspaceInstance, lease: EnvironmentLease, now: number): void {
     this.transaction(() => {
       this.assertLease(lease, now);
-      if (workspace.workId !== lease.workId)
+      if (workspace.workId !== lease.workId || (workspace.taskId ?? "") !== (lease.taskId ?? ""))
         throw new EnvironmentError("policy_denied", "Workspace ownership mismatch");
       this.db
-        .prepare("INSERT INTO orchestration_workspace_instances VALUES (?,?,?)")
-        .run(workspace.id, workspace.workId, JSON.stringify(workspace));
+        .prepare(
+          "INSERT INTO orchestration_workspace_instances(id,work_id,record,task_id) VALUES (?,?,?,?)",
+        )
+        .run(workspace.id, workspace.workId, JSON.stringify(workspace), workspace.taskId ?? "");
     });
   }
   listEnvironments(workId?: string): EnvironmentRecord[] {
@@ -188,6 +198,7 @@ export class SqliteEnvironmentRepository
       | {
           execution_id: string;
           work_id: string;
+          task_id: string;
           environment_id: string;
           status: Allocation["status"];
         }
@@ -196,6 +207,7 @@ export class SqliteEnvironmentRepository
       ? {
           executionId: row.execution_id,
           workId: row.work_id,
+          ...(row.task_id && { taskId: row.task_id }),
           environmentId: row.environment_id,
           status: row.status,
         }
@@ -206,12 +218,13 @@ export class SqliteEnvironmentRepository
       this.assertLease(lease, now);
       if (
         allocation.workId !== lease.workId ||
+        (allocation.taskId ?? "") !== (lease.taskId ?? "") ||
         this.getEnvironment(allocation.environmentId)?.workId !== lease.workId
       )
         throw new EnvironmentError("policy_denied", "Allocation ownership mismatch");
       const changed = this.db
         .prepare(
-          `INSERT INTO orchestration_allocations VALUES (?,?,?,?)
+          `INSERT INTO orchestration_allocations(execution_id,work_id,environment_id,status,task_id) VALUES (?,?,?,?,?)
         ON CONFLICT(execution_id) DO UPDATE SET status=excluded.status
         WHERE work_id=excluded.work_id AND environment_id=excluded.environment_id`,
         )
@@ -220,6 +233,7 @@ export class SqliteEnvironmentRepository
           allocation.workId,
           allocation.environmentId,
           allocation.status,
+          allocation.taskId ?? "",
         );
       if (!changed.changes)
         throw new EnvironmentError(

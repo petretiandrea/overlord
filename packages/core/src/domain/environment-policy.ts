@@ -26,6 +26,8 @@ export interface EnvironmentRecord {
 export interface Allocation {
   executionId: string;
   workId: string;
+  /** The Task whose execution holds it; absent for the Work's own (implicit) Task. */
+  taskId?: string;
   environmentId: string;
   status: "allocating" | "active" | "released" | "failed";
 }
