@@ -24,7 +24,7 @@ Vocabulary: [GLOSSARY](../../GLOSSARY.md). No migration or compatibility layer w
 | Intake and routing                            | replace in part | Binding becomes Profile plus Intake rule (ADR 0017)                                                |
 | Work model                                    | replace in part | Plan, approval, verification leave the snapshot; Tasks under the Work (ADR 0015)                   |
 | Scheduler                                     | replace in part | `serial_per_work` removed; limits per Task (section 7)                                             |
-| Workspaces and environment lease              | extend          | Keyed by Task; isolated checkout per Task (ADR 0018)                                               |
+| Workspaces and environment lease              | extend          | Lease and allocation keyed by Task; Task = git worktree of the Work checkout (ADR 0022)                                             |
 | Persistence                                   | extend          | New tables, transactions, no snapshot overwrite                                                    |
 | Agent tools                                   | extend          | `edit_plan`, requirement tools, approval; existing tools resolve the Task from the execution token |
 | Context and memory                            | extend          | Per-Task assembly (ADR 0020)                                                                       |

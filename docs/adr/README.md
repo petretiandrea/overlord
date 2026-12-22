@@ -23,3 +23,4 @@ One short page per decision: context, decision, consequences. New decisions: a n
 - [0019 Agent registry: versioned entities, files as import/export](0019-registry-agenti.md)
 - [0020 Three context layers; memory is untrusted hints](0020-contesto-e-memoria.md)
 - [0021 Feedback signals are events; only trusted senders start work](0021-segnali-di-feedback.md)
+- [0022 One workspace per Work; each Task works in a git worktree of it](0022-worktree-per-task-nello-stesso-workspace.md)
