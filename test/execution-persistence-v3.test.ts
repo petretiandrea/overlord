@@ -168,3 +168,35 @@ test("pending executions are unique per Work and Task: serial without Tasks, par
     repository.close();
   }
 });
+
+test("each Task has its own session; without a Task id the Work's session is used", () => {
+  const repository = new SqliteExecutionRepository(":memory:");
+  try {
+    const workId = new IngestEvent(repository, config(), randomUUID).execute(event()).record
+      .workId!;
+    const own = repository.getTaskSession(workId);
+    assert.equal(own.id, repository.getExecutionSession(workId).id);
+    const api = repository.getTaskSession(workId, "api");
+    assert.deepEqual(
+      [api.id, api.workId, api.runtime, api.handle, api.consumedThrough, api.instructionsSnapshot],
+      [`${workId}:api`, workId, own.runtime, null, 0, null],
+    );
+    api.handle = { namespace: "codex", value: "thread-1" };
+    api.consumedThrough = 3;
+    repository.saveTaskSession(api, "api");
+    const db = repository.getTaskSession(workId, "db");
+    assert.equal(db.handle, null);
+    assert.equal(db.consumedThrough, 0);
+    assert.deepEqual(repository.getTaskSession(workId, "api").handle, {
+      namespace: "codex",
+      value: "thread-1",
+    });
+    assert.equal(repository.getExecutionSession(workId).handle, own.handle);
+    assert.throws(
+      () => repository.saveTaskSession({ ...api, id: "other" }, "api"),
+      /Task session not found/,
+    );
+  } finally {
+    repository.close();
+  }
+});
