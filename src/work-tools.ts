@@ -1,7 +1,14 @@
 import { createHash } from "node:crypto";
 import type { EnvironmentService, ExecutionScheduler } from "@overlord/core/application";
 import type { SqliteExecutionRepository } from "@overlord/core/adapters/sqlite-executions";
-import { ExecutionFailure, type RepositoryCheckout, type Work } from "@overlord/core/domain";
+import {
+  ExecutionFailure,
+  PlanError,
+  parsePlanOperations,
+  type RepositoryCheckout,
+  type Work,
+} from "@overlord/core/domain";
+import type { SqliteTaskRepository } from "@overlord/core/adapters/sqlite-tasks";
 import type { LinearClient } from "@overlord/linear";
 import type { EnvironmentChecks } from "./checks.js";
 import type { PlanApproval } from "./approval.js";
@@ -69,6 +76,18 @@ const progressTools: ExecutionTool[] = [
     ),
   },
 ];
+const editPlanTool: ExecutionTool = {
+  name: "edit_plan",
+  description:
+    "Edit the Task plan of this Work with operations (add_task, update_task, remove_task, set_depends_on, set_agent). Pass the revision you read; if the plan changed meanwhile the call is rejected with stale_revision and the current plan, so re-read and retry. Tasks are session-sized units with dependencies; a Task becomes ready when its dependencies are done.",
+  inputSchema: schema(
+    {
+      expectedRevision: { type: "integer", minimum: 0 },
+      operations: { type: "array", minItems: 1, maxItems: 50, items: { type: "object" } },
+    },
+    ["expectedRevision", "operations"],
+  ),
+};
 const pullRequestTool: ExecutionTool = {
   name: "create_pull_request",
   description:
@@ -114,12 +133,14 @@ export class WorkTools {
       checkoutId: string,
       signal: AbortSignal,
     ) => Promise<RepositoryCheckout>,
+    private readonly plans?: SqliteTaskRepository,
   ) {}
   list(_work: Work): ExecutionTool[] {
     return [
       ...progressTools,
       ...(this.checks?.hasVerification(_work) ? [verificationTool] : []),
       ...(this.approval?.required() ? [approvalTool] : []),
+      ...(this.plans ? [editPlanTool] : []),
       ...(this.knowledge ? [noteTool] : []),
       pullRequestTool,
     ];
@@ -166,7 +187,27 @@ export class WorkTools {
     };
     const hash = (value: string) => createHash("sha256").update(value).digest("hex");
     if (name === "get_work_progress")
-      return { plan: work.plan ?? null, verifications: work.verifications ?? [] };
+      return {
+        plan: work.plan ?? null,
+        verifications: work.verifications ?? [],
+        ...(this.plans && { tasks: this.plans.getPlan(work.id) }),
+      };
+    if (name === "edit_plan") {
+      const revision = args.expectedRevision;
+      if (typeof revision !== "number" || !Number.isInteger(revision) || revision < 0)
+        throw new Error("Invalid expectedRevision");
+      const operations = parsePlanOperations(args.operations);
+      try {
+        return {
+          ok: true,
+          plan: this.plans!.editPlan(work.id, revision, operations, new Date().toISOString()),
+        };
+      } catch (error) {
+        if (error instanceof PlanError)
+          return { ok: false, code: error.code, message: error.message, plan: error.plan ?? null };
+        throw error;
+      }
+    }
     if (name === "update_work_plan") {
       const explanation = field("explanation", false, 2000, true) ?? "";
       const steps = args.steps;
