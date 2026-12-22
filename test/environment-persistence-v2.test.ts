@@ -156,3 +156,99 @@ test("failed release transaction preserves active allocation and busy compute fo
     repository.close();
   }
 });
+
+test("leases, workspaces and active allocations are keyed by Work and Task; the Work's own Task is unchanged", () => {
+  const repository = new SqliteEnvironmentRepository(":memory:");
+  try {
+    const workId = new IngestEvent(repository, config(), randomUUID).execute(event()).record
+      .workId!;
+    const own = { workId, owner: "own" };
+    const api = { workId, taskId: "api", owner: "api-worker" };
+    const db = { workId, taskId: "db", owner: "db-worker" };
+    assert.equal(repository.acquireEnvironmentLease(own, 1000, 2000), true);
+    assert.equal(repository.acquireEnvironmentLease(api, 1000, 2000), true);
+    assert.equal(repository.acquireEnvironmentLease(db, 1000, 2000), true);
+    assert.equal(
+      repository.acquireEnvironmentLease({ ...api, owner: "other" }, 1500, 2500),
+      false,
+      "the same Task cannot be leased twice",
+    );
+
+    const workspace = (id: string, taskId?: string) => ({
+      id,
+      workId,
+      ...(taskId && { taskId }),
+      definitionId: "alpha",
+      location: `location-${id}`,
+      artifactRef: null,
+    });
+    repository.saveWorkspaceInstance(workspace("own-ws"), own, 1100);
+    repository.saveWorkspaceInstance(workspace("api-ws", "api"), api, 1100);
+    repository.saveWorkspaceInstance(workspace("db-ws", "db"), db, 1100);
+    assert.equal(repository.getWorkspaceInstance(workId)?.id, "own-ws");
+    assert.equal(repository.getWorkspaceInstance(workId, "api")?.id, "api-ws");
+    assert.equal(repository.getWorkspaceInstance(workId, "db")?.id, "db-ws");
+    assert.equal(repository.getWorkspaceInstance(workId, "missing"), null);
+    assert.throws(
+      () => repository.saveWorkspaceInstance(workspace("api-ws-2", "api"), api, 1100),
+      /UNIQUE/,
+      "one workspace per Task",
+    );
+    assert.throws(
+      () => repository.saveWorkspaceInstance(workspace("x", "db"), api, 1100),
+      /ownership mismatch/,
+      "a lease for one Task cannot write another Task's workspace",
+    );
+    assert.throws(
+      () => repository.updateWorkspaceInstance(workspace("api-ws", "api"), db, 1100),
+      /lease lost|identity/,
+    );
+
+    repository.releaseEnvironmentLease(api);
+    assert.equal(repository.renewEnvironmentLease(api, 1200, 3000), false);
+    assert.equal(repository.renewEnvironmentLease(db, 1200, 3000), true);
+    assert.equal(repository.renewEnvironmentLease(own, 1200, 3000), true);
+  } finally {
+    repository.close();
+  }
+});
+
+test("an environment can hold one active allocation per Task of a Work", async () => {
+  const repository = new SqliteEnvironmentRepository(":memory:");
+  const service = new EnvironmentService(
+    repository,
+    new Map([["compute-x", new FakeBackend()]]),
+    new FakeWorkspaces(),
+    randomUUID,
+    (input) => input,
+  );
+  try {
+    const workId = new IngestEvent(repository, config(), randomUUID).execute(event()).record
+      .workId!;
+    const own = await service.allocate(workId, "own-1", AbortSignal.timeout(5000));
+    assert.equal(own.allocation.status, "active");
+    const api = { workId, taskId: "api", owner: "api-worker" };
+    assert.equal(repository.acquireEnvironmentLease(api, Date.now(), Date.now() + 10_000), true);
+    const allocation = (executionId: string, status: "active" | "released" = "active") => ({
+      executionId,
+      workId,
+      taskId: "api",
+      environmentId: own.environment.id,
+      status,
+    });
+    repository.saveAllocation(allocation("api-1"), api, Date.now());
+    assert.equal(repository.getAllocation("api-1")?.taskId, "api");
+    assert.equal(repository.getAllocation("own-1")?.taskId, undefined);
+    assert.throws(() => repository.saveAllocation(allocation("api-2"), api, Date.now()), /UNIQUE/);
+    repository.saveAllocation(allocation("api-1", "released"), api, Date.now());
+    repository.saveAllocation(allocation("api-2"), api, Date.now());
+    assert.equal(repository.getAllocation("api-2")?.status, "active");
+    assert.throws(
+      () => repository.saveAllocation({ ...allocation("x"), taskId: "db" }, api, Date.now()),
+      /ownership mismatch/,
+    );
+  } finally {
+    await service.close();
+    repository.close();
+  }
+});

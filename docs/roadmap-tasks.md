@@ -182,6 +182,8 @@ and T21; T13 (Costs and limits) is extended by T22.
 - [x] `Execution.taskId` (optional) and the pure scheduling decision `selectTasksToStart` (global cap, per-Work parallelism, one Codex Task, budget); tests in `test/tasks.test.ts`
 - [x] Storage allows one pending execution per Work and Task (`orchestration_one_pending_per_task`); executions without a Task stay serial
 - [x] Per-Task sessions in storage (`getTaskSession`/`saveTaskSession`, table `orchestration_task_sessions`); no Task id means the Work's own session, so the single-Task path is unchanged
+- [x] Storage keys for workspace instance, environment lease and active allocation by Work and Task (`taskId` optional on `EnvironmentLease`, `WorkspaceInstance`, `Allocation`); no Task id keeps the Work's own implicit Task
+- [ ] Thread the Task through `EnvironmentService` (allocate, workspace, lock) and the scheduler
 - [ ] Wire the decision into `ExecutionScheduler` (executions per Task, workspace/session/lease keyed by Task, drop `serial_per_work` and `orchestration_one_pending_execution`), removal of `update_work_plan` once approval moves to the `plan` step (T21)
 
 ### T21 Autonomy per step and approval event (ADR 0016)
