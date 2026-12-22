@@ -27,7 +27,7 @@ import type { WorkMigrationRecord } from "../domain/execution-policy.js";
 import { snapshotBinding, type OrchestrationConfig } from "../domain/orchestration.js";
 import type { Work, WorkInput } from "../domain/orchestration.js";
 import { selectTasksToStart } from "../domain/tasks.js";
-import type { TaskPlan, TaskStatus } from "../domain/tasks.js";
+import type { Task, TaskPlan, TaskStatus } from "../domain/tasks.js";
 import type { ExternalAction, RuntimeActivity } from "../domain/execution.js";
 import type { WorkspaceInstance } from "../domain/execution.js";
 import type {
@@ -88,6 +88,12 @@ export interface SchedulerPolicies {
   postExecution: PostExecutionPolicy;
   concurrency: ConcurrencyPolicy;
 }
+/** What the scheduler needs to run the Tasks of a plan. */
+export interface TaskExecution {
+  plans: TaskPlanStore;
+  /** The prompt of one Task (rules excluded: they travel as the instructions). */
+  context(work: Work, task: Task, plan: TaskPlan): string;
+}
 /** The slice of the plan store the scheduler needs to start Tasks. */
 export interface TaskPlanStore {
   getPlan(workId: string): TaskPlan;
@@ -125,7 +131,7 @@ export class ExecutionScheduler {
       concurrency: new SerialWorkConcurrency(),
     },
     private readonly loginLeases: readonly AgentLoginLease[] = [],
-    private readonly plans?: TaskPlanStore,
+    private readonly tasks?: TaskExecution,
   ) {
     this.config = structuredClone(config);
     this.outboxDelivery = new OutboxDelivery({
@@ -422,7 +428,7 @@ export class ExecutionScheduler {
    * insert and the status move heals on the next tick.
    */
   private startTasks(): void {
-    const plans = this.plans;
+    const plans = this.tasks?.plans;
     if (!plans || this.draining) return;
     const now = new Date(this.clock()).toISOString();
     const active = this.repository
@@ -466,6 +472,55 @@ export class ExecutionScheduler {
       }
     }
   }
+  /** A Task's context is its own prompt; any other execution gets the Work's input history. */
+  private contextOf(
+    work: Work,
+    execution: ScheduledExecution,
+    resuming: boolean,
+    consumedThrough: number,
+  ): string {
+    const plans = this.tasks?.plans;
+    if (execution.taskId && this.tasks && plans) {
+      const plan = plans.getPlan(work.id);
+      const task = plan.tasks.find((candidate) => candidate.id === execution.taskId);
+      if (task) return this.tasks.context(work, task, plan);
+    }
+    return this.policies.context.build(
+      this.repository.listInputs(work.id),
+      this.repository.listExecutions(work.id),
+      execution.inputWatermark,
+      this.config.contextMaxChars,
+      resuming,
+      consumedThrough,
+    );
+  }
+  /**
+   * A finished Task execution settles its Task. A failed Task keeps the Work waiting while other Tasks can still
+   * run, and needs attention only when nothing is left to start or run. Runs outside the execution claim.
+   */
+  private settleTask(execution: ScheduledExecution, outcome: "done" | "failed"): void {
+    const plans = this.tasks?.plans;
+    if (!plans || !execution.taskId) return;
+    const now = new Date(this.clock()).toISOString();
+    try {
+      const plan = plans.moveTask(execution.workId, execution.taskId, outcome, now);
+      if (outcome !== "failed") return;
+      const work = this.repository.getWork(execution.workId);
+      if (!work || !openStates.includes(work.status)) return;
+      const moving = plan.tasks.some(
+        (task) => task.status === "running" || task.status === "ready",
+      );
+      if (!moving && work.status !== "needs_attention") {
+        work.status = "needs_attention";
+        this.repository.saveWorkState(work);
+      } else if (moving && ["failed", "needs_attention"].includes(work.status)) {
+        work.status = "waiting";
+        this.repository.saveWorkState(work);
+      }
+    } catch {
+      this.lastError = "Task status update requires reconciliation";
+    }
+  }
   private queued(
     workId: string,
     sessionId: string,
@@ -507,6 +562,7 @@ export class ExecutionScheduler {
     let allocated = false;
     let cleanupFailed = false;
     let progressTail: Promise<void> = Promise.resolve();
+    let settle = null as "done" | "failed" | null;
     const activity = (event: RuntimeActivity) => {
       let source: Work | undefined;
       const accepted = this.repository.withExecutionClaim(execution.id, owner, this.clock(), () => {
@@ -662,11 +718,9 @@ export class ExecutionScheduler {
         prepared.environment.id,
         valid,
       );
-      request.context = this.policies.context.build(
-        this.repository.listInputs(work.id),
-        this.repository.listExecutions(work.id),
-        execution.inputWatermark,
-        this.config.contextMaxChars,
+      request.context = this.contextOf(
+        work,
+        execution,
         continuity === "resume",
         session.consumedThrough,
       );
@@ -707,14 +761,7 @@ export class ExecutionScheduler {
           handle: null,
           handleEnvironmentId: null,
         } as ExecutionSession;
-        request.context = this.policies.context.build(
-          this.repository.listInputs(work.id),
-          this.repository.listExecutions(work.id),
-          execution.inputWatermark,
-          this.config.contextMaxChars,
-          false,
-          session.consumedThrough,
-        );
+        request.context = this.contextOf(work, execution, false, session.consumedThrough);
         signal.throwIfAborted();
         if (
           !this.repository.withExecutionClaim(execution.id, owner, this.clock(), () => {
@@ -771,7 +818,9 @@ export class ExecutionScheduler {
         this.repository.saveExecution(current);
         this.saveSessionOf(session, execution);
         this.repository.saveWorkState(freshWork);
+        if (current.status === "succeeded") settle = "done";
       });
+      if (settle) this.settleTask(execution, settle);
     } catch (error) {
       // Before retrying or accepting a stale completion, stop any possibly live command.
       await this.bounded(progressTail, signal).catch(() => {});
@@ -823,24 +872,23 @@ export class ExecutionScheduler {
             (!signal.aborted || this.shutdown.signal.aborted)
               ? this.policies.retry.delay(failure, current.attempt, this.config)
               : null;
-          work.status =
-            delay !== null
-              ? "waiting"
-              : invoked || recovering || cleanupFailed
-                ? "needs_attention"
-                : "failed";
+          // A Task failure must not stop its siblings: `settleTask` decides the Work status once the plan is known.
+          if (delay !== null) work.status = "waiting";
+          else if (!execution.taskId)
+            work.status = invoked || recovering || cleanupFailed ? "needs_attention" : "failed";
           this.repository.saveWorkState(work);
-          if (delay !== null)
-            this.repository.insertExecution(
-              this.queued(
-                work.id,
-                session.id,
-                current.inputWatermark,
-                current.attempt + 1,
-                this.clock() + delay,
-              ),
+          if (delay !== null) {
+            const retry = this.queued(
+              work.id,
+              session.id,
+              current.inputWatermark,
+              current.attempt + 1,
+              this.clock() + delay,
             );
-          else {
+            if (execution.taskId) retry.taskId = execution.taskId;
+            this.repository.insertExecution(retry);
+          } else {
+            settle = "failed";
             this.enqueuePostExecution(
               work,
               current,
@@ -851,6 +899,7 @@ export class ExecutionScheduler {
           }
         }
       });
+      if (settle) this.settleTask(execution, settle);
     } finally {
       clearInterval(heartbeat);
       // The runtime has already written the refreshed login back; only now can another run start.
