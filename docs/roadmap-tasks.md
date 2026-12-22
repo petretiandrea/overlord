@@ -166,6 +166,57 @@ Goal: an agent that receives tasks from Linear/UI/GitHub, works in a prepared sa
 
 ---
 
+## P4 — AI software factory (design v3)
+
+Source: [design v3](guida/design-v3.md) and ADRs 0015 to 0021 (all proposed). Order follows the dependencies:
+each task needs the ones before it. T12 (Following PRs) and T08 (Planning with approval) are superseded by T25
+and T21; T13 (Costs and limits) is extended by T22.
+
+### T20 Task model and plan operations (ADR 0015)
+
+- [ ] Tables for Tasks and requirements; plan revision with compare-and-set; plan operations tool replaces `update_work_plan`
+- [ ] `Execution.taskId`; one implicit Task for a Work with no plan
+- [ ] Ready rule, failure blocking and `needs_attention`; tests on the Task state machine
+
+### T21 Autonomy per step and approval event (ADR 0016)
+
+- [ ] Step modes (`auto | approve | off`) with merge always human; remove `requirePlanApproval`/`requireVerification` as global flags
+- [ ] `approval.granted`/`approval.rejected` event; adapters for console, Linear and chat; reminders, no implicit approval
+
+### T22 Profile and Intake rule (ADR 0017)
+
+- [ ] Profile (autonomy, budget, allowed agents, coordinator, default environment, repository overrides) and Intake rule replace the Binding
+- [ ] Live read of autonomy and budget on running Works; manual start picks a Profile
+- [ ] Budget counts all Tasks and correction Tasks
+
+### T23 Parallel execution and integration (ADR 0015, 0018)
+
+- [ ] Scheduler without `serial_per_work`: global cap, per-Work limit, Codex lease, shared budget
+- [ ] Workspace, environment lease and session keyed by Task; isolated checkout per Task
+- [ ] Deterministic integration of Task branches, one at a time per checkout; conflict state and retry; verification gate on the integrated HEAD
+
+### T24 Requirements (design v3, section 5)
+
+- [ ] Requirement rows (id, text, open/done/waived), tools to draft and approve, advice and non-blocking warnings
+- [ ] Editing a requirement flags the plan as maybe stale
+
+### T25 Feedback signals (ADR 0021)
+
+- [ ] PR signals as ordinary events through intake and Profile; correction Tasks; cap in the Profile with `needs_attention`
+- [ ] Trusted-sender rule; dedup and coalescing; replaces `PullRequestFollower`
+
+### T26 Agent registry (ADR 0019)
+
+- [ ] Agent, Skill/Playbook and Tool/MCP entities with immutable versions and lifecycle; import/export as files; query by role and capability
+- [ ] Per-Task agent assignment from the plan, limited by the Profile; one session per Task
+
+### T27 Context and memory (ADR 0020)
+
+- [ ] Minimal per-Task prompt assembly; summaries of Task outcomes
+- [ ] Memory console page, optional expiry, size cap
+
+---
+
 ## Execution order
 
 1. T01, T02, T18
@@ -173,6 +224,7 @@ Goal: an agent that receives tasks from Linear/UI/GitHub, works in a prepared sa
 3. T07, T09, T08
 4. T06, T10, T12, T11
 5. T13, T14, T15, T16, T17, T19
+6. T20, T21, T22, T24, then T23, T26, T27, T25
 
 ## Progress log
 
