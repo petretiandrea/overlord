@@ -1,5 +1,6 @@
 import Database from "better-sqlite3";
 import {
+  PlanError,
   applyPlanOperations,
   type PlanOperation,
   type Task,
@@ -58,6 +59,26 @@ export class SqliteTaskRepository {
     return this.db
       .transaction(() => {
         const next = applyPlanOperations(this.getPlan(workId), expectedRevision, operations, now);
+        this.write(next, now);
+        return next;
+      })
+      .immediate();
+  }
+
+  /**
+   * Stores a plan computed from the current one (for example by `planCorrection`), compare-and-set on the
+   * revision it was computed from. Throws `stale_revision` with the current plan when it moved meanwhile.
+   */
+  savePlan(next: TaskPlan, computedFromRevision: number, now: string): TaskPlan {
+    return this.db
+      .transaction(() => {
+        const current = this.getPlan(next.workId);
+        if (current.revision !== computedFromRevision)
+          throw new PlanError(
+            "stale_revision",
+            `Plan is at revision ${current.revision}, not ${computedFromRevision}`,
+            current,
+          );
         this.write(next, now);
         return next;
       })

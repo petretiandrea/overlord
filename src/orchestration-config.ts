@@ -279,6 +279,7 @@ export const orchestrationConfigSchema = z
         requireVerification: z.boolean().default(false),
         requirePlanApproval: z.boolean().default(false),
         maxFollowUps: z.number().int().min(0).max(20).default(3),
+        feedbackOwners: z.array(z.string().min(1).max(100)).max(50).default([]),
         github: z
           .strictObject({
             permissions: permissionSet.default({ contents: "write", pull_requests: "write" }),
@@ -328,6 +329,7 @@ export const orchestrationConfigSchema = z
         requireVerification: false,
         requirePlanApproval: false,
         maxFollowUps: 3,
+        feedbackOwners: [],
         playbooks: [],
         github: { permissions: { contents: "write", pull_requests: "write" } as const },
         channels: {},

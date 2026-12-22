@@ -187,6 +187,8 @@ export interface ExecutionConfig {
   requirePlanApproval?: boolean;
   /** Max times review/CI events on a PR may reopen a Work (default 3). */
   maxFollowUps?: number;
+  /** GitHub logins whose PR feedback may start work; empty means repository members only (ADR 0021). */
+  feedbackOwners?: string[];
   /** Per-Work limits; when exceeded the next execution is denied and the Work needs attention. */
   budget?: WorkBudget;
   playbooks?: Playbook[];

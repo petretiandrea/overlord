@@ -1,6 +1,14 @@
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import express from "express";
-import type { ExecutionConfig } from "@overlord/core/domain";
+import {
+  PlanError,
+  isTrustedSender,
+  planCorrection,
+  type ExecutionConfig,
+  type FeedbackSignal,
+  type SignalKind,
+} from "@overlord/core/domain";
+import type { SqliteTaskRepository } from "@overlord/core/adapters/sqlite-tasks";
 import type { SqliteExecutionRepository } from "@overlord/core/adapters/sqlite-executions";
 
 export interface FollowResult {
@@ -18,6 +26,12 @@ export class PullRequestFollower {
     private readonly repository: SqliteExecutionRepository,
     private readonly followUp: (workId: string, prompt: string, key: string) => Promise<unknown>,
     private readonly config: () => ExecutionConfig,
+    private readonly options: {
+      /** When present, trusted feedback becomes a correction Task and untrusted senders never start work. */
+      plans?: SqliteTaskRepository;
+      newId?: () => string;
+      now?: () => Date;
+    } = {},
   ) {}
 
   async handle(event: string, delivery: string, payload: Payload): Promise<FollowResult> {
@@ -28,6 +42,8 @@ export class PullRequestFollower {
     const found = this.find(repo, numbers);
     if (!found) return { status: "ignored", reason: "no work owns this pull request" };
     const { work, index } = found;
+    const plans = this.options.plans;
+    if (plans) return this.handleSignal(plans, work.id, event, delivery, payload, prompt);
     const limit = this.config().maxFollowUps ?? 3;
     if ((work.pullRequests![index].followUps ?? 0) >= limit)
       return { status: "ignored", reason: "follow-up limit reached", workId: work.id };
@@ -46,6 +62,80 @@ export class PullRequestFollower {
       };
     }
     return { status: "followed", workId: work.id };
+  }
+
+  /** ADR 0021: the signal is trusted or it is ignored; a trusted one becomes a correction Task. */
+  private async handleSignal(
+    plans: SqliteTaskRepository,
+    workId: string,
+    event: string,
+    delivery: string,
+    payload: Payload,
+    prompt: string,
+  ): Promise<FollowResult> {
+    const signal = this.signal(event, delivery, payload, prompt);
+    if (!isTrustedSender(signal, { owners: this.config().feedbackOwners ?? [] }))
+      return { status: "ignored", reason: "untrusted sender", workId };
+    const now = (this.options.now ?? (() => new Date()))().toISOString();
+    const cap = this.config().maxFollowUps ?? 3;
+    const current = plans.getPlan(workId);
+    const result = planCorrection(current, signal, {
+      now,
+      newId: this.options.newId ?? (() => "fix-" + randomUUID().slice(0, 8)),
+      maxCorrections: cap,
+    });
+    if (result.action === "cap_reached") {
+      this.repository.transaction(() => {
+        const fresh = this.repository.getWork(workId)!;
+        if (["open", "in_progress", "waiting"].includes(fresh.status)) {
+          fresh.status = "needs_attention";
+          this.repository.saveWorkState(fresh);
+        }
+      });
+      return { status: "ignored", reason: result.reason, workId };
+    }
+    try {
+      plans.savePlan(result.plan, current.revision, now);
+    } catch (error) {
+      if (error instanceof PlanError)
+        return { status: "ignored", reason: "plan changed meanwhile: retry", workId };
+      throw error;
+    }
+    try {
+      await this.followUp(workId, prompt, "github:" + delivery);
+    } catch (error) {
+      return {
+        status: "ignored",
+        reason: error instanceof Error ? error.message : "follow-up failed",
+        workId,
+      };
+    }
+    return { status: "followed", workId };
+  }
+
+  private signal(event: string, delivery: string, p: Payload, text: string): FeedbackSignal {
+    const kind: SignalKind =
+      event === "check_run"
+        ? "ci_failure"
+        : event === "pull_request_review"
+          ? "review"
+          : event === "pull_request_review_comment"
+            ? "review_comment"
+            : "comment";
+    const number = this.numbers(event, p)[0] ?? 0;
+    return {
+      repository: String(p.repository?.full_name ?? ""),
+      pullRequest: number,
+      kind,
+      sender: {
+        login: String(p.sender?.login ?? ""),
+        type: String(p.sender?.type ?? ""),
+        association: String(p.review?.author_association ?? p.comment?.author_association ?? ""),
+      },
+      text: text.slice(0, 1500),
+      delivery,
+      at: new Date().toISOString(),
+    };
   }
 
   private find(repo: string, numbers: number[]) {

@@ -61,7 +61,11 @@ export function planCorrection(
   const coalesceMs = options.coalesceMs ?? FEEDBACK_DEFAULTS.coalesceMs;
   const maxCorrections = options.maxCorrections ?? FEEDBACK_DEFAULTS.maxCorrections;
   const tag = marker(signal);
-  const entry = `[${signal.kind}] ${signal.sender.login}: ${signal.text}`;
+  const seen = `<${signal.delivery}>`;
+  const entry = `[${signal.kind}] ${signal.sender.login}: ${signal.text} ${seen}`;
+  // Redelivery of the same event never creates or grows a Task twice.
+  const already = plan.tasks.find((task) => isCorrection(task) && task.notes.includes(seen));
+  if (already) return { action: "coalesced", taskId: already.id, plan };
   const open = plan.tasks.find(
     (task) =>
       isCorrection(task) &&

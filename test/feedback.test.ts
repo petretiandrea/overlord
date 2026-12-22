@@ -101,11 +101,19 @@ test("close signals on the same PR coalesce into the Task that has not started",
   });
   assert.equal(late.action, "created");
   assert.equal(late.plan.tasks.length, 2);
-  const otherPr = planCorrection(second.plan, signal({ pullRequest: 8 }), {
+  const otherPr = planCorrection(second.plan, signal({ pullRequest: 8, delivery: "d9" }), {
     now: at(61),
     newId: next,
   });
   assert.equal(otherPr.action, "created");
+});
+
+test("the same delivery never creates or grows a Task twice", () => {
+  const next = ids();
+  const first = planCorrection(empty, signal(), { now: T0, newId: next });
+  const again = planCorrection(first.plan, signal(), { now: at(5), newId: next });
+  assert.equal(again.action, "coalesced");
+  assert.equal(again.plan, first.plan);
 });
 
 test("a Task that already started is not coalesced into", () => {
@@ -125,7 +133,7 @@ test("the correction cap leaves the plan untouched and says why", () => {
   const next = ids();
   let plan = empty;
   for (let i = 0; i < 2; i++) {
-    const r = planCorrection(plan, signal({ pullRequest: i + 1 }), {
+    const r = planCorrection(plan, signal({ pullRequest: i + 1, delivery: `d${i}` }), {
       now: T0,
       newId: next,
       maxCorrections: 2,
@@ -133,7 +141,7 @@ test("the correction cap leaves the plan untouched and says why", () => {
     assert.equal(r.action, "created");
     plan = r.plan;
   }
-  const capped = planCorrection(plan, signal({ pullRequest: 9 }), {
+  const capped = planCorrection(plan, signal({ pullRequest: 9, delivery: "d99" }), {
     now: T0,
     newId: next,
     maxCorrections: 2,
