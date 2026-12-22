@@ -4,11 +4,14 @@ import type { SqliteExecutionRepository } from "@overlord/core/adapters/sqlite-e
 import {
   ExecutionFailure,
   PlanError,
+  RequirementError,
+  requirementWarnings,
   parsePlanOperations,
   type RepositoryCheckout,
   type Work,
 } from "@overlord/core/domain";
 import type { SqliteTaskRepository } from "@overlord/core/adapters/sqlite-tasks";
+import type { SqliteRequirementRepository } from "@overlord/core/adapters/sqlite-requirements";
 import type { LinearClient } from "@overlord/linear";
 import type { EnvironmentChecks } from "./checks.js";
 import type { PlanApproval } from "./approval.js";
@@ -88,6 +91,31 @@ const editPlanTool: ExecutionTool = {
     ["expectedRevision", "operations"],
   ),
 };
+const requirementTools: ExecutionTool[] = [
+  {
+    name: "propose_requirements",
+    description:
+      "Propose the acceptance criteria of this Work as short, verifiable statements (for example: WHEN the user clicks X THE SYSTEM SHALL do Y). Replaces the open proposal; requirements already done or waived are kept. The owner approves them before planning when that step needs approval.",
+    inputSchema: schema({ items: { type: "array", minItems: 1, maxItems: 50, items: string } }, [
+      "items",
+    ]),
+  },
+  {
+    name: "update_requirement",
+    description:
+      "Update one requirement: change its text, link recorded verification ids, or mark it done with an evidence note (what you checked). Waiving a requirement is the owner's decision, not yours.",
+    inputSchema: schema(
+      {
+        id: string,
+        text: string,
+        status: { type: "string", enum: ["open", "done"] },
+        evidence: string,
+        checkRefs: { type: "array", items: string, maxItems: 20 },
+      },
+      ["id"],
+    ),
+  },
+];
 const pullRequestTool: ExecutionTool = {
   name: "create_pull_request",
   description:
@@ -134,6 +162,7 @@ export class WorkTools {
       signal: AbortSignal,
     ) => Promise<RepositoryCheckout>,
     private readonly plans?: SqliteTaskRepository,
+    private readonly requirements?: SqliteRequirementRepository,
   ) {}
   list(_work: Work): ExecutionTool[] {
     return [
@@ -141,6 +170,7 @@ export class WorkTools {
       ...(this.checks?.hasVerification(_work) ? [verificationTool] : []),
       ...(this.approval?.required() ? [approvalTool] : []),
       ...(this.plans ? [editPlanTool] : []),
+      ...(this.requirements ? requirementTools : []),
       ...(this.knowledge ? [noteTool] : []),
       pullRequestTool,
     ];
@@ -191,7 +221,59 @@ export class WorkTools {
         plan: work.plan ?? null,
         verifications: work.verifications ?? [],
         ...(this.plans && { tasks: this.plans.getPlan(work.id) }),
+        ...(this.requirements && { requirements: this.requirements.list(work.id) }),
       };
+    if (name === "propose_requirements") {
+      const items = args.items;
+      if (!Array.isArray(items) || !items.length || items.some((item) => typeof item !== "string"))
+        throw new Error("Invalid items");
+      try {
+        const list = this.requirements!.propose(
+          work.id,
+          (items as string[]).map((text) => ({ text })),
+          new Date().toISOString(),
+        );
+        return { ok: true, requirements: list, warnings: requirementWarnings(list) };
+      } catch (error) {
+        if (error instanceof RequirementError)
+          return { ok: false, code: error.code, message: error.message };
+        throw error;
+      }
+    }
+    if (name === "update_requirement") {
+      const id = field("id", true, 80);
+      const status = args.status;
+      if (status !== undefined && status !== "open" && status !== "done")
+        throw new Error("Invalid status");
+      const refs = args.checkRefs;
+      if (
+        refs !== undefined &&
+        (!Array.isArray(refs) || refs.some((ref) => typeof ref !== "string"))
+      )
+        throw new Error("Invalid checkRefs");
+      const now = new Date().toISOString();
+      try {
+        const list = this.requirements!.update(
+          work.id,
+          id!,
+          {
+            ...(args.text !== undefined && { text: field("text", true, 1000)! }),
+            ...(status !== undefined && { status }),
+            ...(args.evidence !== undefined && { evidence: field("evidence", true, 2000)! }),
+            ...(refs !== undefined && { checkRefs: refs as string[] }),
+          },
+          "agent",
+          now,
+        );
+        // A changed requirement flags the Tasks that serve it; nothing is blocked.
+        this.plans?.flagForRequirement(work.id, id!, now);
+        return { ok: true, requirements: list, warnings: requirementWarnings(list) };
+      } catch (error) {
+        if (error instanceof RequirementError)
+          return { ok: false, code: error.code, message: error.message };
+        throw error;
+      }
+    }
     if (name === "edit_plan") {
       const revision = args.expectedRevision;
       if (typeof revision !== "number" || !Number.isInteger(revision) || revision < 0)

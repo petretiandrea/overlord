@@ -201,8 +201,9 @@ and T21; T13 (Costs and limits) is extended by T22.
 
 ### T24 Requirements (design v3, section 5)
 
-- [ ] Requirement rows (id, text, open/done/waived), tools to draft and approve, advice and non-blocking warnings
-- [ ] Editing a requirement flags the plan as maybe stale
+- [x] Requirement rows (id, text, open/done/waived) in `orchestration_requirements`; agent tools `propose_requirements` and `update_requirement` (done needs evidence or a linked check, waiving is the owner's); non-blocking warnings; tests in `test/requirements*.test.ts` and `test/requirement-tools.test.ts`
+- [ ] Owner side (approve, waive, edit from the console and Linear) comes with the approval event of T21
+- [x] Editing a requirement flags the Tasks that serve it as `maybe_stale` (revision unchanged, nothing blocked)
 
 ### T25 Feedback signals (ADR 0021)
 
