@@ -19,10 +19,11 @@ export class SqliteExecutionRepository
       CREATE TABLE IF NOT EXISTS orchestration_executions (
         id TEXT PRIMARY KEY, work_id TEXT NOT NULL REFERENCES orchestration_works(id),
         status TEXT NOT NULL, available_at INTEGER NOT NULL, lease_owner TEXT, lease_until INTEGER,
-        record TEXT NOT NULL
+        record TEXT NOT NULL, task_id TEXT NOT NULL DEFAULT ''
       );
-      CREATE UNIQUE INDEX IF NOT EXISTS orchestration_one_pending_execution
-        ON orchestration_executions(work_id) WHERE status IN ('queued','provisioning','running');
+      -- One pending execution per Work and Task; executions without a Task share the empty Task, so they stay serial.
+      CREATE UNIQUE INDEX IF NOT EXISTS orchestration_one_pending_per_task
+        ON orchestration_executions(work_id, task_id) WHERE status IN ('queued','provisioning','running');
       CREATE INDEX IF NOT EXISTS orchestration_execution_queue ON orchestration_executions(status,available_at);
       CREATE TABLE IF NOT EXISTS orchestration_outbox (
         id TEXT PRIMARY KEY, work_id TEXT NOT NULL REFERENCES orchestration_works(id),
@@ -90,7 +91,9 @@ export class SqliteExecutionRepository
   }
   insertExecution(execution: ScheduledExecution): void {
     this.db
-      .prepare("INSERT INTO orchestration_executions VALUES (?,?,?,?,?,?,?)")
+      .prepare(
+        "INSERT INTO orchestration_executions(id,work_id,status,available_at,lease_owner,lease_until,record,task_id) VALUES (?,?,?,?,?,?,?,?)",
+      )
       .run(
         execution.id,
         execution.workId,
@@ -99,6 +102,7 @@ export class SqliteExecutionRepository
         execution.lease?.owner ?? null,
         execution.lease ? Date.parse(execution.lease.expiresAt) : null,
         JSON.stringify(execution),
+        execution.taskId ?? "",
       );
   }
   saveExecution(execution: ScheduledExecution): void {
