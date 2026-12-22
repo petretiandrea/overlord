@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<title>PROTOTYPE - Più agent su un Work</title>
+<style>
+  :root { --accent:#2f5bea; --ink:#1c2230; --mute:#6b7385; --line:#e3e6ee; --bg:#f7f8fb; --ok:#1d8a4f; --warn:#b7791f; --bad:#c0392b; }
+  * { box-sizing:border-box; }
+  body { font:15px/1.5 system-ui,Segoe UI,sans-serif; color:var(--ink); background:var(--bg); margin:0; padding:32px; max-width:1100px; margin:auto; }
+  h1 { font-size:22px; margin:0 0 4px; } h2 { font-size:15px; margin:0 0 10px; text-transform:uppercase; letter-spacing:.04em; color:var(--mute); }
+  .tag { display:inline-block; background:#fff3cd; color:#7a5b00; padding:1px 8px; border-radius:99px; font-size:12px; margin-left:8px; }
+  .q { background:#fff; border:1px solid var(--line); border-left:4px solid var(--accent); padding:12px 16px; border-radius:6px; margin:16px 0 24px; }
+  .panel { background:#fff; border:1px solid var(--line); border-radius:8px; padding:16px; margin-bottom:20px; }
+  .kv { display:grid; grid-template-columns:repeat(4,1fr); gap:12px; }
+  .kv div span { display:block; font-size:12px; color:var(--mute); } .kv div b { font-size:17px; }
+  table { width:100%; border-collapse:collapse; font-size:14px; }
+  th,td { text-align:left; padding:7px 8px; border-bottom:1px solid var(--line); vertical-align:middle; }
+  th { font-size:12px; color:var(--mute); font-weight:600; }
+  .st { padding:1px 8px; border-radius:99px; font-size:12px; font-weight:600; background:#eceff6; }
+  .st.running { background:#dbe6ff; color:var(--accent); } .st.done { background:#d9f2e3; color:var(--ok); }
+  .st.failed,.st.conflict { background:#fadbd8; color:var(--bad); } .st.ready { background:#fff3cd; color:var(--warn); }
+  .st.blocked { background:#eee; color:var(--mute); }
+  button { font:inherit; font-size:13px; border:1px solid var(--line); background:#fff; padding:5px 10px; border-radius:6px; cursor:pointer; }
+  button:hover { border-color:var(--accent); color:var(--accent); } button.primary { background:var(--accent); color:#fff; border-color:var(--accent); }
+  button.step { margin:3px 6px 3px 0; } button.step.next { background:var(--accent); color:#fff; } button.step.used { opacity:.45; }
+  input,select { font:inherit; font-size:13px; padding:5px 8px; border:1px solid var(--line); border-radius:6px; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin:6px 0; }
+  .tabs { display:flex; gap:4px; flex-wrap:wrap; margin-bottom:12px; }
+  .tabs button.on { background:var(--ink); color:#fff; border-color:var(--ink); }
+  .log { font:13px/1.45 ui-monospace,Consolas,monospace; max-height:240px; overflow:auto; background:#fbfbfd; border:1px solid var(--line); border-radius:6px; padding:8px 10px; }
+  .log .err { color:var(--bad); } .log .new { background:#fff8d6; }
+  .hint { color:var(--mute); font-size:13px; }
+</style>
+</head>
+<body>
+<h1>Più agent su un Work <span class="tag">PROTOTYPE, da buttare</span></h1>
+<div class="q"><b>Domanda.</b> Se un Work si scompone in Task con dipendenze e più agent lavorano in parallelo, queste regole reggono i casi difficili?
+(1) ogni Task gira in una propria esecuzione e su un proprio branch; (2) gli agent non si parlano: cooperano solo tramite lo stato del Work (piano, esito dei Task);
+(3) limiti: massimo globale, massimo per Work, un solo Task Codex alla volta (lease del login), budget unico per il Work;
+(4) il piano si modifica con revisione attesa (compare-and-set); (5) un Task che tocca gli stessi file di uno già integrato entra in conflitto.
+Provale in <i>Prova libera</i> o seguendo uno scenario guidato.</div>
+
+<div class="panel"><h2>Stato del Work</h2><div id="work" class="kv"></div></div>
+<div class="panel"><h2>Task</h2><div id="tasks"></div></div>
+
+<div class="panel">
+  <h2>Scenari guidati</h2>
+  <div class="tabs" id="tabs"></div>
+  <p id="sdesc" class="hint"></p>
+  <div id="steps"></div>
+</div>
+
+<div class="panel">
+  <h2>Prova libera</h2>
+  <div class="row">
+    <button class="primary" id="run">Avvia scheduler</button>
+    <button id="raise">Alza budget +3</button>
+    <label class="hint">max paralleli per Work <select id="par"><option>1</option><option selected>2</option><option>3</option></select></label>
+    <button id="reset">Azzera tutto</button>
+  </div>
+  <div class="row">
+    <b>Aggiungi Task:</b>
+    <input id="n-title" placeholder="titolo" size="14">
+    <input id="n-deps" placeholder="dipende da (es. T1,T2)" size="18">
+    <select id="n-rt"><option>claude</option><option>codex</option></select>
+    <input id="n-files" placeholder="file toccati (es. auth.ts)" size="20">
+    <label class="hint"><input type="checkbox" id="n-stale"> usa revisione vecchia (piano stantio)</label>
+    <button id="add">Aggiungi</button>
+  </div>
+  <p class="hint">Sui Task in corso: Finisci, Fallisci. Sui Task falliti o in conflitto: Riprova. Sui bloccati: Salta.</p>
+</div>
+
+<div class="panel"><h2>Registro</h2><div class="log" id="log"></div></div>
+
+<script>
+/* ================= LOGICA PURA (liftable): nessun DOM qui dentro ================= */
+const GLOBAL_CAP = 2;
+function initial() {
+  return { work:{ status:'open', budget:5, spent:0, maxParallel:2, rev:0, integrated:0, merged:[] }, tasks:[], log:[], nextId:1 };
+}
+const clone = s => JSON.parse(JSON.stringify(s));
+const files = t => (t.files||'').split(',').map(x=>x.trim()).filter(Boolean);
+const satisfied = t => t.status==='done' || t.status==='skipped';
+function depsOk(s,t){ return t.deps.every(id => { const d=s.tasks.find(x=>x.id===id); return d && satisfied(d); }); }
+function view(s,t){ // stato mostrato
+  if (t.status!=='pending') return t.status;
+  if (t.deps.some(id=>{const d=s.tasks.find(x=>x.id===id); return d && (d.status==='failed'||d.status==='conflict');})) return 'blocked';
+  return depsOk(s,t) ? 'ready' : 'pending';
+}
+function running(s){ return s.tasks.filter(t=>t.status==='running'); }
+function recompute(s){
+  const w=s.work, ts=s.tasks;
+  if (ts.length && ts.every(satisfied)) w.status='completed';
+  else if (ts.some(t=>t.status==='failed'||t.status==='conflict') || w.spent>w.budget) w.status='needs_attention';
+  else w.status = running(s).length ? 'in_progress' : 'open';
+}
+function log(s,msg,err){ s.log.push({msg,err:!!err}); }
+function reduce(state, a){
+  const s = clone(state); s.log.forEach(l=>l.fresh=false); const before=s.log.length;
+  const w=s.work;
+  switch(a.type){
+    case 'ADD_TASK': {
+      if (a.expectedRev !== w.rev) { log(s,`Piano rifiutato: revisione attesa ${a.expectedRev}, attuale ${w.rev}. L'agent deve rileggere il piano.`,true); break; }
+      const deps=(a.deps||[]).filter(Boolean);
+      const bad=deps.find(id=>!s.tasks.some(t=>t.id===id));
+      if (bad) { log(s,`Dipendenza sconosciuta: ${bad}.`,true); break; }
+      if (!a.title) { log(s,'Serve un titolo.',true); break; }
+      const id='T'+(s.nextId++); w.rev++;
+      s.tasks.push({id,title:a.title,deps,runtime:a.runtime||'claude',files:a.files||'',status:'pending',base:null,branch:null});
+      log(s,`Piano rev ${w.rev}: aggiunto ${id} "${a.title}" (${a.runtime||'claude'})${deps.length?' dopo '+deps.join(','):''}.`); break; }
+    case 'RUN': {
+      if (w.status==='completed'||w.status==='needs_attention') { log(s,`Lo scheduler non avvia nulla: il Work è ${w.status}.`,true); break; }
+      let started=0;
+      for (const t of s.tasks) {
+        if (t.status!=='pending' || !depsOk(s,t)) continue;
+        const cap=Math.min(GLOBAL_CAP,w.maxParallel);
+        if (running(s).length>=cap) { log(s,`${t.id} pronto ma i posti sono pieni (${running(s).length}/${cap}).`); continue; }
+        if (t.runtime==='codex' && running(s).some(x=>x.runtime==='codex')) { log(s,`${t.id} (Codex) aspetta: il login Codex è già usato da un altro Task.`); continue; }
+        t.status='running'; t.base=w.integrated; t.branch='task/'+t.id.toLowerCase(); started++;
+        log(s,`${t.id} avviato: esecuzione propria, branch ${t.branch}, parte dallo stato integrato #${w.integrated}.`);
+      }
+      if (!started) log(s,'Nessun Task avviato.');
+      break; }
+    case 'FINISH': {
+      const t=s.tasks.find(x=>x.id===a.id);
+      if (!t||t.status!=='running') { log(s,`${a.id} non è in corso: niente da finire.`,true); break; }
+      const cost=a.cost??1; w.spent+=cost;
+      const clash=w.merged.find(m=>m.at>t.base && m.files.some(f=>files(t).includes(f)));
+      if (clash) { t.status='conflict'; log(s,`${t.id} in CONFLITTO: tocca ${clash.files.filter(f=>files(t).includes(f)).join(',')} già integrato da ${clash.id} dopo la sua partenza. Serve un nuovo tentativo sopra lo stato aggiornato.`,true); }
+      else { t.status='done'; w.integrated++; w.merged.push({id:t.id,files:files(t),at:w.integrated}); log(s,`${t.id} finito e integrato (#${w.integrated}). Costo ${cost}.`); }
+      if (w.spent>w.budget) log(s,`Budget superato (${w.spent}/${w.budget}): nessun nuovo Task finché non lo alzi.`,true);
+      break; }
+    case 'FAIL': {
+      const t=s.tasks.find(x=>x.id===a.id);
+      if (!t||t.status!=='running') { log(s,`${a.id} non è in corso.`,true); break; }
+      t.status='failed'; w.spent+=1; log(s,`${t.id} fallito. I Task che ne dipendono restano bloccati.`,true); break; }
+    case 'RETRY': {
+      const t=s.tasks.find(x=>x.id===a.id);
+      if (!t||!['failed','conflict'].includes(t.status)) { log(s,`${a.id} non si può riprovare.`,true); break; }
+      t.status='pending'; t.base=null; log(s,`${t.id} rimesso in coda: ripartirà dallo stato integrato attuale.`); break; }
+    case 'SKIP': {
+      const t=s.tasks.find(x=>x.id===a.id);
+      if (!t||satisfied(t)||t.status==='running') { log(s,`${a.id} non si può saltare ora.`,true); break; }
+      t.status='skipped'; log(s,`${t.id} saltato: conta come soddisfatto per le dipendenze.`); break; }
+    case 'RAISE_BUDGET': w.budget+=3; log(s,`Budget alzato a ${w.budget}.`); break;
+    case 'SET_PAR': w.maxParallel=a.n; log(s,`Massimo paralleli per Work: ${a.n}.`); break;
+  }
+  recompute(s);
+  s.log.forEach((l,i)=>l.fresh=i>=before);
+  return s;
+}
+/* ================= SHELL (usa e getta) ================= */
+let S=initial();
+const $=id=>document.getElementById(id);
+const add=(title,deps,runtime,files)=>({type:'ADD_TASK',title,deps,runtime,files,expectedRev:'auto'});
+function exec(a){ if (a.type==='ADD_TASK' && a.expectedRev==='auto') a={...a,expectedRev:S.work.rev}; S=reduce(S,a); render(); }
+const SCEN=[
+ {name:'Percorso felice', desc:'Due Task indipendenti partono insieme, il terzo aspetta entrambi. Guarda: i posti occupati e quando parte T3.',
+  setup:[add('Modello dati',[],'claude','db.ts'),add('API',[],'claude','api.ts'),add('Integrazione',['T1','T2'],'claude','app.ts')],
+  steps:[['Avvia scheduler',{type:'RUN'}],['Finisci T1',{type:'FINISH',id:'T1'}],['Finisci T2',{type:'FINISH',id:'T2'}],['Avvia scheduler',{type:'RUN'}],['Finisci T3',{type:'FINISH',id:'T3'}]]},
+ {name:'Due Task Codex', desc:'Due Task Codex pronti insieme, ma il login Codex è uno solo. Guarda: il secondo aspetta anche se c\'è posto libero.',
+  setup:[add('Refactor A',[],'codex','a.ts'),add('Refactor B',[],'codex','b.ts'),add('Docs',[],'claude','docs.md')],
+  steps:[['Avvia scheduler',{type:'RUN'}],['Finisci T1',{type:'FINISH',id:'T1'}],['Avvia scheduler',{type:'RUN'}]]},
+ {name:'Stessi file', desc:'Due Task in parallelo modificano lo stesso file. Il primo che finisce passa, il secondo va in conflitto. Guarda cosa succede al Work e come si riprende.',
+  setup:[add('Login Google',[],'claude','auth.ts'),add('Login GitHub',[],'claude','auth.ts')],
+  steps:[['Avvia scheduler',{type:'RUN'}],['Finisci T1',{type:'FINISH',id:'T1'}],['Finisci T2',{type:'FINISH',id:'T2'}],['Riprova T2',{type:'RETRY',id:'T2'}],['Avvia scheduler',{type:'RUN'}],['Finisci T2',{type:'FINISH',id:'T2'}]]},
+ {name:'Piano stantio', desc:'Due agent modificano il piano. Il secondo parte da una revisione vecchia e viene rifiutato. Guarda: nessuna sovrascrittura silenziosa.',
+  setup:[add('Base',[],'claude','x.ts')],
+  steps:[['Agent A aggiunge "Test" (rev giusta)',{type:'ADD_TASK',title:'Test',deps:['T1'],runtime:'claude',files:'t.ts',expectedRev:'auto'}],['Agent B aggiunge "Docs" con rev vecchia',{type:'ADD_TASK',title:'Docs',deps:[],runtime:'claude',files:'d.md',expectedRev:0}],['Agent B rilegge e riprova',{type:'ADD_TASK',title:'Docs',deps:[],runtime:'claude',files:'d.md',expectedRev:'auto'}]]},
+ {name:'Fallimento', desc:'Un Task fallisce: i dipendenti restano bloccati e il Work chiede attenzione. Poi lo salti o lo riprovi.',
+  setup:[add('Migrazione',[],'claude','m.sql'),add('Backfill',['T1'],'claude','b.ts'),add('Report',[],'claude','r.md')],
+  steps:[['Avvia scheduler',{type:'RUN'}],['Fallisci T1',{type:'FAIL',id:'T1'}],['Avvia scheduler',{type:'RUN'}],['Salta T1',{type:'SKIP',id:'T1'}],['Avvia scheduler',{type:'RUN'}]]},
+ {name:'Budget', desc:'Il budget del Work vale per tutti i Task insieme. Guarda cosa succede quando lo si supera con più Task in corso.',
+  setup:[add('Task 1',[],'claude','1.ts'),add('Task 2',[],'claude','2.ts'),add('Task 3',[],'claude','3.ts')],
+  steps:[['Avvia scheduler',{type:'RUN'}],['Finisci T1 (costo 4)',{type:'FINISH',id:'T1',cost:4}],['Finisci T2 (costo 3)',{type:'FINISH',id:'T2',cost:3}],['Avvia scheduler',{type:'RUN'}],['Alza budget +3',{type:'RAISE_BUDGET'}],['Avvia scheduler',{type:'RUN'}]]}
+];
+let cur=0, used=[];
+function startScenario(i){ cur=i; used=[]; S=initial(); S=reduce(S,{type:'SET_PAR',n:2}); SCEN[i].setup.forEach(a=>{ if(a.expectedRev==='auto') a={...a,expectedRev:S.work.rev}; S=reduce(S,a); }); S.log=[]; render(); }
+function render(){
+  const w=S.work;
+  $('work').innerHTML=[['Stato',w.status],['Budget',`${w.spent} / ${w.budget}`],['Revisione piano',w.rev],['Task in corso',`${running(S).length} (max ${Math.min(GLOBAL_CAP,w.maxParallel)})`]].map(([k,v])=>`<div><span>${k}</span><b>${v}</b></div>`).join('');
+  $('tasks').innerHTML = S.tasks.length ? `<table><tr><th>Id</th><th>Titolo</th><th>Agent</th><th>Dipende da</th><th>File</th><th>Branch</th><th>Stato</th><th>Azioni</th></tr>`+S.tasks.map(t=>{
+    const v=view(S,t); const acts=[];
+    if(t.status==='running'){acts.push(`<button onclick="exec({type:'FINISH',id:'${t.id}'})">Finisci</button>`,`<button onclick="exec({type:'FAIL',id:'${t.id}'})">Fallisci</button>`);}
+    if(t.status==='failed'||t.status==='conflict') acts.push(`<button onclick="exec({type:'RETRY',id:'${t.id}'})">Riprova</button>`);
+    if(!satisfied(t)&&t.status!=='running') acts.push(`<button onclick="exec({type:'SKIP',id:'${t.id}'})">Salta</button>`);
+    return `<tr><td><b>${t.id}</b></td><td>${t.title}</td><td>${t.runtime}</td><td>${t.deps.join(', ')||'-'}</td><td>${t.files||'-'}</td><td>${t.branch||'-'}</td><td><span class="st ${v}">${v}</span></td><td>${acts.join(' ')}</td></tr>`;}).join('')+`</table>` : '<p class="hint">Nessun Task. Aggiungine uno o scegli uno scenario.</p>';
+  $('tabs').innerHTML=SCEN.map((s,i)=>`<button class="${i===cur?'on':''}" onclick="startScenario(${i})">${s.name}</button>`).join('');
+  $('sdesc').textContent=SCEN[cur].desc;
+  const nextIdx=SCEN[cur].steps.findIndex((_,i)=>!used.includes(i));
+  $('steps').innerHTML=SCEN[cur].steps.map(([l],i)=>`<button class="step ${i===nextIdx?'next':''} ${used.includes(i)?'used':''}" onclick="stepRun(${i})">${i+1}. ${l}</button>`).join('');
+  $('log').innerHTML=S.log.map(l=>`<div class="${l.err?'err':''} ${l.fresh?'new':''}">${l.msg}</div>`).join('')||'<span class="hint">Vuoto.</span>';
+  $('log').scrollTop=1e9;
+}
+function stepRun(i){ used.push(i); exec(SCEN[cur].steps[i][1]); }
+$('run').onclick=()=>exec({type:'RUN'});
+$('raise').onclick=()=>exec({type:'RAISE_BUDGET'});
+$('par').onchange=e=>exec({type:'SET_PAR',n:+e.target.value});
+$('reset').onclick=()=>{ S=initial(); used=[]; $('par').value='2'; render(); };
+$('add').onclick=()=>{ exec({type:'ADD_TASK',title:$('n-title').value.trim(),deps:$('n-deps').value.split(',').map(x=>x.trim()).filter(Boolean),runtime:$('n-rt').value,files:$('n-files').value,expectedRev:$('n-stale').checked?S.work.rev-1:'auto'}); $('n-title').value=''; };
+startScenario(0);
+</script>
+</body>
+</html>
