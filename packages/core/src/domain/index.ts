@@ -4,3 +4,4 @@ export * from "./environment-policy.js";
 export * from "./execution-policy.js";
 export * from "./recovery.js";
 export * from "./tasks.js";
+export * from "./requirements.js";
