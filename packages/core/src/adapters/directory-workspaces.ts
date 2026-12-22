@@ -24,10 +24,13 @@ export class DirectoryWorkspaces implements WorkspaceManager {
       throw error;
     }
   }
-  private async paths(workId: string) {
+  /** A Task's workspace is separate from the Work's own and from every other Task's. */
+  private async paths(workId: string, taskId?: string) {
     await mkdir(this.root, { recursive: true, mode: 0o700 });
     await mkdir(this.archiveRoot, { recursive: true, mode: 0o700 });
-    const key = createHash("sha256").update(workId).digest("hex");
+    const key = createHash("sha256")
+      .update(taskId ? `${workId}\u0000task:${taskId}` : workId)
+      .digest("hex");
     const directory = join(await realpath(this.root), key);
     const archived = join(await realpath(this.archiveRoot), key);
     for (const path of [directory, archived])
@@ -38,13 +41,14 @@ export class DirectoryWorkspaces implements WorkspaceManager {
         throw new EnvironmentError("policy_denied", "Unsafe workspace directory");
     return { key, directory, archived, location: join(directory, "files") };
   }
-  private async verify(work: Work, directory: string) {
+  private async verify(work: Work, directory: string, taskId?: string) {
     const manifest = join(directory, "workspace.json");
     if ((await lstat(manifest)).isSymbolicLink())
       throw new EnvironmentError("policy_denied", "Unsafe workspace manifest");
     const metadata = JSON.parse(await readFile(manifest, "utf8"));
     if (
       metadata.workId !== work.id ||
+      (metadata.taskId ?? "") !== (taskId ?? "") ||
       JSON.stringify(metadata.definition) !== JSON.stringify(work.route.workspace)
     )
       throw new EnvironmentError("policy_denied", "Workspace owner/definition mismatch");
@@ -56,14 +60,16 @@ export class DirectoryWorkspaces implements WorkspaceManager {
     work: Work,
     definition: WorkspaceDefinition,
     signal: AbortSignal,
+    taskId?: string,
   ): Promise<WorkspaceInstance> {
     signal.throwIfAborted();
     if (definition.provider !== undefined && definition.provider !== "directory")
       throw new EnvironmentError("policy_denied", "Local directory provider required");
-    const paths = await this.paths(work.id);
+    const paths = await this.paths(work.id, taskId);
     const descriptor: WorkspaceInstance = {
       id: paths.key,
       workId: work.id,
+      ...(taskId && { taskId }),
       definitionId: definition.id,
       location: paths.location,
       artifactRef: null,
@@ -82,7 +88,7 @@ export class DirectoryWorkspaces implements WorkspaceManager {
     }
     await writeFile(
       join(paths.directory, "workspace.json"),
-      JSON.stringify({ workId: work.id, definition }),
+      JSON.stringify({ workId: work.id, ...(taskId && { taskId }), definition }),
       { flag: "wx", mode: 0o600 },
     );
     return descriptor;
@@ -93,7 +99,7 @@ export class DirectoryWorkspaces implements WorkspaceManager {
     signal: AbortSignal,
   ): Promise<WorkspaceInstance> {
     signal.throwIfAborted();
-    const paths = await this.paths(work.id);
+    const paths = await this.paths(work.id, workspace.taskId);
     if (
       workspace.id !== paths.key ||
       workspace.workId !== work.id ||
@@ -107,10 +113,10 @@ export class DirectoryWorkspaces implements WorkspaceManager {
     if (active && archived)
       throw new EnvironmentError("conflict", "Both active and archived workspace exist");
     if (archived) {
-      await this.verify(work, paths.archived);
+      await this.verify(work, paths.archived, workspace.taskId);
       await rename(paths.archived, paths.directory);
     }
-    await this.verify(work, paths.directory);
+    await this.verify(work, paths.directory, workspace.taskId);
     return { ...workspace, artifactRef: null, state: "ready" };
   }
   async archive(
@@ -119,7 +125,7 @@ export class DirectoryWorkspaces implements WorkspaceManager {
     signal: AbortSignal,
   ): Promise<WorkspaceInstance> {
     signal.throwIfAborted();
-    const paths = await this.paths(work.id);
+    const paths = await this.paths(work.id, workspace.taskId);
     if (
       workspace.id !== paths.key ||
       workspace.workId !== work.id ||
@@ -130,7 +136,7 @@ export class DirectoryWorkspaces implements WorkspaceManager {
     const archived = await this.exists(paths.archived);
     if (active && archived)
       throw new EnvironmentError("conflict", "Both active and archived workspace exist");
-    await this.verify(work, active ? paths.directory : paths.archived);
+    await this.verify(work, active ? paths.directory : paths.archived, workspace.taskId);
     if (active) await rename(paths.directory, paths.archived);
     return { ...workspace, state: "archived", artifactRef: paths.archived };
   }

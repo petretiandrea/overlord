@@ -114,21 +114,25 @@ export class FakeWorkspaces implements WorkspaceManager {
     work: Work,
     definition: WorkspaceDefinition,
     signal: AbortSignal,
+    taskId?: string,
   ): Promise<WorkspaceInstance> {
     signal.throwIfAborted();
     this.materializations++;
-    this.data.set(work.id, "checkout");
+    const key = taskId ? `${work.id}:${taskId}` : work.id;
+    this.data.set(key, "checkout");
     return {
-      id: `workspace-${work.id}`,
+      id: `workspace-${key}`,
       workId: work.id,
+      ...(taskId && { taskId }),
       definitionId: definition.id,
-      location: `/workspaces/${work.id}`,
+      location: `/workspaces/${key}`,
       artifactRef: null,
     };
   }
   async restore(work: Work, workspace: WorkspaceInstance, signal: AbortSignal) {
     signal.throwIfAborted();
-    if (!this.data.has(work.id) || workspace.workId !== work.id)
+    const key = workspace.taskId ? `${work.id}:${workspace.taskId}` : work.id;
+    if (!this.data.has(key) || workspace.workId !== work.id)
       throw new EnvironmentError("policy_denied", "Workspace missing; manual recovery required");
   }
   async finalize(_work: Work, signal: AbortSignal) {

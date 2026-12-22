@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { EnvironmentService, IngestEvent } from "@overlord/core/application";
 import { SqliteEnvironmentRepository } from "@overlord/core/adapters/sqlite-environments";
+import { SqliteExecutionRepository } from "@overlord/core/adapters/sqlite-executions";
 import { config, event } from "./fixtures/orchestration.js";
 import { FakeBackend, FakeWorkspaces } from "./fixtures/environments.js";
 
@@ -246,6 +247,96 @@ test("an environment can hold one active allocation per Task of a Work", async (
     assert.throws(
       () => repository.saveAllocation({ ...allocation("x"), taskId: "db" }, api, Date.now()),
       /ownership mismatch/,
+    );
+  } finally {
+    await service.close();
+    repository.close();
+  }
+});
+
+test("two Tasks of one Work run in separate environments and workspaces at the same time", async () => {
+  const repository = new SqliteEnvironmentRepository(":memory:");
+  const backend = new FakeBackend();
+  const workspaces = new FakeWorkspaces();
+  const service = new EnvironmentService(
+    repository,
+    new Map([["compute-x", backend]]),
+    workspaces,
+    randomUUID,
+    (input) => input,
+  );
+  const signal = () => AbortSignal.timeout(5000);
+  try {
+    const workId = new IngestEvent(repository, config(), randomUUID).execute(event()).record
+      .workId!;
+    const [api, db, own] = await Promise.all([
+      service.allocate(workId, "api-1", signal(), "api"),
+      service.allocate(workId, "db-1", signal(), "db"),
+      service.allocate(workId, "own-1", signal()),
+    ]);
+    const ids = new Set([api, db, own].map((a) => a.environment.id));
+    assert.equal(ids.size, 3, "one environment per Task");
+    assert.equal(backend.resources.size, 3);
+    assert.deepEqual(
+      [api, db, own].map((a) => a.workspace.taskId),
+      ["api", "db", undefined],
+    );
+    assert.equal(new Set([api, db, own].map((a) => a.workspace.id)).size, 3);
+    assert.equal(service.workspace(workId, "api")?.id, api.workspace.id);
+    assert.equal(service.workspace(workId)?.id, own.workspace.id);
+    assert.equal(repository.getEnvironment(api.environment.id)?.taskId, "api");
+    assert.equal(repository.getEnvironment(own.environment.id)?.taskId, undefined);
+
+    // One active allocation per Task, not per Work.
+    await assert.rejects(
+      service.allocate(workId, "api-2", signal(), "api"),
+      /already has an active allocation/,
+    );
+
+    // Releasing one Task leaves the others running.
+    await service.release("api-1", signal());
+    assert.equal(repository.getAllocation("api-1")?.status, "released");
+    assert.equal(repository.getAllocation("db-1")?.status, "active");
+    assert.equal(repository.getAllocation("own-1")?.status, "active");
+    const again = await service.allocate(workId, "api-2", signal(), "api");
+    assert.equal(again.workspace.id, api.workspace.id, "the Task keeps its own workspace");
+
+    // The same execution id cannot be reused for another Task.
+    await assert.rejects(
+      service.allocate(workId, "db-1", signal(), "api"),
+      /not active for this Work/,
+    );
+  } finally {
+    await service.close();
+    repository.close();
+  }
+});
+
+test("closing a Work stops the environments of every Task", async () => {
+  const repository = new SqliteExecutionRepository(":memory:");
+  const backend = new FakeBackend();
+  const service = new EnvironmentService(
+    repository,
+    new Map([["compute-x", backend]]),
+    new FakeWorkspaces(),
+    randomUUID,
+    (input) => input,
+  );
+  const signal = () => AbortSignal.timeout(5000);
+  try {
+    const workId = new IngestEvent(repository, config(), randomUUID).execute(event()).record
+      .workId!;
+    await service.allocate(workId, "api-1", signal(), "api");
+    await service.allocate(workId, "own-1", signal());
+    await service.release("api-1", signal());
+    await service.release("own-1", signal());
+    const work = repository.getWork(workId)!;
+    work.status = "completed";
+    repository.saveWorkState(work);
+    await service.finalizeWork(workId, signal());
+    assert.equal(backend.resources.size, 0);
+    assert.ok(
+      repository.listEnvironments(workId).every((record) => record.instance.state === "terminated"),
     );
   } finally {
     await service.close();
