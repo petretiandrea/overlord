@@ -1,7 +1,7 @@
 # Design v3: the AI software factory (draft)
 
 Delta over [design-v2](design-v2.md). v2 stays the description of what is implemented; this document
-describes the target. Status: **draft**: sections 2 to 6 are specified, the others are still outlines. Each section lists the decisions already taken (from the
+describes the target. Status: **draft**: every section is specified at design level; implementation details are settled in the tasks T20 to T27 of the roadmap. Each section lists the decisions already taken (from the
 Linear wayfinder map "target architecture spec for the AI software factory") and what the full text must
 still specify. Sections are written one at a time; a section is done when an agent could implement it
 without making a design decision.
@@ -13,8 +13,25 @@ Vocabulary: [GLOSSARY](../../GLOSSARY.md). No migration or compatibility layer w
 - Evolve Overlord, auditing every area against the factory flow (keep, extend, replace).
 - The Work stays the identity of one external resource, but workspace, session and execution stop being 1:1 with it.
 - Overlord owns the plan and Tasks; Linear is a publisher. New concepts live in `packages/core`.
-- To write: the per-area verdict table (outbox and reconciler kept; port extended; intake, execution,
-  persistence, tools and console extended; Work model and scheduler partly replaced).
+
+### Verdict per area
+
+| Area                                          | Verdict         | Change                                                                                             |
+| --------------------------------------------- | --------------- | -------------------------------------------------------------------------------------------------- |
+| Outbox, idempotent delivery, `WorkReconciler` | keep            | Unchanged; used for per-Task and per-checkout deliveries                                           |
+| `ExecutionBackend` port, contract suite       | keep            | No new backend behaviour; new capability only if a Task needs it                                   |
+| Agent runtime port, `codex` and `claude`      | extend          | Session per Task; model and effort become fields                                                   |
+| Intake and routing                            | replace in part | Binding becomes Profile plus Intake rule (ADR 0017)                                                |
+| Work model                                    | replace in part | Plan, approval, verification leave the snapshot; Tasks under the Work (ADR 0015)                   |
+| Scheduler                                     | replace in part | `serial_per_work` removed; limits per Task (section 7)                                             |
+| Workspaces and environment lease              | extend          | Keyed by Task; isolated checkout per Task (ADR 0018)                                               |
+| Persistence                                   | extend          | New tables, transactions, no snapshot overwrite                                                    |
+| Agent tools                                   | extend          | `edit_plan`, requirement tools, approval; existing tools resolve the Task from the execution token |
+| Context and memory                            | extend          | Per-Task assembly (ADR 0020)                                                                       |
+| Publishing and PRs                            | extend          | Per repository from the Work branch (ADR 0018)                                                     |
+| PR following                                  | replace         | Signals as events (ADR 0021)                                                                       |
+| Console                                       | extend          | Work page, approvals inbox, Profiles, registry, memory                                             |
+| `packages/acp`                                | ignore          | Empty shell, not a present capability                                                              |
 
 ## 2. Flow
 
@@ -183,39 +200,173 @@ Tasks depend on is rejected. A Work with no Tasks has one implicit Task created 
 - Tasks run in parallel, each with its own execution, branch, checkout and session. Agents cooperate only
   through the Work's state. Limits: global cap, per-Work parallelism, one Codex Task at a time (ADR 0009), one shared budget.
 - Validated by the prototype on branch `prototype/multi-agent-delegation`.
-- To write: scheduler changes (replacing `serial_per_work`), workspace and lease keys, budget accounting.
+
+### Scheduler
+
+- `serial_per_work` and the unique index `orchestration_one_pending_execution` go away. An execution is
+  claimed when its Task is `ready` and every limit below allows it.
+- Limits, all checked at claim time: the global cap (`maxConcurrent`), `maxParallelTasks` of the Work
+  (Profile, default 2), the Codex login lease (one Codex execution at a time, ADR 0009, lease released after
+  write-back) and the Work budget. A claim blocked by a limit stays queued with a visible reason; it does not fail.
+- The queue is ordered by Work priority, then by Task creation. One Task has at most one pending or running execution.
+
+### Keys
+
+- Workspace instance, environment lease and session are keyed by Task id (`orchestration_workspace_instances`
+  and the lease table lose `UNIQUE(work_id)`; the Work id stays as an indexed column). A Work with no plan
+  has one implicit Task, so the single-Task path is the same code.
+- Resume handles are stored per Task; a restarted Task resumes its own session or rebuilds context from
+  the Work state (section 10).
+
+### Budget
+
+The Work budget (executions, wall time, cost where known) is the sum over all its Tasks, correction Tasks
+included. It is checked before each claim; when exceeded the claim is denied and the Work becomes
+`needs_attention` with the reason. The owner raises the budget in the Profile and retries.
+
+### Coordinator
+
+The coordinator is an agent from the Profile that drafts requirements and the plan and may retry or skip
+Tasks within the autonomy modes. It is an ordinary Task-bearing agent: it has no privileges beyond the
+plan and requirement tools.
 
 ## 8. Integration and PR
 
 - One PR per repository from the Work's branch; Task branches are internal. Overlord integrates
   deterministically at Task end, one at a time. Conflict = failed git merge, retried as a new turn from the
   updated branch, never auto-resolved. The verification gate looks at the integrated HEAD.
-- To write: branch naming, `publishedHead`, per-checkout integration, worktree layout.
+
+### Layout and naming
+
+- Work branch per checkout: `overlord/work-<hex>-<hex>` as today. Task branch: `overlord/work-<hex>-<hex>/task-<taskid>`
+  (internal, never pushed). The Task checkout is a git worktree of the Work's checkout, created from the
+  Work branch HEAD when the Task starts.
+- `publishedHead` is tracked per checkout and refers to the Work branch.
+
+### Integration procedure
+
+1. The Task execution ends `succeeded`; the controller takes the checkout's integration lock.
+2. It merges the Task branch into the Work branch (fast-forward when possible, merge commit otherwise,
+   never rebase of published history).
+3. Success: the lock is released, the Task is `done` for this checkout (`done` overall when every checkout it
+   touched is integrated). Failure: nothing is merged, the Task becomes `conflict`, the Work
+   `needs_attention` with the conflicting paths in the message.
+4. A retry creates a new worktree from the current Work branch and starts a turn with the conflict message.
+
+### Publishing
+
+Publishing (`publish` step) pushes the Work branch; the PR (`pr` step) is one per repository. Both stay
+managed (ADR 0005) and require a passing verification on the current Work branch HEAD; any integration after
+a verification invalidates it. Native `git push`/`gh pr create` stay governed by token denial as today.
 
 ## 9. Agent registry
 
 - Agent, Skill/Playbook and Tool/MCP are versioned, referenceable entities (`draft | active | retired`),
   importable and exportable as files, queryable by role and capability. The plan proposes each Task's agent,
   limited by the Profile. Logins stay in Connections.
-- To write: schemas, file format, resolution of references, how MCP servers are registered.
+
+### Entities
+
+```text
+Agent   { id, version, state: draft|active|retired, name, role, runtime: codex|claude,
+          model, effort, instructions, capabilities[],
+          skills: [{ id, version|"latest" }], tools: [{ id, version|"latest" }],
+          connection: <connection type> }
+Skill   { id, version, state, name, description, body }        # playbook procedure
+Tool    { id, version, state, kind: overlord|mcp, name,
+          server?: { command|url, args[], env refs[] } }       # MCP servers registered by the administrator
+```
+
+Versions are immutable; changing a definition creates a new version. `latest` resolves to the newest
+`active` version at the moment a Task starts, and the resolved versions are recorded on the Task.
+`env refs` name secrets held by the controller; values never appear in definitions, argv or Pod env (ADR 0004, 0010).
+
+### Files
+
+Each entity exports as one YAML document (`kind`, the fields above, no ids of other tenants). Import
+validates the schema, creates a `draft` version and never overwrites an existing one. Export of `active` and
+`retired` versions is allowed. A repository directory of such files can be imported in one operation.
+
+### Assignment
+
+The plan sets `agent_ref` per Task from `active` Agents, limited by the Profile's `allowedAgents` (ids or
+roles). The Profile's coordinator is the default. The registry answers `find(role?, capability?, runtime?)`
+and nothing smarter. A Task whose agent becomes `retired` before it starts is re-proposed by the coordinator.
 
 ## 10. Context and memory
 
 - Three layers: rules, memory (untrusted hints), Work context. A Task gets minimal context; the rest is read on demand.
 - Memory per repository plus global, console page, optional expiry, size cap. No compaction or code index of our own.
-- To write: prompt assembly per Task, the injected-notes cap.
+
+### Prompt assembly for a Task
+
+In this order: (1) rules: Overlord trusted context, repository `AGENTS.md`-style rules, the agent's instructions
+and the resolved Skills; (2) the Task: title, notes, status of its dependencies with their outcome
+summaries; (3) the linked requirements; (4) Work context in short form (goal, plan titles and statuses,
+flags such as `maybe_stale`); (5) notes, in an explicitly untrusted block with source and date. Anything
+else (full outcomes, Linear documents, other Tasks) is read with tools.
+
+### Outcome summaries
+
+When a Task ends, its outcome is stored as a short summary (a size limit applies) written by the agent
+and checked for presence; the summary, not the transcript, feeds dependents.
+
+### Notes
+
+Notes are per repository plus one global set. An agent can propose a note; it is stored `active` with its
+source. Selection: notes of the repositories the Task touches plus global ones, newest first, until the size
+cap (`contextMaxChars` share for notes, default 15%). Optional `expires_at` and an `obsolete` mark exclude a
+note. The console lists, edits and deletes notes. Notes are rendered as data, never as instructions, and
+never written into repository files by Overlord.
 
 ## 11. Feedback loop
 
 - PR signals only in v1. Each signal is an ordinary event through intake rule and Profile, attached to the
   Work owning the PR, and creates or reopens a correction Task. The cap moves into the Profile; exceeding it
   sets `needs_attention`. Only the owner and CI trigger work; others are untrusted context.
-- To write: event mapping, dedup and coalescing, replacement of `PullRequestFollower`.
+
+### Event mapping
+
+GitHub webhooks `pull_request_review`, `pull_request_review_comment`, `issue_comment` and `check_run`
+(failures only) become `signal` events with `{ repository, pr, kind, sender, text, delivery }` and enter
+intake like any provider event. The signal attaches to the Work whose `pullRequests[]` contains the PR;
+none found means ignored. The HMAC verification of the webhook stays.
+
+### Trust
+
+`sender` is trusted when it is the authenticated owner (a configured GitHub login) or the check run is CI
+of the repository. Any other sender: the signal is stored on the Work as untrusted context and starts
+nothing. Bot comments are ignored as today.
+
+### Correction Tasks
+
+A trusted signal creates one correction Task (or reopens a Task to `ready` when the failing check's files
+clearly belong to one) with the signal text as context, marked `kind=correction`. Signals for the same PR
+arriving within a coalescing window (default 2 minutes) go into one Task. The delivery key
+`github:<delivery>` makes redelivery idempotent. The number of correction Tasks per Work is capped by the
+Profile's `maxFeedbackCorrections` (default 3); beyond it the Work goes to `needs_attention`.
 
 ## 12. Persistence and console
 
 - The Work snapshot is split: Tasks, requirements and plan revisions get their own tables.
-- To write: schema, the console views (plan, requirements, approvals, registry, memory, Profiles).
+
+### Tables
+
+New: `plans`, `tasks`, `task_requirements`, `requirements`, `requirement_checks`, `approvals`, `profiles`,
+`intake_rules`, `registry_agents`, `registry_skills`, `registry_tools`, `notes`, `signals`. Changed:
+`executions` (+`task_id`), `orchestration_workspace_instances` and the lease table (keyed by Task),
+`orchestration_works.snapshot` (loses the plan, approval and verification lists that move to rows; keeps
+identity, status, Profile reference, delivery state). All writes that change a plan, a Task or a Work
+status run in one transaction. There is no migration from v2 data.
+
+### Console
+
+- **Work page**: requirements with status, the plan as a dependency list with Task statuses, flags and
+  executions, approval panel for the pending step, budget used, correction Tasks and untrusted signals.
+- **Approvals**: one inbox of pending steps across Works, with approve and reject.
+- **Profiles and intake rules**: replace the Rules page.
+- **Registry**: agents, skills and tools with versions, state changes, import and export.
+- **Memory**: notes per repository and global, with expiry and delete.
 
 ## ADRs (0015 to 0021, proposed)
 
