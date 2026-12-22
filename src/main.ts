@@ -42,6 +42,7 @@ import { SshTransport, SshWorkspaces } from "@overlord/ssh";
 import { createKubernetes, parseKubernetesConfig } from "@overlord/kubernetes";
 import { FileBindingConfigurationStore } from "./orchestration-config-store.js";
 import { SqliteExecutionRepository } from "@overlord/core/adapters/sqlite-executions";
+import { SqliteTaskRepository } from "@overlord/core/adapters/sqlite-tasks";
 import { SharedAgentCatalog } from "@overlord/core/adapters/shared-agents";
 import { GitCheckouts } from "@overlord/core/adapters/git-checkouts";
 import { repositoryTools } from "./repository-tools.js";
@@ -79,6 +80,7 @@ const databasePath = join(dataDir, "execution.db");
 const store = new AgentStore(databasePath);
 let orchestration: ReturnType<typeof createOrchestrationIntegration> | undefined;
 let environmentRepository!: SqliteExecutionRepository;
+let taskPlans!: SqliteTaskRepository;
 let sharedAgents: SharedAgentCatalog | undefined;
 let resources!: EnvironmentService;
 let scheduler!: ExecutionScheduler;
@@ -104,6 +106,7 @@ let providerHost!: ProviderHost;
   );
   {
     const executions = new SqliteExecutionRepository(databasePath);
+    taskPlans = new SqliteTaskRepository(databasePath);
     environmentRepository = executions;
     linearProvider = new LinearProvider(dataDir, linearStore, settings.outboundIntegrations);
     providers
@@ -307,6 +310,7 @@ let providerHost!: ProviderHost;
         knowledge,
         (executionId, checkoutId, signal) =>
           repositories.confirmPublished(executionId, checkoutId, signal),
+        taskPlans,
       ),
       {
         available: (work) =>
@@ -559,6 +563,7 @@ async function shutdown() {
   stopProviders();
   await close();
   environmentRepository.close();
+  taskPlans.close();
   sharedAgents?.close();
   linearStore.close();
   store.close();

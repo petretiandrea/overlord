@@ -250,3 +250,84 @@ export function transitionTask(
   );
   return { ...plan, tasks: recomputeReadiness(tasks, now) };
 }
+
+const OPERATION_KEYS: Record<PlanOperation["op"], readonly string[]> = {
+  add_task: ["op", "id", "title", "dependsOn", "notes", "requirementIds", "agentRef", "kind"],
+  update_task: ["op", "id", "title", "notes", "requirementIds"],
+  remove_task: ["op", "id"],
+  set_depends_on: ["op", "id", "dependsOn"],
+  set_agent: ["op", "id", "agentRef"],
+};
+
+/**
+ * Validates untrusted plan operations (from an agent tool call) into typed ones. Strict on shape and sizes;
+ * `update_task` cannot set a status here (status moves through the state machine, not the plan edit).
+ */
+export function parsePlanOperations(input: unknown): PlanOperation[] {
+  if (!Array.isArray(input) || !input.length || input.length > 50)
+    throw new Error("operations must be a list of 1 to 50 items");
+  const text = (value: unknown, max: number, name: string): string => {
+    if (typeof value !== "string" || value.length > max) throw new Error(`Invalid ${name}`);
+    return value;
+  };
+  const ids = (value: unknown, name: string): string[] => {
+    if (!Array.isArray(value) || value.length > 50) throw new Error(`Invalid ${name}`);
+    return value.map((item) => text(item, 80, name));
+  };
+  const agent = (value: unknown): TaskAgentRef => {
+    if (!value || typeof value !== "object" || Array.isArray(value))
+      throw new Error("Invalid agentRef");
+    const { id, version } = value as Record<string, unknown>;
+    if (typeof id !== "string" || !id || !Number.isInteger(version))
+      throw new Error("Invalid agentRef");
+    return { id, version: version as number };
+  };
+  return input.map((raw): PlanOperation => {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("Invalid operation");
+    const item = raw as Record<string, unknown>;
+    const kind = item.op as PlanOperation["op"];
+    const allowed = OPERATION_KEYS[kind];
+    if (!allowed) throw new Error("Unknown operation");
+    if (Object.keys(item).some((key) => !allowed.includes(key)))
+      throw new Error(`Unknown field in ${kind}`);
+    const id = text(item.id, 80, "id");
+    if (!id.trim()) throw new Error("Invalid id");
+    switch (kind) {
+      case "add_task":
+        return {
+          op: kind,
+          id,
+          title: text(item.title, 512, "title"),
+          ...(item.dependsOn !== undefined && { dependsOn: ids(item.dependsOn, "dependsOn") }),
+          ...(item.notes !== undefined && { notes: text(item.notes, 4000, "notes") }),
+          ...(item.requirementIds !== undefined && {
+            requirementIds: ids(item.requirementIds, "requirementIds"),
+          }),
+          ...(item.agentRef !== undefined && { agentRef: agent(item.agentRef) }),
+          ...(item.kind !== undefined && {
+            kind: item.kind === "correction" ? "correction" : "plan",
+          }),
+        };
+      case "update_task":
+        return {
+          op: kind,
+          id,
+          ...(item.title !== undefined && { title: text(item.title, 512, "title") }),
+          ...(item.notes !== undefined && { notes: text(item.notes, 4000, "notes") }),
+          ...(item.requirementIds !== undefined && {
+            requirementIds: ids(item.requirementIds, "requirementIds"),
+          }),
+        };
+      case "remove_task":
+        return { op: kind, id };
+      case "set_depends_on":
+        return { op: kind, id, dependsOn: ids(item.dependsOn, "dependsOn") };
+      default:
+        return {
+          op: "set_agent",
+          id,
+          agentRef: item.agentRef === null ? null : agent(item.agentRef),
+        };
+    }
+  });
+}

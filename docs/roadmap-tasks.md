@@ -178,7 +178,8 @@ and T21; T13 (Costs and limits) is extended by T22.
 - [ ] `Execution.taskId`; one implicit Task for a Work with no plan
 - [x] Pure domain model (`packages/core/src/domain/tasks.ts`): Task, plan operations with compare-and-set, cycle check, ready rule, transitions; `test/tasks.test.ts`
 - [x] Persistence: `SqliteTaskRepository` (`orchestration_plans`, `orchestration_tasks`), immediate transactions, compare-and-set on the revision across connections; `test/tasks-sqlite.test.ts`
-- [ ] The `edit_plan` tool replacing `update_work_plan`, `Execution.taskId`, scheduler use of the ready rule, wiring in `src/main.ts`
+- [x] `edit_plan` agent tool (strict `parsePlanOperations`, stale revision returned as data with the current plan) and `get_work_progress` returns `tasks`; wired in `src/main.ts`; `test/edit-plan-tool.test.ts`. `update_work_plan` stays for now (the approval flow and the console still read `work.plan`)
+- [ ] `Execution.taskId`, scheduler use of the ready rule, removal of `update_work_plan` once approval moves to the `plan` step (T21)
 
 ### T21 Autonomy per step and approval event (ADR 0016)
 
