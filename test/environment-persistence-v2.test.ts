@@ -158,7 +158,7 @@ test("failed release transaction preserves active allocation and busy compute fo
   }
 });
 
-test("leases, workspaces and active allocations are keyed by Work and Task; the Work's own Task is unchanged", () => {
+test("leases and active allocations are keyed by Work and Task; the workspace is the Work's only", () => {
   const repository = new SqliteEnvironmentRepository(":memory:");
   try {
     const workId = new IngestEvent(repository, config(), randomUUID).execute(event()).record
@@ -175,34 +175,19 @@ test("leases, workspaces and active allocations are keyed by Work and Task; the 
       "the same Task cannot be leased twice",
     );
 
-    const workspace = (id: string, taskId?: string) => ({
+    const workspace = (id: string) => ({
       id,
       workId,
-      ...(taskId && { taskId }),
       definitionId: "alpha",
       location: `location-${id}`,
       artifactRef: null,
     });
     repository.saveWorkspaceInstance(workspace("own-ws"), own, 1100);
-    repository.saveWorkspaceInstance(workspace("api-ws", "api"), api, 1100);
-    repository.saveWorkspaceInstance(workspace("db-ws", "db"), db, 1100);
     assert.equal(repository.getWorkspaceInstance(workId)?.id, "own-ws");
-    assert.equal(repository.getWorkspaceInstance(workId, "api")?.id, "api-ws");
-    assert.equal(repository.getWorkspaceInstance(workId, "db")?.id, "db-ws");
-    assert.equal(repository.getWorkspaceInstance(workId, "missing"), null);
     assert.throws(
-      () => repository.saveWorkspaceInstance(workspace("api-ws-2", "api"), api, 1100),
+      () => repository.saveWorkspaceInstance(workspace("second-ws"), own, 1100),
       /UNIQUE/,
-      "one workspace per Task",
-    );
-    assert.throws(
-      () => repository.saveWorkspaceInstance(workspace("x", "db"), api, 1100),
-      /ownership mismatch/,
-      "a lease for one Task cannot write another Task's workspace",
-    );
-    assert.throws(
-      () => repository.updateWorkspaceInstance(workspace("api-ws", "api"), db, 1100),
-      /lease lost|identity/,
+      "one workspace per Work",
     );
 
     repository.releaseEnvironmentLease(api);
@@ -254,7 +239,7 @@ test("an environment can hold one active allocation per Task of a Work", async (
   }
 });
 
-test("two Tasks of one Work run in separate environments and workspaces at the same time", async () => {
+test("two Tasks of one Work run in separate environments that share the Work's workspace", async () => {
   const repository = new SqliteEnvironmentRepository(":memory:");
   const backend = new FakeBackend();
   const workspaces = new FakeWorkspaces();
@@ -277,12 +262,12 @@ test("two Tasks of one Work run in separate environments and workspaces at the s
     const ids = new Set([api, db, own].map((a) => a.environment.id));
     assert.equal(ids.size, 3, "one environment per Task");
     assert.equal(backend.resources.size, 3);
-    assert.deepEqual(
-      [api, db, own].map((a) => a.workspace.taskId),
-      ["api", "db", undefined],
+    assert.equal(
+      new Set([api, db, own].map((a) => a.workspace.id)).size,
+      1,
+      "one workspace for the Work",
     );
-    assert.equal(new Set([api, db, own].map((a) => a.workspace.id)).size, 3);
-    assert.equal(service.workspace(workId, "api")?.id, api.workspace.id);
+    assert.equal(workspaces.materializations, 1, "materialized once, not once per Task");
     assert.equal(service.workspace(workId)?.id, own.workspace.id);
     assert.equal(repository.getEnvironment(api.environment.id)?.taskId, "api");
     assert.equal(repository.getEnvironment(own.environment.id)?.taskId, undefined);
@@ -299,7 +284,7 @@ test("two Tasks of one Work run in separate environments and workspaces at the s
     assert.equal(repository.getAllocation("db-1")?.status, "active");
     assert.equal(repository.getAllocation("own-1")?.status, "active");
     const again = await service.allocate(workId, "api-2", signal(), "api");
-    assert.equal(again.workspace.id, api.workspace.id, "the Task keeps its own workspace");
+    assert.equal(again.workspace.id, api.workspace.id, "the workspace is the Work's");
 
     // The same execution id cannot be reused for another Task.
     await assert.rejects(

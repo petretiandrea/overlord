@@ -500,7 +500,7 @@ test("failed finalization of closed Work cannot starve unrelated runnable Work",
   }
 });
 
-test("an execution of a Task gets its own workspace and environment allocation", async () => {
+test("an execution of a Task runs in its own environment on the Work's workspace", async () => {
   const f = fixture();
   try {
     const session = f.repository.getExecutionSession(f.work.id);
@@ -528,9 +528,9 @@ test("an execution of a Task gets its own workspace and environment allocation",
     } as ScheduledExecution);
     await step(f.scheduler);
     assert.equal(f.runtime.calls.length, 1);
-    assert.equal(f.runtime.calls[0].request.workspace?.taskId, "t1");
-    assert.equal(f.resources.workspace(f.work.id, "t1")?.taskId, "t1");
-    assert.equal(f.resources.workspace(f.work.id), null);
+    assert.equal(f.runtime.calls[0].request.workspace?.id, f.resources.workspace(f.work.id)?.id);
+    assert.equal(f.workspaces.materializations, 1);
+    assert.equal(f.repository.listEnvironments(f.work.id)[0].taskId, "t1");
   } finally {
     await f.scheduler.close();
     await f.resources.close();

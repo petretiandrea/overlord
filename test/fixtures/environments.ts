@@ -117,16 +117,14 @@ export class FakeWorkspaces implements WorkspaceManager {
     work: Work,
     definition: WorkspaceDefinition,
     signal: AbortSignal,
-    taskId?: string,
   ): Promise<WorkspaceInstance> {
     signal.throwIfAborted();
     this.materializations++;
-    const key = taskId ? `${work.id}:${taskId}` : work.id;
+    const key = work.id;
     this.data.set(key, "checkout");
     return {
       id: `workspace-${key}`,
       workId: work.id,
-      ...(taskId && { taskId }),
       definitionId: definition.id,
       location: `/workspaces/${key}`,
       artifactRef: null,
@@ -134,7 +132,7 @@ export class FakeWorkspaces implements WorkspaceManager {
   }
   async restore(work: Work, workspace: WorkspaceInstance, signal: AbortSignal) {
     signal.throwIfAborted();
-    const key = workspace.taskId ? `${work.id}:${workspace.taskId}` : work.id;
+    const key = work.id;
     if (!this.data.has(key) || workspace.workId !== work.id)
       throw new EnvironmentError("policy_denied", "Workspace missing; manual recovery required");
   }
@@ -219,22 +217,16 @@ export class MemoryEnvironmentRepository implements EnvironmentRepository {
     if (!current || current.owner !== lease.owner || current.expiresAt <= now)
       throw new EnvironmentError("conflict", "Environment operation lease lost");
   }
-  getWorkspaceInstance(id: string, taskId?: string) {
-    return structuredClone(this.workspaces.get(taskId ? `${id}:${taskId}` : id) ?? null);
+  getWorkspaceInstance(id: string) {
+    return structuredClone(this.workspaces.get(id) ?? null);
   }
   saveWorkspaceInstance(workspace: WorkspaceInstance, lease: EnvironmentLease, now: number) {
     this.guard(lease, now);
-    this.workspaces.set(
-      workspace.taskId ? `${workspace.workId}:${workspace.taskId}` : workspace.workId,
-      structuredClone(workspace),
-    );
+    this.workspaces.set(workspace.workId, structuredClone(workspace));
   }
   updateWorkspaceInstance(workspace: WorkspaceInstance, lease: EnvironmentLease, now: number) {
     this.guard(lease, now);
-    this.workspaces.set(
-      workspace.taskId ? `${workspace.workId}:${workspace.taskId}` : workspace.workId,
-      structuredClone(workspace),
-    );
+    this.workspaces.set(workspace.workId, structuredClone(workspace));
   }
   listEnvironments(workId?: string) {
     return structuredClone(
