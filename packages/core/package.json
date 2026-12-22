@@ -40,6 +40,10 @@
       "types": "./dist/adapters/sqlite-approvals.d.ts",
       "default": "./dist/adapters/sqlite-approvals.js"
     },
+    "./adapters/sqlite-profiles": {
+      "types": "./dist/adapters/sqlite-profiles.d.ts",
+      "default": "./dist/adapters/sqlite-profiles.js"
+    },
     "./adapters/file-instructions": {
       "types": "./dist/adapters/file-instructions.d.ts",
       "default": "./dist/adapters/file-instructions.js"
