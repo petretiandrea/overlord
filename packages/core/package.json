@@ -32,6 +32,10 @@
       "types": "./dist/adapters/sqlite-tasks.d.ts",
       "default": "./dist/adapters/sqlite-tasks.js"
     },
+    "./adapters/sqlite-requirements": {
+      "types": "./dist/adapters/sqlite-requirements.d.ts",
+      "default": "./dist/adapters/sqlite-requirements.js"
+    },
     "./adapters/file-instructions": {
       "types": "./dist/adapters/file-instructions.d.ts",
       "default": "./dist/adapters/file-instructions.js"

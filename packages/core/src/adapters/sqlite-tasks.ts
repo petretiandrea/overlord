@@ -7,6 +7,7 @@ import {
   type TaskStatus,
   transitionTask,
 } from "../domain/tasks.js";
+import { flagTasksForRequirement } from "../domain/requirements.js";
 
 /**
  * Durable plan and Task storage (ADR 0015). Tasks are rows, not part of the Work snapshot. Every change runs
@@ -73,6 +74,18 @@ export class SqliteTaskRepository {
         const current = this.getPlan(workId);
         const next = transitionTask(current, taskId, to, now);
         this.write(next, now);
+        return next;
+      })
+      .immediate();
+  }
+
+  /** Flags the Tasks that serve a changed requirement as maybe_stale. The plan revision does not change. */
+  flagForRequirement(workId: string, requirementId: string, now: string): TaskPlan {
+    return this.db
+      .transaction(() => {
+        const current = this.getPlan(workId);
+        const next = flagTasksForRequirement(current, requirementId, now);
+        if (next !== current) this.write(next, now);
         return next;
       })
       .immediate();
