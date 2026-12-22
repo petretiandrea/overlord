@@ -184,8 +184,10 @@ and T21; T13 (Costs and limits) is extended by T22.
 
 ### T21 Autonomy per step and approval event (ADR 0016)
 
-- [ ] Step modes (`auto | approve | off`) with merge always human; remove `requirePlanApproval`/`requireVerification` as global flags
-- [ ] `approval.granted`/`approval.rejected` event; adapters for console, Linear and chat; reminders, no implicit approval
+- [x] Step modes (`auto | approve | off`), defaults, merge never `auto`, repository override, `decideStep`, reminder policy: pure domain in `packages/core/src/domain/autonomy.ts`, `test/autonomy.test.ts`
+- [ ] Gate the steps by mode (plan, requirements, publish, pr) and remove `requirePlanApproval`/`requireVerification` as global flags once the Profile (T22) supplies the modes
+- [x] `approval.granted`/`approval.rejected` event: `SqliteApprovalRepository` (first decision per Work, step, target and revision wins) and `POST/GET /work/:id/decisions` (`src/step-decisions.ts`); tests `test/approvals-sqlite.test.ts`, `test/step-decisions.test.ts`
+- [ ] Linear and chat adapters, console panel, sending the reminders
 
 ### T22 Profile and Intake rule (ADR 0017)
 
