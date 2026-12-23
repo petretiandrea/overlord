@@ -19,7 +19,8 @@ step, how much to trust the agents, and to approve from wherever they are (conso
    - `approve`: the Work waits (`waiting`) until the owner approves.
    - `off`: the step is not run.
 2. **Merge is always human.** `merge` accepts only `approve` or `off`; it is not configurable to `auto`.
-3. **Defaults.** `approve` on `requirements` and `plan`; `auto` on `execution` and `publish`; `pr` is
+3. **Defaults.** `approve` on `plan`; `auto` on `requirements`, `execution` and `publish` (requirements
+   approval is opt-in per Profile); `pr` is
    `auto` only when a verification passed on the current HEAD (the `requireVerification` gate is kept and
    becomes the precondition of `pr`); `feedback` is `auto`.
 4. **Where the mode lives.** In the Profile (ADR 0017), with per-repository overrides. More autonomy is

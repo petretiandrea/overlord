@@ -71,7 +71,7 @@ A Work never leaves `waiting` by silence (ADR 0016); a reminder is sent instead.
 ## 3. Autonomy and approvals
 
 - Per-step mode `auto | approve | off` for requirements, plan, task execution, publish, PR, merge, feedback reaction.
-- Merge is always human. Defaults: approve on requirements and plan; auto on execution and publish;
+- Merge is always human. Defaults: approve on plan; auto on requirements (approval is opt-in per Profile), execution and publish;
   PR auto only with passed verification.
 - One approval event (`approval.granted` / `approval.rejected`) across console, Linear and chat; no implicit approval.
 
