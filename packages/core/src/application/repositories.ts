@@ -17,6 +17,20 @@ export interface CheckoutOperations {
     checkout: RepositoryCheckout,
     signal: AbortSignal,
   ): Promise<{ head: string }>;
+  worktree(
+    executionId: string,
+    checkout: RepositoryCheckout,
+    task: string,
+    signal: AbortSignal,
+  ): Promise<{ directory: string; branch: string; base: string }>;
+  integrate(
+    executionId: string,
+    checkout: RepositoryCheckout,
+    task: string,
+    signal: AbortSignal,
+  ): Promise<
+    { status: "merged"; head: string } | { status: "conflict"; paths: string[]; reason?: string }
+  >;
 }
 /** Work owns checkouts; neither agent nor workspace definition owns repositories. */
 export class WorkRepositories {

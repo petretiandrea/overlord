@@ -196,3 +196,107 @@ test("checkout requires App identity and rejects unsafe repository/path without 
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("Task worktrees share the Work checkout; integration merges, reports conflicts and aborts", async () => {
+  const root = await mkdtemp(join(tmpdir(), "overlord-task-worktrees-"));
+  const signal = AbortSignal.timeout(60000);
+  const env = {
+    ...process.env,
+    GIT_AUTHOR_NAME: identity.name,
+    GIT_AUTHOR_EMAIL: identity.email,
+    GIT_COMMITTER_NAME: identity.name,
+    GIT_COMMITTER_EMAIL: identity.email,
+  };
+  const git = async (cwd: string, args: string[]) =>
+    (await checked("git", ["-C", cwd, ...args], { signal, env })).output.trim();
+  try {
+    const location = join(root, "workspace");
+    await mkdir(location);
+    const adapter = new GitCheckouts(
+      async (_id, command, operationSignal) => {
+        const payload = JSON.parse(command.input!);
+        payload.root = location;
+        return run(command.executable, command.args, {
+          input: JSON.stringify(payload),
+          signal: operationSignal,
+        });
+      },
+      async () => ({ token: "", gitIdentity: identity }),
+      true,
+    );
+    const source = join(root, "source");
+    await mkdir(source);
+    await git(source, ["init", "-b", "main"]);
+    await writeFile(join(source, "shared.txt"), "base\n");
+    await git(source, ["add", "."]);
+    await git(source, ["commit", "-m", "upstream"]);
+    const id = "1".repeat(16);
+    const checkout: RepositoryCheckout = {
+      id,
+      repository: source,
+      fullName: "test/source",
+      ref: "main",
+      directory: "repos/source-" + id,
+      branch: "overlord/work-abc-" + id,
+      status: "preparing",
+    };
+    Object.assign(checkout, await adapter.checkout("execution", checkout, signal), {
+      status: "ready",
+    });
+    const main = join(location, checkout.directory);
+    const keys = ["a", "b", "c"].map((letter) => letter.repeat(16));
+    const trees: string[] = [];
+    for (const key of keys) {
+      const made = await adapter.worktree("execution", checkout, key, signal);
+      assert.equal(made.branch, "overlord/task-abc-" + id + "-" + key);
+      assert.equal(made.directory, "tasks/" + key + "/source-" + id);
+      assert.deepEqual(await adapter.worktree("execution", checkout, key, signal), made);
+      trees.push(join(location, made.directory));
+    }
+    assert.equal(
+      await git(trees[0], ["branch", "--show-current"]),
+      "overlord/task-abc-" + id + "-" + keys[0],
+    );
+    await writeFile(join(trees[0], "a.txt"), "task a\n");
+    await writeFile(join(trees[1], "b.txt"), "task b\n");
+    await writeFile(join(trees[2], "shared.txt"), "task c\n");
+    for (const tree of trees) {
+      await git(tree, ["add", "."]);
+      await git(tree, ["commit", "-m", "task work"]);
+    }
+    const first = await adapter.integrate("execution", checkout, keys[0], signal);
+    assert.equal(first.status, "merged");
+    assert.equal((await readFile(join(main, "a.txt"), "utf8")).replace(/\r\n/g, "\n"), "task a\n");
+    const second = await adapter.integrate("execution", checkout, keys[1], signal);
+    assert.equal(second.status, "merged");
+    assert.equal(await git(main, ["rev-parse", "HEAD"]), (second as { head: string }).head);
+    assert.deepEqual(await adapter.integrate("execution", checkout, keys[0], signal), {
+      status: "merged",
+      head: (second as { head: string }).head,
+    });
+    await assert.rejects(() =>
+      git(main, [
+        "rev-parse",
+        "--verify",
+        "refs/heads/" + "overlord/task-abc-" + id + "-" + keys[0],
+      ]),
+    );
+    // A change to the same file as an already-integrated Task conflicts and leaves the Work branch untouched.
+    await git(main, ["checkout", "-q", "--detach"]);
+    await git(main, ["checkout", "-q", checkout.branch]);
+    await writeFile(join(main, "shared.txt"), "work edit\n");
+    await git(main, ["commit", "-am", "work edit"]);
+    const before = await git(main, ["rev-parse", "HEAD"]);
+    const conflict = await adapter.integrate("execution", checkout, keys[2], signal);
+    assert.deepEqual(conflict, { status: "conflict", paths: ["shared.txt"] });
+    assert.equal(await git(main, ["rev-parse", "HEAD"]), before);
+    assert.equal(await git(main, ["status", "--porcelain"]), "");
+    // Uncommitted work in a Task worktree is reported, not merged.
+    await writeFile(join(trees[2], "dirty.txt"), "x\n");
+    const dirty = await adapter.integrate("execution", checkout, keys[2], signal);
+    assert.equal(dirty.status, "conflict");
+    await assert.rejects(adapter.worktree("execution", checkout, "../escape", signal), /failed/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
