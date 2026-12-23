@@ -467,6 +467,7 @@ let providerHost!: ProviderHost;
           planMode: (work) =>
             resolveMode("plan", liveProfilePolicies(profileStore, work)?.autonomy ?? {}),
           parallelism: (work) => liveProfilePolicies(profileStore, work)?.maxParallelTasks,
+          budget: (work) => liveProfilePolicies(profileStore, work)?.budget,
           planDecision: (workId, revision) =>
             approvalStore.find(workId, "plan", undefined, revision),
         }),

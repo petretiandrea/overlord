@@ -212,7 +212,8 @@ and T21; T13 (Costs and limits) is extended by T22.
 - [x] Replace the Binding in routing: `Binding` is gone. `OrchestrationConfig` carries `profiles` and `intakeRules` (read from the Profile store on every load, never written to `orchestration.json`), `DeterministicRoutingPolicy` routes with `resolveIntake` + `snapshotProfile`, and `RouteSnapshot` records `profileId/profileVersion` and `ruleId/ruleVersion` instead of `bindingId/bindingVersion`. A manual start picks a Profile (`POST /work` `profileId`) or runs under a plain one; migration, channels, webhooks and schedules take a `profileId`. `PUT/DELETE /orchestration/bindings/:id` is removed (use `/profiles` and `/intake-rules`). The console Rules page is read-only for now: the Profile and rule editor is still open
 - [x] Live read on running Works: the plan step's mode and `maxParallelTasks` come from the latest version of the Work's Profile (`liveProfilePolicies`, `TaskExecution.maxParallel`); the interim `requirePlanApproval` no longer decides it. A Work whose Profile is not stored (a manual start under the plain Profile) gets the defaults, so its plan waits for approval
 - [x] Manual start picks a Profile (`POST /work` `profileId`)
-- [ ] Live read of the budget, and of the other steps' modes as they are gated (requirements, publish, pr)
+- [x] The budget comes live from the Work's Profile (`TaskExecution.budget`): it counts every execution of the Work, Tasks included, and a spent budget starts no Task and moves the Work to `needs_attention` once the running ones end; test in `test/execution-scheduler-v3.test.ts`
+- [ ] Live read of the other steps' modes as they are gated (requirements, publish, pr)
 - [ ] Budget counts all Tasks and correction Tasks
 
 ### T23 Parallel execution and integration (ADR 0015, 0018)
