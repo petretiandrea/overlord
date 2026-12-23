@@ -1,5 +1,10 @@
 import Database from "better-sqlite3";
-import { approvalKey, type ApprovalEvent, type AutonomyStep } from "../domain/autonomy.js";
+import {
+  approvalKey,
+  type ApprovalEvent,
+  type AutonomyStep,
+  type ReminderState,
+} from "../domain/autonomy.js";
 
 /**
  * Durable approval decisions (ADR 0016). One decision per (Work, step, target, revision): the first one
@@ -17,6 +22,11 @@ export class SqliteApprovalRepository {
         key TEXT PRIMARY KEY, work_id TEXT NOT NULL, step TEXT NOT NULL, at TEXT NOT NULL, record TEXT NOT NULL
       );
       CREATE INDEX IF NOT EXISTS orchestration_approvals_work ON orchestration_approvals(work_id, step, at);
+      CREATE TABLE IF NOT EXISTS orchestration_approval_reminders (
+        work_id TEXT NOT NULL, step TEXT NOT NULL, revision INTEGER NOT NULL,
+        waiting_since INTEGER NOT NULL, last_reminder_at INTEGER,
+        PRIMARY KEY (work_id, step, revision)
+      );
     `);
   }
 
@@ -58,6 +68,35 @@ export class SqliteApprovalRepository {
       .prepare("SELECT record FROM orchestration_approvals WHERE work_id=? ORDER BY at, rowid")
       .all(workId) as { record: string }[];
     return rows.map((row) => JSON.parse(row.record) as ApprovalEvent);
+  }
+
+  /** When a step of this revision started waiting and when it was last reminded (ADR 0016). */
+  reminderState(workId: string, step: AutonomyStep, revision: number): ReminderState | undefined {
+    const row = this.db
+      .prepare(
+        "SELECT waiting_since, last_reminder_at FROM orchestration_approval_reminders WHERE work_id=? AND step=? AND revision=?",
+      )
+      .get(workId, step, revision) as
+      { waiting_since: number; last_reminder_at: number | null } | undefined;
+    return row
+      ? {
+          waitingSince: row.waiting_since,
+          ...(row.last_reminder_at !== null && { lastReminderAt: row.last_reminder_at }),
+        }
+      : undefined;
+  }
+
+  saveReminderState(
+    workId: string,
+    step: AutonomyStep,
+    revision: number,
+    state: ReminderState,
+  ): void {
+    this.db
+      .prepare(
+        "INSERT OR REPLACE INTO orchestration_approval_reminders(work_id,step,revision,waiting_since,last_reminder_at) VALUES (?,?,?,?,?)",
+      )
+      .run(workId, step, revision, state.waitingSince, state.lastReminderAt ?? null);
   }
 
   close(): void {
