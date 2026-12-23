@@ -94,3 +94,54 @@ test("operations are validated strictly", () => {
     { op: "set_agent", id: "a", agentRef: null },
   ]);
 });
+
+test("edit_plan refuses an agent the registry or the Profile does not allow, as data, and changes nothing", async () => {
+  const f = await fixture();
+  const plans = new SqliteTaskRepository(
+    join(mkdtempSync(join(tmpdir(), "overlord-plan-")), "p.db"),
+  );
+  const tools = new WorkTools(
+    f.repository,
+    { workspace: () => undefined } as unknown as EnvironmentService,
+    () => f.scheduler,
+    async () => {
+      throw Error("no linear");
+    },
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    plans,
+    undefined,
+    (operations) =>
+      operations.some((operation) => operation.op === "set_agent" && operation.agentRef)
+        ? "Profile p does not allow agent rev"
+        : null,
+  );
+  const work = await f.service.create({
+    prompt: "Plan it",
+    agentId: "developer",
+    workspaceId: "empty",
+    environmentId: "docker",
+    idempotencyKey: "edit-plan-agent",
+  });
+  const seen: unknown[] = [];
+  f.runtime.run = async (request) => {
+    const call = (name: string, args: Record<string, unknown> = {}) =>
+      tools.call(request.executionId, name, args, AbortSignal.timeout(5000));
+    const refused = (await call("edit_plan", {
+      expectedRevision: 0,
+      operations: [
+        { op: "add_task", id: "a", title: "A" },
+        { op: "set_agent", id: "a", agentRef: { id: "rev", version: 1 } },
+      ],
+    })) as { ok: boolean; code: string; message: string };
+    seen.push(refused.ok, refused.code, refused.message);
+    return { output: "planned", handle: null };
+  };
+  await f.scheduler.tick();
+  await f.scheduler.drain();
+  assert.deepEqual(seen, [false, "agent_not_allowed", "Profile p does not allow agent rev"]);
+  assert.equal(plans.getPlan(work.id).tasks.length, 0, "the refused edit stored nothing");
+  plans.close();
+});
