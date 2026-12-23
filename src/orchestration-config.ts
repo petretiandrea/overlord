@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { parseCron } from "./schedules.js";
-import { defaultPolicySet } from "@overlord/core/domain";
+import type { IntakeRule, Profile } from "@overlord/core/domain";
 import { defaultExecutionConfig } from "@overlord/core/domain";
 
 const id = z.string().trim().min(1);
@@ -24,7 +24,7 @@ const channel = z.strictObject({
   agentId: id,
   environmentId: id,
   workspaceId: id.optional(),
-  bindingId: id.optional(),
+  profileId: id.optional(),
   allowedUsers: z.array(z.string().trim().min(1)).max(100).default([]),
   allowedRepositories: z.array(z.string().trim().min(1)).max(100).optional(),
 });
@@ -73,7 +73,7 @@ const webhookSource = z.strictObject({
   agentId: id,
   environmentId: id,
   workspaceId: id.optional(),
-  bindingId: id.optional(),
+  profileId: id.optional(),
   repositoryHints: z.array(z.string().min(1).max(300)).max(20).optional(),
 });
 const schedule = z.strictObject({
@@ -91,7 +91,7 @@ const schedule = z.strictObject({
   agentId: id,
   environmentId: id,
   workspaceId: id.optional(),
-  bindingId: id.optional(),
+  profileId: id.optional(),
   repositoryHints: z.array(z.string().min(1).max(300)).max(20).optional(),
   reply: replyTarget.optional(),
 });
@@ -135,21 +135,6 @@ const blueprintSchema = z.strictObject({
 });
 const version = z.number().int().positive();
 const strings = z.record(z.string().min(1), z.string());
-const policySchema = z.strictObject({
-  version: z.literal(1),
-  environmentLifecycle: z.strictObject({
-    mode: z.enum(["per_execution", "per_work", "persistent"]),
-    idleTimeoutMs: z.number().int().positive(),
-    maxLifetimeMs: z.number().int().positive(),
-    persistent: z.strictObject({ key: id.max(128), principalId: id.max(128) }).optional(),
-  }),
-  sessionContinuity: z.literal("resume_or_rehydrate"),
-  concurrency: z.literal("serial_per_work"),
-  postExecution: z.strictObject({ comment: z.boolean().optional() }).optional(),
-  workspaceRetention: z
-    .strictObject({ archiveAfterMs: z.number().int().nonnegative().max(31536000000) })
-    .optional(),
-});
 
 export const orchestrationConfigSchema = z
   .strictObject({
@@ -196,25 +181,9 @@ export const orchestrationConfigSchema = z
         network: z.enum(["isolated", "egress"]).optional(),
       }),
     ),
-    bindings: z.array(
-      z.strictObject({
-        id,
-        version,
-        integrationId: id,
-        enabled: z.boolean().default(true),
-        match: z.strictObject({
-          project: id.optional(),
-          team: id.optional(),
-          attributes: strings.optional(),
-        }),
-        priority: z.number().int().default(0),
-        agentId: id,
-        workspaceId: id,
-        repositoryHints: z.array(z.string().trim().min(1).max(512)).max(20).default([]),
-        environmentId: id,
-        policies: policySchema.default(() => structuredClone(defaultPolicySet)),
-      }),
-    ),
+    /** Loaded from the Profile store on every read and never written to this file. */
+    profiles: z.array(z.custom<Profile>()).default([]),
+    intakeRules: z.array(z.custom<IntakeRule>()).default([]),
     environmentManagement: z
       .strictObject({ enabled: z.boolean().default(false) })
       .default({ enabled: false }),
@@ -372,13 +341,7 @@ export const orchestrationConfigSchema = z
         path: ["outboundIntegrations"],
         message: "Duplicate outbound integration ID",
       });
-    for (const key of [
-      "integrations",
-      "agents",
-      "workspaces",
-      "environments",
-      "bindings",
-    ] as const) {
+    for (const key of ["integrations", "agents", "workspaces", "environments"] as const) {
       const seen = new Set<string>();
       config[key].forEach((item, index) => {
         if (seen.has(item.id))
@@ -386,50 +349,16 @@ export const orchestrationConfigSchema = z
         seen.add(item.id);
       });
     }
-    config.bindings.forEach((binding, index) => {
-      const lifecycle = binding.policies.environmentLifecycle;
+    config.environments.forEach((environment, index) => {
       if (
-        lifecycle.mode === "persistent" &&
-        (!lifecycle.persistent || lifecycle.maxLifetimeMs > 2592000000)
+        config.sshBackends.some((entry) => entry.id === environment.backend) &&
+        !config.workspaces.some((workspace) => workspace.provider === environment.backend)
       )
         context.addIssue({
           code: "custom",
-          path: ["bindings", index, "policies", "environmentLifecycle"],
-          message: "Persistent requires explicit scope/principal and max lifetime <= 30 days",
+          path: ["environments", index],
+          message: "SSH backend requires a matching remote workspace provider",
         });
-      if (lifecycle.mode !== "persistent" && lifecycle.persistent)
-        context.addIssue({
-          code: "custom",
-          path: ["bindings", index, "policies", "environmentLifecycle"],
-          message: "Persistent scope requires persistent mode",
-        });
-      const environment = config.environments.find((item) => item.id === binding.environmentId);
-      const workspace = config.workspaces.find((item) => item.id === binding.workspaceId);
-      if (
-        environment &&
-        workspace &&
-        (config.sshBackends.some((entry) => entry.id === environment.backend) ||
-          config.sshBackends.some((entry) => entry.id === workspace.provider)) &&
-        environment.backend !== workspace.provider
-      )
-        context.addIssue({
-          code: "custom",
-          path: ["bindings", index],
-          message: "SSH backend requires matching remote workspace provider",
-        });
-      for (const [field, collection] of [
-        ["integrationId", "integrations"],
-        ["agentId", "agents"],
-        ["workspaceId", "workspaces"],
-        ["environmentId", "environments"],
-      ] as const) {
-        if (!config[collection].some((item) => item.id === binding[field]))
-          context.addIssue({
-            code: "custom",
-            path: ["bindings", index, field],
-            message: "Unknown definition",
-          });
-      }
     });
     config.integrations.forEach((integration, index) => {
       if (integration.createWorkOn.some((type) => !integration.eventTypes.includes(type)))

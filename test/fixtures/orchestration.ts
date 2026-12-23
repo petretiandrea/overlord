@@ -1,5 +1,6 @@
 import type {
   OrchestrationConfig,
+  ProfileRuntime,
   TriggerEvent,
   Work,
   Session,
@@ -9,17 +10,12 @@ import type {
 } from "@overlord/core/domain";
 import type { IngestionRepository } from "@overlord/core/application";
 
+/** Sets runtime policies on the first Profile (the one the default rule picks). */
+export function profileRuntime(settings: OrchestrationConfig, patch: ProfileRuntime) {
+  settings.profiles[0].runtime = { ...settings.profiles[0].runtime, ...patch };
+}
+
 export function config(): OrchestrationConfig {
-  const policies = {
-    version: 1 as const,
-    environmentLifecycle: {
-      mode: "per_work" as const,
-      idleTimeoutMs: 1800000,
-      maxLifetimeMs: 86400000,
-    },
-    sessionContinuity: "resume_or_rehydrate" as const,
-    concurrency: "serial_per_work" as const,
-  };
   return {
     version: 1,
     integrations: [
@@ -51,30 +47,44 @@ export function config(): OrchestrationConfig {
       capabilities: ["exec"],
       configuration: {},
     })),
-    bindings: [
+    profiles: [
       {
         id: "alpha",
         version: 1,
-        integrationId: "main",
-        enabled: true,
-        match: { project: "project-a" },
-        priority: 100,
-        agentId: "developer",
-        workspaceId: "alpha",
-        environmentId: "go",
-        policies,
+        name: "Alpha",
+        autonomy: {},
+        allowedAgents: [],
+        coordinator: "developer",
+        defaultEnvironment: "go",
       },
       {
         id: "beta",
         version: 1,
-        integrationId: "main",
+        name: "Beta",
+        autonomy: {},
+        allowedAgents: [],
+        coordinator: "developer",
+        defaultEnvironment: "python",
+      },
+    ],
+    intakeRules: [
+      {
+        id: "alpha",
+        version: 1,
         enabled: true,
+        integrationId: "main",
+        match: { project: "project-a" },
+        priority: 100,
+        profileId: "alpha",
+      },
+      {
+        id: "beta",
+        version: 1,
+        enabled: true,
+        integrationId: "main",
         match: { project: "project-b" },
         priority: 100,
-        agentId: "developer",
-        workspaceId: "beta",
-        environmentId: "python",
-        policies,
+        profileId: "beta",
       },
     ],
   };

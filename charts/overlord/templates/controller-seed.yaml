@@ -19,7 +19,6 @@ volume; the UI owns it afterwards). Only the `kubernetes` backend; no DinD (ADR 
     "configuration" (dict)
     "blueprint" (dict "base" (include "overlord.agentImage" .) "initialize" (list) "setup" (list) "verify" (list) "cache" true)
     "network" (default "egress" .Values.orchestration.network)))
-  "bindings" (list)
   "execution" (dict
     "enabled" true
     "maxConcurrent" (int .Values.maxConcurrent)

@@ -8,7 +8,12 @@ import {
   type ExternalActionPublisher,
 } from "@overlord/core/application";
 import { defaultExecutionConfig, EnvironmentError, ExecutionFailure } from "@overlord/core/domain";
-import { config, event, MemoryIngestionRepository } from "./fixtures/orchestration.js";
+import {
+  config,
+  event,
+  MemoryIngestionRepository,
+  profileRuntime,
+} from "./fixtures/orchestration.js";
 import { FakeBackend, FakeWorkspaces } from "./fixtures/environments.js";
 import { FakeRuntime, MemoryExecutionRepository } from "./fixtures/executions.js";
 
@@ -16,7 +21,7 @@ function fixture(publisher: ExternalActionPublisher, allow = true) {
   let now = Date.now();
   const intake = new MemoryIngestionRepository();
   const settings = config();
-  settings.bindings[0].policies.postExecution = { comment: true };
+  profileRuntime(settings, { postExecution: { comment: true } });
   new IngestEvent(intake, settings, randomUUID).execute(event());
   const work = intake.works[0];
   const repository = new MemoryExecutionRepository();

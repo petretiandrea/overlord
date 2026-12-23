@@ -34,19 +34,6 @@ test(
       eventTypes: ["work.requested", "input.received"],
       createWorkOn: ["work.requested"],
     });
-    settings.bindings = [
-      {
-        id: "linear-overlord",
-        version: 1,
-        integrationId: "linear-main",
-        enabled: true,
-        match: {},
-        priority: 0,
-        agentId: "default",
-        workspaceId: "fixture-repo",
-        environmentId: "codex-default",
-      },
-    ];
     settings.environments[0].configuration.image = "node:24-bookworm-slim";
     await writeFile(auth, "{}");
     await writeFile(seed, JSON.stringify(settings));
@@ -98,6 +85,30 @@ test(
       await compose(["up", "-d", "--wait", "--wait-timeout", "360", "overlord"], 420000);
       assert.equal((await api("/orchestration/status")).body.phase, 4);
       assert.equal((await api("/orchestration/configuration")).body.editable, true);
+      assert.equal(
+        (
+          await api("/profiles/linear-overlord", "PUT", {
+            name: "Linear",
+            coordinator: "default",
+            defaultEnvironment: "codex-default",
+            allowedAgents: [],
+            autonomy: {},
+          })
+        ).status,
+        200,
+      );
+      assert.equal(
+        (
+          await api("/intake-rules/linear-overlord", "PUT", {
+            enabled: true,
+            integrationId: "linear-main",
+            match: {},
+            priority: 0,
+            profileId: "linear-overlord",
+          })
+        ).status,
+        200,
+      );
       const workId = (
         await script(`
       import {readFile,mkdir,writeFile} from 'node:fs/promises'; import {join} from 'node:path'; import {createHash,randomUUID} from 'node:crypto'; import {execFileSync} from 'node:child_process';
@@ -128,12 +139,14 @@ test(
         (await api("/orchestration/allocations/compose-first/release", "POST")).status,
         200,
       );
-      const catalog = (await api("/orchestration/configuration")).body.configuration;
       assert.equal(
         (
-          await api("/orchestration/bindings/linear-overlord", "PUT", {
-            expectedRevision: catalog.revision,
-            binding: { ...catalog.bindings[0], priority: 17 },
+          await api("/intake-rules/linear-overlord", "PUT", {
+            enabled: true,
+            integrationId: "linear-main",
+            match: {},
+            priority: 17,
+            profileId: "linear-overlord",
           })
         ).status,
         200,
@@ -141,11 +154,8 @@ test(
       console.log("Compose fixture: checking restart persistence and workspace retention");
       await compose(["restart", "overlord"]);
       await compose(["up", "-d", "--wait", "--wait-timeout", "180", "overlord"], 240000);
-      assert.equal(
-        (await api("/orchestration/configuration")).body.configuration.revision,
-        catalog.revision + 1,
-      );
-      assert.equal((await api(`/orchestration/works/${workId}`)).body.work.route.bindingVersion, 1);
+      assert.equal((await api("/intake-rules")).body.rules[0].version, 2);
+      assert.equal((await api(`/orchestration/works/${workId}`)).body.work.route.profileVersion, 1);
       assert.equal(
         (
           await api(

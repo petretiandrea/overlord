@@ -12,14 +12,15 @@ import {
   diagnoseRecovery,
   sumUsage,
   EnvironmentError,
-  type Binding,
+  type IntakeRule,
+  type Profile,
   type TriggerEvent,
   type Work,
   type PolicySet,
 } from "@overlord/core/domain";
 import type { SqliteExecutionRepository } from "@overlord/core/adapters/sqlite-executions";
 import { BackendCatalog, providerOf } from "./backend-catalog.js";
-import type { BindingConfigurationStore } from "./orchestration-config-store.js";
+import type { ConfigurationStore } from "./orchestration-config-store.js";
 import {
   repositoriesIn,
   withToolchains,
@@ -32,7 +33,7 @@ const createWorkRequest = z.strictObject({
   agentId: z.string().min(1),
   environmentId: z.string().min(1),
   workspaceId: z.string().min(1).optional(),
-  bindingId: z.string().min(1).optional(),
+  profileId: z.string().min(1).optional(),
   idempotencyKey: z
     .string()
     .regex(/^[A-Za-z0-9_-]{1,128}$/)
@@ -51,7 +52,7 @@ const createWorkRequest = z.strictObject({
     .optional(),
 });
 
-type LoadedConfig = Awaited<ReturnType<BindingConfigurationStore["load"]>>;
+type LoadedConfig = Awaited<ReturnType<ConfigurationStore["load"]>>;
 
 /** Which toolchains the given GitHub repositories (`owner/name`) ask for; never throws. */
 export type ToolchainDetector = (repositories: string[]) => Promise<DetectedToolchain[]>;
@@ -59,7 +60,7 @@ export type ToolchainDetector = (repositories: string[]) => Promise<DetectedTool
 export class UnifiedWorkService {
   constructor(
     readonly repository: SqliteExecutionRepository,
-    readonly configuration: BindingConfigurationStore,
+    readonly configuration: ConfigurationStore,
     private readonly scheduler?: ExecutionScheduler,
     private readonly detectToolchains?: ToolchainDetector,
     private readonly backends: BackendCatalog = new BackendCatalog(),
@@ -106,9 +107,9 @@ export class UnifiedWorkService {
       settings = await this.withToolchains(
         settings,
         [event.input, event.resource.title ?? ""],
-        settings.bindings
-          .filter((binding) => binding.integrationId === event.integrationId)
-          .flatMap((binding) => binding.repositoryHints ?? []),
+        settings.intakeRules
+          .filter((rule) => rule.integrationId === event.integrationId)
+          .flatMap((rule) => rule.repositoryHints ?? []),
       );
     return this.repository.transaction(() => {
       this.repository.savePayload(event.payloadRef, raw);
@@ -148,12 +149,16 @@ export class UnifiedWorkService {
       );
     if (providerOf(workspace) !== this.backends.workspaceProviderOf(environment.backend))
       throw new EnvironmentError("policy_denied", "Workspace and backend do not match");
-    const preset = input.bindingId
-      ? config.bindings.find((entry) => entry.id === input.bindingId && entry.enabled)
+    const preset = input.profileId
+      ? config.profiles.find((entry) => entry.id === input.profileId)
       : undefined;
-    if (input.bindingId && !preset) throw new EnvironmentError("not_found", "Rule not available");
-    const policies: PolicySet = structuredClone(preset?.policies ?? defaultPolicySet);
-    policies.postExecution = { comment: false, ...(input.reply ? { reply: input.reply } : {}) };
+    if (input.profileId && !preset)
+      throw new EnvironmentError("not_found", "Profile not available");
+    const policies: PolicySet = {
+      ...structuredClone(defaultPolicySet),
+      ...structuredClone(preset?.runtime ?? {}),
+      postExecution: { comment: false, ...(input.reply ? { reply: input.reply } : {}) },
+    };
     if (
       input.repositoryHints &&
       (!Array.isArray(input.repositoryHints) ||
@@ -166,17 +171,28 @@ export class UnifiedWorkService {
     const resourceId = input.idempotencyKey ?? randomUUID();
     if (!/^[A-Za-z0-9_-]{1,128}$/.test(resourceId))
       throw new EnvironmentError("policy_denied", "Invalid idempotency key");
-    const binding: Binding = {
+    // A manual start has no Intake rule: it picks a Profile directly (ADR 0017) or runs under a plain one, with
+    // the agent and environment the owner chose and the policies resolved above.
+    const profile: Profile = {
+      ...(preset ?? {
+        id: "manual",
+        version: 1,
+        name: "Manual",
+        autonomy: {},
+        allowedAgents: [],
+      }),
+      coordinator: agent.id,
+      defaultEnvironment: environment.id,
+      runtime: policies,
+    };
+    const rule: IntakeRule = {
       id: `manual:${resourceId}`,
       version: 1,
       enabled: true,
       integrationId: "manual",
       match: {},
       priority: 0,
-      agentId: agent.id,
-      workspaceId: workspace.id,
-      environmentId: environment.id,
-      policies,
+      profileId: profile.id,
       repositoryHints: input.repositoryHints ?? [],
     };
     const event = this.event(
@@ -212,7 +228,7 @@ export class UnifiedWorkService {
       this.repository.savePayload(event.payloadRef, input.prompt);
       return new IngestEvent(
         this.repository,
-        { ...routed, bindings: [binding] },
+        { ...routed, workspaces: [workspace], profiles: [profile], intakeRules: [rule] },
         randomUUID,
       ).execute(event);
     });

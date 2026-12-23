@@ -135,7 +135,7 @@ test("delivery identity includes integration and provider; resource identity nev
   const repository = new SqliteIngestionRepository(":memory:");
   const settings = config();
   settings.integrations.push({ ...settings.integrations[0], id: "second" });
-  settings.bindings.push({ ...settings.bindings[0], id: "second", integrationId: "second" });
+  settings.intakeRules.push({ ...settings.intakeRules[0], id: "second", integrationId: "second" });
   const ingest = new IngestEvent(repository, settings, randomUUID);
   try {
     const first = ingest.execute(event());

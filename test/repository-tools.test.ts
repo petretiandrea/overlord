@@ -16,7 +16,7 @@ import { SqliteExecutionRepository } from "@overlord/core/adapters/sqlite-execut
 import { defaultExecutionConfig, ExplicitExternalWrites } from "@overlord/core/domain";
 import { repositoryTools } from "../src/repository-tools.js";
 import { WorkTools } from "../src/work-tools.js";
-import { config, event } from "./fixtures/orchestration.js";
+import { config, event, profileRuntime } from "./fixtures/orchestration.js";
 import { FakeBackend, FakeWorkspaces } from "./fixtures/environments.js";
 import { FakeRuntime } from "./fixtures/executions.js";
 
@@ -302,10 +302,8 @@ test("official Linear MCP works alongside durable plan and linked PR tools", asy
   const runtime = new FakeRuntime();
   const settings = config();
   settings.integrations[0].id = "linear:org";
-  settings.bindings[0].integrationId = "linear:org";
-  settings.bindings[0].policies.postExecution = {
-    comment: true,
-  };
+  settings.intakeRules[0].integrationId = "linear:org";
+  profileRuntime(settings, { postExecution: { comment: true } });
   const workId = new IngestEvent(repository, settings, randomUUID).execute(
     event({ integrationId: "linear:org" }),
   ).record.workId!;

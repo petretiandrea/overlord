@@ -24,7 +24,8 @@ import { AgentLoginLease } from "./login-lease.js";
 import { EnvironmentError } from "../domain/environment-policy.js";
 import { SessionUnavailable, budgetExceeded } from "../domain/execution-policy.js";
 import type { WorkMigrationRecord } from "../domain/execution-policy.js";
-import { snapshotBinding, type OrchestrationConfig } from "../domain/orchestration.js";
+import type { OrchestrationConfig } from "../domain/orchestration.js";
+import { snapshotProfile } from "../domain/profiles.js";
 import type { Work, WorkInput } from "../domain/orchestration.js";
 import { blockedByFailure, selectTasksToStart } from "../domain/tasks.js";
 import type { Task, TaskPlan, TaskStatus } from "../domain/tasks.js";
@@ -226,7 +227,7 @@ export class ExecutionScheduler {
   migrations(workId: string) {
     return this.repository.listMigrations(workId);
   }
-  migrateWork(workId: string, bindingId: string, config: OrchestrationConfig): void {
+  migrateWork(workId: string, profileId: string, config: OrchestrationConfig): void {
     this.resources.withConfigurationLock(workId, () =>
       this.repository.transaction(() => {
         const work = this.repository.getWork(workId);
@@ -248,15 +249,9 @@ export class ExecutionScheduler {
             "conflict",
             "Stop active executions and settle compute cleanup before Work migration",
           );
-        const binding = config.bindings.find(
-          (binding) =>
-            binding.id === bindingId &&
-            binding.integrationId === work.integrationId &&
-            binding.enabled,
-        );
-        if (!binding)
-          throw new EnvironmentError("not_found", "Enabled binding for this integration not found");
-        const decision = snapshotBinding(binding, config, "Explicit authenticated Work migration");
+        const profile = config.profiles.find((item) => item.id === profileId);
+        if (!profile) throw new EnvironmentError("not_found", "Profile not found");
+        const decision = snapshotProfile(profile, config, "Explicit authenticated Work migration");
         if (decision.outcome !== "routed")
           throw new EnvironmentError("policy_denied", decision.reason);
         if (

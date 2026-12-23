@@ -111,7 +111,7 @@ export interface ChannelConfig {
   agentId: string;
   environmentId: string;
   workspaceId?: string;
-  bindingId?: string;
+  profileId?: string;
   /** GitHub logins or Slack user IDs allowed to start Work. */
   allowedUsers: string[];
   allowedRepositories?: string[];
@@ -159,7 +159,7 @@ export interface WebhookSourceConfig {
   agentId: string;
   environmentId: string;
   workspaceId?: string;
-  bindingId?: string;
+  profileId?: string;
   repositoryHints?: string[];
 }
 /** GitHub App permission names an administrator may grant to agent tokens. */
@@ -431,7 +431,7 @@ export interface ScheduleConfig {
   agentId: string;
   environmentId: string;
   workspaceId?: string;
-  bindingId?: string;
+  profileId?: string;
   repositoryHints?: string[];
   reply?: ReplyConfig;
 }

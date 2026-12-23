@@ -8,8 +8,8 @@ import { AgentStore } from "@overlord/core";
 import { SharedAgentCatalog } from "@overlord/core/adapters/shared-agents";
 import { SqliteExecutionRepository } from "@overlord/core/adapters/sqlite-executions";
 import { IngestEvent } from "@overlord/core/application";
-import { snapshotBinding } from "@overlord/core/domain";
-import { FileBindingConfigurationStore } from "../src/orchestration-config-store.js";
+import { snapshotProfile } from "@overlord/core/domain";
+import { FileConfigurationStore } from "../src/orchestration-config-store.js";
 import { orchestrationConfigSchema } from "../src/orchestration-config.js";
 import { createOverlordServer } from "../src/server.js";
 import { config, event } from "./fixtures/orchestration.js";
@@ -27,11 +27,10 @@ async function fixture() {
     enabled: true,
   });
   const catalog = new SharedAgentCatalog(database, store, path);
+  catalog.profiles = () => [{ coordinator: "developer", allowedAgents: [] }];
   const settings = orchestrationConfigSchema.parse({ ...config(), agents: catalog.definitions() });
   await writeFile(path, JSON.stringify({ ...settings, agents: [] }));
-  const configuration = new FileBindingConfigurationStore(path, settings, () =>
-    catalog.definitions(),
-  );
+  const configuration = new FileConfigurationStore(path, settings, () => catalog.definitions());
   const repository = new SqliteExecutionRepository(database);
   return {
     directory,
@@ -69,7 +68,7 @@ test("canonical agent edits create immutable future versions; existing work reta
       agentSelection: null,
     });
     const next = await f.configuration.load();
-    const future = snapshotBinding(next.bindings[0], next, "test");
+    const future = snapshotProfile(next.profiles[0], next, "test");
     assert.equal(future.outcome, "routed");
     if (future.outcome !== "routed") throw new Error("Missing route");
     assert.ok(future.route.agent.version > work.route.agent.version);
@@ -82,7 +81,7 @@ test("canonical agent edits create immutable future versions; existing work reta
     assert.equal(work.route.agent.settings?.model, "gpt-6");
     f.store.saveAgent({ ...f.store.getAgent("developer")!, enabled: false });
     const disabled = await f.configuration.load();
-    assert.equal(snapshotBinding(disabled.bindings[0], disabled, "test").outcome, "unroutable");
+    assert.equal(snapshotProfile(disabled.profiles[0], disabled, "test").outcome, "unroutable");
     assert.throws(() => f.catalog.assertCanDelete("developer"), /rules|Work/);
     assert.deepEqual(JSON.parse(await readFile(f.path, "utf8")).agents, []);
   } finally {

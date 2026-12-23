@@ -151,7 +151,7 @@ export class IngestEvent {
         event,
         status: "routed",
         workId: existing.id,
-        reason: `Existing work ${existing.id}; pinned binding ${existing.route.bindingId}@${existing.route.bindingVersion}`,
+        reason: `Existing work ${existing.id}; pinned profile ${existing.route.profileId}@${existing.route.profileVersion}`,
       };
     const decision = this.policies.routing.resolve(event, this.config);
     if (decision.outcome === "unroutable")

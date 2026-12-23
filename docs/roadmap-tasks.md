@@ -209,7 +209,7 @@ and T21; T13 (Costs and limits) is extended by T22.
 
 - [x] Profile and Intake rule model (`packages/core/src/domain/profiles.ts`: validation, `effectiveProfile`, `resolveIntake`, `agentAllowed`), versioned storage (`SqliteProfileRepository`) and admin API (`/profiles`, `/intake-rules`); tests `test/profiles*.test.ts`
 - [x] Profile to route (first slice): `Profile.runtime` carries the Binding's environment lifecycle, session, post-execution and retention policies, and `snapshotProfile` resolves a Profile (and the rule that chose it, if any) into agent, workspace, environment and policies; the workspace is the first defined one (ADR 0017). Pure and not wired yet; tests in `test/profiles.test.ts`
-- [ ] Replace the Binding in routing: `RouteSnapshot` records Profile id and version, the routing policy uses `resolveIntake`, the config store and the console Rules page move to Profiles and rules
+- [x] Replace the Binding in routing: `Binding` is gone. `OrchestrationConfig` carries `profiles` and `intakeRules` (read from the Profile store on every load, never written to `orchestration.json`), `DeterministicRoutingPolicy` routes with `resolveIntake` + `snapshotProfile`, and `RouteSnapshot` records `profileId/profileVersion` and `ruleId/ruleVersion` instead of `bindingId/bindingVersion`. A manual start picks a Profile (`POST /work` `profileId`) or runs under a plain one; migration, channels, webhooks and schedules take a `profileId`. `PUT/DELETE /orchestration/bindings/:id` is removed (use `/profiles` and `/intake-rules`). The console Rules page is read-only for now: the Profile and rule editor is still open
 - [ ] Live read of autonomy and budget on running Works; manual start picks a Profile
 - [ ] Budget counts all Tasks and correction Tasks
 

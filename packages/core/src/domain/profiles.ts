@@ -10,6 +10,7 @@ import {
   type AgentDefinition,
   type EnvironmentDefinition,
   type PolicySet,
+  type RouteDecision,
   type TriggerEvent,
   type WorkspaceDefinition,
 } from "./orchestration.js";
@@ -70,6 +71,89 @@ export class ProfileError extends Error {
 
 const REPOSITORY = /^[a-z0-9._-]+\/[a-z0-9._-]+$/;
 
+const RUNTIME_KEYS = [
+  "environmentLifecycle",
+  "sessionContinuity",
+  "postExecution",
+  "workspaceRetention",
+];
+
+function validateRuntime(input: unknown): ProfileRuntime {
+  if (!input || typeof input !== "object" || Array.isArray(input))
+    throw new ProfileError("Invalid runtime");
+  const r = input as Record<string, unknown>;
+  for (const key of Object.keys(r))
+    if (!RUNTIME_KEYS.includes(key)) throw new ProfileError(`Unknown runtime key ${key}`);
+  const out: ProfileRuntime = {};
+  const object = (value: unknown, name: string) => {
+    if (!value || typeof value !== "object" || Array.isArray(value))
+      throw new ProfileError(`Invalid ${name}`);
+    return value as Record<string, unknown>;
+  };
+  const int = (value: unknown, name: string, min: number, max: number) => {
+    if (typeof value !== "number" || !Number.isInteger(value) || value < min || value > max)
+      throw new ProfileError(`Invalid ${name}`);
+    return value;
+  };
+  if (r.environmentLifecycle !== undefined) {
+    const l = object(r.environmentLifecycle, "environmentLifecycle");
+    if (!["per_execution", "per_work", "persistent"].includes(l.mode as string))
+      throw new ProfileError("Invalid environmentLifecycle mode");
+    const lifecycle = {
+      ...defaultPolicySet.environmentLifecycle,
+      mode: l.mode as PolicySet["environmentLifecycle"]["mode"],
+      ...(l.idleTimeoutMs !== undefined && {
+        idleTimeoutMs: int(l.idleTimeoutMs, "idleTimeoutMs", 1, 31_536_000_000),
+      }),
+      ...(l.maxLifetimeMs !== undefined && {
+        maxLifetimeMs: int(l.maxLifetimeMs, "maxLifetimeMs", 1, 31_536_000_000),
+      }),
+    } as PolicySet["environmentLifecycle"];
+    if (l.persistent !== undefined) {
+      const persistent = object(l.persistent, "persistent");
+      for (const key of ["key", "principalId"])
+        if (
+          typeof persistent[key] !== "string" ||
+          !persistent[key] ||
+          (persistent[key] as string).length > 128
+        )
+          throw new ProfileError(`Invalid persistent ${key}`);
+      lifecycle.persistent = {
+        key: persistent.key as string,
+        principalId: persistent.principalId as string,
+      };
+    }
+    if (
+      lifecycle.mode === "persistent" &&
+      (!lifecycle.persistent || lifecycle.maxLifetimeMs > 2_592_000_000)
+    )
+      throw new ProfileError(
+        "Persistent requires explicit scope/principal and max lifetime <= 30 days",
+      );
+    if (lifecycle.mode !== "persistent" && lifecycle.persistent)
+      throw new ProfileError("Persistent scope requires persistent mode");
+    out.environmentLifecycle = lifecycle;
+  }
+  if (r.sessionContinuity !== undefined) {
+    if (r.sessionContinuity !== "resume_or_rehydrate")
+      throw new ProfileError("Invalid sessionContinuity");
+    out.sessionContinuity = "resume_or_rehydrate";
+  }
+  if (r.postExecution !== undefined) {
+    const post = object(r.postExecution, "postExecution");
+    if (post.comment !== undefined && typeof post.comment !== "boolean")
+      throw new ProfileError("Invalid postExecution comment");
+    out.postExecution = post.comment === undefined ? {} : { comment: post.comment };
+  }
+  if (r.workspaceRetention !== undefined) {
+    const retention = object(r.workspaceRetention, "workspaceRetention");
+    out.workspaceRetention = {
+      archiveAfterMs: int(retention.archiveAfterMs, "archiveAfterMs", 0, 31_536_000_000),
+    };
+  }
+  return out;
+}
+
 /** Validates a Profile from untrusted input and returns it normalised (repository keys lower-cased). */
 export function validateProfile(input: unknown): Profile {
   if (!input || typeof input !== "object" || Array.isArray(input))
@@ -116,9 +200,7 @@ export function validateProfile(input: unknown): Profile {
       )
         throw new ProfileError(`Invalid budget ${key}`);
   }
-  const runtime = p.runtime;
-  if (runtime !== undefined && (!runtime || typeof runtime !== "object" || Array.isArray(runtime)))
-    throw new ProfileError("Invalid runtime");
+  const runtime = p.runtime === undefined ? undefined : validateRuntime(p.runtime);
   const profile: Profile = {
     id: text(p.id, "id"),
     version: count(p.version, "version", 1, 1_000_000) ?? 1,
@@ -128,7 +210,7 @@ export function validateProfile(input: unknown): Profile {
     coordinator: text(p.coordinator, "coordinator"),
     defaultEnvironment: text(p.defaultEnvironment, "defaultEnvironment"),
     ...(budget !== undefined && { budget }),
-    ...(runtime !== undefined && { runtime: runtime as ProfileRuntime }),
+    ...(runtime !== undefined && { runtime }),
     ...(repositories && { repositories }),
   };
   const reminder = count(p.reminderAfterMs, "reminderAfterMs", 60_000, 30 * 86_400_000);
@@ -242,12 +324,14 @@ export function snapshotProfile(
   definitions: ProfileRouteDefinitions,
   reason: string,
   rule?: IntakeRule,
-): ProfileRouteDecision {
+): RouteDecision {
   const agent = definitions.agents.find((item) => item.id === profile.coordinator);
   const environment = definitions.environments.find(
     (item) => item.id === profile.defaultEnvironment,
   );
-  const workspace = definitions.workspaces[0];
+  const workspace =
+    definitions.workspaces.find((item) => item.provider === environment?.backend) ??
+    definitions.workspaces[0];
   if (!agent || !environment || !workspace)
     return { outcome: "unroutable", reason: "Profile references missing definition" };
   if (agent.enabled === false) return { outcome: "unroutable", reason: "Agent disabled" };

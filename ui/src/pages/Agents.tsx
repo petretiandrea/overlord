@@ -134,8 +134,8 @@ export function AgentsPage() {
                 </span>
                 <small>
                   {entry.id === "default" ? "Default" : "Custom"} ·{" "}
-                  {entry.orchestrationBindingCount ?? 0}{" "}
-                  {entry.orchestrationBindingCount === 1 ? "rule" : "rules"}
+                  {entry.orchestrationProfileCount ?? 0}{" "}
+                  {entry.orchestrationProfileCount === 1 ? "profile" : "profiles"}
                 </small>
               </button>
             ))}

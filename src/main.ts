@@ -40,7 +40,7 @@ import { automationKeys } from "./orchestration-config.js";
 import { WorkspaceRegistry } from "@overlord/core/adapters/workspace-registry";
 import { SshTransport, SshWorkspaces } from "@overlord/ssh";
 import { createKubernetes, parseKubernetesConfig } from "@overlord/kubernetes";
-import { FileBindingConfigurationStore } from "./orchestration-config-store.js";
+import { FileConfigurationStore } from "./orchestration-config-store.js";
 import { SqliteExecutionRepository } from "@overlord/core/adapters/sqlite-executions";
 import { SqliteTaskRepository } from "@overlord/core/adapters/sqlite-tasks";
 import { SqliteRequirementRepository } from "@overlord/core/adapters/sqlite-requirements";
@@ -96,7 +96,7 @@ let registryStore!: SqliteRegistryRepository;
 let sharedAgents: SharedAgentCatalog | undefined;
 let resources!: EnvironmentService;
 let scheduler!: ExecutionScheduler;
-let configuration!: FileBindingConfigurationStore;
+let configuration!: FileConfigurationStore;
 let tools!: ReturnType<typeof repositoryTools>;
 const publishers = new Map<string, ExternalActionPublisher>();
 const linearStore = new LinearStore(join(dataDir, "state.db"));
@@ -113,14 +113,18 @@ let providerHost!: ProviderHost;
     agents: sharedAgents.definitions(),
   });
   activeSettings = settings;
-  configuration = new FileBindingConfigurationStore(orchestrationPath, settings, () =>
-    sharedAgents!.definitions(),
+  profileStore = new SqliteProfileRepository(databasePath);
+  sharedAgents.profiles = () => profileStore.listProfiles();
+  configuration = new FileConfigurationStore(
+    orchestrationPath,
+    settings,
+    () => sharedAgents!.definitions(),
+    () => ({ profiles: profileStore.listProfiles(), intakeRules: profileStore.listRules() }),
   );
   {
     const executions = new SqliteExecutionRepository(databasePath);
     taskPlans = new SqliteTaskRepository(databasePath);
     approvalStore = new SqliteApprovalRepository(databasePath);
-    profileStore = new SqliteProfileRepository(databasePath);
     registryStore = new SqliteRegistryRepository(databasePath);
     requirementStore = new SqliteRequirementRepository(
       databasePath,

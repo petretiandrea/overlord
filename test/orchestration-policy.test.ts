@@ -4,7 +4,7 @@ import { IngestEvent } from "@overlord/core/application";
 import { DeterministicRoutingPolicy } from "@overlord/core/domain";
 import { config, event, MemoryIngestionRepository } from "./fixtures/orchestration.js";
 
-test("one agent routes two projects to independent workspace/environment definitions", () => {
+test("one agent routes two projects to independent environments on the same workspace", () => {
   const router = new DeterministicRoutingPolicy();
   const first = router.resolve(event(), config());
   const second = router.resolve(event({ context: { project: "project-b" } }), config());
@@ -12,32 +12,37 @@ test("one agent routes two projects to independent workspace/environment definit
   assert.equal(second.outcome, "routed");
   if (first.outcome !== "routed" || second.outcome !== "routed") throw new Error("Missing route");
   assert.equal(first.route.agent.id, second.route.agent.id);
-  assert.notEqual(first.route.workspace.id, second.route.workspace.id);
+  assert.equal(first.route.workspace.id, second.route.workspace.id);
   assert.notEqual(first.route.environment.id, second.route.environment.id);
 });
 
-test("project precedes team and default, then priority; equally ranked bindings fail closed", () => {
+test("project precedes team and default, then priority; equally ranked rules fail closed", () => {
   const settings = config();
-  settings.bindings.push({
-    ...settings.bindings[0],
+  settings.intakeRules.push({
+    ...settings.intakeRules[0],
     id: "team",
     priority: 1000,
     match: { team: "team-a" },
   });
-  settings.bindings.push({ ...settings.bindings[0], id: "default", priority: 2000, match: {} });
+  settings.intakeRules.push({
+    ...settings.intakeRules[0],
+    id: "default",
+    priority: 2000,
+    match: {},
+  });
   const router = new DeterministicRoutingPolicy();
   const selected = router.resolve(event(), settings);
-  assert.equal(selected.outcome === "routed" && selected.route.bindingId, "alpha");
-  settings.bindings.push({ ...settings.bindings[0], id: "tie" });
+  assert.equal(selected.outcome === "routed" && selected.route.ruleId, "alpha");
+  settings.intakeRules.push({ ...settings.intakeRules[0], id: "tie" });
   assert.match(JSON.stringify(router.resolve(event(), settings)), /Ambiguous/);
-  settings.bindings.at(-1)!.priority++;
+  settings.intakeRules.at(-1)!.priority++;
   const priority = router.resolve(event(), settings);
-  assert.equal(priority.outcome === "routed" && priority.route.bindingId, "tie");
+  assert.equal(priority.outcome === "routed" && priority.route.ruleId, "tie");
 });
 
 test("missing mapping cannot infer repository from untrusted prompt or single configured workspace", () => {
   const settings = config();
-  settings.bindings = [];
+  settings.intakeRules = [];
   settings.workspaces = [settings.workspaces[0]];
   assert.equal(
     new DeterministicRoutingPolicy().resolve(
@@ -55,9 +60,9 @@ test("duplicate events append once; later events retain immutable work identity 
   const ingest = new IngestEvent(repository, settings, () => `id-${++id}`);
   const first = ingest.execute(event());
   assert.equal(ingest.execute(event({ id: "retry" })).duplicate, true);
-  settings.bindings[0].agentId = "other";
+  settings.profiles[0].coordinator = "other";
   settings.agents[0].runtime = "changed";
-  settings.bindings = [];
+  settings.intakeRules = [];
   const updated = new IngestEvent(repository, settings, () => `id-${++id}`);
   const next = updated.execute(
     event({
@@ -76,12 +81,12 @@ test("duplicate events append once; later events retain immutable work identity 
     [1, 2],
   );
   assert.equal(repository.works[0].route.agent.runtime, "runtime-x");
-  assert.match(next.record.reason, /pinned binding alpha@1/);
+  assert.match(next.record.reason, /pinned profile alpha@1/);
   assert.equal(repository.works[0].route.workspace.id, "alpha");
   assert.equal(repository.works[0].route.workspace.version, 1);
 });
 
-test("unknown subscriptions, missing bindings and closed work have auditable outcomes without extra inputs", () => {
+test("unknown subscriptions, missing rules and closed work have auditable outcomes without extra inputs", () => {
   const repository = new MemoryIngestionRepository();
   let id = 0;
   const ingest = new IngestEvent(repository, config(), () => `id-${++id}`);
@@ -112,9 +117,9 @@ test("provider-neutral extension uses same policies with fake inbound/provider/r
     id: "telegram-main",
     provider: "telegram",
   });
-  settings.bindings.push({
-    ...settings.bindings[0],
-    id: "telegram-binding",
+  settings.intakeRules.push({
+    ...settings.intakeRules[0],
+    id: "telegram-rule",
     integrationId: "telegram-main",
   });
   const router = new DeterministicRoutingPolicy();
