@@ -8,7 +8,7 @@ import {
   type AgentRunRequest,
 } from "@overlord/core/application";
 
-const request = (overrides: { capabilities?: string[]; plan?: unknown } = {}) =>
+const request = (overrides: { capabilities?: string[]; verifications?: unknown } = {}) =>
   ({
     work: {
       resource: { provider: "manual", type: "request", id: "r1" },
@@ -16,7 +16,7 @@ const request = (overrides: { capabilities?: string[]; plan?: unknown } = {}) =>
         repositoryHints: ["acme/app"],
         environment: { capabilities: overrides.capabilities ?? ["exec"] },
       },
-      plan: overrides.plan ?? undefined,
+      verifications: overrides.verifications ?? undefined,
     },
   }) as unknown as AgentRunRequest;
 
@@ -42,10 +42,13 @@ test("context sections appear only for capabilities that exist", () => {
 
 test("the system context is stable across turns; task state travels with the turn", () => {
   const first = trustedAgentContext(request());
-  const later = trustedAgentContext(request({ plan: { revision: 3, steps: [] } }));
+  const later = trustedAgentContext(request({ verifications: [{ command: "npm test" }] }));
   assert.equal(first, later, "a snapshotted system prompt never goes stale");
   assert.doesNotMatch(first, /Persisted work progress/);
-  assert.match(workProgressContext(request({ plan: { revision: 3, steps: [] } })), /"revision":3/);
+  assert.match(
+    workProgressContext(request({ verifications: [{ command: "npm test" }] })),
+    /"command":"npm test"/,
+  );
 });
 
 test("skills become validated SKILL.md files and a prompt index for runtimes without them", () => {

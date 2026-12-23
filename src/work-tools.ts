@@ -41,31 +41,6 @@ const progressTools: ExecutionTool[] = [
     inputSchema: schema({}),
   },
   {
-    name: "update_work_plan",
-    description:
-      "Maintain plan for multi-step work. Record actual progress; use pending, in_progress or completed for each step. Replaces current plan, preserving Work and files.",
-    inputSchema: schema(
-      {
-        explanation: string,
-        steps: {
-          type: "array",
-          minItems: 1,
-          maxItems: 30,
-          items: {
-            type: "object",
-            properties: {
-              title: string,
-              status: { type: "string", enum: ["pending", "in_progress", "completed"] },
-            },
-            required: ["title", "status"],
-            additionalProperties: false,
-          },
-        },
-      },
-      ["steps"],
-    ),
-  },
-  {
     name: "record_verification",
     description:
       "Record an observed verification result for this Work. Include actual command and concise evidence. Never mark passed without running check; use not_run with reason when unavailable.",
@@ -216,7 +191,6 @@ export class WorkTools {
     const hash = (value: string) => createHash("sha256").update(value).digest("hex");
     if (name === "get_work_progress")
       return {
-        plan: work.plan ?? null,
         verifications: work.verifications ?? [],
         ...(this.plans && { tasks: this.plans.getPlan(work.id) }),
         ...(this.requirements && { requirements: this.requirements.list(work.id) }),
@@ -289,42 +263,6 @@ export class WorkTools {
           return { ok: false, code: error.code, message: error.message, plan: error.plan ?? null };
         throw error;
       }
-    }
-    if (name === "update_work_plan") {
-      const explanation = field("explanation", false, 2000, true) ?? "";
-      const steps = args.steps;
-      if (!Array.isArray(steps) || !steps.length || steps.length > 30)
-        throw new Error("Plan requires 1 to 30 steps");
-      const validated = steps.map((step) => {
-        if (
-          !step ||
-          typeof step !== "object" ||
-          Array.isArray(step) ||
-          Object.keys(step).some((key) => !["title", "status"].includes(key)) ||
-          typeof step.title !== "string" ||
-          !step.title.trim() ||
-          step.title.length > 512 ||
-          !["pending", "in_progress", "completed"].includes(step.status)
-        )
-          throw new Error("Invalid plan step");
-        return {
-          title: step.title.trim(),
-          status: step.status as "pending" | "in_progress" | "completed",
-        };
-      });
-      return this.repository.transaction(() => {
-        signal.throwIfAborted();
-        const fresh = this.work(executionId);
-        fresh.plan = {
-          revision: (fresh.plan?.revision ?? 0) + 1,
-          executionId,
-          updatedAt: new Date().toISOString(),
-          explanation,
-          steps: validated,
-        };
-        this.repository.saveWorkState(fresh);
-        return fresh.plan;
-      });
     }
     if (name === "remember_note") {
       const note = field("note", true, 1500);

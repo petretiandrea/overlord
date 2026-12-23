@@ -494,20 +494,11 @@ test("official Linear MCP works alongside durable plan and linked PR tools", asy
         assert.notEqual(result.isError, true, result.content[0].text);
         return JSON.parse(result.content[0].text);
       };
-      assert.equal((await call("get_work_progress")).plan, null);
       assert.equal(
-        (await invoke("update_work_plan", { steps: [{ title: "Invalid", status: "invented" }] }))
-          .isError,
+        (await invoke("update_work_plan", { steps: [] })).isError,
         true,
+        "the old tool is gone",
       );
-      const plan = await call("update_work_plan", {
-        steps: [
-          { title: "Inspect issue", status: "completed" },
-          { title: "Publish PR", status: "in_progress" },
-        ],
-        explanation: "Issue inspected; publish existing change.",
-      });
-      assert.equal(plan.revision, 1);
       const check = {
         command: "node --test fixture",
         status: "passed",
@@ -533,13 +524,6 @@ test("official Linear MCP works alongside durable plan and linked PR tools", asy
       assert.equal(receipt.url, "https://github.com/acme/backend/pull/1");
       assert.equal(receipt.linkedToLinear, true);
       assert.equal((await call("create_pull_request", pr)).actionId, receipt.actionId);
-      await call("update_work_plan", {
-        steps: [
-          { title: "Inspect issue", status: "completed" },
-          { title: "Publish PR", status: "completed" },
-        ],
-        explanation: "PR URL confirmed and linked.",
-      });
       await assert.rejects(
         scheduler.performAction(
           request.executionId,
@@ -584,16 +568,14 @@ test("official Linear MCP works alongside durable plan and linked PR tools", asy
       repository.listExecutions()[0].error ?? undefined,
     );
     assert.equal(repository.getWork(workId)?.status, "waiting");
-    assert.equal(repository.getWork(workId)?.plan?.revision, 2);
     const restarted = new SqliteExecutionRepository(join(directory, "execution.db"));
     assert.equal(restarted.getWork(workId)?.verifications?.length, 2);
-    assert.equal(restarted.getWork(workId)?.plan?.steps[1].status, "completed");
     restarted.close();
     await assert.rejects(
       workTools.call(
         repository.listExecutions()[0].id,
-        "update_work_plan",
-        { steps: [{ title: "Late change", status: "completed" }] },
+        "record_verification",
+        { command: "late", status: "passed", summary: "Recorded after the execution ended" },
         AbortSignal.timeout(1000),
       ),
       /Active execution required/,
