@@ -1,0 +1,360 @@
+import { useState } from "react";
+import type { AgentDefinition, IntakeRule, Profile } from "@overlord/core/domain";
+import { api } from "../api";
+import { Notice, Panel } from "../components";
+
+// Kept in step with AUTONOMY_STEPS in the domain; the UI does not import runtime code from the core.
+const STEPS = ["requirements", "plan", "execution", "publish", "pr", "feedback", "merge"] as const;
+const MODES = ["auto", "approve", "off"] as const;
+type Mode = (typeof MODES)[number];
+
+const blankProfile = (): Profile => ({
+  id: "",
+  version: 0,
+  name: "",
+  autonomy: {},
+  allowedAgents: [],
+  coordinator: "",
+  defaultEnvironment: "",
+});
+const blankRule = (): IntakeRule => ({
+  id: "",
+  version: 0,
+  enabled: true,
+  integrationId: "linear",
+  match: {},
+  priority: 0,
+  profileId: "",
+});
+const number = (value: string) => (value.trim() === "" ? undefined : Number(value));
+
+/** Edits Profiles and Intake rules through the admin API; every save creates the next version (ADR 0017). */
+export function ProfileEditor({
+  profiles,
+  rules,
+  agents,
+  environments,
+  onSaved,
+}: {
+  profiles: readonly Profile[];
+  rules: readonly IntakeRule[];
+  agents: readonly AgentDefinition[];
+  environments: readonly string[];
+  onSaved: () => Promise<void>;
+}) {
+  const [profile, setProfile] = useState<Profile>(blankProfile());
+  const [rule, setRule] = useState<IntakeRule>(blankRule());
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  async function save(url: string, body: unknown) {
+    setBusy(true);
+    setError("");
+    try {
+      await api(url, { method: "PUT", body: JSON.stringify(body) });
+      await onSaved();
+    } catch (reason) {
+      setError(String(reason));
+    } finally {
+      setBusy(false);
+    }
+  }
+  const budget = profile.budget ?? {};
+  const setBudget = (change: Record<string, number | undefined>) => {
+    const next = Object.fromEntries(
+      Object.entries({ ...budget, ...change }).filter(([, value]) => value !== undefined),
+    );
+    setProfile({ ...profile, budget: Object.keys(next).length ? next : undefined });
+  };
+  const toggleAgent = (id: string) =>
+    setProfile({
+      ...profile,
+      allowedAgents: profile.allowedAgents.includes(id)
+        ? profile.allowedAgents.filter((entry) => entry !== id)
+        : [...profile.allowedAgents, id],
+    });
+  const setMode = (step: string, mode: Mode | "") => {
+    const next = { ...profile.autonomy } as Record<string, Mode>;
+    if (mode) next[step] = mode;
+    else delete next[step];
+    setProfile({ ...profile, autonomy: next });
+  };
+  return (
+    <>
+      {error && <Notice tone="error">{error}</Notice>}
+      <Panel title="Edit a Profile">
+        <p>
+          A Profile says how a Work is run: which agent coordinates, where it runs, how much it may
+          do alone and how much it may spend. A save creates the next version; Works already running
+          follow the latest one.
+        </p>
+        <div className="actions-row">
+          {profiles.map((entry) => (
+            <button className="button" key={entry.id} onClick={() => setProfile(entry)}>
+              {entry.id} · v{entry.version}
+            </button>
+          ))}
+          <button className="button" onClick={() => setProfile(blankProfile())}>
+            New Profile
+          </button>
+        </div>
+        <form
+          className="form-grid"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void save(`/profiles/${encodeURIComponent(profile.id)}`, profile);
+          }}
+        >
+          <label>
+            Identifier
+            <input
+              required
+              disabled={profile.version > 0}
+              value={profile.id}
+              onChange={(event) => setProfile({ ...profile, id: event.target.value })}
+            />
+          </label>
+          <label>
+            Name
+            <input
+              required
+              value={profile.name}
+              onChange={(event) => setProfile({ ...profile, name: event.target.value })}
+            />
+          </label>
+          <label>
+            Coordinator
+            <select
+              required
+              value={profile.coordinator}
+              onChange={(event) => setProfile({ ...profile, coordinator: event.target.value })}
+            >
+              <option value="">Choose an agent</option>
+              {agents.map((agent) => (
+                <option key={agent.id} value={agent.id}>
+                  {agent.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Environment
+            <select
+              required
+              value={profile.defaultEnvironment}
+              onChange={(event) =>
+                setProfile({ ...profile, defaultEnvironment: event.target.value })
+              }
+            >
+              <option value="">Choose an environment</option>
+              {environments.map((id) => (
+                <option key={id} value={id}>
+                  {id}
+                </option>
+              ))}
+            </select>
+          </label>
+          <fieldset>
+            <legend>Agents a Task may use (none: only the coordinator)</legend>
+            {agents.map((agent) => (
+              <label key={agent.id}>
+                <input
+                  type="checkbox"
+                  checked={profile.allowedAgents.includes(agent.id)}
+                  onChange={() => toggleAgent(agent.id)}
+                />{" "}
+                {agent.name}
+              </label>
+            ))}
+          </fieldset>
+          <fieldset>
+            <legend>Autonomy per step (empty: the default of the step)</legend>
+            {STEPS.map((step) => (
+              <label key={step}>
+                {step}
+                <select
+                  value={(profile.autonomy as Record<string, string>)[step] ?? ""}
+                  onChange={(event) => setMode(step, event.target.value as Mode | "")}
+                >
+                  <option value="">default</option>
+                  {MODES.map((mode) => (
+                    <option key={mode} value={mode}>
+                      {mode}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ))}
+          </fieldset>
+          <fieldset>
+            <legend>Limits (empty: none, or the default)</legend>
+            <label>
+              Tasks at the same time
+              <input
+                type="number"
+                min={1}
+                value={profile.maxParallelTasks ?? ""}
+                onChange={(event) =>
+                  setProfile({ ...profile, maxParallelTasks: number(event.target.value) })
+                }
+              />
+            </label>
+            <label>
+              Correction Tasks per Work
+              <input
+                type="number"
+                min={0}
+                value={profile.maxFeedbackCorrections ?? ""}
+                onChange={(event) =>
+                  setProfile({ ...profile, maxFeedbackCorrections: number(event.target.value) })
+                }
+              />
+            </label>
+            <label>
+              Budget: executions
+              <input
+                type="number"
+                min={1}
+                value={budget.maxExecutions ?? ""}
+                onChange={(event) => setBudget({ maxExecutions: number(event.target.value) })}
+              />
+            </label>
+            <label>
+              Budget: tokens
+              <input
+                type="number"
+                min={1}
+                value={budget.maxTokens ?? ""}
+                onChange={(event) => setBudget({ maxTokens: number(event.target.value) })}
+              />
+            </label>
+            <label>
+              Budget: USD
+              <input
+                type="number"
+                min={0}
+                step="any"
+                value={budget.maxCostUsd ?? ""}
+                onChange={(event) => setBudget({ maxCostUsd: number(event.target.value) })}
+              />
+            </label>
+            <label>
+              Budget: minutes
+              <input
+                type="number"
+                min={1}
+                value={budget.maxMinutes ?? ""}
+                onChange={(event) => setBudget({ maxMinutes: number(event.target.value) })}
+              />
+            </label>
+          </fieldset>
+          <button className="button" disabled={busy}>
+            Save Profile
+          </button>
+        </form>
+      </Panel>
+      <Panel title="Edit an intake rule">
+        <p>
+          A rule decides which events start a Work and which Profile runs it. With equal scope the
+          higher priority wins; equal priority is ambiguous and the request waits.
+        </p>
+        <div className="actions-row">
+          {rules.map((entry) => (
+            <button className="button" key={entry.id} onClick={() => setRule(entry)}>
+              {entry.id} · v{entry.version}
+            </button>
+          ))}
+          <button className="button" onClick={() => setRule(blankRule())}>
+            New rule
+          </button>
+        </div>
+        <form
+          className="form-grid"
+          onSubmit={(event) => {
+            event.preventDefault();
+            // The server assigns the version.
+            const body: Partial<IntakeRule> = { ...rule };
+            delete body.version;
+            void save(`/intake-rules/${encodeURIComponent(rule.id)}`, body);
+          }}
+        >
+          <label>
+            Identifier
+            <input
+              required
+              disabled={rule.version > 0}
+              value={rule.id}
+              onChange={(event) => setRule({ ...rule, id: event.target.value })}
+            />
+          </label>
+          <label>
+            Integration
+            <input
+              required
+              value={rule.integrationId}
+              onChange={(event) => setRule({ ...rule, integrationId: event.target.value })}
+            />
+          </label>
+          <label>
+            Linear project (empty: any)
+            <input
+              value={rule.match.project ?? ""}
+              onChange={(event) =>
+                setRule({
+                  ...rule,
+                  match: { ...rule.match, project: event.target.value || undefined },
+                })
+              }
+            />
+          </label>
+          <label>
+            Linear team (empty: any)
+            <input
+              value={rule.match.team ?? ""}
+              onChange={(event) =>
+                setRule({
+                  ...rule,
+                  match: { ...rule.match, team: event.target.value || undefined },
+                })
+              }
+            />
+          </label>
+          <label>
+            Priority
+            <input
+              type="number"
+              required
+              value={rule.priority}
+              onChange={(event) => setRule({ ...rule, priority: Number(event.target.value) })}
+            />
+          </label>
+          <label>
+            Profile
+            <select
+              required
+              value={rule.profileId}
+              onChange={(event) => setRule({ ...rule, profileId: event.target.value })}
+            >
+              <option value="">Choose a Profile</option>
+              {profiles.map((entry) => (
+                <option key={entry.id} value={entry.id}>
+                  {entry.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            <input
+              type="checkbox"
+              checked={rule.enabled}
+              onChange={(event) => setRule({ ...rule, enabled: event.target.checked })}
+            />{" "}
+            Enabled
+          </label>
+          <button className="button" disabled={busy}>
+            Save rule
+          </button>
+        </form>
+      </Panel>
+    </>
+  );
+}

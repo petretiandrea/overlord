@@ -9,6 +9,7 @@ import type {
 import { api, ApiError } from "../api";
 import { Badge, Empty, Notice, PageHeader, Panel } from "../components";
 import { EnvironmentDefinitions } from "./EnvironmentDefinitions";
+import { ProfileEditor } from "./ProfileEditor";
 
 interface Configuration extends OrchestrationConfig {
   revision: number;
@@ -134,8 +135,8 @@ export function OrchestrationPage({ view }: { view: "rules" | "environments" }) 
               <Panel title="Intake rules">
                 <Notice>
                   A rule only decides when an event starts a Work and which Profile applies. Edit
-                  rules and Profiles through the API (<code>/intake-rules</code>,{" "}
-                  <code>/profiles</code>); a console editor comes next. Changes apply to new Works.
+                  rules and Profiles below. A rule applies to new Works; a new Profile version also
+                  applies to Works already running.
                 </Notice>
                 {catalog.configuration.intakeRules
                   .filter(
@@ -198,9 +199,16 @@ export function OrchestrationPage({ view }: { view: "rules" | "environments" }) 
                   </div>
                 ))}
                 {!catalog.configuration.profiles.length && (
-                  <Empty title="No Profiles" description="Create a Profile through the API." />
+                  <Empty title="No Profiles" description="Create a Profile below." />
                 )}
               </Panel>
+              <ProfileEditor
+                profiles={catalog.configuration.profiles}
+                rules={catalog.configuration.intakeRules}
+                agents={catalog.configuration.agents}
+                environments={catalog.configuration.environments.map((env) => env.id)}
+                onSaved={refresh}
+              />
             </>
           )}
           {view === "environments" && (
