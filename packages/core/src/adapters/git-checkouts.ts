@@ -42,6 +42,29 @@ process.stdin.on('end',async()=>{try{
    let originalBase;try{originalBase=await git([...args,'rev-parse','--verify','refs/heads/'+c.ref]);}catch{}
    if(originalBase!==initialHead){console.error('Existing checkout base differs; files preserved');process.exitCode=6;return;}
  }
+ if(p.op==='worktree'||p.op==='integrate'){
+   if(!/^[a-f0-9]{16}$/.test(p.task||''))throw Error('task');
+   const tbranch=c.branch.replace('overlord/work-','overlord/task-')+'-'+p.task,tparent=path.join(root,'tasks',p.task),wt=path.join(tparent,path.basename(c.directory));
+   const branchExists=async()=>{try{await git([...args,'rev-parse','--verify','refs/heads/'+tbranch]);return true}catch{return false}};
+   if(p.op==='worktree'){
+     await fs.mkdir(tparent,{recursive:true,mode:448});if((await fs.lstat(tparent)).isSymbolicLink()||await fs.realpath(tparent)!==tparent)throw Error('path');
+     if(!await exists(wt)){
+       if(await branchExists())await git([...args,'worktree','add','--',wt,tbranch]);
+       else await git([...args,'worktree','add','-b',tbranch,'--',wt,'HEAD']);
+     }
+     console.log(JSON.stringify({directory:'tasks/'+p.task+'/'+path.basename(c.directory),branch:tbranch,base:await git([...args,'merge-base',tbranch,'HEAD'])}));
+   }else{
+     if(!await branchExists()){console.log(JSON.stringify({status:'merged',head:await git([...args,'rev-parse','HEAD'])}));return;}
+     const done=async()=>{if(await exists(wt))await git([...args,'worktree','remove','--force','--',wt]);await git([...args,'branch','-D',tbranch]);console.log(JSON.stringify({status:'merged',head:await git([...args,'rev-parse','HEAD'])}))};
+     if(await exists(wt)&&await git(['-C',wt,'status','--porcelain'])){console.log(JSON.stringify({status:'conflict',paths:[],reason:'The Task left uncommitted changes in its worktree'}));return;}
+     if(await git([...args,'status','--porcelain'])){console.log(JSON.stringify({status:'conflict',paths:[],reason:'The Work checkout has uncommitted changes'}));return;}
+     try{await git([...args,'merge-base','--is-ancestor',tbranch,'HEAD']);await done();return}catch{}
+     try{await git([...args,'merge','--no-ff','--no-edit','-m','Integrate task '+p.task,'--',tbranch])}
+     catch{const paths=(await git([...args,'diff','--name-only','--diff-filter=U'])).split('\n').filter(Boolean);await git([...args,'merge','--abort']);console.log(JSON.stringify({status:'conflict',paths}));return}
+     await done();
+   }
+   return;
+ }
  if(p.op==='published'){
    if(!p.allowLocal&&!p.token)throw Error('credential');
    if(await git([...args,'status','--porcelain']))throw Error('Commit changes before pushing');
@@ -78,11 +101,28 @@ export class GitCheckouts implements CheckoutOperations {
   published(executionId: string, checkout: RepositoryCheckout, signal: AbortSignal) {
     return this.invoke<{ head: string }>("published", executionId, checkout, signal);
   }
+  /** Creates (or reuses) the Task's worktree of a Work checkout, on its own branch cut from the Work branch. */
+  worktree(executionId: string, checkout: RepositoryCheckout, task: string, signal: AbortSignal) {
+    return this.invoke<{ directory: string; branch: string; base: string }>(
+      "worktree",
+      executionId,
+      checkout,
+      signal,
+      task,
+    );
+  }
+  /** Merges the Task branch into the Work branch (no fast-forward, never rebase); aborts and reports paths on conflict. */
+  integrate(executionId: string, checkout: RepositoryCheckout, task: string, signal: AbortSignal) {
+    return this.invoke<
+      { status: "merged"; head: string } | { status: "conflict"; paths: string[]; reason?: string }
+    >("integrate", executionId, checkout, signal, task);
+  }
   private async invoke<T>(
     op: string,
     executionId: string,
     checkout: RepositoryCheckout,
     signal: AbortSignal,
+    task?: string,
   ): Promise<T> {
     const credential = await this.credentials(checkout.repository);
     if (!credential?.gitIdentity)
@@ -98,6 +138,7 @@ export class GitCheckouts implements CheckoutOperations {
           op,
           root: "/workspace",
           checkout,
+          task,
           token: credential?.token,
           identity: credential?.gitIdentity,
           allowLocal: this.allowLocal,

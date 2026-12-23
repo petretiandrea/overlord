@@ -16,7 +16,7 @@ security risk the project avoids. Kubernetes cannot share a volume between Pods 
 
 1. **One workspace per Work.** The Work's workspace and its checkouts stay as today.
 2. **A Task works in a git worktree of the Work's checkout**, inside that same workspace
-   (`overlord/work-<hex>-<hex>/task-<taskid>` branch, never pushed), cut from the Work branch HEAD when the
+   (`overlord/task-<hex>-<hex>-<taskkey>` branch, never pushed), cut from the Work branch HEAD when the
    Task starts.
 3. **One environment per Task execution** (lease, allocation and session stay keyed by Task) that mounts the
    Work's workspace. The agent of a Task works only in its worktree.

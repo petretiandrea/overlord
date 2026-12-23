@@ -238,7 +238,7 @@ plan and requirement tools.
 
 ### Layout and naming
 
-- Work branch per checkout: `overlord/work-<hex>-<hex>` as today. Task branch: `overlord/work-<hex>-<hex>/task-<taskid>`
+- Work branch per checkout: `overlord/work-<hex>-<hex>` as today. Task branch: `overlord/task-<hex>-<hex>-<taskkey>`
   (internal, never pushed). The Task checkout is a git worktree of the Work's checkout, created from the
   Work branch HEAD when the Task starts.
 - `publishedHead` is tracked per checkout and refers to the Work branch.
