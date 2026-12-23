@@ -40,11 +40,6 @@ test("progress follows the Work from environment to delivery", () => {
 });
 
 test("what the person must do is spelled out", () => {
-  const approval = detail({ approval: { status: "pending" } }, [{ status: "succeeded" }]);
-  assert.equal(workProgress(approval).next.who, "you");
-  assert.match(workProgress(approval).next.title, /plan/);
-  assert.equal(state(approval, "approval"), "current");
-
   const failed = detail({ status: "failed" }, [{ status: "failed", error: "Connection reset" }]);
   assert.match(workProgress(failed).next.text, /Connection reset/);
   assert.match(workProgress(failed).next.title, /retry/i);

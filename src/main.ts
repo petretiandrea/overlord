@@ -20,6 +20,7 @@ import {
   PROFILE_DEFAULTS,
   resolveMode,
   ScopedCredentials,
+  type Work,
 } from "@overlord/core/domain";
 import { DirectoryWorkspaces } from "@overlord/core/adapters/directory-workspaces";
 import { UnifiedWorkService, unifiedWorkHttp } from "./unified-work.js";
@@ -57,7 +58,7 @@ import { GitCheckouts } from "@overlord/core/adapters/git-checkouts";
 import { repositoryTools } from "./repository-tools.js";
 import { WorkTools } from "./work-tools.js";
 import { EnvironmentChecks } from "./checks.js";
-import { PlanApproval, stepBlocked, stepMode } from "./approval.js";
+import { stepBlocked, stepMode } from "./approval.js";
 import { awaitingSteps, workPlanHttp, type PlanViewOptions } from "./work-plan-http.js";
 import { approvalCommandHandler } from "./approval-commands.js";
 import { planAgentProblem } from "./task-agents.js";
@@ -324,9 +325,13 @@ let providerHost!: ProviderHost;
       resources,
       (work) => liveProfilePolicies(profileStore, work)?.requireVerification ?? false,
     );
-    const approval = new PlanApproval((work) =>
-      stepMode("publish", liveProfilePolicies(profileStore, work)?.autonomy),
-    );
+    // Publishing (push, PR, GitHub credentials) follows the `publish` step of the Work's Profile (ADR 0016).
+    const publishBlocked = (entry: Work) =>
+      stepBlocked(
+        "publish",
+        stepMode("publish", liveProfilePolicies(profileStore, entry)?.autonomy),
+        approvalStore.find(entry.id, "publish"),
+      );
     tools = repositoryTools(
       executions,
       repositories,
@@ -352,7 +357,7 @@ let providerHost!: ProviderHost;
           );
         },
         checks,
-        approval,
+        publishBlocked,
         knowledge,
         (executionId, checkoutId, signal) =>
           repositories.confirmPublished(executionId, checkoutId, signal),
@@ -408,7 +413,7 @@ let providerHost!: ProviderHost;
         },
       },
       checks,
-      approval,
+      publishBlocked,
     );
     if (executions) {
       if (
@@ -654,6 +659,8 @@ function planView(): PlanViewOptions {
       stepMode("requirements", liveProfilePolicies(profileStore, entry)?.autonomy),
     requirementsDecision: (workId, revision) =>
       approvalStore.find(workId, "requirements", undefined, revision),
+    publishMode: (entry) => stepMode("publish", liveProfilePolicies(profileStore, entry)?.autonomy),
+    publishDecision: (workId) => approvalStore.find(workId, "publish"),
   };
 }
 

@@ -21,6 +21,10 @@ test("only /approve and /reject at the start are commands", () => {
     decision: "approve",
     note: "looks good, ship it",
   });
+  assert.deepEqual(parseApprovalCommand("/approve publish"), {
+    decision: "approve",
+    step: "publish",
+  });
   assert.equal(parseApprovalCommand("please /approve this"), null);
   assert.equal(parseApprovalCommand("/approved"), null);
   assert.equal(parseApprovalCommand("approve"), null);

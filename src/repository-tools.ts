@@ -1,10 +1,10 @@
 import { randomBytes } from "node:crypto";
 import express from "express";
 import type { WorkRepositories } from "@overlord/core/application";
+import type { Work } from "@overlord/core/domain";
 import type { SqliteExecutionRepository } from "@overlord/core/adapters/sqlite-executions";
 import type { WorkTools } from "./work-tools.js";
 import type { EnvironmentChecks } from "./checks.js";
-import type { PlanApproval } from "./approval.js";
 import { relayLinearMcp, type LinearMcpBridge } from "./linear-mcp.js";
 
 /** Execution-scoped MCP endpoint. Administrative API token never enters compute. */
@@ -21,7 +21,7 @@ export function repositoryTools(
     ): Promise<{ token: string; expiresAt: number; revoke?: () => Promise<void> } | null>;
   },
   checks?: EnvironmentChecks,
-  approval?: PlanApproval,
+  publishBlocked?: (work: Work) => string | null,
 ) {
   const tokens = new Map<
     string,
@@ -118,8 +118,9 @@ export function repositoryTools(
         repository
           .getWorkspaceInstance(work.id)
           ?.repositories?.find((item) => item.fullName.toLowerCase() === selection.toLowerCase());
-      if (work && approval?.blocked(work)) {
-        res.status(403).json({ error: approval.blocked(work) });
+      const blocked = work ? publishBlocked?.(work) : null;
+      if (blocked) {
+        res.status(403).json({ error: blocked });
         return;
       }
       if (!github?.available() || !checkout) {
