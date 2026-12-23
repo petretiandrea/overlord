@@ -62,6 +62,7 @@ import { DockerExecutionBackend } from "@overlord/docker";
 import { ClaudeCodeRuntime } from "@overlord/claude";
 import { CodexChatGptCredentials, CodexRuntime } from "@overlord/codex";
 import { AgentLoginLease } from "@overlord/core/application";
+import { createTaskExecution } from "./task-execution.js";
 import { GitHubAppAuth, GitHubAppApiError, type GitHubPermissions } from "@overlord/github";
 import { LinearStore } from "@overlord/linear";
 import { createSetupIntegration } from "./setup.js";
@@ -451,6 +452,13 @@ let providerHost!: ProviderHost;
         undefined,
         undefined,
         [codexLease],
+        createTaskExecution({
+          plans: taskPlans,
+          requirements: (workId) => requirementStore.list(workId),
+          goal: (workId) => executions.listInputs(workId)[0]?.input ?? "",
+          workspace: (workId) => resources.workspace(workId),
+          checkouts,
+        }),
       );
     }
   }
