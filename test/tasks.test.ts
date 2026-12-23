@@ -139,6 +139,8 @@ test("a retry returns a failed task to ready; illegal transitions are rejected",
   fails("invalid_transition", () => transitionTask(current, "a", "done", NOW));
   const done = transitionTask(transitionTask(current, "a", "running", NOW), "a", "done", NOW);
   fails("invalid_transition", () => transitionTask(done, "a", "ready", NOW));
+  const stopped = transitionTask(current, "a", "running", NOW);
+  assert.equal(transitionTask(stopped, "a", "ready", NOW).tasks[0].status, "ready");
 });
 
 test("agent assignment and dependency edits are plan operations", () => {

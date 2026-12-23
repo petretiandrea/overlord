@@ -944,3 +944,34 @@ test("a plan that may not start yet runs no Task until it may", async () => {
     await f.resources.close();
   }
 });
+
+test("a Task whose Work is canceled mid-run goes back to ready instead of staying running", async () => {
+  const f = withPlan([task("a", "ready")]);
+  let complete!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    complete = resolve;
+  });
+  let started!: () => void;
+  const entered = new Promise<void>((resolve) => {
+    started = resolve;
+  });
+  f.runtime.run = async () => {
+    started();
+    await gate;
+    return { output: "late", handle: null };
+  };
+  try {
+    await f.scheduler.tick();
+    await entered;
+    assert.equal(f.plan.current().tasks[0].status, "running");
+    f.scheduler.cancelWork(f.work.id);
+    complete();
+    await f.scheduler.drain();
+    assert.equal(taskExecutions(f)[0].status, "canceled");
+    assert.equal(f.plan.current().tasks[0].status, "ready");
+  } finally {
+    complete();
+    await f.scheduler.close();
+    await f.resources.close();
+  }
+});

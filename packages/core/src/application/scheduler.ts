@@ -524,6 +524,20 @@ export class ExecutionScheduler {
       consumedThrough,
     );
   }
+  /** A Task whose execution was stopped is not finished: it goes back to `ready` for when the Work is reopened. */
+  private releaseTask(execution: ScheduledExecution): void {
+    if (!this.tasks || !execution.taskId) return;
+    try {
+      this.tasks.plans.moveTask(
+        execution.workId,
+        execution.taskId,
+        "ready",
+        new Date(this.clock()).toISOString(),
+      );
+    } catch {
+      // Already settled or removed: nothing to release.
+    }
+  }
   /**
    * A finished Task execution settles its Task. A failed Task keeps the Work waiting while other Tasks can still
    * run, and needs attention only when nothing is left to start or run. Runs outside the execution claim.
@@ -641,6 +655,7 @@ export class ExecutionScheduler {
     let cleanupFailed = false;
     let progressTail: Promise<void> = Promise.resolve();
     let settle = null as "done" | "failed" | null;
+    let stopped = false;
     const activity = (event: RuntimeActivity) => {
       let source: Work | undefined;
       const accepted = this.repository.withExecutionClaim(execution.id, owner, this.clock(), () => {
@@ -891,6 +906,7 @@ export class ExecutionScheduler {
         if (current.cancelRequested || !openStates.includes(freshWork.status)) {
           allocated = true;
           current.status = "canceled";
+          stopped = true;
           session.status = "interrupted";
           session.handle = null;
           session.handleEnvironmentId = null;
@@ -922,6 +938,7 @@ export class ExecutionScheduler {
         if (current.status === "succeeded") settle = "done";
       });
       if (settle) await this.settleTask(execution, settle, integrated);
+      else if (stopped) this.releaseTask(execution);
     } catch (error) {
       // Before retrying or accepting a stale completion, stop any possibly live command.
       await this.bounded(progressTail, signal).catch(() => {});
@@ -954,7 +971,7 @@ export class ExecutionScheduler {
         const current = this.repository.getExecution(execution.id)!;
         const work = this.repository.getWork(current.workId)!;
         const session = this.sessionOf(execution);
-        const stopped = current.cancelRequested || !openStates.includes(work.status);
+        stopped = current.cancelRequested || !openStates.includes(work.status);
         current.status = stopped ? "canceled" : timeout.aborted ? "timed_out" : "failed";
         current.error = stopped ? "Execution canceled" : failure.message;
         current.failureClass = failure.failureClass;
@@ -997,6 +1014,7 @@ export class ExecutionScheduler {
         }
       });
       if (settle) await this.settleTask(execution, settle);
+      else if (stopped) this.releaseTask(execution);
     } finally {
       clearInterval(heartbeat);
       // The runtime has already written the refreshed login back; only now can another run start.
