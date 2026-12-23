@@ -5,6 +5,7 @@ import {
   agentAllowed,
   effectiveProfile,
   resolveIntake,
+  snapshotProfile,
   validateProfile,
   type IntakeRule,
   type Profile,
@@ -112,4 +113,59 @@ test("allowed agents: the coordinator, listed ids and listed roles", () => {
   assert.equal(agentAllowed(p, "developer"), true);
   assert.equal(agentAllowed(p, "stranger"), false);
   assert.equal(agentAllowed(p, "stranger", "role:review"), true);
+});
+
+const definitions = {
+  agents: [
+    { id: "planner", version: 1, runtime: "codex", instructionsRef: "x", capabilities: [] },
+    {
+      id: "off",
+      version: 1,
+      runtime: "codex",
+      instructionsRef: "x",
+      capabilities: [],
+      enabled: false,
+    },
+  ],
+  workspaces: [{ id: "ws", version: 1, isolation: "per_work" as const }],
+  environments: [
+    { id: "docker", version: 1, backend: "docker", capabilities: [], configuration: {} },
+  ],
+};
+
+test("a Profile resolves to a route with default policies, its runtime overrides and the rule recorded", () => {
+  const p = profile({
+    runtime: { environmentLifecycle: { mode: "per_execution" }, postExecution: { comment: true } },
+  });
+  const decision = snapshotProfile(p, definitions, "why", rule({ repositoryHints: ["a/b"] }));
+  assert.equal(decision.outcome, "routed");
+  if (decision.outcome !== "routed") return;
+  assert.equal(decision.route.profileId, "careful");
+  assert.equal(decision.route.ruleId, "r");
+  assert.equal(decision.route.agent.id, "planner");
+  assert.equal(decision.route.environment.id, "docker");
+  assert.equal(decision.route.workspace.id, "ws");
+  assert.equal(decision.route.policies.environmentLifecycle.mode, "per_execution");
+  assert.equal(decision.route.policies.environmentLifecycle.idleTimeoutMs, 30 * 60_000);
+  assert.equal(decision.route.policies.postExecution?.comment, true);
+  assert.deepEqual(decision.route.repositoryHints, ["a/b"]);
+});
+
+test("a manual start resolves a Profile without a rule; missing or disabled definitions are unroutable", () => {
+  const manual = snapshotProfile(profile(), definitions, "manual");
+  assert.equal(manual.outcome === "routed" && manual.route.ruleId, undefined);
+  assert.equal(
+    snapshotProfile(profile({ coordinator: "gone" }), definitions, "x").outcome,
+    "unroutable",
+  );
+  const disabled = snapshotProfile(profile({ coordinator: "off" }), definitions, "x");
+  assert.equal(disabled.outcome === "unroutable" && disabled.reason, "Agent disabled");
+  assert.equal(
+    snapshotProfile(profile(), { ...definitions, workspaces: [] }, "x").outcome,
+    "unroutable",
+  );
+});
+
+test("a Profile runtime must be an object", () => {
+  assert.throws(() => profile({ runtime: "x" }), ProfileError);
 });
