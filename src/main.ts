@@ -56,7 +56,7 @@ import { GitCheckouts } from "@overlord/core/adapters/git-checkouts";
 import { repositoryTools } from "./repository-tools.js";
 import { WorkTools } from "./work-tools.js";
 import { EnvironmentChecks } from "./checks.js";
-import { PlanApproval } from "./approval.js";
+import { PlanApproval, stepMode } from "./approval.js";
 import { AgentStore, run } from "@overlord/core";
 import { createOverlordServer } from "./server.js";
 import { DockerExecutionBackend } from "@overlord/docker";
@@ -305,7 +305,9 @@ let providerHost!: ProviderHost;
       (value) => createHash("sha256").update(value).digest("hex"),
     );
     const checks = new EnvironmentChecks(executions, resources, () => activeSettings.execution);
-    const approval = new PlanApproval(() => activeSettings.execution);
+    const approval = new PlanApproval((work) =>
+      stepMode("publish", liveProfilePolicies(profileStore, work)?.autonomy),
+    );
     tools = repositoryTools(
       executions,
       repositories,

@@ -168,7 +168,7 @@ export class WorkTools {
     return [
       ...progressTools,
       ...(this.checks?.hasVerification(_work) ? [verificationTool] : []),
-      ...(this.approval?.required() ? [approvalTool] : []),
+      ...(this.approval?.required(_work) ? [approvalTool] : []),
       ...(this.plans ? [editPlanTool] : []),
       ...(this.requirements ? requirementTools : []),
       ...(this.knowledge ? [noteTool] : []),

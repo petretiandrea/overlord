@@ -246,7 +246,6 @@ export const orchestrationConfigSchema = z
         allowedActions: z.array(id).default([]),
         allowedCredentials: z.array(id).default([]),
         requireVerification: z.boolean().default(false),
-        requirePlanApproval: z.boolean().default(false),
         maxFollowUps: z.number().int().min(0).max(20).default(3),
         feedbackOwners: z.array(z.string().min(1).max(100)).max(50).default([]),
         github: z
@@ -296,7 +295,6 @@ export const orchestrationConfigSchema = z
         allowedActions: [],
         allowedCredentials: [],
         requireVerification: false,
-        requirePlanApproval: false,
         maxFollowUps: 3,
         feedbackOwners: [],
         playbooks: [],
