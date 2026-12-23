@@ -575,17 +575,21 @@ function withPlan(
   integrate?: TaskExecution["integrate"],
   maxParallel?: TaskExecution["maxParallel"],
   budget?: TaskExecution["budget"],
+  agent?: TaskExecution["agent"],
 ): ReturnType<typeof fixture> & { plan: ReturnType<typeof planFixture> } {
   const f = fixture("per_work", overrides);
   const plan = planFixture(f, tasks);
   const scheduler = new ExecutionScheduler(
     f.repository,
     f.resources,
-    new Map([["runtime-x", f.runtime]]),
+    new Map([
+      ["runtime-x", f.runtime],
+      ["runtime-y", f.runtime],
+    ]),
     new Map(),
     {
-      async load() {
-        return "Trusted instructions";
+      async load(work) {
+        return "Trusted instructions for " + work.route.agent.id;
       },
     },
     randomUUID,
@@ -599,6 +603,7 @@ function withPlan(
       integrate,
       maxParallel,
       budget,
+      agent,
     },
   );
   const session = f.repository.getExecutionSession(f.work.id);
@@ -668,6 +673,63 @@ test("a spent budget of the Profile starts no Task and the Work needs attention"
     assert.equal(taskExecutions(f).length, 0);
     assert.equal(f.plan.current().tasks[0].status, "ready");
     assert.equal(f.repository.getWork(f.work.id)!.status, "needs_attention");
+  } finally {
+    await f.scheduler.close();
+    await f.resources.close();
+  }
+});
+
+test("a Task runs with its own agent while the stored Work keeps the one it was routed with", async () => {
+  const f = withPlan(
+    [task("a", "ready"), task("b", "ready")],
+    { maxParallelTasks: 2 },
+    undefined,
+    undefined,
+    undefined,
+    (_work, entry) =>
+      entry.id === "a"
+        ? {
+            id: "reviewer",
+            version: 3,
+            runtime: "runtime-y",
+            instructionsRef: "registry:reviewer:3",
+            capabilities: [],
+          }
+        : undefined,
+  );
+  try {
+    const seen = new Map<string, string>();
+    f.runtime.run = async (request) => {
+      const taskId = f.repository.getExecution(request.executionId)!.taskId!;
+      seen.set(taskId, request.work.route.agent.id + "@" + request.work.route.agent.runtime);
+      return { output: "ok", handle: null };
+    };
+    const original = f.repository.getWork(f.work.id)!.route.agent;
+    await f.scheduler.tick();
+    await f.scheduler.drain();
+    assert.equal(seen.get("a"), "reviewer@runtime-y");
+    assert.equal(seen.get("b"), original.id + "@" + original.runtime, "no agent: the Work's");
+    assert.deepEqual(f.repository.getWork(f.work.id)!.route.agent, original);
+  } finally {
+    await f.scheduler.close();
+    await f.resources.close();
+  }
+});
+
+test("a Task whose agent cannot be used fails and does not run another agent", async () => {
+  const f = withPlan([task("a", "ready")], {}, undefined, undefined, undefined, () => {
+    throw new ExecutionFailure("policy_denied", "Task agent cannot be used");
+  });
+  try {
+    let ran = 0;
+    f.runtime.run = async () => {
+      ran += 1;
+      return { output: "ok", handle: null };
+    };
+    await f.scheduler.tick();
+    await f.scheduler.drain();
+    assert.equal(ran, 0);
+    assert.equal(f.plan.current().tasks[0].status, "failed");
   } finally {
     await f.scheduler.close();
     await f.resources.close();

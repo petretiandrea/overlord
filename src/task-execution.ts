@@ -41,6 +41,8 @@ export function createTaskExecution(options: {
   parallelism?: (work: Work) => number | undefined;
   /** The budget of the Work's Profile; absent means the execution config's budget. */
   budget?: (work: Work) => WorkBudget | undefined;
+  /** The agent a Task runs with; absent means the Work's agent. */
+  agent?: TaskExecution["agent"];
 }): TaskExecution {
   const git = new TaskGitIntegration(options.workspace, options.checkouts, taskKey);
   return {
@@ -52,6 +54,7 @@ export function createTaskExecution(options: {
       "proceed",
     maxParallel: options.parallelism,
     budget: options.budget,
+    agent: options.agent,
     context: (work, task, plan, worktrees) =>
       buildTaskPrompt({
         rules: "",

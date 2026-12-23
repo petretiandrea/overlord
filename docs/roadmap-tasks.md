@@ -246,7 +246,8 @@ and T21; T13 (Costs and limits) is extended by T22.
 - [x] Agent, Skill and Tool/MCP entities with immutable versions and draft/active/retired lifecycle (`domain/registry.ts`, `SqliteRegistryRepository`); activation needs resolvable references; YAML import/export (all-or-nothing) and query by role, capability and runtime over `/registry/*`; tests `test/registry*.test.ts`
 - [x] Console registry page (`ui/src/pages/Registry.tsx`): list agents, skills and tools by version and state, activate/retire, show YAML, import as drafts
 - [x] A plan edit that assigns a registry agent to a Task is checked: the version must exist and be active and the Work's Profile must allow it (`src/task-agents.ts`, `edit_plan` answers `agent_not_allowed` as data); tests `test/task-agents.test.ts`, `test/edit-plan-tool.test.ts`
-- [ ] The scheduler running a Task with its own agent (runtime, model, instructions; `resolveAgent` exists, not yet used there; it needs the instructions port to read inline registry text); one session per Task (T23); moving `ExecutionConfig.playbooks` and `AgentDefinition.settings` into the registry
+- [x] The scheduler runs a Task with its own agent: `TaskExecution.agent` returns the registry agent as an `AgentDefinition` (runtime, model, effort, `registry:<id>:<version>` instructions) for that run only, the stored Work keeps its route; the Codex lease follows the Task's runtime; `RegistryInstructions` reads the agent's text and skills; a draft, missing or no-longer-allowed agent fails the Task (`src/registry-agents.ts`, `test/registry-agents.test.ts`, `test/execution-scheduler-v3.test.ts`)
+- [ ] Per-Task agent on real runtimes (not tried); moving `ExecutionConfig.playbooks` and `AgentDefinition.settings` into the registry
 
 ### T27 Context and memory (ADR 0020)
 
