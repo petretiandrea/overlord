@@ -1,18 +1,26 @@
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
+import { SqliteTaskRepository } from "@overlord/core/adapters/sqlite-tasks";
 import { defaultExecutionConfig } from "@overlord/core/domain";
 import { githubWebhookHttp, PullRequestFollower, verifySignature } from "../src/pr-follow.js";
 import { createOverlordServer } from "../src/server.js";
 import { fixture } from "./fixtures/engine.js";
 
-test("PR review and failed CI reopen the work until the follow-up limit", async () => {
+test("PR review and failed CI reopen the work through the webhook; bots and unrelated PRs do not", async () => {
   const f = await fixture();
   const secret = "s3cret";
+  const plans = new SqliteTaskRepository(
+    join(mkdtempSync(join(tmpdir(), "overlord-prf-")), "p.db"),
+  );
   const follower = new PullRequestFollower(
     f.repository,
     (id, prompt, key) => f.service.followUp(id, prompt, key),
-    () => ({ ...defaultExecutionConfig, maxFollowUps: 2 }),
+    () => ({ ...defaultExecutionConfig }),
+    { plans },
   );
   const server = createOverlordServer(f.store, { apiToken: "t" }, [
     githubWebhookHttp([follower], secret),
@@ -49,7 +57,6 @@ test("PR review and failed CI reopen the work until the follow-up limit", async 
         url: "https://github.com/acme/backend/pull/7",
         repository: "acme/backend",
         number: 7,
-        followUps: 0,
       },
     ];
     f.repository.saveWorkState(stored);
@@ -65,7 +72,11 @@ test("PR review and failed CI reopen the work until the follow-up limit", async 
         repository,
         sender: human,
         pull_request: { number: 7, html_url: "https://github.com/acme/backend/pull/7" },
-        review: { state: "changes_requested", body: "Rename foo" },
+        review: {
+          state: "changes_requested",
+          body: "Rename foo",
+          author_association: "MEMBER",
+        },
       })
     ).json();
     assert.equal(review.status, "followed");
@@ -124,20 +135,8 @@ test("PR review and failed CI reopen the work until the follow-up limit", async 
     ).json();
     assert.equal(ci.status, "followed");
     assert.match(f.repository.listInputs(work.id).at(-1)!.input, /CI failed[\s\S]*2 failing/);
-
-    const limited = await (
-      await send("issue_comment", "d3", {
-        action: "created",
-        repository,
-        sender: human,
-        issue: { number: 7, pull_request: {}, html_url: "u" },
-        comment: { body: "again" },
-      })
-    ).json();
-    assert.equal(limited.status, "ignored");
-    assert.match(limited.reason, /limit/);
-    assert.equal(f.repository.getWork(work.id)!.pullRequests![0].followUps, 2);
   } finally {
+    plans.close();
     await server.close();
     await f.close();
   }

@@ -7,6 +7,7 @@ import {
   type ExecutionConfig,
   type FeedbackSignal,
   type SignalKind,
+  type Work,
 } from "@overlord/core/domain";
 import type { SqliteTaskRepository } from "@overlord/core/adapters/sqlite-tasks";
 import type { SqliteExecutionRepository } from "@overlord/core/adapters/sqlite-executions";
@@ -20,18 +21,22 @@ export interface FollowResult {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Payload = Record<string, any>;
 
-/** Turns review/comment/CI events on PRs opened by Overlord into follow-up turns, bounded per PR. */
+/**
+ * Turns review/comment/CI events on PRs opened by Overlord into correction Tasks and follow-up turns (ADR 0021).
+ * Untrusted senders never start work; the number of correction Tasks per Work is capped.
+ */
 export class PullRequestFollower {
   constructor(
     private readonly repository: SqliteExecutionRepository,
     private readonly followUp: (workId: string, prompt: string, key: string) => Promise<unknown>,
     private readonly config: () => ExecutionConfig,
     private readonly options: {
-      /** When present, trusted feedback becomes a correction Task and untrusted senders never start work. */
-      plans?: SqliteTaskRepository;
+      plans: SqliteTaskRepository;
+      /** Correction Tasks a Work may get from feedback (ADR 0021); absent means `maxFollowUps` of the config. */
+      maxCorrections?: (work: Work) => number | undefined;
       newId?: () => string;
       now?: () => Date;
-    } = {},
+    },
   ) {}
 
   async handle(event: string, delivery: string, payload: Payload): Promise<FollowResult> {
@@ -41,43 +46,25 @@ export class PullRequestFollower {
     if (!repo || !numbers.length || !prompt) return { status: "ignored", reason: "not relevant" };
     const found = this.find(repo, numbers);
     if (!found) return { status: "ignored", reason: "no work owns this pull request" };
-    const { work, index } = found;
-    const plans = this.options.plans;
-    if (plans) return this.handleSignal(plans, work.id, event, delivery, payload, prompt);
-    const limit = this.config().maxFollowUps ?? 3;
-    if ((work.pullRequests![index].followUps ?? 0) >= limit)
-      return { status: "ignored", reason: "follow-up limit reached", workId: work.id };
-    this.repository.transaction(() => {
-      const fresh = this.repository.getWork(work.id)!;
-      fresh.pullRequests![index].followUps += 1;
-      this.repository.saveWorkState(fresh);
-    });
-    try {
-      await this.followUp(work.id, prompt, "github:" + delivery);
-    } catch (error) {
-      return {
-        status: "ignored",
-        reason: error instanceof Error ? error.message : "follow-up failed",
-        workId: work.id,
-      };
-    }
-    return { status: "followed", workId: work.id };
+    const { work } = found;
+    return this.handleSignal(this.options.plans, work, event, delivery, payload, prompt);
   }
 
   /** ADR 0021: the signal is trusted or it is ignored; a trusted one becomes a correction Task. */
   private async handleSignal(
     plans: SqliteTaskRepository,
-    workId: string,
+    work: Work,
     event: string,
     delivery: string,
     payload: Payload,
     prompt: string,
   ): Promise<FollowResult> {
+    const workId = work.id;
     const signal = this.signal(event, delivery, payload, prompt);
     if (!isTrustedSender(signal, { owners: this.config().feedbackOwners ?? [] }))
       return { status: "ignored", reason: "untrusted sender", workId };
     const now = (this.options.now ?? (() => new Date()))().toISOString();
-    const cap = this.config().maxFollowUps ?? 3;
+    const cap = this.options.maxCorrections?.(work) ?? this.config().maxFollowUps ?? 3;
     const current = plans.getPlan(workId);
     const result = planCorrection(current, signal, {
       now,

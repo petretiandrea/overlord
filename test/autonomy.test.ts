@@ -21,8 +21,8 @@ const event = (type: ApprovalEvent["type"], note?: string): ApprovalEvent => ({
   at: "2026-12-22T10:00:00.000Z",
 });
 
-test("defaults ask for requirements and plan, run execution and publish, and never auto-merge", () => {
-  assert.equal(DEFAULT_AUTONOMY.requirements, "approve");
+test("defaults ask for the plan, run requirements, execution and publish, and never auto-merge", () => {
+  assert.equal(DEFAULT_AUTONOMY.requirements, "auto");
   assert.equal(DEFAULT_AUTONOMY.plan, "approve");
   assert.equal(DEFAULT_AUTONOMY.execution, "auto");
   assert.equal(DEFAULT_AUTONOMY.publish, "auto");

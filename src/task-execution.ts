@@ -37,10 +37,19 @@ export function createTaskExecution(options: {
   planMode: (work: Work) => AutonomyMode;
   /** The decision recorded for this exact plan revision, if any. */
   planDecision: (workId: string, revision: number) => ApprovalEvent | undefined;
+  /**
+   * How the `requirements` step is run (ADR 0016). With `approve`, a Work that has requirements does not start its
+   * plan until the owner approved them; absent means the requirements gate nothing.
+   */
+  requirementsMode?: (work: Work) => AutonomyMode;
+  /** The decision recorded for exactly this set of requirements (`requirementsRevision`), if any. */
+  requirementsDecision?: (workId: string, revision: number) => ApprovalEvent | undefined;
   /** Tasks of this Work that may run at once; absent means the execution config's limit. */
   parallelism?: (work: Work) => number | undefined;
   /** The budget of the Work's Profile; absent means the execution config's budget. */
   budget?: (work: Work) => WorkBudget | undefined;
+  /** The agent a Task runs with; absent means the Work's agent. */
+  agent?: TaskExecution["agent"];
 }): TaskExecution {
   const git = new TaskGitIntegration(options.workspace, options.checkouts, taskKey);
   return {
@@ -48,10 +57,12 @@ export function createTaskExecution(options: {
     // Silence is never consent: a plan that needs approval waits for a decision on its current revision, so any
     // edit of the plan asks again.
     mayStart: (work, plan) =>
+      requirementsSettled(options, work) &&
       decideStep(options.planMode(work), options.planDecision(work.id, plan.revision)).action ===
-      "proceed",
+        "proceed",
     maxParallel: options.parallelism,
     budget: options.budget,
+    agent: options.agent,
     context: (work, task, plan, worktrees) =>
       buildTaskPrompt({
         rules: "",
@@ -78,4 +89,36 @@ export function liveProfilePolicies(
 ) {
   const profile = profiles.getProfile(work.route.profileId);
   return profile ? effectiveProfile(profile) : undefined;
+}
+
+/** False while the requirements of the Work wait for the owner (or were rejected); true when none, or decided, or skipped. */
+export function requirementsSettled(
+  options: Pick<
+    Parameters<typeof createTaskExecution>[0],
+    "requirements" | "requirementsMode" | "requirementsDecision"
+  >,
+  work: Work,
+): boolean {
+  if (!options.requirementsMode) return true;
+  const requirements = options.requirements(work.id);
+  if (requirements.length === 0) return true;
+  const action = decideStep(
+    options.requirementsMode(work),
+    options.requirementsDecision?.(work.id, requirementsRevision(requirements)),
+  ).action;
+  return action === "proceed" || action === "skip";
+}
+
+/**
+ * What the owner approves when approving requirements: a number that changes when a requirement is added, removed or
+ * reworded (not when one is only marked done), so an edited set asks again, like an edited plan does.
+ */
+export function requirementsRevision(
+  requirements: readonly Pick<Requirement, "id" | "text">[],
+): number {
+  const text = requirements
+    .map((requirement) => requirement.id + "\u0000" + requirement.text)
+    .sort()
+    .join("\u0001");
+  return parseInt(createHash("sha256").update(text).digest("hex").slice(0, 8), 16);
 }

@@ -19,7 +19,7 @@ const decisionRequest = z.strictObject({
 });
 
 /** What the agent is told when a step is decided; the next turn starts so it proceeds or revises. */
-function followUpText(step: AutonomyStep, granted: boolean, note?: string): string {
+export function followUpText(step: AutonomyStep, granted: boolean, note?: string): string {
   const reason = note ? (granted ? " Note: " : " Reason: ") + note : "";
   if (granted) return `Step "${step}" approved. Proceed.` + reason;
   return `Step "${step}" rejected.` + reason + " Revise it and ask for approval again.";

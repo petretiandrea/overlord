@@ -9,6 +9,9 @@ interface PlanView {
   mode: "auto" | "approve" | "off";
   decision: ApprovalEvent | null;
   awaitingDecision: boolean;
+  requirementsRevision: number;
+  requirementsDecision: ApprovalEvent | null;
+  awaitingRequirements: boolean;
 }
 
 /** The Tasks of a Work and its requirements; the owner approves or rejects the current plan revision here. */
@@ -23,7 +26,7 @@ export function WorkTasks({ workId, refreshKey }: { workId: string; refreshKey: 
   useEffect(() => {
     void load().catch((reason: unknown) => setError(String(reason)));
   }, [workId, refreshKey]);
-  async function decide(decision: "approve" | "reject") {
+  async function decide(decision: "approve" | "reject", step: "plan" | "requirements" = "plan") {
     if (!view) return;
     setBusy(true);
     setError("");
@@ -31,9 +34,9 @@ export function WorkTasks({ workId, refreshKey }: { workId: string; refreshKey: 
       await api(`/work/${encodeURIComponent(workId)}/decisions`, {
         method: "POST",
         body: JSON.stringify({
-          step: "plan",
+          step,
           decision,
-          revision: view.plan.revision,
+          revision: step === "plan" ? view.plan.revision : view.requirementsRevision,
           ...(note.trim() && { note: note.trim() }),
         }),
       });
@@ -51,6 +54,35 @@ export function WorkTasks({ workId, refreshKey }: { workId: string; refreshKey: 
   return (
     <Panel title="Tasks and requirements">
       {error && <Notice tone="error">{error}</Notice>}
+      {view.awaitingRequirements && (
+        <>
+          <Notice>
+            The requirements wait for your decision before any Task starts. Changing one asks again.
+          </Notice>
+          <div className="actions-row">
+            <button
+              className="button"
+              disabled={busy}
+              onClick={() => void decide("approve", "requirements")}
+            >
+              Approve requirements
+            </button>
+            <button
+              className="button"
+              disabled={busy}
+              onClick={() => void decide("reject", "requirements")}
+            >
+              Reject requirements
+            </button>
+          </div>
+        </>
+      )}
+      {view.requirementsDecision?.type === "approval.rejected" && (
+        <Notice tone="error">
+          The requirements were rejected
+          {view.requirementsDecision.note ? `: ${view.requirementsDecision.note}` : "."}
+        </Notice>
+      )}
       {view.awaitingDecision && (
         <>
           <Notice>

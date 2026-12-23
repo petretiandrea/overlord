@@ -202,10 +202,14 @@ and T21; T13 (Costs and limits) is extended by T22.
 
 - [x] Step modes (`auto | approve | off`), defaults, merge never `auto`, repository override, `decideStep`, reminder policy: pure domain in `packages/core/src/domain/autonomy.ts`, `test/autonomy.test.ts`
 - [x] `requirePlanApproval` removed: publication (managed push/PR and the native git/gh tokens) follows the Profile's `publish` mode (`approve` needs the human decision, `off` never publishes); `src/approval.ts`, `test/plan-approval.test.ts`
-- [ ] Gate requirements and pr by mode; `requireVerification` is still a global flag
+- [x] The `pr` step is gated by its mode (`stepBlocked` in `src/approval.ts`): `create_pull_request` is refused when the Profile sets `pr` to `off`, or to `approve` without an approval recorded for `pr` on `/work/:id/decisions`; tests `test/step-gate.test.ts`, `test/plan-approval.test.ts`
+- [x] `requireVerification` is a field of the Profile (`Profile.requireVerification`, editable on the Rules page); the global flag is gone; `test/checks.test.ts`, `test/profiles.test.ts`
+- [x] The `requirements` step gates the plan: with `approve` (opt-in per Profile; the default is `auto`) a Work that has requirements starts no Task until the owner approves exactly that set (`requirementsRevision`: changes when a requirement is added, removed or reworded, not when marked done); `off` gates nothing; the Tasks panel shows Approve/Reject requirements; tests `test/task-execution.test.ts`, `test/work-plan-http.test.ts`
 - [x] `approval.granted`/`approval.rejected` event: `SqliteApprovalRepository` (first decision per Work, step, target and revision wins) and `POST/GET /work/:id/decisions` (`src/step-decisions.ts`); tests `test/approvals-sqlite.test.ts`, `test/step-decisions.test.ts`
 - [x] Console panel: `GET /work/:id/plan` (`src/work-plan-http.ts`, test `test/work-plan-http.test.ts`) and the Tasks panel on the Work page (`ui/src/pages/WorkTasks.tsx`) show the Tasks, requirements and whether the current plan revision waits; approve or reject posts the `plan` decision for that revision
-- [ ] Linear and chat adapters, sending the reminders
+- [x] Reminders for a plan waiting for approval (`src/approval-reminders.ts`, every 10 minutes from `src/main.ts`): once after the Profile's `reminderAfterMs`, then at most daily, as a `resource.comment` published straight through the Work's publisher; the wait per plan revision lives in `orchestration_approval_reminders`; test `test/approval-reminders.test.ts`
+- [x] Linear adapter: a message that starts with `/approve` or `/reject` (optionally `plan` or `requirements`, then a note) in an Overlord agent session records the same decision, never reaches the agent as input and is answered in the session; only the ids in `Profile.approvers` may decide, a missing actor never does, and the revision decided is the one that waits (`src/approval-commands.ts`, `src/unified-linear.ts`; tests `test/approval-commands.test.ts`)
+- [ ] Chat adapters (Slack) for the same commands; real Linear payloads (the actor id is read from the top-level `actor` of the webhook, not yet seen on a live `AgentSessionEvent`)
 
 ### T22 Profile and Intake rule (ADR 0017)
 
@@ -234,21 +238,25 @@ and T21; T13 (Costs and limits) is extended by T22.
 ### T25 Feedback signals (ADR 0021)
 
 - [x] Feedback model (`domain/feedback.ts`: trusted-sender rule, `planCorrection` with coalescing, dedup by delivery and a cap) and `PullRequestFollower` using it when the engine has plans: trusted feedback becomes a correction Task, strangers never start work, the cap sets `needs_attention`; `feedbackOwners` in the execution config; tests `test/feedback.test.ts`, `test/pr-follow-tasks.test.ts`
-- [ ] Signals as intake events through the Profile (cap `maxFeedbackCorrections` read from the Profile instead of `maxFollowUps`), reopening the Task that touched the failing files, showing untrusted signals on the Work
+- [x] The correction cap is read live from the Work's Profile (`maxFeedbackCorrections`, `ProviderHost.maxCorrections`); `maxFollowUps` of the config remains only as the fallback for a Work whose Profile is not stored; test in `test/pr-follow-tasks.test.ts`
+- [ ] Signals as intake events through the Profile, reopening the Task that touched the failing files, showing untrusted signals on the Work
 - [x] Trusted-sender rule, dedup and coalescing (above)
-- [ ] Remove the legacy per-PR follow-up counter once plans are always present
+- [x] The legacy per-PR follow-up counter is gone: `PullRequestFollower` always works through the plan (`WorkPullRequest.followUps` removed, `ProviderHost.plans` required); `test/pr-follow.test.ts` now covers the webhook, signature, bots and unrelated PRs, the cap stays in `test/pr-follow-tasks.test.ts`
 
 ### T26 Agent registry (ADR 0019)
 
 - [x] Agent, Skill and Tool/MCP entities with immutable versions and draft/active/retired lifecycle (`domain/registry.ts`, `SqliteRegistryRepository`); activation needs resolvable references; YAML import/export (all-or-nothing) and query by role, capability and runtime over `/registry/*`; tests `test/registry*.test.ts`
-- [ ] Per-Task agent assignment from the plan, limited by the Profile (`resolveAgent` and `agentAllowed` exist, not yet used by the scheduler); one session per Task (T23); console registry page; moving `ExecutionConfig.playbooks` and `AgentDefinition.settings` into the registry
+- [x] Console registry page (`ui/src/pages/Registry.tsx`): list agents, skills and tools by version and state, activate/retire, show YAML, import as drafts
+- [x] A plan edit that assigns a registry agent to a Task is checked: the version must exist and be active and the Work's Profile must allow it (`src/task-agents.ts`, `edit_plan` answers `agent_not_allowed` as data); tests `test/task-agents.test.ts`, `test/edit-plan-tool.test.ts`
+- [x] The scheduler runs a Task with its own agent: `TaskExecution.agent` returns the registry agent as an `AgentDefinition` (runtime, model, effort, `registry:<id>:<version>` instructions) for that run only, the stored Work keeps its route; the Codex lease follows the Task's runtime; `RegistryInstructions` reads the agent's text and skills; a draft, missing or no-longer-allowed agent fails the Task (`src/registry-agents.ts`, `test/registry-agents.test.ts`, `test/execution-scheduler-v3.test.ts`)
+- [ ] Per-Task agent on real runtimes (not tried); moving `ExecutionConfig.playbooks` and `AgentDefinition.settings` into the registry
 
 ### T27 Context and memory (ADR 0020)
 
 - [x] Per-Task prompt assembly as a pure function (`domain/task-prompt.ts`: rules, Task, dependencies' outcomes, linked requirements, short Work, untrusted notes last) and `Task.outcome` set through `update_task`; tests `test/task-prompt.test.ts`
 - [ ] Use `buildTaskPrompt` when a Task execution starts (with the scheduler of T23)
 - [x] Memory selection (`domain/memory.ts`): expiry, obsolete mark and a size cap (15% of `contextMaxChars`), newest first, repository-scoped; `PATCH /knowledge/:id`; tests `test/memory.test.ts`
-- [ ] Console page for notes (view, expire, mark obsolete, delete)
+- [x] Console page for notes (`ui/src/pages/Notes.tsx`, nav entry Notes): view, add, expire in 30 days, mark obsolete, delete, over the existing `/knowledge` API
 
 ---
 

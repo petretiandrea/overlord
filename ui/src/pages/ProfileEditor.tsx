@@ -185,6 +185,19 @@ export function ProfileEditor({
               </label>
             ))}
           </fieldset>
+          <label>
+            Who may approve from Linear (user ids, separated by commas)
+            <input
+              value={(profile.approvers ?? []).join(", ")}
+              onChange={(event) => {
+                const approvers = event.target.value
+                  .split(",")
+                  .map((entry) => entry.trim())
+                  .filter(Boolean);
+                setProfile({ ...profile, approvers: approvers.length ? approvers : undefined });
+              }}
+            />
+          </label>
           <fieldset>
             <legend>Limits (empty: none, or the default)</legend>
             <label>
@@ -208,6 +221,16 @@ export function ProfileEditor({
                   setProfile({ ...profile, maxFeedbackCorrections: number(event.target.value) })
                 }
               />
+            </label>
+            <label>
+              <input
+                type="checkbox"
+                checked={profile.requireVerification ?? false}
+                onChange={(event) =>
+                  setProfile({ ...profile, requireVerification: event.target.checked })
+                }
+              />{" "}
+              Require a passed verification before a pull request
             </label>
             <label>
               Budget: executions

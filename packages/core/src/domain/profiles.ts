@@ -39,6 +39,10 @@ export interface Profile {
   maxFeedbackCorrections?: number;
   /** Tasks of one Work that may run at the same time; default 2. */
   maxParallelTasks?: number;
+  /** A pull request needs a passed verification on the latest commit (the environment must define one). */
+  requireVerification?: boolean;
+  /** Ids of the people (as the provider names them, for example a Linear user id) who may approve from a chat. */
+  approvers?: string[];
   /** Environment lifecycle, session continuity, post-execution and workspace retention for the Work. */
   runtime?: ProfileRuntime;
   /** Keys are `owner/name`, lower-cased. */
@@ -219,6 +223,21 @@ export function validateProfile(input: unknown): Profile {
   if (reminder !== undefined) profile.reminderAfterMs = reminder;
   if (corrections !== undefined) profile.maxFeedbackCorrections = corrections;
   if (parallel !== undefined) profile.maxParallelTasks = parallel;
+  if (p.approvers !== undefined) {
+    const list = p.approvers;
+    if (
+      !Array.isArray(list) ||
+      list.length > 20 ||
+      list.some((entry) => typeof entry !== "string" || !entry.trim() || entry.length > 100)
+    )
+      throw new ProfileError("Invalid approvers");
+    profile.approvers = [...new Set(list.map((entry: string) => entry.trim()))];
+  }
+  if (p.requireVerification !== undefined) {
+    if (typeof p.requireVerification !== "boolean")
+      throw new ProfileError("Invalid requireVerification");
+    profile.requireVerification = p.requireVerification;
+  }
   return profile;
 }
 
@@ -232,6 +251,8 @@ export function effectiveProfile(profile: Profile, repository?: string) {
     maxFeedbackCorrections:
       profile.maxFeedbackCorrections ?? PROFILE_DEFAULTS.maxFeedbackCorrections,
     maxParallelTasks: profile.maxParallelTasks ?? PROFILE_DEFAULTS.maxParallelTasks,
+    requireVerification: profile.requireVerification ?? false,
+    approvers: profile.approvers ?? [],
     budget: profile.budget,
   };
 }
