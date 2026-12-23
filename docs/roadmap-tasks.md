@@ -237,7 +237,7 @@ and T21; T13 (Costs and limits) is extended by T22.
 - [x] The correction cap is read live from the Work's Profile (`maxFeedbackCorrections`, `ProviderHost.maxCorrections`); `maxFollowUps` of the config remains only as the fallback for a Work whose Profile is not stored; test in `test/pr-follow-tasks.test.ts`
 - [ ] Signals as intake events through the Profile, reopening the Task that touched the failing files, showing untrusted signals on the Work
 - [x] Trusted-sender rule, dedup and coalescing (above)
-- [ ] Remove the legacy per-PR follow-up counter once plans are always present
+- [x] The legacy per-PR follow-up counter is gone: `PullRequestFollower` always works through the plan (`WorkPullRequest.followUps` removed, `ProviderHost.plans` required); `test/pr-follow.test.ts` now covers the webhook, signature, bots and unrelated PRs, the cap stays in `test/pr-follow-tasks.test.ts`
 
 ### T26 Agent registry (ADR 0019)
 

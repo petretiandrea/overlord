@@ -465,7 +465,6 @@ export class WorkTools {
                 url: receipt.url!,
                 repository: pr[1].toLowerCase(),
                 number: Number(pr[2]),
-                followUps: 0,
               },
             ];
           this.repository.saveWorkState(fresh);

@@ -33,8 +33,8 @@ export interface ProviderHost {
   /** Adds a turn to an existing Work. */
   followUp(workId: string, prompt: string, key: string): Promise<unknown>;
   repository: SqliteExecutionRepository;
-  /** Task plans, when the engine has them; feedback becomes correction Tasks there. */
-  plans?: SqliteTaskRepository;
+  /** Task plans: feedback on a PR becomes correction Tasks there. */
+  plans: SqliteTaskRepository;
   /** Correction Tasks a Work may get from feedback, from its Profile. */
   maxCorrections?(work: Work): number | undefined;
   /** Operator secrets live in the controller environment; never in config, DB or agents. */

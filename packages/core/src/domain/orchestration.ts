@@ -186,13 +186,12 @@ export interface Work {
   approval?: WorkApproval;
   pullRequests?: WorkPullRequest[];
 }
-/** PR opened through Overlord; webhook events on it reopen the Work (bounded by followUps). */
+/** PR opened through Overlord; webhook events on it become correction Tasks (bounded per Work). */
 export interface WorkPullRequest {
   url: string;
   /** owner/name, lower-cased for matching. */
   repository: string;
   number: number;
-  followUps: number;
 }
 
 export interface WorkInput {
