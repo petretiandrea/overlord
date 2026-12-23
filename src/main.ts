@@ -60,6 +60,7 @@ import { EnvironmentChecks } from "./checks.js";
 import { PlanApproval, stepBlocked, stepMode } from "./approval.js";
 import { workPlanHttp } from "./work-plan-http.js";
 import { planAgentProblem } from "./task-agents.js";
+import { RegistryInstructions, taskAgent } from "./registry-agents.js";
 import { ApprovalReminders } from "./approval-reminders.js";
 import { AgentStore, run } from "@overlord/core";
 import { createOverlordServer } from "./server.js";
@@ -464,7 +465,7 @@ let providerHost!: ProviderHost;
         ]),
         publishers,
         new KnowledgeInstructions(
-          sharedAgents!,
+          new RegistryInstructions(sharedAgents!, registryStore),
           knowledge,
           executions,
           () => activeSettings.execution,
@@ -485,6 +486,7 @@ let providerHost!: ProviderHost;
             resolveMode("plan", liveProfilePolicies(profileStore, work)?.autonomy ?? {}),
           parallelism: (work) => liveProfilePolicies(profileStore, work)?.maxParallelTasks,
           budget: (work) => liveProfilePolicies(profileStore, work)?.budget,
+          agent: taskAgent(registryStore, (work) => profileStore.getProfile(work.route.profileId)),
           planDecision: (workId, revision) =>
             approvalStore.find(workId, "plan", undefined, revision),
         }),
