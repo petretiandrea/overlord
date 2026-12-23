@@ -210,6 +210,16 @@ export function ProfileEditor({
               />
             </label>
             <label>
+              <input
+                type="checkbox"
+                checked={profile.requireVerification ?? false}
+                onChange={(event) =>
+                  setProfile({ ...profile, requireVerification: event.target.checked })
+                }
+              />{" "}
+              Require a passed verification before a pull request
+            </label>
+            <label>
               Budget: executions
               <input
                 type="number"

@@ -310,7 +310,11 @@ let providerHost!: ProviderHost;
       checkouts,
       (value) => createHash("sha256").update(value).digest("hex"),
     );
-    const checks = new EnvironmentChecks(executions, resources, () => activeSettings.execution);
+    const checks = new EnvironmentChecks(
+      executions,
+      resources,
+      (work) => liveProfilePolicies(profileStore, work)?.requireVerification ?? false,
+    );
     const approval = new PlanApproval((work) =>
       stepMode("publish", liveProfilePolicies(profileStore, work)?.autonomy),
     );
