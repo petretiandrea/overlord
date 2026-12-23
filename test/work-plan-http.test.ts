@@ -5,7 +5,12 @@ import { join } from "node:path";
 import test from "node:test";
 import { SqliteApprovalRepository } from "@overlord/core/adapters/sqlite-approvals";
 import { SqliteRequirementRepository } from "@overlord/core/adapters/sqlite-requirements";
-import type { AutonomyMode, TaskPlan, Work } from "@overlord/core/domain";
+import {
+  EnvironmentError,
+  type AutonomyMode,
+  type TaskPlan,
+  type Work,
+} from "@overlord/core/domain";
 import { createOverlordServer } from "../src/server.js";
 import { awaitingSteps, describePlan, workPlanHttp } from "../src/work-plan-http.js";
 import { fixture } from "./fixtures/engine.js";
@@ -267,6 +272,51 @@ test("the owner edits, waives and reopens a requirement; the agent's evidence ru
   } finally {
     await server.close();
     requirements.close();
+    await f.close();
+  }
+});
+
+test("retrying a Task goes through the scheduler and its refusals become 404 and 409", async () => {
+  const f = await fixture();
+  const calls: string[] = [];
+  const server = createOverlordServer(f.store, { apiToken: "t" }, [
+    {
+      protectedRouter: workPlanHttp({
+        work: (id) => f.repository.getWork(id) ?? undefined,
+        plan: (workId): TaskPlan => ({ workId, revision: 0, tasks: [] }),
+        requirements: () => [],
+        planMode: () => "auto",
+        planDecision: () => undefined,
+        retryTask: (workId, taskId) => {
+          calls.push(`${workId}:${taskId}`);
+          if (taskId === "done") throw new EnvironmentError("conflict", "Only a failed Task");
+          if (taskId === "nope") throw new EnvironmentError("not_found", "Task not found");
+        },
+      }),
+      close: async () => {},
+    },
+  ]);
+  await new Promise<void>((resolve) => server.server.listen(0, "127.0.0.1", resolve));
+  const address = server.server.address();
+  assert.ok(address && typeof address !== "string");
+  const url = "http://127.0.0.1:" + address.port;
+  const post = (path: string) =>
+    fetch(url + path, { method: "POST", headers: { Authorization: "Bearer t" } });
+  try {
+    const work = await f.service.create({
+      prompt: "Retry",
+      agentId: "developer",
+      workspaceId: "empty",
+      environmentId: "docker",
+      idempotencyKey: "retry-http-1",
+    });
+    assert.equal((await post(`/work/${work.id}/tasks/a/retry`)).status, 202);
+    assert.equal((await post(`/work/${work.id}/tasks/done/retry`)).status, 409);
+    assert.equal((await post(`/work/${work.id}/tasks/nope/retry`)).status, 404);
+    assert.equal((await post(`/work/missing/tasks/a/retry`)).status, 404);
+    assert.deepEqual(calls, [`${work.id}:a`, `${work.id}:done`, `${work.id}:nope`]);
+  } finally {
+    await server.close();
     await f.close();
   }
 });

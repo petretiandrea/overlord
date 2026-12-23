@@ -231,7 +231,7 @@ and T21; T13 (Costs and limits) is extended by T22.
 - [x] Scheduler with parallel Tasks: global cap, per-Work limit (the Profile's `maxParallelTasks`), Codex lease per Task, shared budget; `test/execution-scheduler-v3.test.ts`
 - [x] One workspace per Work shared by the Task environments, lease and session per Task, a git worktree per Task (ADR 0022)
 - [x] Deterministic integration of Task branches, one at a time per checkout, conflict state; the PR gate compares the verification with the integrated HEAD
-- [ ] Retry of a Task that failed or is in conflict (reopening it from the console or by a plan edit)
+- [x] Retry of a Task that failed or is in conflict: `POST /work/:id/tasks/:taskId/retry` and a Retry button on the Task; it runs again in its own worktree and the Work leaves `needs_attention`
 
 ### T24 Requirements (design v3, section 5)
 

@@ -317,6 +317,31 @@ export class ExecutionScheduler {
       }),
     );
   }
+  /**
+   * The owner's retry of a Task that failed or hit an integration conflict: it goes back to `ready` and runs again
+   * in its own worktree, and a Work that was waiting on it for attention opens again. Nothing else is touched.
+   */
+  retryTask(workId: string, taskId: string): void {
+    const plans = this.tasks?.plans;
+    if (!plans) throw new EnvironmentError("conflict", "This Work does not run Tasks");
+    const work = this.repository.getWork(workId);
+    if (!work) throw new EnvironmentError("not_found", "Work not found");
+    if (["completed", "canceled"].includes(work.status))
+      throw new EnvironmentError("conflict", "Work is closed");
+    const task = plans.getPlan(workId).tasks.find((entry) => entry.id === taskId);
+    if (!task) throw new EnvironmentError("not_found", "Task not found");
+    if (task.status !== "failed" && task.status !== "conflict")
+      throw new EnvironmentError(
+        "conflict",
+        "Only a failed Task or one in conflict can be retried",
+      );
+    plans.moveTask(workId, taskId, "ready", new Date(this.clock()).toISOString());
+    if (!openStates.includes(work.status)) {
+      work.status = "waiting";
+      work.closedAt = null;
+      this.repository.saveWorkState(work);
+    }
+  }
   retryAction(id: string): void {
     this.repository.transaction(() => {
       const record = this.repository.listOutbox().find((entry) => entry.action.id === id);

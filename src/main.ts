@@ -661,6 +661,7 @@ function planView(): PlanViewOptions {
       approvalStore.find(workId, "requirements", undefined, revision),
     publishMode: (entry) => stepMode("publish", liveProfilePolicies(profileStore, entry)?.autonomy),
     publishDecision: (workId) => approvalStore.find(workId, "publish"),
+    retryTask: (workId, taskId) => scheduler.retryTask(workId, taskId),
     updateRequirement: (workId, id, update) => {
       const now = new Date().toISOString();
       const list = requirementStore.update(workId, id, update, "owner", now);

@@ -55,6 +55,21 @@ export function WorkTasks({ workId, refreshKey }: { workId: string; refreshKey: 
       setBusy(false);
     }
   }
+  async function retry(taskId: string) {
+    setBusy(true);
+    setError("");
+    try {
+      await api(`/work/${encodeURIComponent(workId)}/tasks/${encodeURIComponent(taskId)}/retry`, {
+        method: "POST",
+        body: "{}",
+      });
+      await load();
+    } catch (reason) {
+      setError(String(reason));
+    } finally {
+      setBusy(false);
+    }
+  }
   async function change(id: string, update: { text?: string; status?: Requirement["status"] }) {
     setBusy(true);
     setError("");
@@ -169,6 +184,14 @@ export function WorkTasks({ workId, refreshKey }: { workId: string; refreshKey: 
         {view.plan.tasks.map((task) => (
           <li key={task.id}>
             <strong>{task.title}</strong> <Badge value={task.status} />
+            {(task.status === "failed" || task.status === "conflict") && (
+              <>
+                {" "}
+                <button className="button" disabled={busy} onClick={() => void retry(task.id)}>
+                  Retry
+                </button>
+              </>
+            )}
             {task.flags.includes("maybe_stale") && <Badge value="maybe stale" />}
             {task.dependsOn.length > 0 && (
               <small className="helper"> after {task.dependsOn.map(title).join(", ")}</small>
