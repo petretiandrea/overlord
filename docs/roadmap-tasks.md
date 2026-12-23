@@ -174,8 +174,9 @@ and T21; T13 (Costs and limits) is extended by T22.
 
 ### T20 Task model and plan operations (ADR 0015)
 
-- [ ] Tables for Tasks and requirements; plan revision with compare-and-set; plan operations tool replaces `update_work_plan`
-- [ ] `Execution.taskId`; one implicit Task for a Work with no plan
+- [x] Tables for Tasks and requirements; plan revision with compare-and-set; the `edit_plan` operations tool (`SqliteTaskRepository`, `test/tasks-sqlite.test.ts`, `test/edit-plan-tool.test.ts`)
+- [ ] Remove `update_work_plan` and the old `request_plan_approval` flow (`work.approval`, `POST /work/:id/approval`, the console panel "Plan approval required"), now that `edit_plan` and the `plan` step exist
+- [x] `Execution.taskId`; a Work with no plan runs as before, with no Task id
 - [x] Pure domain model (`packages/core/src/domain/tasks.ts`): Task, plan operations with compare-and-set, cycle check, ready rule, transitions; `test/tasks.test.ts`
 - [x] Persistence: `SqliteTaskRepository` (`orchestration_plans`, `orchestration_tasks`), immediate transactions, compare-and-set on the revision across connections; `test/tasks-sqlite.test.ts`
 - [x] `edit_plan` agent tool (strict `parsePlanOperations`, stale revision returned as data with the current plan) and `get_work_progress` returns `tasks`; wired in `src/main.ts`; `test/edit-plan-tool.test.ts`. `update_work_plan` stays for now (the approval flow and the console still read `work.plan`)
@@ -196,7 +197,8 @@ and T21; T13 (Costs and limits) is extended by T22.
 - [x] ADR 0022, parallel gate: `WorkspaceManager.sharesAcrossEnvironments` (directory provider: yes; PVC and SSH: absent, so one Task at a time) and `EnvironmentService.sharesWorkspace`; `startTasks` caps a Work to one Task unless its workspace is shared
 - [x] Composition root: `src/task-execution.ts` (`createTaskExecution`, `taskKey`) wires the plan store, the Task prompt (goal, linked requirements, worktrees), worktrees and git integration into `ExecutionScheduler` in `src/main.ts`; with a plan whose Tasks are `ready`, the scheduler now runs them (`maxParallelTasks` still comes from the execution config, not yet from the Profile)
 - [x] Plan approval gate: `TaskExecution.mayStart`; `createTaskExecution` runs a plan only when `decideStep(planMode, decision for the current plan revision)` proceeds, so an edit of the plan asks again and silence never starts it. Interim: the mode comes from the legacy `requirePlanApproval` flag until the Profile replaces the Binding (T22); approvals arrive through `POST /work/:id/decisions` with `step: plan` and the plan `revision`
-- [ ] Wire the decision into `ExecutionScheduler` (executions per Task, workspace/session/lease keyed by Task, drop `serial_per_work` and `orchestration_one_pending_execution`), removal of `update_work_plan` once approval moves to the `plan` step (T21)
+- [x] Wire the decision into `ExecutionScheduler`: executions, session and lease per Task, parallel Tasks (see T23)
+- [ ] Drop the `concurrency: "serial_per_work"` field of `PolicySet`, which no longer describes how Tasks run
 
 ### T21 Autonomy per step and approval event (ADR 0016)
 
@@ -220,19 +222,21 @@ and T21; T13 (Costs and limits) is extended by T22.
 - [x] Manual start picks a Profile (`POST /work` `profileId`)
 - [x] The budget comes live from the Work's Profile (`TaskExecution.budget`): it counts every execution of the Work, Tasks included, and a spent budget starts no Task and moves the Work to `needs_attention` once the running ones end; test in `test/execution-scheduler-v3.test.ts`
 - [x] Console editor for Profiles and intake rules on the Rules page (`ui/src/pages/ProfileEditor.tsx`); typed against the admin API, no UI test harness in the repo
-- [ ] Live read of the other steps' modes as they are gated (requirements, publish, pr)
-- [ ] Budget counts all Tasks and correction Tasks
+- [x] Live read of the other steps' modes as they are gated: requirements, publish and pr read the Profile's latest version (`stepMode`, `liveProfilePolicies`)
+- [x] The budget counts every execution of the Work, Tasks and correction Tasks included (`listExecutions(work.id)`)
 
 ### T23 Parallel execution and integration (ADR 0015, 0018)
 
-- [ ] Scheduler without `serial_per_work`: global cap, per-Work limit, Codex lease, shared budget
-- [ ] Workspace, environment lease and session keyed by Task; isolated checkout per Task
-- [ ] Deterministic integration of Task branches, one at a time per checkout; conflict state and retry; verification gate on the integrated HEAD
+- [x] Scheduler with parallel Tasks: global cap, per-Work limit (the Profile's `maxParallelTasks`), Codex lease per Task, shared budget; `test/execution-scheduler-v3.test.ts`
+- [x] One workspace per Work shared by the Task environments, lease and session per Task, a git worktree per Task (ADR 0022)
+- [x] Deterministic integration of Task branches, one at a time per checkout, conflict state; the PR gate compares the verification with the integrated HEAD
+- [ ] Retry of a Task that failed or is in conflict (reopening it from the console or by a plan edit)
 
 ### T24 Requirements (design v3, section 5)
 
 - [x] Requirement rows (id, text, open/done/waived) in `orchestration_requirements`; agent tools `propose_requirements` and `update_requirement` (done needs evidence or a linked check, waiving is the owner's); non-blocking warnings; tests in `test/requirements*.test.ts` and `test/requirement-tools.test.ts`
-- [ ] Owner side (approve, waive, edit from the console and Linear) comes with the approval event of T21
+- [x] Owner side: approve or reject the requirements from the console and from Linear
+- [ ] Owner side: waive or edit a requirement from the console and Linear
 - [x] Editing a requirement flags the Tasks that serve it as `maybe_stale` (revision unchanged, nothing blocked)
 
 ### T25 Feedback signals (ADR 0021)
@@ -254,7 +258,7 @@ and T21; T13 (Costs and limits) is extended by T22.
 ### T27 Context and memory (ADR 0020)
 
 - [x] Per-Task prompt assembly as a pure function (`domain/task-prompt.ts`: rules, Task, dependencies' outcomes, linked requirements, short Work, untrusted notes last) and `Task.outcome` set through `update_task`; tests `test/task-prompt.test.ts`
-- [ ] Use `buildTaskPrompt` when a Task execution starts (with the scheduler of T23)
+- [x] `buildTaskPrompt` is used when a Task execution starts (`createTaskExecution`, `src/task-execution.ts`)
 - [x] Memory selection (`domain/memory.ts`): expiry, obsolete mark and a size cap (15% of `contextMaxChars`), newest first, repository-scoped; `PATCH /knowledge/:id`; tests `test/memory.test.ts`
 - [x] Console page for notes (`ui/src/pages/Notes.tsx`, nav entry Notes): view, add, expire in 30 days, mark obsolete, delete, over the existing `/knowledge` API
 
