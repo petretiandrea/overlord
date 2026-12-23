@@ -5,12 +5,22 @@
  */
 import { validateAutonomy, type AutonomySettings } from "./autonomy.js";
 import type { WorkBudget } from "./execution-policy.js";
-import type { TriggerEvent } from "./orchestration.js";
+import {
+  defaultPolicySet,
+  type AgentDefinition,
+  type EnvironmentDefinition,
+  type PolicySet,
+  type TriggerEvent,
+  type WorkspaceDefinition,
+} from "./orchestration.js";
 
 export interface ProfileRepositoryOverride {
   autonomy?: AutonomySettings;
   environment?: string;
 }
+
+/** The Binding's runtime policies the Profile now carries (ADR 0017 follow-up): all optional, defaults apply. */
+export type ProfileRuntime = Partial<Omit<PolicySet, "version" | "concurrency">>;
 
 export interface Profile {
   id: string;
@@ -28,6 +38,8 @@ export interface Profile {
   maxFeedbackCorrections?: number;
   /** Tasks of one Work that may run at the same time; default 2. */
   maxParallelTasks?: number;
+  /** Environment lifecycle, session continuity, post-execution and workspace retention for the Work. */
+  runtime?: ProfileRuntime;
   /** Keys are `owner/name`, lower-cased. */
   repositories?: Record<string, ProfileRepositoryOverride>;
 }
@@ -104,6 +116,9 @@ export function validateProfile(input: unknown): Profile {
       )
         throw new ProfileError(`Invalid budget ${key}`);
   }
+  const runtime = p.runtime;
+  if (runtime !== undefined && (!runtime || typeof runtime !== "object" || Array.isArray(runtime)))
+    throw new ProfileError("Invalid runtime");
   const profile: Profile = {
     id: text(p.id, "id"),
     version: count(p.version, "version", 1, 1_000_000) ?? 1,
@@ -113,6 +128,7 @@ export function validateProfile(input: unknown): Profile {
     coordinator: text(p.coordinator, "coordinator"),
     defaultEnvironment: text(p.defaultEnvironment, "defaultEnvironment"),
     ...(budget !== undefined && { budget }),
+    ...(runtime !== undefined && { runtime: runtime as ProfileRuntime }),
     ...(repositories && { repositories }),
   };
   const reminder = count(p.reminderAfterMs, "reminderAfterMs", 60_000, 30 * 86_400_000);
@@ -192,4 +208,70 @@ export function agentAllowed(profile: Profile, agentId: string, role?: string): 
     profile.allowedAgents.includes(agentId) ||
     (role !== undefined && profile.allowedAgents.includes(role))
   );
+}
+
+export interface ProfileRouteDefinitions {
+  agents: readonly AgentDefinition[];
+  workspaces: readonly WorkspaceDefinition[];
+  environments: readonly EnvironmentDefinition[];
+}
+
+/** What a Work records of its route once a Profile applies: the Profile, the rule (when one matched) and the resolved parts. */
+export interface ProfileRoute {
+  profileId: string;
+  profileVersion: number;
+  ruleId?: string;
+  ruleVersion?: number;
+  agent: AgentDefinition;
+  workspace: WorkspaceDefinition;
+  environment: EnvironmentDefinition;
+  policies: PolicySet;
+  repositoryHints: readonly string[];
+  reason: string;
+}
+
+export type ProfileRouteDecision =
+  { outcome: "routed"; route: ProfileRoute } | { outcome: "unroutable"; reason: string };
+
+/**
+ * Resolves a Profile (and the rule that chose it, if any) into the parts the engine needs. The workspace is not
+ * a Profile choice (ADR 0017): the first defined one applies. A manual start passes no rule.
+ */
+export function snapshotProfile(
+  profile: Profile,
+  definitions: ProfileRouteDefinitions,
+  reason: string,
+  rule?: IntakeRule,
+): ProfileRouteDecision {
+  const agent = definitions.agents.find((item) => item.id === profile.coordinator);
+  const environment = definitions.environments.find(
+    (item) => item.id === profile.defaultEnvironment,
+  );
+  const workspace = definitions.workspaces[0];
+  if (!agent || !environment || !workspace)
+    return { outcome: "unroutable", reason: "Profile references missing definition" };
+  if (agent.enabled === false) return { outcome: "unroutable", reason: "Agent disabled" };
+  const runtime = profile.runtime ?? {};
+  const policies: PolicySet = {
+    ...defaultPolicySet,
+    ...runtime,
+    environmentLifecycle: {
+      ...defaultPolicySet.environmentLifecycle,
+      ...runtime.environmentLifecycle,
+    },
+  };
+  return {
+    outcome: "routed",
+    route: structuredClone({
+      profileId: profile.id,
+      profileVersion: profile.version,
+      ...(rule && { ruleId: rule.id, ruleVersion: rule.version }),
+      agent,
+      workspace,
+      environment,
+      policies,
+      repositoryHints: rule?.repositoryHints ?? [],
+      reason,
+    }),
+  };
 }
