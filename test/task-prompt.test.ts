@@ -105,3 +105,16 @@ test("long outcomes and goals are clipped", () => {
   assert.ok(prompt.includes("x".repeat(599) + "…"));
   assert.ok(prompt.includes("g".repeat(499) + "…"));
 });
+
+test("a Task with worktrees is told to work only there, right after its task", () => {
+  const p = base();
+  const without = buildTaskPrompt({ ...p, task: p.plan.tasks[1] });
+  assert.doesNotMatch(without, /Where to work/);
+  const prompt = buildTaskPrompt({
+    ...p,
+    task: p.plan.tasks[1],
+    worktrees: [{ fullName: "acme/api", directory: "tasks/abc/api-1" }],
+  });
+  assert.match(prompt, /## Where to work\n[^]*- acme\/api: tasks\/abc\/api-1/);
+  assert.match(prompt, /Task id: api[^]*## Where to work[^]*## Results of the Tasks you depend on/);
+});

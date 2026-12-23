@@ -28,6 +28,7 @@ import { snapshotBinding, type OrchestrationConfig } from "../domain/orchestrati
 import type { Work, WorkInput } from "../domain/orchestration.js";
 import { blockedByFailure, selectTasksToStart } from "../domain/tasks.js";
 import type { Task, TaskPlan, TaskStatus } from "../domain/tasks.js";
+import type { TaskWorktree } from "../domain/task-prompt.js";
 import type { ExternalAction, RuntimeActivity } from "../domain/execution.js";
 import type { WorkspaceInstance } from "../domain/execution.js";
 import type {
@@ -92,7 +93,17 @@ export interface SchedulerPolicies {
 export interface TaskExecution {
   plans: TaskPlanStore;
   /** The prompt of one Task (rules excluded: they travel as the instructions). */
-  context(work: Work, task: Task, plan: TaskPlan): string;
+  context(work: Work, task: Task, plan: TaskPlan, worktrees: readonly TaskWorktree[]): string;
+  /**
+   * Gives the Task its own worktrees before its agent starts, inside its environment (ADR 0022); absent means the
+   * Task works in the Work's checkouts like any other execution.
+   */
+  prepare?(
+    work: Work,
+    task: Task,
+    executionId: string,
+    signal: AbortSignal,
+  ): Promise<readonly TaskWorktree[]>;
   /**
    * Merges the Task's commits into the Work's branch; absent means there is nothing to integrate. It runs while the
    * Task's execution still holds its environment (`executionId`), which mounts the Work's workspace.
@@ -491,12 +502,13 @@ export class ExecutionScheduler {
     execution: ScheduledExecution,
     resuming: boolean,
     consumedThrough: number,
+    worktrees: readonly TaskWorktree[] = [],
   ): string {
     const plans = this.tasks?.plans;
     if (execution.taskId && this.tasks && plans) {
       const plan = plans.getPlan(work.id);
       const task = plan.tasks.find((candidate) => candidate.id === execution.taskId);
-      if (task) return this.tasks.context(work, task, plan);
+      if (task) return this.tasks.context(work, task, plan, worktrees);
     }
     return this.policies.context.build(
       this.repository.listInputs(work.id),
@@ -750,6 +762,20 @@ export class ExecutionScheduler {
         execution.taskId,
       );
       allocated = true;
+      const worktrees =
+        execution.taskId && this.tasks?.prepare
+          ? await this.bounded(
+              this.tasks.prepare(
+                work,
+                this.tasks.plans
+                  .getPlan(work.id)
+                  .tasks.find((entry) => entry.id === execution.taskId)!,
+                execution.id,
+                signal,
+              ),
+              signal,
+            )
+          : [];
       const request: AgentRunRequest = {
         executionId: execution.id,
         work,
@@ -784,6 +810,7 @@ export class ExecutionScheduler {
         execution,
         continuity === "resume",
         session.consumedThrough,
+        worktrees,
       );
       if (
         !this.repository.withExecutionClaim(execution.id, owner, this.clock(), () => {
@@ -822,7 +849,13 @@ export class ExecutionScheduler {
           handle: null,
           handleEnvironmentId: null,
         } as ExecutionSession;
-        request.context = this.contextOf(work, execution, false, session.consumedThrough);
+        request.context = this.contextOf(
+          work,
+          execution,
+          false,
+          session.consumedThrough,
+          worktrees,
+        );
         signal.throwIfAborted();
         if (
           !this.repository.withExecutionClaim(execution.id, owner, this.clock(), () => {

@@ -836,3 +836,57 @@ test("a Task is integrated while its execution still holds its environment", asy
     await f.resources.close();
   }
 });
+
+test("a Task agent is prepared in its environment and its prompt carries the worktrees", async () => {
+  const prepared: Array<{ executionId: string; active: boolean }> = [];
+  const contexts: string[] = [];
+  const f: ReturnType<typeof withPlan> = withPlan([task("a", "ready")]);
+  const scheduler = new ExecutionScheduler(
+    f.repository,
+    f.resources,
+    new Map([["runtime-x", f.runtime]]),
+    new Map(),
+    {
+      async load() {
+        return "Trusted instructions";
+      },
+    },
+    randomUUID,
+    f.executionConfig,
+    f.clock,
+    undefined,
+    [],
+    {
+      plans: f.plan.store,
+      context: (_work, entry, _plan, worktrees) => {
+        contexts.push(`${entry.id}:${worktrees.map((tree) => tree.directory).join(",")}`);
+        return "TASK";
+      },
+      async prepare(_work, _entry, executionId) {
+        prepared.push({
+          executionId,
+          active: f.repository.getAllocation(executionId)?.status === "active",
+        });
+        return [{ fullName: "acme/api", directory: "tasks/k/api" }];
+      },
+    },
+  );
+  const session = f.repository.getExecutionSession(f.work.id);
+  session.consumedThrough = 1;
+  f.repository.saveExecutionSession(session);
+  try {
+    await scheduler.tick();
+    await scheduler.drain();
+    assert.deepEqual(
+      prepared.map((entry) => entry.active),
+      [true],
+    );
+    assert.equal(prepared[0].executionId, taskExecutions(f)[0].id);
+    assert.ok(contexts.every((entry) => entry === "a:tasks/k/api"));
+    assert.equal(f.plan.current().tasks[0].status, "done");
+  } finally {
+    await scheduler.close();
+    await f.scheduler.close();
+    await f.resources.close();
+  }
+});

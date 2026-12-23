@@ -68,3 +68,26 @@ test("a Work without checkouts has nothing to merge", async () => {
     { outcome: "merged" },
   );
 });
+
+test("a Task gets a worktree in every ready checkout, inside its own environment", async () => {
+  const calls: string[] = [];
+  const operations = {
+    async worktree(executionId: string, entry: RepositoryCheckout, task: string) {
+      calls.push([executionId, entry.fullName, task].join("|"));
+      return {
+        directory: "tasks/" + task + "/" + entry.fullName.split("/")[1],
+        branch: "b",
+        base: "x",
+      };
+    },
+  } as unknown as CheckoutOperations;
+  const integrator = new TaskGitIntegration(
+    () => ({ repositories: [checkout("a"), checkout("b", "preparing")] }) as WorkspaceInstance,
+    operations,
+    (taskId) => "key-" + taskId,
+  );
+  assert.deepEqual(await integrator.prepare(work, task, "exec-1", AbortSignal.timeout(1000)), [
+    { fullName: "test/a", directory: "tasks/key-t1/a" },
+  ]);
+  assert.deepEqual(calls, ["exec-1|test/a|key-t1"]);
+});

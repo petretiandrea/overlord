@@ -1,4 +1,4 @@
-import type { Task, Work } from "../domain/index.js";
+import type { Task, TaskWorktree, Work } from "../domain/index.js";
 import type { WorkspaceInstance } from "../domain/index.js";
 import type { CheckoutOperations } from "./repositories.js";
 import type { TaskIntegrationResult } from "./scheduler.js";
@@ -14,6 +14,22 @@ export class TaskGitIntegration {
     private readonly operations: CheckoutOperations,
     private readonly keyOf: (taskId: string) => string,
   ) {}
+  /** Creates the Task's worktree in every ready checkout, inside the Task's environment. */
+  async prepare(
+    work: Work,
+    task: Task,
+    executionId: string,
+    signal: AbortSignal,
+  ): Promise<TaskWorktree[]> {
+    const key = this.keyOf(task.id);
+    const trees: TaskWorktree[] = [];
+    for (const checkout of this.workspace(work.id)?.repositories ?? []) {
+      if (checkout.status !== "ready") continue;
+      const made = await this.operations.worktree(executionId, checkout, key, signal);
+      trees.push({ fullName: checkout.fullName, directory: made.directory });
+    }
+    return trees;
+  }
   async integrate(
     work: Work,
     task: Task,
