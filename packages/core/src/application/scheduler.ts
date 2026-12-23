@@ -93,8 +93,16 @@ export interface TaskExecution {
   plans: TaskPlanStore;
   /** The prompt of one Task (rules excluded: they travel as the instructions). */
   context(work: Work, task: Task, plan: TaskPlan): string;
-  /** Merges the Task's commits into the Work's branch; absent means there is nothing to integrate. */
-  integrate?(work: Work, task: Task, signal: AbortSignal): Promise<TaskIntegrationResult>;
+  /**
+   * Merges the Task's commits into the Work's branch; absent means there is nothing to integrate. It runs while the
+   * Task's execution still holds its environment (`executionId`), which mounts the Work's workspace.
+   */
+  integrate?(
+    work: Work,
+    task: Task,
+    executionId: string,
+    signal: AbortSignal,
+  ): Promise<TaskIntegrationResult>;
 }
 export type TaskIntegrationResult =
   { outcome: "merged" } | { outcome: "conflict"; message: string };
@@ -506,11 +514,12 @@ export class ExecutionScheduler {
   private async settleTask(
     execution: ScheduledExecution,
     outcome: "done" | "failed",
+    integrated?: "done" | "failed" | "conflict",
   ): Promise<void> {
     const plans = this.tasks?.plans;
     if (!plans || !execution.taskId) return;
     try {
-      const final = outcome === "done" ? await this.integrate(execution) : outcome;
+      const final = outcome === "done" ? (integrated ?? "done") : outcome;
       const now = new Date(this.clock()).toISOString();
       const plan = plans.moveTask(execution.workId, execution.taskId, final, now);
       // A Task that finishes last also settles the Work when an earlier Task failed or conflicted.
@@ -551,6 +560,7 @@ export class ExecutionScheduler {
           const result = await integrate(
             work,
             task,
+            execution.id,
             AbortSignal.any([this.shutdown.signal, AbortSignal.timeout(120000)]),
           );
           if (result.outcome === "merged") return "done";
@@ -832,6 +842,8 @@ export class ExecutionScheduler {
       }
       signal.throwIfAborted();
       await this.bounded(progressTail, signal);
+      // The Task's environment still mounts the Work's workspace: merge its branch before releasing it.
+      const integrated = execution.taskId ? await this.integrate(execution) : undefined;
       await this.resources.release(execution.id, AbortSignal.timeout(120000));
       allocated = false;
       this.repository.withExecutionClaim(execution.id, owner, this.clock(), () => {
@@ -871,7 +883,7 @@ export class ExecutionScheduler {
         this.repository.saveWorkState(freshWork);
         if (current.status === "succeeded") settle = "done";
       });
-      if (settle) await this.settleTask(execution, settle);
+      if (settle) await this.settleTask(execution, settle, integrated);
     } catch (error) {
       // Before retrying or accepting a stale completion, stop any possibly live command.
       await this.bounded(progressTail, signal).catch(() => {});
