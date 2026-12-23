@@ -232,7 +232,8 @@ export function transitionTask(
   const allowed: Record<TaskStatus, readonly TaskStatus[]> = {
     pending: ["ready", "skipped"],
     ready: ["running", "skipped"],
-    running: ["done", "failed", "conflict"],
+    // `ready` releases a Task whose execution was stopped before it finished, so reopening the Work runs it again.
+    running: ["done", "failed", "conflict", "ready"],
     failed: ["ready", "skipped"],
     conflict: ["ready", "skipped"],
     done: [],
