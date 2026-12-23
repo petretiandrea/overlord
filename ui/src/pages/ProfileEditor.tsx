@@ -185,6 +185,19 @@ export function ProfileEditor({
               </label>
             ))}
           </fieldset>
+          <label>
+            Who may approve from Linear (user ids, separated by commas)
+            <input
+              value={(profile.approvers ?? []).join(", ")}
+              onChange={(event) => {
+                const approvers = event.target.value
+                  .split(",")
+                  .map((entry) => entry.trim())
+                  .filter(Boolean);
+                setProfile({ ...profile, approvers: approvers.length ? approvers : undefined });
+              }}
+            />
+          </label>
           <fieldset>
             <legend>Limits (empty: none, or the default)</legend>
             <label>

@@ -263,7 +263,7 @@ export class LinearProvider implements Provider {
     }
   }
   async http(host: ProviderHost) {
-    const intake = createLinearIntake(host.work(), this.store, host.publishers);
+    const intake = createLinearIntake(host.work(), this.store, host.publishers, host.approvals);
     this.managed = await createManagedLinearIntegration(
       join(this.dataDir, "state.db"),
       this.dataDir,

@@ -58,7 +58,8 @@ import { repositoryTools } from "./repository-tools.js";
 import { WorkTools } from "./work-tools.js";
 import { EnvironmentChecks } from "./checks.js";
 import { PlanApproval, stepBlocked, stepMode } from "./approval.js";
-import { workPlanHttp } from "./work-plan-http.js";
+import { awaitingSteps, workPlanHttp, type PlanViewOptions } from "./work-plan-http.js";
+import { approvalCommandHandler } from "./approval-commands.js";
 import { planAgentProblem } from "./task-agents.js";
 import { RegistryInstructions, taskAgent } from "./registry-agents.js";
 import { ApprovalReminders } from "./approval-reminders.js";
@@ -157,6 +158,14 @@ let providerHost!: ProviderHost;
       repository: executions,
       plans: taskPlans,
       maxCorrections: (work) => liveProfilePolicies(profileStore, work)?.maxFeedbackCorrections,
+      approvals: approvalCommandHandler({
+        findWork: (integrationId, resource) =>
+          environmentRepository.findWork(integrationId, resource) ?? undefined,
+        approvers: (entry) => liveProfilePolicies(profileStore, entry)?.approvers ?? [],
+        awaiting: (entry) => awaitingSteps(planView(), entry),
+        record: (event) => approvalStore.record(event),
+        followUp: (id, prompt, key) => work.followUp(id, prompt, key),
+      }),
       secret: (name) => process.env[name],
       publishers,
     };
@@ -559,17 +568,7 @@ const { server, executionServer, close } = createOverlordServer(
     },
     { protectedRouter: stepDecisionsHttp(work, approvalStore), close: async () => {} },
     {
-      protectedRouter: workPlanHttp({
-        work: (id) => environmentRepository.getWork(id) ?? undefined,
-        plan: (workId) => taskPlans.getPlan(workId),
-        requirements: (workId) => requirementStore.list(workId),
-        planMode: (work) => stepMode("plan", liveProfilePolicies(profileStore, work)?.autonomy),
-        planDecision: (workId, revision) => approvalStore.find(workId, "plan", undefined, revision),
-        requirementsMode: (work) =>
-          stepMode("requirements", liveProfilePolicies(profileStore, work)?.autonomy),
-        requirementsDecision: (workId, revision) =>
-          approvalStore.find(workId, "requirements", undefined, revision),
-      }),
+      protectedRouter: workPlanHttp(planView()),
       close: async () => {},
     },
     { protectedRouter: profilesHttp(profileStore), close: async () => {} },
@@ -643,6 +642,21 @@ if (executionServer && executionPort !== undefined)
   executionServer.listen(executionPort, process.env.OVERLORD_EXECUTION_HOST ?? host, () =>
     console.log("Overlord execution endpoint listening on port " + executionPort),
   );
+/** What the owner is asked about a Work: the plan and requirements, with the modes and decisions in force. */
+function planView(): PlanViewOptions {
+  return {
+    work: (id) => environmentRepository.getWork(id) ?? undefined,
+    plan: (workId) => taskPlans.getPlan(workId),
+    requirements: (workId) => requirementStore.list(workId),
+    planMode: (entry) => stepMode("plan", liveProfilePolicies(profileStore, entry)?.autonomy),
+    planDecision: (workId, revision) => approvalStore.find(workId, "plan", undefined, revision),
+    requirementsMode: (entry) =>
+      stepMode("requirements", liveProfilePolicies(profileStore, entry)?.autonomy),
+    requirementsDecision: (workId, revision) =>
+      approvalStore.find(workId, "requirements", undefined, revision),
+  };
+}
+
 const reminders = new ApprovalReminders({
   openWorks: () =>
     environmentRepository
