@@ -906,3 +906,41 @@ test("a workspace that cannot be shared runs one Task at a time whatever the par
     await f.resources.close();
   }
 });
+
+test("a plan that may not start yet runs no Task until it may", async () => {
+  let allowed = false;
+  const f: ReturnType<typeof withPlan> = withPlan([task("a", "ready")]);
+  const scheduler = new ExecutionScheduler(
+    f.repository,
+    f.resources,
+    new Map([["runtime-x", f.runtime]]),
+    new Map(),
+    {
+      async load() {
+        return "Trusted instructions";
+      },
+    },
+    randomUUID,
+    f.executionConfig,
+    f.clock,
+    undefined,
+    [],
+    { plans: f.plan.store, context: () => "TASK", mayStart: () => allowed },
+  );
+  const session = f.repository.getExecutionSession(f.work.id);
+  session.consumedThrough = 1;
+  f.repository.saveExecutionSession(session);
+  try {
+    await scheduler.tick();
+    assert.equal(taskExecutions(f).length, 0);
+    assert.equal(f.plan.current().tasks[0].status, "ready");
+    allowed = true;
+    await scheduler.tick();
+    await scheduler.drain();
+    assert.equal(f.plan.current().tasks[0].status, "done");
+  } finally {
+    await scheduler.close();
+    await f.scheduler.close();
+    await f.resources.close();
+  }
+});

@@ -1,7 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { CheckoutOperations } from "@overlord/core/application";
-import type { RepositoryCheckout, Requirement, Task, TaskPlan, Work } from "@overlord/core/domain";
+import type {
+  ApprovalEvent,
+  AutonomyMode,
+  RepositoryCheckout,
+  Requirement,
+  Task,
+  TaskPlan,
+  Work,
+} from "@overlord/core/domain";
 import { createTaskExecution, taskKey } from "../src/task-execution.js";
 
 const task = (id: string, extra: Partial<Task> = {}): Task =>
@@ -43,6 +51,8 @@ test("the Task prompt carries the goal, the linked requirements and the worktree
     goal: () => "Add Google login",
     workspace: () => null,
     checkouts: {} as CheckoutOperations,
+    planMode: () => "auto",
+    planDecision: () => undefined,
   });
   const prompt = execution.context(work, plan.tasks[0], plan, [
     { fullName: "acme/api", directory: "tasks/k/api-1" },
@@ -71,6 +81,8 @@ test("prepare and integrate run git with the Task key inside the given execution
     goal: () => "",
     workspace: () => ({ repositories: [checkout] }) as never,
     checkouts,
+    planMode: () => "auto",
+    planDecision: () => undefined,
   });
   const signal = AbortSignal.timeout(1000);
   const trees = await execution.prepare!(work, plan.tasks[0], "exec-9", signal);
@@ -82,4 +94,36 @@ test("prepare and integrate run git with the Task key inside the given execution
     `worktree|exec-9|${taskKey("t1")}`,
     `integrate|exec-9|${taskKey("t1")}`,
   ]);
+});
+
+test("a plan that needs approval starts only with a grant for its current revision", () => {
+  const decisions = new Map<number, ApprovalEvent>();
+  let mode: AutonomyMode = "approve";
+  const execution = createTaskExecution({
+    plans: {} as never,
+    requirements: () => [],
+    goal: () => "",
+    workspace: () => null,
+    checkouts: {} as CheckoutOperations,
+    planMode: () => mode,
+    planDecision: (_workId, revision) => decisions.get(revision),
+  });
+  const event = (type: ApprovalEvent["type"]): ApprovalEvent => ({
+    type,
+    workId: "w1",
+    step: "plan",
+    actor: "owner",
+    at: "2026-12-23T10:00:00.000Z",
+  });
+  const revision = (n: number) => ({ ...plan, revision: n }) as TaskPlan;
+  assert.equal(execution.mayStart!(work, revision(1)), false, "silence is not consent");
+  decisions.set(1, event("approval.granted"));
+  assert.equal(execution.mayStart!(work, revision(1)), true);
+  assert.equal(execution.mayStart!(work, revision(2)), false, "an edited plan asks again");
+  decisions.set(2, event("approval.rejected"));
+  assert.equal(execution.mayStart!(work, revision(2)), false, "a rejection never starts");
+  mode = "auto";
+  assert.equal(execution.mayStart!(work, revision(3)), true, "auto needs no decision");
+  mode = "off";
+  assert.equal(execution.mayStart!(work, revision(1)), false, "an off step does not run Tasks");
 });
