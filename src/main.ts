@@ -635,8 +635,6 @@ const { server, executionServer, close } = createOverlordServer(
     ...providerRoutes,
   ],
 );
-await orchestration!.start();
-const stopProviders = providers.start(providerHost);
 const port = Number(process.env.PORT ?? 3000);
 const host = process.env.HOST ?? "127.0.0.1";
 if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Invalid PORT");
@@ -648,6 +646,10 @@ if (executionServer && executionPort !== undefined)
   executionServer.listen(executionPort, process.env.OVERLORD_EXECUTION_HOST ?? host, () =>
     console.log("Overlord execution endpoint listening on port " + executionPort),
   );
+// The engine starts after the listeners are up: reconciling environments and the first scheduling pass can take
+// minutes on a cluster, and /health has to answer meanwhile or the startup probe restarts the Pod.
+await orchestration!.start();
+const stopProviders = providers.start(providerHost);
 /** What the owner is asked about a Work: the plan and requirements, with the modes and decisions in force. */
 function planView(): PlanViewOptions {
   return {

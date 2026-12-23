@@ -271,3 +271,21 @@ test("materialization and timeout policies validate explicit isolation and bound
   );
   assert.equal(new BoundedEnvironmentTimeouts().limits().leaseMs, 30000);
 });
+
+test("a failing inspect is reported with its cause for the controller log, and the audit keeps a generic reason", async () => {
+  const { service, work, backend, repository } = fixture();
+  const first = await service.allocate(work.id, "exec-1", signal());
+  backend.inspect = async () => {
+    throw new Error('pods "overlord-env-1" is forbidden: User cannot get resource');
+  };
+  const report = await service.reconcile(signal());
+  assert.equal(report.errors.length, 1);
+  assert.equal(report.errors[0].instanceId, first.environment.id);
+  assert.equal(report.errors[0].reason, "Environment reconciliation failed; retry required");
+  assert.match(report.errors[0].cause!, /^Error: pods .* is forbidden/);
+  assert.ok(
+    repository.audits.every((audit) => !/forbidden/.test(JSON.stringify(audit))),
+    "the cause stays out of the audit trail",
+  );
+  await service.close();
+});

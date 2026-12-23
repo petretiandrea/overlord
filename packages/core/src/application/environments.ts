@@ -736,7 +736,14 @@ export class EnvironmentService {
         if (!(error instanceof EnvironmentError && error.code === "conflict")) {
           const reason = "Environment reconciliation failed; retry required";
           this.audit(record, "reconcile.failed", reason);
-          report.errors.push({ instanceId: record.instance.id, reason });
+          report.errors.push({
+            instanceId: record.instance.id,
+            reason,
+            cause: (error instanceof Error
+              ? `${error.name}: ${error.message}`
+              : String(error)
+            ).slice(0, 300),
+          });
         }
       }
     }

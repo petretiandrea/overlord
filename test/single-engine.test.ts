@@ -343,6 +343,10 @@ test("production root constructs one execution scheduler and no previous executi
     assert.doesNotMatch(main, new RegExp("new " + retired + "\\("));
   }
   assert.equal(main.match(/new ExecutionScheduler\(/g)?.length, 1);
+  assert.ok(
+    main.indexOf("server.listen(") < main.indexOf("await orchestration!.start()"),
+    "the listener comes up before the engine starts, so the startup probe is answered meanwhile",
+  );
   assert.match(main, /new LinearProvider\(/);
   assert.match(
     await readFile(new URL("../src/builtin-providers.ts", import.meta.url), "utf8"),

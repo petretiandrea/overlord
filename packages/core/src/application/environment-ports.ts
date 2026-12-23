@@ -51,5 +51,6 @@ export interface AllocatedEnvironment {
 export interface ReconciliationReport {
   terminated: string[];
   orphans: string[];
-  errors: { instanceId: string; reason: string }[];
+  /** `cause` is for the controller log only: the audit trail keeps the generic reason. */
+  errors: { instanceId: string; reason: string; cause?: string }[];
 }
