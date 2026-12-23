@@ -4,11 +4,14 @@ import type { ExternalActionPublisher } from "@overlord/core/application";
 import { LinearExecutionPublisher, type LinearStore } from "@overlord/linear";
 import { ScopedCredentials, type TriggerEvent } from "@overlord/core/domain";
 import type { UnifiedWorkService } from "./unified-work.js";
+import { parseApprovalCommand, type ApprovalRequest } from "./approval-commands.js";
 
 export function createLinearIntake(
   work: UnifiedWorkService,
   store: LinearStore,
   publishers: Map<string, ExternalActionPublisher>,
+  /** Records an approval written in a Linear session; absent means such messages are ordinary input. */
+  approve?: (request: ApprovalRequest) => Promise<{ message: string }>,
 ): LinearIntake {
   const integrationFor = (organizationId: string) => "linear:" + organizationId;
   return {
@@ -114,6 +117,27 @@ export function createLinearIntake(
         const issueId = known ?? session?.issue?.id;
         if (!issueId) throw new Error("Linear session missing stable issue identity");
         adapter.bindExecutionSession(agentEvent.sessionId, organizationId, issueId);
+        const command =
+          agentEvent.action === "prompted" && approve
+            ? parseApprovalCommand(agentEvent.prompt ?? "")
+            : null;
+        if (command) {
+          // An approval is never input for the agent: it is decided here and answered in the same session.
+          const actor = (source.actor ?? {}) as { id?: unknown };
+          const answer = await approve!({
+            integrationId,
+            resource: { provider: "linear", type: "issue", id: issueId },
+            ...(typeof actor.id === "string" && { actorId: actor.id }),
+            command,
+          });
+          if (config.execution.allowedCredentials.includes("linear.write"))
+            await (
+              await adapter.executionClient(organizationId)
+            )
+              .createActivity(agentEvent.sessionId, "response", answer.message)
+              .catch(() => {});
+          return;
+        }
         // A new session also gets what surrounds the issue (parent, sub-issues, documents, links).
         // Bounded to a few seconds: Linear expects an acknowledgement within ten.
         const surrounding =
