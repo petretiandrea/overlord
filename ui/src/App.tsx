@@ -12,6 +12,7 @@ import {
   Server,
   Rocket,
   StickyNote,
+  Library,
 } from "lucide-react";
 import { api, ApiError } from "./api";
 import { ActivityPage } from "./pages/Activity";
@@ -24,6 +25,7 @@ import { UsagePage } from "./pages/Usage";
 import { AutomationPage } from "./pages/Automation";
 import { SetupPage } from "./pages/Setup";
 import { NotesPage } from "./pages/Notes";
+import { RegistryPage } from "./pages/Registry";
 
 type Page =
   | "dashboard"
@@ -32,6 +34,7 @@ type Page =
   | "setup"
   | "agents"
   | "notes"
+  | "registry"
   | "environments"
   | "integrations"
   | "automation"
@@ -43,6 +46,7 @@ const navigation = [
   { id: "usage", label: "Costs", icon: Coins, group: "WORK" },
   { id: "setup", label: "Guided Setup", icon: Rocket, group: "CONFIGURATION" },
   { id: "agents", label: "Agents", icon: Bot, group: "CONFIGURATION" },
+  { id: "registry", label: "Registry", icon: Library, group: "CONFIGURATION" },
   { id: "notes", label: "Notes", icon: StickyNote, group: "CONFIGURATION" },
   { id: "environments", label: "Environments", icon: Server, group: "CONFIGURATION" },
   { id: "workspaces", label: "Work Files", icon: Boxes, group: "CONFIGURATION" },
@@ -189,6 +193,7 @@ export function App() {
           {page === "environments" && <OrchestrationPage view="environments" />}
           {page === "workspaces" && <WorkspacesPage />}
           {page === "agents" && <AgentsPage />}
+          {page === "registry" && <RegistryPage />}
           {page === "notes" && <NotesPage />}
           {page === "setup" && <SetupPage />}
           {page === "usage" && <UsagePage />}

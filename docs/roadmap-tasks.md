@@ -241,7 +241,8 @@ and T21; T13 (Costs and limits) is extended by T22.
 ### T26 Agent registry (ADR 0019)
 
 - [x] Agent, Skill and Tool/MCP entities with immutable versions and draft/active/retired lifecycle (`domain/registry.ts`, `SqliteRegistryRepository`); activation needs resolvable references; YAML import/export (all-or-nothing) and query by role, capability and runtime over `/registry/*`; tests `test/registry*.test.ts`
-- [ ] Per-Task agent assignment from the plan, limited by the Profile (`resolveAgent` and `agentAllowed` exist, not yet used by the scheduler); one session per Task (T23); console registry page; moving `ExecutionConfig.playbooks` and `AgentDefinition.settings` into the registry
+- [x] Console registry page (`ui/src/pages/Registry.tsx`): list agents, skills and tools by version and state, activate/retire, show YAML, import as drafts
+- [ ] Per-Task agent assignment from the plan, limited by the Profile (`resolveAgent` and `agentAllowed` exist, not yet used by the scheduler); one session per Task (T23); moving `ExecutionConfig.playbooks` and `AgentDefinition.settings` into the registry
 
 ### T27 Context and memory (ADR 0020)
 
