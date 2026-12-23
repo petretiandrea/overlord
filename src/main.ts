@@ -17,6 +17,7 @@ import {
 import {
   ArchiveClosedWorkspaces,
   ExecutionFailure,
+  PROFILE_DEFAULTS,
   resolveMode,
   ScopedCredentials,
 } from "@overlord/core/domain";
@@ -59,6 +60,7 @@ import { EnvironmentChecks } from "./checks.js";
 import { PlanApproval, stepMode } from "./approval.js";
 import { workPlanHttp } from "./work-plan-http.js";
 import { planAgentProblem } from "./task-agents.js";
+import { ApprovalReminders } from "./approval-reminders.js";
 import { AgentStore, run } from "@overlord/core";
 import { createOverlordServer } from "./server.js";
 import { DockerExecutionBackend } from "@overlord/docker";
@@ -621,7 +623,49 @@ if (executionServer && executionPort !== undefined)
   executionServer.listen(executionPort, process.env.OVERLORD_EXECUTION_HOST ?? host, () =>
     console.log("Overlord execution endpoint listening on port " + executionPort),
   );
+const reminders = new ApprovalReminders({
+  openWorks: () =>
+    environmentRepository
+      .listWorks()
+      .filter((entry) => ["open", "in_progress", "waiting"].includes(entry.status)),
+  plan: (workId) => taskPlans.getPlan(workId),
+  planMode: (entry) => stepMode("plan", liveProfilePolicies(profileStore, entry)?.autonomy),
+  planDecision: (workId, revision) => approvalStore.find(workId, "plan", undefined, revision),
+  afterMs: (entry) =>
+    liveProfilePolicies(profileStore, entry)?.reminderAfterMs ?? PROFILE_DEFAULTS.reminderAfterMs,
+  state: {
+    get: (workId, revision) => approvalStore.reminderState(workId, "plan", revision),
+    save: (workId, revision, state) =>
+      approvalStore.saveReminderState(workId, "plan", revision, state),
+  },
+  remind: async (entry, body, key) => {
+    const publisher = publishers.get(entry.integrationId);
+    if (!publisher?.supports("resource.comment"))
+      throw new Error("No publisher can comment on this Work");
+    await publisher.publish(
+      {
+        id: key,
+        integrationId: entry.integrationId,
+        workId: entry.id,
+        executionId: environmentRepository.listExecutions(entry.id).at(-1)?.id ?? "",
+        kind: "resource.comment",
+        target: {
+          provider: entry.resource.provider,
+          type: entry.resource.type,
+          id: entry.resource.id,
+        },
+        idempotencyKey: key,
+        attributes: { body },
+      },
+      AbortSignal.timeout(30000),
+    );
+  },
+});
+const reminderTimer = setInterval(() => void reminders.tick().catch(() => {}), 10 * 60 * 1000);
+reminderTimer.unref();
+
 async function shutdown() {
+  clearInterval(reminderTimer);
   stopProviders();
   await close();
   environmentRepository.close();

@@ -205,7 +205,8 @@ and T21; T13 (Costs and limits) is extended by T22.
 - [ ] Gate requirements and pr by mode; `requireVerification` is still a global flag
 - [x] `approval.granted`/`approval.rejected` event: `SqliteApprovalRepository` (first decision per Work, step, target and revision wins) and `POST/GET /work/:id/decisions` (`src/step-decisions.ts`); tests `test/approvals-sqlite.test.ts`, `test/step-decisions.test.ts`
 - [x] Console panel: `GET /work/:id/plan` (`src/work-plan-http.ts`, test `test/work-plan-http.test.ts`) and the Tasks panel on the Work page (`ui/src/pages/WorkTasks.tsx`) show the Tasks, requirements and whether the current plan revision waits; approve or reject posts the `plan` decision for that revision
-- [ ] Linear and chat adapters, sending the reminders
+- [x] Reminders for a plan waiting for approval (`src/approval-reminders.ts`, every 10 minutes from `src/main.ts`): once after the Profile's `reminderAfterMs`, then at most daily, as a `resource.comment` published straight through the Work's publisher; the wait per plan revision lives in `orchestration_approval_reminders`; test `test/approval-reminders.test.ts`
+- [ ] Linear and chat adapters that record the same decision (the comment only asks the owner to open the console)
 
 ### T22 Profile and Intake rule (ADR 0017)
 
