@@ -58,6 +58,20 @@ test("skills and tools validate; MCP servers need exactly one launcher and no se
     body: "b",
   });
   assert.equal(skill.kind, "skill");
+  assert.equal((skill as { match?: string }).match, undefined);
+  const playbook = validateEntity({
+    kind: "skill",
+    id: "bugfix",
+    name: "Bugfix",
+    description: "d",
+    body: "b",
+    match: "\\b(bug|fix)\\b",
+  });
+  assert.equal((playbook as { match?: string }).match, "\\b(bug|fix)\\b");
+  for (const match of ["(", "", "x".repeat(301)])
+    fails("invalid", () =>
+      validateEntity({ kind: "skill", id: "p", name: "P", description: "d", body: "b", match }),
+    );
   const mcp = { kind: "tool", id: "github", name: "GitHub", toolKind: "mcp" };
   const ok = validateEntity({
     ...mcp,

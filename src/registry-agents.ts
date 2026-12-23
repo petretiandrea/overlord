@@ -4,6 +4,7 @@ import {
   ExecutionFailure,
   resolveAgent,
   type AgentDefinition,
+  type Playbook,
   type Profile,
   type RegistryAgent,
   type RegistrySkill,
@@ -98,4 +99,23 @@ export class RegistryInstructions implements AgentInstructions {
   async skills(work: Work, signal: AbortSignal) {
     return this.base.skills ? this.base.skills(work, signal) : [];
   }
+}
+
+/**
+ * The playbooks of the registry (ADR 0019, 0020): the newest active version of every skill that has a `match`.
+ * They are offered on demand to every agent, whichever agent the Work runs with.
+ */
+export function registryPlaybooks(registry: Pick<Registry, "list">): Playbook[] {
+  const latest = new Map<string, RegistrySkill>();
+  for (const entity of registry.list("skill")) {
+    if (entity.kind !== "skill" || entity.state !== "active" || !entity.match) continue;
+    const current = latest.get(entity.id);
+    if (!current || entity.version > current.version) latest.set(entity.id, entity);
+  }
+  return [...latest.values()].map((skill) => ({
+    id: skill.id,
+    match: skill.match!,
+    description: skill.description,
+    instructions: skill.body,
+  }));
 }

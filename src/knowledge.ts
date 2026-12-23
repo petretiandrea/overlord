@@ -123,16 +123,18 @@ export class KnowledgeInstructions implements AgentInstructions {
     private readonly store: KnowledgeStore,
     private readonly repository: SqliteExecutionRepository,
     private readonly config: () => ExecutionConfig,
+    /** The playbooks that apply now: skills of the registry that have a `match`. */
+    private readonly playbooks: () => readonly Playbook[] = () => [],
   ) {}
   async skills(work: Work, signal: AbortSignal): Promise<AgentSkill[]> {
     signal.throwIfAborted();
     const first = this.repository.listInputs(work.id)[0]?.input ?? "";
-    return playbookSkills(work, first, this.config().playbooks ?? []);
+    return playbookSkills(work, first, this.playbooks());
   }
   async load(work: Work, signal: AbortSignal): Promise<string> {
     const instructions = await this.base.load(work, signal);
     const first = this.repository.listInputs(work.id)[0]?.input ?? "";
-    const found = knowledgeFor(work, first, this.store.list(), this.config().playbooks ?? [], {
+    const found = knowledgeFor(work, first, this.store.list(), this.playbooks(), {
       maxChars: notesBudget(this.config().contextMaxChars),
     });
     const parts = [instructions];

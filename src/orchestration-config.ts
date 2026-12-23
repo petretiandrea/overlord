@@ -258,28 +258,6 @@ export const orchestrationConfigSchema = z
         channels: channels.default({}),
         webhooks: z.array(webhookSource).max(20).default([]),
         schedules: z.array(schedule).max(50).default([]),
-        playbooks: z
-          .array(
-            z.strictObject({
-              id,
-              match: z
-                .string()
-                .min(1)
-                .max(300)
-                .refine((value) => {
-                  try {
-                    new RegExp(value, "i");
-                    return true;
-                  } catch {
-                    return false;
-                  }
-                }, "Invalid regular expression"),
-              description: z.string().trim().min(1).max(300).optional(),
-              instructions: z.string().trim().min(1).max(8000),
-            }),
-          )
-          .max(30)
-          .default([]),
         budget: z
           .strictObject({
             maxTokens: z.number().int().min(1).optional(),
@@ -295,7 +273,6 @@ export const orchestrationConfigSchema = z
         allowedCredentials: [],
         maxFollowUps: 3,
         feedbackOwners: [],
-        playbooks: [],
         github: { permissions: { contents: "write", pull_requests: "write" } as const },
         channels: {},
         webhooks: [],

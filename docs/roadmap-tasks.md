@@ -122,7 +122,7 @@ Goal: an agent that receives tasks from Linear/UI/GitHub, works in a prepared sa
 ### T14 Knowledge and playbooks
 
 - [x] Per-repository or global notes (`/knowledge`), injected into the trusted context
-- [x] Playbooks per task type (`execution.playbooks`, regex on the first request)
+- [x] Playbooks per task type (`execution.playbooks`, regex on the first request; now registry skills, see T26)
 - [x] Cross-Work memory: `remember_note` tool, shown as unverified hints, limits and rejection of obvious secrets
 - [ ] No console page for notes (API only); no semantic search or expiry
 
@@ -255,7 +255,8 @@ and T21; T13 (Costs and limits) is extended by T22.
 - [x] Console registry page (`ui/src/pages/Registry.tsx`): list agents, skills and tools by version and state, activate/retire, show YAML, import as drafts
 - [x] A plan edit that assigns a registry agent to a Task is checked: the version must exist and be active and the Work's Profile must allow it (`src/task-agents.ts`, `edit_plan` answers `agent_not_allowed` as data); tests `test/task-agents.test.ts`, `test/edit-plan-tool.test.ts`
 - [x] The scheduler runs a Task with its own agent: `TaskExecution.agent` returns the registry agent as an `AgentDefinition` (runtime, model, effort, `registry:<id>:<version>` instructions) for that run only, the stored Work keeps its route; the Codex lease follows the Task's runtime; `RegistryInstructions` reads the agent's text and skills; a draft, missing or no-longer-allowed agent fails the Task (`src/registry-agents.ts`, `test/registry-agents.test.ts`, `test/execution-scheduler-v3.test.ts`)
-- [ ] Per-Task agent on real runtimes (not tried); moving `ExecutionConfig.playbooks` and `AgentDefinition.settings` into the registry
+- [x] Playbooks live in the registry: a skill with a `match`; `execution.playbooks` is gone from the config (a file that still sets it is rejected). Registry agents already own `model` and `effort`, which become `AgentDefinition.settings` for the runtimes; agents defined in `orchestration.json` keep their own `settings`
+- [ ] Per-Task agent on real runtimes (not tried)
 
 ### T27 Context and memory (ADR 0020)
 
