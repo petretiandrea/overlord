@@ -18,7 +18,7 @@ export type AutonomySettings = Partial<Record<AutonomyStep, AutonomyMode>>;
 
 /** Used when a Profile omits a step. `pr` is `auto` only behind the verification gate (see `prRequiresVerification`). */
 export const DEFAULT_AUTONOMY: Readonly<Record<AutonomyStep, AutonomyMode>> = {
-  requirements: "approve",
+  requirements: "auto",
   plan: "approve",
   execution: "auto",
   publish: "auto",
