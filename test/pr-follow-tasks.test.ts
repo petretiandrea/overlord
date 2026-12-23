@@ -45,7 +45,6 @@ async function setup(config: Partial<ExecutionConfig> = {}) {
       url: "https://github.com/acme/backend/pull/7",
       repository: "acme/backend",
       number: 7,
-      followUps: 0,
     },
   ];
   f.repository.saveWorkState(stored);
