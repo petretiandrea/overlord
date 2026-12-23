@@ -57,6 +57,7 @@ import { repositoryTools } from "./repository-tools.js";
 import { WorkTools } from "./work-tools.js";
 import { EnvironmentChecks } from "./checks.js";
 import { PlanApproval, stepMode } from "./approval.js";
+import { workPlanHttp } from "./work-plan-http.js";
 import { AgentStore, run } from "@overlord/core";
 import { createOverlordServer } from "./server.js";
 import { DockerExecutionBackend } from "@overlord/docker";
@@ -533,6 +534,16 @@ const { server, executionServer, close } = createOverlordServer(
       close: async () => {},
     },
     { protectedRouter: stepDecisionsHttp(work, approvalStore), close: async () => {} },
+    {
+      protectedRouter: workPlanHttp({
+        work: (id) => environmentRepository.getWork(id) ?? undefined,
+        plan: (workId) => taskPlans.getPlan(workId),
+        requirements: (workId) => requirementStore.list(workId),
+        planMode: (work) => stepMode("plan", liveProfilePolicies(profileStore, work)?.autonomy),
+        planDecision: (workId, revision) => approvalStore.find(workId, "plan", undefined, revision),
+      }),
+      close: async () => {},
+    },
     { protectedRouter: profilesHttp(profileStore), close: async () => {} },
     { protectedRouter: registryHttp(registryStore), close: async () => {} },
     {

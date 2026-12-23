@@ -10,6 +10,7 @@ import type {
 import { api } from "../api";
 import { Badge, Empty, Panel, Notice } from "../components";
 import { WorkProgress } from "./WorkProgress";
+import { WorkTasks } from "./WorkTasks";
 
 export type WorkDetail = {
   work: Work;
@@ -259,6 +260,10 @@ export function WorkDetailView({
         </div>
       </section>
       <WorkProgress detail={detail} />
+      <WorkTasks
+        workId={detail.work.id}
+        refreshKey={`${detail.work.status}:${detail.executions.length}`}
+      />
       {detail.work.approval?.status === "pending" && (
         <Panel title="Plan approval required">
           <p className="helper">
