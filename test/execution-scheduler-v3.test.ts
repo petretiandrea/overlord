@@ -573,6 +573,7 @@ function withPlan(
   tasks: Task[],
   overrides: Partial<ExecutionConfig> = {},
   integrate?: TaskExecution["integrate"],
+  maxParallel?: TaskExecution["maxParallel"],
 ): ReturnType<typeof fixture> & { plan: ReturnType<typeof planFixture> } {
   const f = fixture("per_work", overrides);
   const plan = planFixture(f, tasks);
@@ -591,7 +592,7 @@ function withPlan(
     f.clock,
     undefined,
     [],
-    { plans: plan.store, context: (_work, entry) => `TASK ${entry.id}`, integrate },
+    { plans: plan.store, context: (_work, entry) => `TASK ${entry.id}`, integrate, maxParallel },
   );
   const session = f.repository.getExecutionSession(f.work.id);
   session.consumedThrough = 1;
@@ -620,6 +621,27 @@ test("ready Tasks start up to the parallel limit, one execution each, and depend
     await f.scheduler.tick();
     assert.equal(taskExecutions(f).length, 2, "an already started Task is not started twice");
     await f.scheduler.drain();
+  } finally {
+    await f.scheduler.close();
+    await f.resources.close();
+  }
+});
+
+test("the Task execution can set the parallel limit of a Work", async () => {
+  const f = withPlan(
+    [task("a", "ready"), task("b", "ready")],
+    { maxParallelTasks: 1 },
+    undefined,
+    () => 2,
+  );
+  try {
+    await f.scheduler.tick();
+    assert.deepEqual(
+      taskExecutions(f)
+        .map((execution) => execution.taskId)
+        .sort(),
+      ["a", "b"],
+    );
   } finally {
     await f.scheduler.close();
     await f.resources.close();

@@ -97,6 +97,8 @@ export interface TaskExecution {
   context(work: Work, task: Task, plan: TaskPlan, worktrees: readonly TaskWorktree[]): string;
   /** False while the plan may not run yet (for example, it awaits approval); absent means it may. */
   mayStart?(work: Work, plan: TaskPlan): boolean;
+  /** Tasks of this Work that may run at once; absent means the execution config's limit applies. */
+  maxParallel?(work: Work): number | undefined;
   /**
    * Gives the Task its own worktrees before its agent starts, inside its environment (ADR 0022); absent means the
    * Task works in the Work's checkouts like any other execution.
@@ -473,7 +475,7 @@ export class ExecutionScheduler {
           globalCap: this.config.maxConcurrent,
           workRunning: taken.size,
           maxParallelTasks: this.resources.sharesWorkspace(work)
-            ? (this.config.maxParallelTasks ?? 1)
+            ? (this.tasks?.maxParallel?.(work) ?? this.config.maxParallelTasks ?? 1)
             : 1,
           codexLeaseHeld: runtime === "codex" && active.length > 0,
           runtimeOf: () => runtime,

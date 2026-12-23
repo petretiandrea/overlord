@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { CheckoutOperations } from "@overlord/core/application";
+import { resolveMode, validateProfile } from "@overlord/core/domain";
 import type {
+  Profile,
   ApprovalEvent,
   AutonomyMode,
   RepositoryCheckout,
@@ -10,7 +12,7 @@ import type {
   TaskPlan,
   Work,
 } from "@overlord/core/domain";
-import { createTaskExecution, taskKey } from "../src/task-execution.js";
+import { createTaskExecution, liveProfilePolicies, taskKey } from "../src/task-execution.js";
 
 const task = (id: string, extra: Partial<Task> = {}): Task =>
   ({
@@ -126,4 +128,36 @@ test("a plan that needs approval starts only with a grant for its current revisi
   assert.equal(execution.mayStart!(work, revision(3)), true, "auto needs no decision");
   mode = "off";
   assert.equal(execution.mayStart!(work, revision(1)), false, "an off step does not run Tasks");
+});
+
+test("a Work reads the autonomy and parallelism of its Profile's latest version", () => {
+  const profiles = new Map<string, Profile>();
+  const store = { getProfile: (id: string) => profiles.get(id) };
+  const mine = { route: { profileId: "careful" } } as unknown as Work;
+  assert.equal(
+    liveProfilePolicies(store, mine),
+    undefined,
+    "a Profile that is not stored has no policies",
+  );
+  const careful = (patch: Record<string, unknown>) =>
+    validateProfile({
+      id: "careful",
+      name: "Careful",
+      coordinator: "planner",
+      defaultEnvironment: "docker",
+      allowedAgents: [],
+      ...patch,
+    });
+  profiles.set("careful", careful({ autonomy: { plan: "approve" }, maxParallelTasks: 3 }));
+  const before = liveProfilePolicies(store, mine)!;
+  assert.equal(resolveMode("plan", before.autonomy), "approve");
+  assert.equal(before.maxParallelTasks, 3);
+  profiles.set("careful", careful({ autonomy: { plan: "auto" } }));
+  const after = liveProfilePolicies(store, mine)!;
+  assert.equal(
+    resolveMode("plan", after.autonomy),
+    "auto",
+    "a new version applies to a running Work",
+  );
+  assert.equal(after.maxParallelTasks, 2, "the Profile default applies when it sets none");
 });
