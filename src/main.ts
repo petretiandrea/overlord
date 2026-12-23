@@ -62,7 +62,7 @@ import { stepBlocked, stepMode } from "./approval.js";
 import { awaitingSteps, workPlanHttp, type PlanViewOptions } from "./work-plan-http.js";
 import { approvalCommandHandler } from "./approval-commands.js";
 import { planAgentProblem } from "./task-agents.js";
-import { RegistryInstructions, taskAgent } from "./registry-agents.js";
+import { RegistryInstructions, registryPlaybooks, taskAgent } from "./registry-agents.js";
 import { ApprovalReminders } from "./approval-reminders.js";
 import { AgentStore, run } from "@overlord/core";
 import { createOverlordServer } from "./server.js";
@@ -487,6 +487,7 @@ let providerHost!: ProviderHost;
           knowledge,
           executions,
           () => activeSettings.execution,
+          () => registryPlaybooks(registryStore),
         ),
         randomUUID,
         settings.execution,

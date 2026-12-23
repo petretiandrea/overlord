@@ -11,6 +11,7 @@ import type {
 import {
   RegistryInstructions,
   registryAgentDefinition,
+  registryPlaybooks,
   taskAgent,
 } from "../src/registry-agents.js";
 
@@ -94,4 +95,26 @@ test("registry instructions are the agent's text and skills; other references go
     instructions.load(tampered, new AbortController().signal),
     /Pinned registry agent unavailable/,
   );
+});
+
+test("playbooks are the newest active skills that have a match", () => {
+  const playbook = (id: string, version: number, state: RegistrySkill["state"], match?: string) =>
+    ({
+      ...skill,
+      id,
+      version,
+      state,
+      ...(match && { match }),
+      body: `${id} v${version}`,
+    }) as RegistrySkill;
+  const list = [
+    playbook("bugfix", 1, "active", "bug"),
+    playbook("bugfix", 2, "active", "bug|fix"),
+    playbook("bugfix", 3, "draft", "never"),
+    playbook("old", 1, "retired", "old"),
+    playbook("plain", 1, "active"),
+  ];
+  assert.deepEqual(registryPlaybooks({ list: () => list }), [
+    { id: "bugfix", match: "bug|fix", description: "d", instructions: "bugfix v2" },
+  ]);
 });

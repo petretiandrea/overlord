@@ -189,7 +189,6 @@ export interface ExecutionConfig {
   feedbackOwners?: string[];
   /** Per-Work limits; when exceeded the next execution is denied and the Work needs attention. */
   budget?: WorkBudget;
-  playbooks?: Playbook[];
   /** Agent token permissions (default contents+pull_requests write), with per-repository overrides. */
   github?: { permissions: GitHubPermissionSet; repositories?: Record<string, GitHubPermissionSet> };
   channels?: { github?: ChannelConfig; slack?: ChannelConfig };

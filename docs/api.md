@@ -47,8 +47,9 @@ USD; Codex only tokens. Console → "Costs".
 
 ## Knowledge and playbooks
 
-- **Playbooks** (`execution.playbooks`): `{id, match, instructions}`. If the (case-insensitive) regex
-  matches the Work's first request, the instructions enter the trusted prompt.
+- **Playbooks**: a registry skill with a `match` (case-insensitive regex, at most 300 characters). Every active
+  skill that has one is offered on demand to every agent, and flagged as relevant when the regex matches the Work's
+  first request. The newest active version of each id counts; import it on the Registry page.
 - **Notes** (`/knowledge`): global or per repository (`owner/name`); a Work receives them if its
   `repositoryHints` contains the repository. Those from administrators are project instructions.
 - **Agent memory**: the `remember_note` tool saves short facts for future Works. They are

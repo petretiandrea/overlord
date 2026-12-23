@@ -10,11 +10,10 @@ import { createOverlordServer } from "../src/server.js";
 import { fixture } from "./fixtures/engine.js";
 
 test("notes, agent memory and playbooks reach later Works as trusted-vs-unverified context", async () => {
-  const f = await fixture({
-    playbooks: [
-      { id: "bugfix", match: "\\b(bug|fix)\\b", instructions: "Write a failing test first." },
-    ],
-  });
+  const f = await fixture();
+  const playbooks = () => [
+    { id: "bugfix", match: "\\b(bug|fix)\\b", instructions: "Write a failing test first." },
+  ];
   const store = new KnowledgeStore(await mkdtemp(join(tmpdir(), "overlord-knowledge-")));
   const server = createOverlordServer(f.store, { apiToken: "t" }, [knowledgeHttp(store)]);
   await new Promise<void>((resolve) => server.server.listen(0, "127.0.0.1", resolve));
@@ -90,6 +89,7 @@ test("notes, agent memory and playbooks reach later Works as trusted-vs-unverifi
       store,
       f.repository,
       () => f.settings.execution,
+      playbooks,
     ).load(f.repository.getWork(work.id)!, AbortSignal.timeout(1000));
     assert.match(instructions, /^BASE/);
     // Playbooks are no longer pasted into the prompt: they are on-demand skills.
@@ -99,6 +99,7 @@ test("notes, agent memory and playbooks reach later Works as trusted-vs-unverifi
       store,
       f.repository,
       () => f.settings.execution,
+      playbooks,
     );
     const skills = await loader.skills(f.repository.getWork(work.id)!, AbortSignal.timeout(1000));
     assert.deepEqual(
@@ -120,6 +121,7 @@ test("notes, agent memory and playbooks reach later Works as trusted-vs-unverifi
       store,
       f.repository,
       () => f.settings.execution,
+      playbooks,
     ).load(f.repository.getWork(first.id)!, AbortSignal.timeout(1000));
     assert.doesNotMatch(other, /pnpm|docker compose/);
     assert.doesNotMatch(other, /Playbook/);
@@ -131,4 +133,18 @@ test("notes, agent memory and playbooks reach later Works as trusted-vs-unverifi
     await server.close();
     await f.close();
   }
+});
+
+test("execution.playbooks is no longer configuration: playbooks come from the registry", async () => {
+  const { orchestrationConfigSchema } = await import("../src/orchestration-config.js");
+  const { config } = await import("./fixtures/orchestration.js");
+  const base = config();
+  assert.ok(orchestrationConfigSchema.safeParse(base).success);
+  assert.equal(
+    orchestrationConfigSchema.safeParse({
+      ...base,
+      execution: { ...base.execution, playbooks: [{ id: "x", match: "x", instructions: "x" }] },
+    }).success,
+    false,
+  );
 });

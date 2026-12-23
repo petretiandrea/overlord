@@ -38,6 +38,11 @@ export interface RegistrySkill extends Versioned {
   kind: "skill";
   description: string;
   body: string;
+  /**
+   * A case-insensitive regular expression tested against the Work's first request. A skill that has one is a
+   * playbook: offered on demand to every agent, and flagged as relevant when the request matches.
+   */
+  match?: string;
 }
 
 export interface RegistryTool extends Versioned {
@@ -149,12 +154,20 @@ export function validateEntity(input: unknown): RegistryEntity {
     };
   }
   if (o.kind === "skill") {
-    allowed(["kind", "id", "name", "description", "body", "version", "state"]);
+    allowed(["kind", "id", "name", "description", "body", "match", "version", "state"]);
+    const match = o.match === undefined ? undefined : str(o.match, "match", 300);
+    if (match !== undefined)
+      try {
+        new RegExp(match, "i");
+      } catch {
+        throw new RegistryError("invalid", "Invalid match: not a regular expression");
+      }
     return {
       ...head(o, "skill"),
       kind: "skill",
       description: str(o.description, "description", 1000),
       body: str(o.body, "body", 100_000),
+      ...(match !== undefined && { match }),
     };
   }
   if (o.kind === "tool") {

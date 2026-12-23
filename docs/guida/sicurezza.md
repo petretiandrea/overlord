@@ -68,7 +68,7 @@ restart. If the GitHub permission is missing, GitHub responds 422 and no token i
 - **Layered prompt**: a short static base and one section for each capability present
   (`trustedAgentContext`). The turn state (plan, approval, verification) travels with the turn
   (`workProgressContext`), not in the system prompt, which Claude Code may pin at the first request.
-- **Skills**: playbooks (`execution.playbooks`, optional `description` field) become on-demand
+- **Skills**: playbooks (registry skills with a `match`) become on-demand
   skills. Claude Code: `CLAUDE_CONFIG_DIR/skills/<id>/SKILL.md` (only the description is in the prompt,
   the text is loaded when needed; verified). Codex has no skills: files in
   `/tmp/overlord-codex/skills/` and an index in the prompt. Those relevant to the request are
