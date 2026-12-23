@@ -17,6 +17,13 @@ export interface TaskPromptInput {
   notes: readonly MemoryNote[];
   /** One line about the Work: what was asked. */
   goal: string;
+  /** The Task's own git worktrees (ADR 0022); when present the agent is told to work only there. */
+  worktrees?: readonly TaskWorktree[];
+}
+export interface TaskWorktree {
+  fullName: string;
+  /** Relative to the workspace root. */
+  directory: string;
 }
 
 const clip = (text: string, max: number) =>
@@ -35,6 +42,15 @@ export function buildTaskPrompt(input: TaskPromptInput): string {
       "Note: a requirement this Task serves changed after it was planned. Re-read the requirements and adjust.",
     );
   parts.push(lines.join("\n"));
+
+  if (input.worktrees?.length)
+    parts.push(
+      "## Where to work\n" +
+        "Each repository has a git worktree of your own, on a branch made for this Task, in the directories below " +
+        "(relative to the workspace root). Work and commit only there. Do not switch branches, do not push, and do not " +
+        "touch the other directories: other Tasks may be running in them. Your commits are merged into the Work's branch when you finish.\n" +
+        input.worktrees.map((tree) => `- ${tree.fullName}: ${tree.directory}`).join("\n"),
+    );
 
   const dependencies = task.dependsOn
     .map((id) => byId.get(id))
