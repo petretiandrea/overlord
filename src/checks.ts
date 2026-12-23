@@ -3,7 +3,6 @@ import type { EnvironmentService } from "@overlord/core/application";
 import type { SqliteExecutionRepository } from "@overlord/core/adapters/sqlite-executions";
 import {
   EnvironmentError,
-  type ExecutionConfig,
   type RepositoryCheckout,
   type EnvironmentBlueprint,
   type Work,
@@ -27,7 +26,8 @@ export class EnvironmentChecks {
   constructor(
     private readonly repository: SqliteExecutionRepository,
     private readonly resources: EnvironmentService,
-    private readonly config: () => ExecutionConfig,
+    /** Whether a Work needs a passed verification on the latest commit before a PR (its Profile decides). */
+    private readonly required: (work: Work) => boolean,
   ) {}
 
   private blueprint(workId: string): EnvironmentBlueprint | null {
@@ -38,7 +38,8 @@ export class EnvironmentChecks {
     return (work.route.environment.blueprint?.verify.length ?? 0) > 0;
   }
   private requiresVerification(workId: string): boolean {
-    return !!this.config().requireVerification && !!this.blueprint(workId)?.verify.length;
+    const work = this.repository.getWork(workId);
+    return !!work && this.required(work) && !!this.blueprint(workId)?.verify.length;
   }
 
   private checkout(workId: string, checkoutId: string): RepositoryCheckout {

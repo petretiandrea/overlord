@@ -245,7 +245,6 @@ export const orchestrationConfigSchema = z
         detectToolchains: z.boolean().optional(),
         allowedActions: z.array(id).default([]),
         allowedCredentials: z.array(id).default([]),
-        requireVerification: z.boolean().default(false),
         maxFollowUps: z.number().int().min(0).max(20).default(3),
         feedbackOwners: z.array(z.string().min(1).max(100)).max(50).default([]),
         github: z
@@ -294,7 +293,6 @@ export const orchestrationConfigSchema = z
         ...structuredClone(defaultExecutionConfig),
         allowedActions: [],
         allowedCredentials: [],
-        requireVerification: false,
         maxFollowUps: 3,
         feedbackOwners: [],
         playbooks: [],
