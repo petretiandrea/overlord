@@ -152,6 +152,7 @@ let providerHost!: ProviderHost;
       work: () => work,
       repository: executions,
       plans: taskPlans,
+      maxCorrections: (work) => liveProfilePolicies(profileStore, work)?.maxFeedbackCorrections,
       secret: (name) => process.env[name],
       publishers,
     };
