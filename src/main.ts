@@ -58,6 +58,7 @@ import { WorkTools } from "./work-tools.js";
 import { EnvironmentChecks } from "./checks.js";
 import { PlanApproval, stepMode } from "./approval.js";
 import { workPlanHttp } from "./work-plan-http.js";
+import { planAgentProblem } from "./task-agents.js";
 import { AgentStore, run } from "@overlord/core";
 import { createOverlordServer } from "./server.js";
 import { DockerExecutionBackend } from "@overlord/docker";
@@ -341,6 +342,10 @@ let providerHost!: ProviderHost;
           repositories.confirmPublished(executionId, checkoutId, signal),
         taskPlans,
         requirementStore,
+        (operations, work) =>
+          planAgentProblem(operations, work, registryStore, (entry) =>
+            profileStore.getProfile(entry.route.profileId),
+          ),
       ),
       {
         available: (work) =>

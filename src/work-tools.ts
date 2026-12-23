@@ -7,6 +7,7 @@ import {
   RequirementError,
   requirementWarnings,
   parsePlanOperations,
+  type PlanOperation,
   type RepositoryCheckout,
   type Work,
 } from "@overlord/core/domain";
@@ -163,6 +164,8 @@ export class WorkTools {
     ) => Promise<RepositoryCheckout>,
     private readonly plans?: SqliteTaskRepository,
     private readonly requirements?: SqliteRequirementRepository,
+    /** Why an edit may not assign these agents to Tasks (registry and Profile), or null. */
+    private readonly agentProblem?: (operations: PlanOperation[], work: Work) => string | null,
   ) {}
   list(_work: Work): ExecutionTool[] {
     return [
@@ -279,6 +282,8 @@ export class WorkTools {
       if (typeof revision !== "number" || !Number.isInteger(revision) || revision < 0)
         throw new Error("Invalid expectedRevision");
       const operations = parsePlanOperations(args.operations);
+      const problem = this.agentProblem?.(operations, work);
+      if (problem) return { ok: false, code: "agent_not_allowed", message: problem };
       try {
         return {
           ok: true,
