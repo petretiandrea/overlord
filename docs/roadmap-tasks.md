@@ -248,7 +248,7 @@ and T21; T13 (Costs and limits) is extended by T22.
 - [x] Per-Task prompt assembly as a pure function (`domain/task-prompt.ts`: rules, Task, dependencies' outcomes, linked requirements, short Work, untrusted notes last) and `Task.outcome` set through `update_task`; tests `test/task-prompt.test.ts`
 - [ ] Use `buildTaskPrompt` when a Task execution starts (with the scheduler of T23)
 - [x] Memory selection (`domain/memory.ts`): expiry, obsolete mark and a size cap (15% of `contextMaxChars`), newest first, repository-scoped; `PATCH /knowledge/:id`; tests `test/memory.test.ts`
-- [ ] Console page for notes (view, expire, mark obsolete, delete)
+- [x] Console page for notes (`ui/src/pages/Notes.tsx`, nav entry Notes): view, add, expire in 30 days, mark obsolete, delete, over the existing `/knowledge` API
 
 ---
 
