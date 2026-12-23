@@ -130,12 +130,10 @@ export interface AgentRuntime {
 }
 
 export interface WorkspaceManager {
-  /** With a `taskId` the workspace is that Task's own, separate from the Work's and from other Tasks'. */
   materialize(
     work: Work,
     definition: WorkspaceDefinition,
     signal: AbortSignal,
-    taskId?: string,
   ): Promise<WorkspaceInstance>;
   restore(
     work: Work,

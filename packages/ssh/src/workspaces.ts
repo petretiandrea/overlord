@@ -28,12 +28,7 @@ export class SshWorkspaces implements WorkspaceManager {
       );
     this.root = posix.join(root, namespace);
   }
-  materialize(work: Work, definition: WorkspaceDefinition, signal: AbortSignal, taskId?: string) {
-    if (taskId)
-      throw new EnvironmentError(
-        "unsupported_capability",
-        "Per-Task workspaces are not supported by this workspace provider",
-      );
+  materialize(work: Work, definition: WorkspaceDefinition, signal: AbortSignal) {
     return this.invoke<WorkspaceInstance>("materialize", work.id, signal, {
       definition,
       user: work.route.environment.configuration.user ?? "1000:1000",

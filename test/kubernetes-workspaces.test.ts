@@ -85,12 +85,3 @@ test("finalize checks the claim and never deletes it", async () => {
   kube.pvcs.clear();
   await assert.rejects(workspaces.finalize(work(), signal()), { code: "infrastructure" });
 });
-
-test("materialize refuses a per-Task request instead of sharing the Work's volume", async () => {
-  const { kube, workspaces } = setup();
-  await assert.rejects(
-    workspaces.materialize(work(), definition, signal(), "api"),
-    /Per-Task workspaces are not supported/,
-  );
-  assert.equal(kube.pvcs.size, 0);
-});

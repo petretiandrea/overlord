@@ -72,8 +72,6 @@ export interface RepositoryCheckout {
 export interface WorkspaceInstance {
   id: string;
   workId: string;
-  /** The Task this workspace belongs to; absent for the Work's own (implicit) Task. */
-  taskId?: string;
   definitionId: string;
   location: string;
   artifactRef: string | null;

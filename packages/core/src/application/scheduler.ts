@@ -26,7 +26,7 @@ import { SessionUnavailable, budgetExceeded } from "../domain/execution-policy.j
 import type { WorkMigrationRecord } from "../domain/execution-policy.js";
 import { snapshotBinding, type OrchestrationConfig } from "../domain/orchestration.js";
 import type { Work, WorkInput } from "../domain/orchestration.js";
-import { selectTasksToStart } from "../domain/tasks.js";
+import { blockedByFailure, selectTasksToStart } from "../domain/tasks.js";
 import type { Task, TaskPlan, TaskStatus } from "../domain/tasks.js";
 import type { ExternalAction, RuntimeActivity } from "../domain/execution.js";
 import type { WorkspaceInstance } from "../domain/execution.js";
@@ -513,7 +513,8 @@ export class ExecutionScheduler {
       const final = outcome === "done" ? await this.integrate(execution) : outcome;
       const now = new Date(this.clock()).toISOString();
       const plan = plans.moveTask(execution.workId, execution.taskId, final, now);
-      if (final === "done") return;
+      // A Task that finishes last also settles the Work when an earlier Task failed or conflicted.
+      if (final === "done" && !blockedByFailure(plan)) return;
       const work = this.repository.getWork(execution.workId);
       if (!work || !openStates.includes(work.status)) return;
       const moving = plan.tasks.some(
@@ -860,7 +861,7 @@ export class ExecutionScheduler {
           this.enqueuePostExecution(
             freshWork,
             current,
-            this.resources.workspace(work.id, execution.taskId) ?? prepared.workspace,
+            this.resources.workspace(work.id) ?? prepared.workspace,
           );
         }
         current.finishedAt = new Date(this.clock()).toISOString();
@@ -939,11 +940,7 @@ export class ExecutionScheduler {
             this.repository.insertExecution(retry);
           } else {
             settle = "failed";
-            this.enqueuePostExecution(
-              work,
-              current,
-              this.resources.workspace(work.id, execution.taskId),
-            );
+            this.enqueuePostExecution(work, current, this.resources.workspace(work.id));
             this.repository.saveExecution(current);
             this.repository.saveWorkState(work);
           }

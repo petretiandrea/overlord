@@ -40,17 +40,7 @@ export class KubernetesWorkspaces implements WorkspaceManager {
       throw new EnvironmentError("policy_denied", "Workspace owner required");
   }
 
-  async materialize(
-    work: Work,
-    definition: WorkspaceDefinition,
-    signal: AbortSignal,
-    taskId?: string,
-  ) {
-    if (taskId)
-      throw new EnvironmentError(
-        "unsupported_capability",
-        "Per-Task workspaces are not supported by this workspace provider",
-      );
+  async materialize(work: Work, definition: WorkspaceDefinition, signal: AbortSignal) {
     signal.throwIfAborted();
     const name = claimName(work.id);
     let pvc = await this.api.getPvc(name, signal);

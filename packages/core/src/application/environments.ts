@@ -49,8 +49,8 @@ export class EnvironmentService {
   list(workId?: string) {
     return this.repository.listEnvironments(workId);
   }
-  workspace(workId: string, taskId?: string) {
-    return this.repository.getWorkspaceInstance(workId, taskId);
+  workspace(workId: string) {
+    return this.repository.getWorkspaceInstance(workId);
   }
   scopes() {
     return this.repository.listPersistentScopes();
@@ -194,18 +194,28 @@ export class EnvironmentService {
               "Execution allocation is not active for this Work",
             );
           const record = this.repository.getEnvironment(prior.environmentId)!;
-          let workspace = this.repository.getWorkspaceInstance(workId, taskId)!;
+          let workspace = this.repository.getWorkspaceInstance(workId)!;
           if (!workspace)
             throw new EnvironmentError(
               "policy_denied",
               "Durable workspace metadata missing; manual recovery required",
             );
-          const restored = await this.workspaces.restore(work, workspace, operationSignal);
-          if (restored) {
-            this.validateRestored(workspace, restored);
-            this.repository.updateWorkspaceInstance(restored, lease, this.clock());
-            workspace = restored;
-          }
+          const current = workspace;
+          const restored = await this.workspaceLease(
+            workId,
+            taskId,
+            lease,
+            operationSignal,
+            async (workLease, workSignal) => {
+              const next = await this.workspaces.restore(work, current, workSignal);
+              if (next) {
+                this.validateRestored(current, next);
+                this.repository.updateWorkspaceInstance(next, workLease, this.clock());
+              }
+              return next;
+            },
+          );
+          if (restored) workspace = restored;
           const currentFingerprint = this.hash(
             JSON.stringify({
               requirements: allocationFingerprintInput(work, workspace.id, workspace.location),
@@ -239,34 +249,38 @@ export class EnvironmentService {
           )
         )
           throw new EnvironmentError("conflict", "Work already has an active allocation");
-        let workspace = this.repository.getWorkspaceInstance(workId, taskId);
-        const materialization = this.materialization.decide(work, workspace);
-        if (materialization.action === "reject")
-          throw new EnvironmentError("policy_denied", materialization.reason);
-        this.repository.auditEnvironment(
+        // The Work has one workspace; a Task allocation prepares it under the Work's own lease (ADR 0022).
+        const workspace = await this.workspaceLease(
           workId,
-          null,
-          `workspace.${materialization.action}`,
-          materialization.reason,
-          new Date(this.clock()).toISOString(),
+          taskId,
+          lease,
+          operationSignal,
+          async (workLease, workSignal) => {
+            let current = this.repository.getWorkspaceInstance(workId);
+            const materialization = this.materialization.decide(work, current);
+            if (materialization.action === "reject")
+              throw new EnvironmentError("policy_denied", materialization.reason);
+            this.repository.auditEnvironment(
+              workId,
+              null,
+              `workspace.${materialization.action}`,
+              materialization.reason,
+              new Date(this.clock()).toISOString(),
+            );
+            if (materialization.action === "restore" && current) {
+              const restored = await this.workspaces.restore(work, current, workSignal);
+              if (restored) {
+                this.validateRestored(current, restored);
+                this.repository.updateWorkspaceInstance(restored, workLease, this.clock());
+                current = restored;
+              }
+            } else {
+              current = await this.workspaces.materialize(work, work.route.workspace, workSignal);
+              this.repository.saveWorkspaceInstance(current, workLease, this.clock());
+            }
+            return current!;
+          },
         );
-        if (materialization.action === "restore" && workspace) {
-          const restored = await this.workspaces.restore(work, workspace, operationSignal);
-          if (restored) {
-            this.validateRestored(workspace, restored);
-            this.repository.updateWorkspaceInstance(restored, lease, this.clock());
-            workspace = restored;
-          }
-        } else {
-          workspace = await this.workspaces.materialize(
-            work,
-            work.route.workspace,
-            operationSignal,
-            taskId,
-          );
-          if (taskId) workspace = { ...workspace, taskId };
-          this.repository.saveWorkspaceInstance(workspace, lease, this.clock());
-        }
         const fingerprint = this.hash(
           JSON.stringify({
             requirements: allocationFingerprintInput(work, workspace.id, workspace.location),
@@ -835,6 +849,47 @@ export class EnvironmentService {
       reason,
       new Date(this.clock()).toISOString(),
     );
+  }
+
+  private readonly workspaceQueue = new Map<string, Promise<unknown>>();
+  /** The Work's one workspace is written under the Work's own lease, also when a Task allocates. */
+  private workspaceLease<T>(
+    workId: string,
+    taskId: string | undefined,
+    lease: EnvironmentLease,
+    signal: AbortSignal,
+    operation: (lease: EnvironmentLease, signal: AbortSignal) => Promise<T>,
+  ): Promise<T> {
+    if (!taskId) return operation(lease, signal);
+    // Tasks of one Work prepare the shared workspace one after the other instead of colliding on the lease.
+    const previous = this.workspaceQueue.get(workId) ?? Promise.resolve();
+    const run = previous.catch(() => {}).then(() => this.lockedWhenFree(workId, signal, operation));
+    this.workspaceQueue.set(workId, run);
+    return run.finally(() => {
+      if (this.workspaceQueue.get(workId) === run) this.workspaceQueue.delete(workId);
+    });
+  }
+
+  /** Waits for the Work's lease (held by another operation of the same Work) instead of failing at once. */
+  private async lockedWhenFree<T>(
+    workId: string,
+    signal: AbortSignal,
+    operation: (lease: EnvironmentLease, signal: AbortSignal) => Promise<T>,
+  ): Promise<T> {
+    for (;;) {
+      try {
+        return await this.locked(workId, signal, operation);
+      } catch (error) {
+        if (
+          !(error instanceof EnvironmentError) ||
+          error.code !== "conflict" ||
+          !/already in progress/.test(error.message)
+        )
+          throw error;
+        signal.throwIfAborted();
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+    }
   }
 
   private locked<T>(

@@ -20,8 +20,7 @@ export class SqliteEnvironmentRepository
         PRIMARY KEY (work_id, task_id)
       );
       CREATE TABLE IF NOT EXISTS orchestration_workspace_instances (
-        id TEXT PRIMARY KEY, work_id TEXT NOT NULL REFERENCES orchestration_works(id), record TEXT NOT NULL,
-        task_id TEXT NOT NULL DEFAULT '', UNIQUE (work_id, task_id)
+        id TEXT PRIMARY KEY, work_id TEXT NOT NULL UNIQUE REFERENCES orchestration_works(id), record TEXT NOT NULL
       );
       CREATE TABLE IF NOT EXISTS orchestration_environments (
         id TEXT PRIMARY KEY, work_id TEXT NOT NULL REFERENCES orchestration_works(id), record TEXT NOT NULL
@@ -83,10 +82,10 @@ export class SqliteEnvironmentRepository
       throw new EnvironmentError("conflict", "Environment operation lease lost");
   }
 
-  getWorkspaceInstance(workId: string, taskId?: string): WorkspaceInstance | null {
+  getWorkspaceInstance(workId: string): WorkspaceInstance | null {
     const row = this.db
-      .prepare("SELECT record FROM orchestration_workspace_instances WHERE work_id=? AND task_id=?")
-      .get(workId, taskId ?? "") as { record: string } | undefined;
+      .prepare("SELECT record FROM orchestration_workspace_instances WHERE work_id=?")
+      .get(workId) as { record: string } | undefined;
     return row ? (JSON.parse(row.record) as WorkspaceInstance) : null;
   }
   updateWorkspaceInstance(
@@ -96,11 +95,10 @@ export class SqliteEnvironmentRepository
   ): void {
     this.transaction(() => {
       this.assertLease(lease, now);
-      const previous = this.getWorkspaceInstance(lease.workId, lease.taskId);
+      const previous = this.getWorkspaceInstance(lease.workId);
       if (
         !previous ||
         workspace.workId !== lease.workId ||
-        (workspace.taskId ?? "") !== (lease.taskId ?? "") ||
         previous.id !== workspace.id ||
         previous.location !== workspace.location ||
         previous.definitionId !== workspace.definitionId
@@ -110,10 +108,8 @@ export class SqliteEnvironmentRepository
           "Workspace identity cannot change during restore/archive",
         );
       this.db
-        .prepare(
-          "UPDATE orchestration_workspace_instances SET record=? WHERE work_id=? AND task_id=? AND id=?",
-        )
-        .run(JSON.stringify(workspace), lease.workId, lease.taskId ?? "", workspace.id);
+        .prepare("UPDATE orchestration_workspace_instances SET record=? WHERE work_id=? AND id=?")
+        .run(JSON.stringify(workspace), lease.workId, workspace.id);
     });
   }
   claimPersistentScope(scope: PersistentScope): boolean {
@@ -151,13 +147,11 @@ export class SqliteEnvironmentRepository
   saveWorkspaceInstance(workspace: WorkspaceInstance, lease: EnvironmentLease, now: number): void {
     this.transaction(() => {
       this.assertLease(lease, now);
-      if (workspace.workId !== lease.workId || (workspace.taskId ?? "") !== (lease.taskId ?? ""))
+      if (workspace.workId !== lease.workId)
         throw new EnvironmentError("policy_denied", "Workspace ownership mismatch");
       this.db
-        .prepare(
-          "INSERT INTO orchestration_workspace_instances(id,work_id,record,task_id) VALUES (?,?,?,?)",
-        )
-        .run(workspace.id, workspace.workId, JSON.stringify(workspace), workspace.taskId ?? "");
+        .prepare("INSERT INTO orchestration_workspace_instances(id,work_id,record) VALUES (?,?,?)")
+        .run(workspace.id, workspace.workId, JSON.stringify(workspace));
     });
   }
   listEnvironments(workId?: string): EnvironmentRecord[] {
