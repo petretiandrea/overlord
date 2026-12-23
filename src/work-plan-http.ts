@@ -30,6 +30,8 @@ export interface PlanViewOptions {
   publishMode?: (work: Work) => AutonomyMode;
   publishDecision?: (workId: string) => ApprovalEvent | undefined;
   /** The owner's change to a requirement (edit, waive, reopen, mark done); returns the Work's requirements. */
+  /** The owner's retry of a failed Task or one in conflict. */
+  retryTask?: (workId: string, taskId: string) => void;
   updateRequirement?: (workId: string, id: string, update: RequirementUpdate) => Requirement[];
 }
 
@@ -103,13 +105,22 @@ export function workPlanHttp(options: PlanViewOptions) {
     });
     response.json({ requirements, requirementsRevision: requirementsRevision(requirements) });
   });
+  router.post("/work/:id/tasks/:taskId/retry", (request, response) => {
+    const work = options.work(String(request.params.id));
+    if (!work) throw new EnvironmentError("not_found", "Work not found");
+    if (!options.retryTask) throw new EnvironmentError("not_found", "Tasks are not available");
+    options.retryTask(work.id, String(request.params.taskId));
+    response.status(202).json({ retried: String(request.params.taskId) });
+  });
   const errors: express.ErrorRequestHandler = (error, _request, response, next) => {
     if (error instanceof RequirementError)
       response
         .status(error.code === "unknown_requirement" ? 404 : 422)
         .json({ error: error.message });
     else if (error instanceof EnvironmentError)
-      response.status(error.code === "not_found" ? 404 : 422).json({ error: error.message });
+      response
+        .status(error.code === "not_found" ? 404 : error.code === "conflict" ? 409 : 422)
+        .json({ error: error.message });
     else next(error);
   };
   router.use(errors);

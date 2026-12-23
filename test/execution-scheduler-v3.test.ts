@@ -832,6 +832,38 @@ test("a failed Task with nothing left to run puts the Work in needs_attention", 
   }
 });
 
+test("the owner retries a failed Task: it runs again and the Work leaves needs_attention", async () => {
+  const f = withPlan([task("a", "ready"), task("b", "pending", ["a"])]);
+  try {
+    let fail = true;
+    f.runtime.run = async () => {
+      if (fail) throw new ExecutionFailure("task", "boom");
+      return { output: "ok", handle: null };
+    };
+    await f.scheduler.tick();
+    await f.scheduler.drain();
+    assert.equal(f.repository.getWork(f.work.id)?.status, "needs_attention");
+    assert.throws(() => f.scheduler.retryTask(f.work.id, "b"), /Only a failed Task/);
+    assert.throws(() => f.scheduler.retryTask(f.work.id, "nope"), /Task not found/);
+    assert.throws(() => f.scheduler.retryTask("nope", "a"), /Work not found/);
+    fail = false;
+    f.scheduler.retryTask(f.work.id, "a");
+    assert.equal(f.plan.current().tasks[0].status, "ready");
+    assert.equal(f.repository.getWork(f.work.id)?.status, "waiting");
+    await f.scheduler.tick();
+    await f.scheduler.drain();
+    assert.deepEqual(
+      f.plan.current().tasks.map((entry) => `${entry.id}:${entry.status}`),
+      ["a:done", "b:ready"],
+    );
+    assert.equal(f.plan.current().tasks[0].attempts, 2);
+    assert.throws(() => f.scheduler.retryTask(f.work.id, "a"), /Only a failed Task/);
+  } finally {
+    await f.scheduler.close();
+    await f.resources.close();
+  }
+});
+
 test("an infrastructure retry of a Task execution stays on its Task", async () => {
   const f = withPlan([task("a", "ready")]);
   try {

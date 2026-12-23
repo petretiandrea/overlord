@@ -17,6 +17,7 @@ form `{ "error": "..." }` (404 not found, 409 conflict, 422 invalid request).
 | `GET /work/:id/decisions`    | Approval decisions recorded for the Work. |
 | `POST /work/:id/decisions`   | `{step, decision: "approve"|"reject", revision?, note?}`: the single approval event (ADR 0016); starts the next turn. |
 | `PATCH /work/:id/requirements/:id` | Owner edit of a requirement: `{text?, status?: "open"|"done"|"waived", evidence?}`. |
+| `POST /work/:id/tasks/:id/retry` | Retry a Task that failed or is in conflict (409 for any other status). |
 | `POST /work/:id/reconcile`   | Read-only check of external deliveries.                                                                                                                                                                                  |
 | `GET /usage`                 | Tokens, cost and time per Work, per agent and totals.                                                                                                                                                                     |
 | `GET/POST/DELETE /knowledge` | Per-repository notes (`{repository?, text}`), see below.                                                                                                                                                                 |
