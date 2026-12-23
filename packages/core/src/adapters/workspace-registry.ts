@@ -20,6 +20,9 @@ export class WorkspaceRegistry implements WorkspaceManager {
   restore(work: Work, workspace: WorkspaceInstance, signal: AbortSignal) {
     return this.get(work).restore(work, workspace, signal);
   }
+  sharesAcrossEnvironments(work: Work) {
+    return this.get(work).sharesAcrossEnvironments?.(work) ?? false;
+  }
   finalize(work: Work, signal: AbortSignal) {
     return this.get(work).finalize(work, signal);
   }

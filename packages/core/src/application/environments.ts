@@ -97,6 +97,10 @@ export class EnvironmentService {
   }
 
   /** Serializes checkout changes with lifecycle operations; files remain in same workspace. */
+  /** Whether Tasks of this Work may run in parallel on its workspace (provider capability). */
+  sharesWorkspace(work: Work): boolean {
+    return this.workspaces.sharesAcrossEnvironments?.(work) ?? false;
+  }
   updateWorkspace(
     workId: string,
     signal: AbortSignal,

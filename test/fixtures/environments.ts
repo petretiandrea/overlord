@@ -112,6 +112,10 @@ export class FakeBackend implements ExecutionBackend {
 
 export class FakeWorkspaces implements WorkspaceManager {
   readonly data = new Map<string, string>();
+  shares = true;
+  sharesAcrossEnvironments() {
+    return this.shares;
+  }
   materializations = 0;
   async materialize(
     work: Work,

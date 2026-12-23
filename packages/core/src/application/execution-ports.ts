@@ -141,6 +141,11 @@ export interface WorkspaceManager {
     signal: AbortSignal,
   ): Promise<WorkspaceInstance | void>;
   finalize(work: Work, signal: AbortSignal): Promise<void>;
+  /**
+   * Whether the environments of several Tasks of one Work can mount this Work's workspace at the same time (ADR
+   * 0022). Absent means no: such a Work runs one Task at a time. Never decided from a backend key (ADR 0007).
+   */
+  sharesAcrossEnvironments?(work: Work): boolean;
   archive?(
     work: Work,
     workspace: WorkspaceInstance,

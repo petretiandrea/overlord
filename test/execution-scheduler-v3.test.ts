@@ -890,3 +890,19 @@ test("a Task agent is prepared in its environment and its prompt carries the wor
     await f.resources.close();
   }
 });
+
+test("a workspace that cannot be shared runs one Task at a time whatever the parallel limit", async () => {
+  const f = withPlan([task("a", "ready"), task("b", "ready")], { maxParallelTasks: 2 });
+  f.workspaces.shares = false;
+  try {
+    await f.scheduler.tick();
+    assert.equal(taskExecutions(f).length, 1);
+    await f.scheduler.drain();
+    await f.scheduler.tick();
+    assert.equal(taskExecutions(f).length, 2, "the second Task starts once the first one is done");
+    await f.scheduler.drain();
+  } finally {
+    await f.scheduler.close();
+    await f.resources.close();
+  }
+});

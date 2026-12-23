@@ -15,6 +15,10 @@ export class DirectoryWorkspaces implements WorkspaceManager {
     private readonly root: string,
     private readonly archiveRoot: string,
   ) {}
+  /** Environments mount the same host directory, so Task environments of one Work can run side by side. */
+  sharesAcrossEnvironments() {
+    return true;
+  }
   private async exists(path: string) {
     try {
       await lstat(path);
