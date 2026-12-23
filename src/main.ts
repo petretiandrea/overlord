@@ -493,6 +493,10 @@ let providerHost!: ProviderHost;
           agent: taskAgent(registryStore, (work) => profileStore.getProfile(work.route.profileId)),
           planDecision: (workId, revision) =>
             approvalStore.find(workId, "plan", undefined, revision),
+          requirementsMode: (work) =>
+            stepMode("requirements", liveProfilePolicies(profileStore, work)?.autonomy),
+          requirementsDecision: (workId, revision) =>
+            approvalStore.find(workId, "requirements", undefined, revision),
         }),
       );
     }
@@ -561,6 +565,10 @@ const { server, executionServer, close } = createOverlordServer(
         requirements: (workId) => requirementStore.list(workId),
         planMode: (work) => stepMode("plan", liveProfilePolicies(profileStore, work)?.autonomy),
         planDecision: (workId, revision) => approvalStore.find(workId, "plan", undefined, revision),
+        requirementsMode: (work) =>
+          stepMode("requirements", liveProfilePolicies(profileStore, work)?.autonomy),
+        requirementsDecision: (workId, revision) =>
+          approvalStore.find(workId, "requirements", undefined, revision),
       }),
       close: async () => {},
     },

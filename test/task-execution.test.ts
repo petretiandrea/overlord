@@ -12,7 +12,12 @@ import type {
   TaskPlan,
   Work,
 } from "@overlord/core/domain";
-import { createTaskExecution, liveProfilePolicies, taskKey } from "../src/task-execution.js";
+import {
+  createTaskExecution,
+  liveProfilePolicies,
+  requirementsRevision,
+  taskKey,
+} from "../src/task-execution.js";
 
 const task = (id: string, extra: Partial<Task> = {}): Task =>
   ({
@@ -165,4 +170,53 @@ test("a Work reads the autonomy and parallelism of its Profile's latest version"
   );
   assert.equal(after.maxParallelTasks, 2, "the Profile default applies when it sets none");
   assert.equal(after.budget, undefined, "a new version drops the budget it no longer sets");
+});
+
+test("requirements that need approval hold the plan until the owner approves exactly that set", () => {
+  const reqs = [{ id: "r1", text: "Login redirects to Google" }] as Requirement[];
+  const decisions = new Map<number, ApprovalEvent>();
+  let mode: AutonomyMode = "approve";
+  let list = reqs;
+  const execution = createTaskExecution({
+    plans: {} as never,
+    requirements: () => list,
+    goal: () => "",
+    workspace: () => null,
+    checkouts: {} as CheckoutOperations,
+    planMode: () => "auto",
+    planDecision: () => undefined,
+    requirementsMode: () => mode,
+    requirementsDecision: (_workId, revision) => decisions.get(revision),
+  });
+  const decision = (type: ApprovalEvent["type"]): ApprovalEvent => ({
+    type,
+    workId: "w1",
+    step: "requirements",
+    actor: "owner",
+    at: "2026-12-23T10:00:00.000Z",
+  });
+  assert.equal(execution.mayStart!(work, plan), false, "silence is not consent");
+  decisions.set(requirementsRevision(reqs), decision("approval.granted"));
+  assert.equal(execution.mayStart!(work, plan), true);
+  list = [{ id: "r1", text: "Login redirects to Google, then back" }] as Requirement[];
+  assert.equal(execution.mayStart!(work, plan), false, "a reworded requirement asks again");
+  decisions.set(requirementsRevision(list), decision("approval.rejected"));
+  assert.equal(execution.mayStart!(work, plan), false, "a rejection never starts");
+  mode = "auto";
+  assert.equal(execution.mayStart!(work, plan), true);
+  mode = "off";
+  assert.equal(execution.mayStart!(work, plan), true, "a skipped step gates nothing");
+  mode = "approve";
+  list = [];
+  assert.equal(execution.mayStart!(work, plan), true, "no requirements, nothing to approve");
+});
+
+test("marking a requirement done does not ask for approval again", () => {
+  const open = [{ id: "r1", text: "A", status: "open" }] as Requirement[];
+  const done = [{ id: "r1", text: "A", status: "done" }] as Requirement[];
+  assert.equal(requirementsRevision(open), requirementsRevision(done));
+  assert.notEqual(
+    requirementsRevision(open),
+    requirementsRevision([...open, ...open.map((r) => ({ ...r, id: "r2" }))]),
+  );
 });

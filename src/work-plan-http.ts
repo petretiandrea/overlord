@@ -1,4 +1,5 @@
 import express from "express";
+import { requirementsRevision } from "./task-execution.js";
 import {
   decideStep,
   EnvironmentError,
@@ -20,6 +21,8 @@ export function workPlanHttp(options: {
   requirements: (workId: string) => readonly Requirement[];
   planMode: (work: Work) => AutonomyMode;
   planDecision: (workId: string, revision: number) => ApprovalEvent | undefined;
+  requirementsMode?: (work: Work) => AutonomyMode;
+  requirementsDecision?: (workId: string, revision: number) => ApprovalEvent | undefined;
 }) {
   const router = express.Router();
   router.get("/work/:id/plan", (request, response) => {
@@ -28,9 +31,18 @@ export function workPlanHttp(options: {
     const plan = options.plan(work.id);
     const mode = options.planMode(work);
     const decision = options.planDecision(work.id, plan.revision);
+    const requirements = options.requirements(work.id);
+    const revision = requirementsRevision(requirements);
+    const requirementsDecision = options.requirementsDecision?.(work.id, revision);
     response.json({
       plan,
-      requirements: options.requirements(work.id),
+      requirements,
+      requirementsRevision: revision,
+      requirementsDecision: requirementsDecision ?? null,
+      awaitingRequirements:
+        !!options.requirementsMode &&
+        requirements.length > 0 &&
+        decideStep(options.requirementsMode(work), requirementsDecision).action === "wait",
       mode,
       decision: decision ?? null,
       awaitingDecision: plan.tasks.length > 0 && decideStep(mode, decision).action === "wait",
