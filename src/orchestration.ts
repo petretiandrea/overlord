@@ -7,6 +7,14 @@ import type { ConfigurationStore } from "./orchestration-config-store.js";
 import { ZodError } from "zod";
 
 /** Authenticated V2 operations; scheduling, remote compute and retention remain opt-in. */
+/** One line per failing environment, so the cause is in the controller log and not only a count. */
+function logReconciliationErrors(errors: { instanceId: string; reason: string; cause?: string }[]) {
+  if (!errors.length) return;
+  console.error("V2 environment reconciliation requires retry", errors.length);
+  for (const error of errors.slice(0, 10))
+    console.error(`  environment ${error.instanceId}: ${error.cause ?? error.reason}`);
+}
+
 export function createOrchestrationIntegration(
   databasePath: string,
   input: unknown,
@@ -312,8 +320,7 @@ export function createOrchestrationIntegration(
       const initial = await resources.reconcile(AbortSignal.timeout(120_000));
       if (settings.workspaceRetention.enabled)
         await resources.retainClosedWorkspaces(AbortSignal.timeout(120_000));
-      if (initial.errors.length)
-        console.error("V2 environment reconciliation requires retry", initial.errors.length);
+      logReconciliationErrors(initial.errors);
       let reconciling = false;
       timer = setInterval(() => {
         if (reconciling) return;
@@ -321,8 +328,7 @@ export function createOrchestrationIntegration(
         void resources
           .reconcile(AbortSignal.timeout(120_000))
           .then(async (report) => {
-            if (report.errors.length)
-              console.error("V2 environment reconciliation requires retry", report.errors.length);
+            logReconciliationErrors(report.errors);
             if (settings.workspaceRetention.enabled)
               await resources.retainClosedWorkspaces(AbortSignal.timeout(120_000));
           })
