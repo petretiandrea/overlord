@@ -57,7 +57,7 @@ import { GitCheckouts } from "@overlord/core/adapters/git-checkouts";
 import { repositoryTools } from "./repository-tools.js";
 import { WorkTools } from "./work-tools.js";
 import { EnvironmentChecks } from "./checks.js";
-import { PlanApproval, stepMode } from "./approval.js";
+import { PlanApproval, stepBlocked, stepMode } from "./approval.js";
 import { workPlanHttp } from "./work-plan-http.js";
 import { planAgentProblem } from "./task-agents.js";
 import { ApprovalReminders } from "./approval-reminders.js";
@@ -347,6 +347,12 @@ let providerHost!: ProviderHost;
         (operations, work) =>
           planAgentProblem(operations, work, registryStore, (entry) =>
             profileStore.getProfile(entry.route.profileId),
+          ),
+        (entry) =>
+          stepBlocked(
+            "pr",
+            stepMode("pr", liveProfilePolicies(profileStore, entry)?.autonomy),
+            approvalStore.find(entry.id, "pr"),
           ),
       ),
       {

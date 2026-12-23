@@ -166,6 +166,8 @@ export class WorkTools {
     private readonly requirements?: SqliteRequirementRepository,
     /** Why an edit may not assign these agents to Tasks (registry and Profile), or null. */
     private readonly agentProblem?: (operations: PlanOperation[], work: Work) => string | null,
+    /** Why the `pr` step may not run for this Work now (ADR 0016), or null. */
+    private readonly prBlocked?: (work: Work) => string | null,
   ) {}
   list(_work: Work): ExecutionTool[] {
     return [
@@ -415,7 +417,7 @@ export class WorkTools {
         ?.repositories?.find((item) => item.id === checkoutId);
       if (!found || found.status !== "ready") throw new Error("Checkout not ready");
       let checkout: RepositoryCheckout = found;
-      const blocked = this.approval?.blocked(work);
+      const blocked = this.approval?.blocked(work) ?? this.prBlocked?.(work);
       if (blocked) throw new Error(blocked);
       // The agent pushes natively; Overlord only confirms the remote branch equals HEAD
       // and that every new commit is authored and committed by the App bot.
