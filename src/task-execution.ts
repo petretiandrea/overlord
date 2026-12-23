@@ -14,6 +14,7 @@ import {
   type Profile,
   type Requirement,
   type Work,
+  type WorkBudget,
   type WorkspaceInstance,
 } from "@overlord/core/domain";
 
@@ -38,6 +39,8 @@ export function createTaskExecution(options: {
   planDecision: (workId: string, revision: number) => ApprovalEvent | undefined;
   /** Tasks of this Work that may run at once; absent means the execution config's limit. */
   parallelism?: (work: Work) => number | undefined;
+  /** The budget of the Work's Profile; absent means the execution config's budget. */
+  budget?: (work: Work) => WorkBudget | undefined;
 }): TaskExecution {
   const git = new TaskGitIntegration(options.workspace, options.checkouts, taskKey);
   return {
@@ -48,6 +51,7 @@ export function createTaskExecution(options: {
       decideStep(options.planMode(work), options.planDecision(work.id, plan.revision)).action ===
       "proceed",
     maxParallel: options.parallelism,
+    budget: options.budget,
     context: (work, task, plan, worktrees) =>
       buildTaskPrompt({
         rules: "",

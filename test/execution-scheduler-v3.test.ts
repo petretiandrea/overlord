@@ -574,6 +574,7 @@ function withPlan(
   overrides: Partial<ExecutionConfig> = {},
   integrate?: TaskExecution["integrate"],
   maxParallel?: TaskExecution["maxParallel"],
+  budget?: TaskExecution["budget"],
 ): ReturnType<typeof fixture> & { plan: ReturnType<typeof planFixture> } {
   const f = fixture("per_work", overrides);
   const plan = planFixture(f, tasks);
@@ -592,7 +593,13 @@ function withPlan(
     f.clock,
     undefined,
     [],
-    { plans: plan.store, context: (_work, entry) => `TASK ${entry.id}`, integrate, maxParallel },
+    {
+      plans: plan.store,
+      context: (_work, entry) => `TASK ${entry.id}`,
+      integrate,
+      maxParallel,
+      budget,
+    },
   );
   const session = f.repository.getExecutionSession(f.work.id);
   session.consumedThrough = 1;
@@ -642,6 +649,25 @@ test("the Task execution can set the parallel limit of a Work", async () => {
         .sort(),
       ["a", "b"],
     );
+  } finally {
+    await f.scheduler.close();
+    await f.resources.close();
+  }
+});
+
+test("a spent budget of the Profile starts no Task and the Work needs attention", async () => {
+  const f = withPlan(
+    [task("a", "ready"), task("b", "ready")],
+    { maxParallelTasks: 2, budget: { maxExecutions: 5 } },
+    undefined,
+    undefined,
+    () => ({ maxExecutions: 0 }),
+  );
+  try {
+    await f.scheduler.tick();
+    assert.equal(taskExecutions(f).length, 0);
+    assert.equal(f.plan.current().tasks[0].status, "ready");
+    assert.equal(f.repository.getWork(f.work.id)!.status, "needs_attention");
   } finally {
     await f.scheduler.close();
     await f.resources.close();

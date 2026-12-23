@@ -148,10 +148,14 @@ test("a Work reads the autonomy and parallelism of its Profile's latest version"
       allowedAgents: [],
       ...patch,
     });
-  profiles.set("careful", careful({ autonomy: { plan: "approve" }, maxParallelTasks: 3 }));
+  profiles.set(
+    "careful",
+    careful({ autonomy: { plan: "approve" }, maxParallelTasks: 3, budget: { maxCostUsd: 5 } }),
+  );
   const before = liveProfilePolicies(store, mine)!;
   assert.equal(resolveMode("plan", before.autonomy), "approve");
   assert.equal(before.maxParallelTasks, 3);
+  assert.deepEqual(before.budget, { maxCostUsd: 5 });
   profiles.set("careful", careful({ autonomy: { plan: "auto" } }));
   const after = liveProfilePolicies(store, mine)!;
   assert.equal(
@@ -160,4 +164,5 @@ test("a Work reads the autonomy and parallelism of its Profile's latest version"
     "a new version applies to a running Work",
   );
   assert.equal(after.maxParallelTasks, 2, "the Profile default applies when it sets none");
+  assert.equal(after.budget, undefined, "a new version drops the budget it no longer sets");
 });

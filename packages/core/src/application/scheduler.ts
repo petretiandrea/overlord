@@ -22,7 +22,7 @@ import {
 } from "../domain/execution-policy.js";
 import { AgentLoginLease } from "./login-lease.js";
 import { EnvironmentError } from "../domain/environment-policy.js";
-import { SessionUnavailable, budgetExceeded } from "../domain/execution-policy.js";
+import { SessionUnavailable, budgetExceeded, type WorkBudget } from "../domain/execution-policy.js";
 import type { WorkMigrationRecord } from "../domain/execution-policy.js";
 import type { OrchestrationConfig } from "../domain/orchestration.js";
 import { snapshotProfile } from "../domain/profiles.js";
@@ -99,6 +99,8 @@ export interface TaskExecution {
   mayStart?(work: Work, plan: TaskPlan): boolean;
   /** Tasks of this Work that may run at once; absent means the execution config's limit applies. */
   maxParallel?(work: Work): number | undefined;
+  /** The budget in force for this Work; absent means the execution config's budget. */
+  budget?(work: Work): WorkBudget | undefined;
   /**
    * Gives the Task its own worktrees before its agent starts, inside its environment (ADR 0022); absent means the
    * Task works in the Work's checkouts like any other execution.
@@ -468,6 +470,7 @@ export class ExecutionScheduler {
           .map((execution) => execution.taskId),
       );
       const runtime = work.route.agent.runtime;
+      const exceeded = budgetExceeded(this.budgetOf(work), this.repository.listExecutions(work.id));
       const decision = selectTasksToStart(
         { ...plan, tasks: plan.tasks.filter((task) => !taken.has(task.id)) },
         {
@@ -479,8 +482,14 @@ export class ExecutionScheduler {
             : 1,
           codexLeaseHeld: runtime === "codex" && active.length > 0,
           runtimeOf: () => runtime,
+          budgetExceeded: exceeded,
         },
       );
+      // A spent budget starts nothing; once the running Tasks are done the Work waits for the owner.
+      if (decision.needsAttention && taken.size === 0 && work.status !== "needs_attention") {
+        work.status = "needs_attention";
+        this.repository.saveWorkState(work);
+      }
       const sequence = this.repository.listInputs(work.id).at(-1)?.sequence ?? 0;
       for (const task of decision.start) {
         const session = this.repository.getTaskSession(work.id, task.id);
@@ -539,6 +548,9 @@ export class ExecutionScheduler {
    * A finished Task execution settles its Task. A failed Task keeps the Work waiting while other Tasks can still
    * run, and needs attention only when nothing is left to start or run. Runs outside the execution claim.
    */
+  private budgetOf(work: Work): WorkBudget | undefined {
+    return this.tasks?.budget?.(work) ?? this.config.budget;
+  }
   private async settleTask(
     execution: ScheduledExecution,
     outcome: "done" | "failed",
@@ -751,7 +763,7 @@ export class ExecutionScheduler {
         throw new ExecutionFailure("unsupported_capability", "Agent runtime not registered");
       this.policies.network.authorize(work, runtime.capabilities(), this.config);
       const exceeded = budgetExceeded(
-        this.config.budget,
+        this.budgetOf(work),
         this.repository.listExecutions(work.id).filter((entry) => entry.id !== execution.id),
       );
       if (exceeded)
