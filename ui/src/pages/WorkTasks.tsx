@@ -22,6 +22,7 @@ export function WorkTasks({ workId, refreshKey }: { workId: string; refreshKey: 
   const [note, setNote] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [editing, setEditing] = useState<{ id: string; text: string }>();
   async function load() {
     setView(await api<PlanView>(`/work/${encodeURIComponent(workId)}/plan`));
   }
@@ -47,6 +48,22 @@ export function WorkTasks({ workId, refreshKey }: { workId: string; refreshKey: 
         }),
       });
       setNote("");
+      await load();
+    } catch (reason) {
+      setError(String(reason));
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function change(id: string, update: { text?: string; status?: Requirement["status"] }) {
+    setBusy(true);
+    setError("");
+    try {
+      await api(`/work/${encodeURIComponent(workId)}/requirements/${encodeURIComponent(id)}`, {
+        method: "PATCH",
+        body: JSON.stringify(update),
+      });
+      setEditing(undefined);
       await load();
     } catch (reason) {
       setError(String(reason));
@@ -164,7 +181,66 @@ export function WorkTasks({ workId, refreshKey }: { workId: string; refreshKey: 
         <ul>
           {view.requirements.map((requirement) => (
             <li key={requirement.id}>
-              {requirement.text} <Badge value={requirement.status} />
+              {editing?.id === requirement.id ? (
+                <>
+                  <textarea
+                    aria-label="Requirement"
+                    value={editing.text}
+                    onChange={(event) =>
+                      setEditing({ id: requirement.id, text: event.target.value })
+                    }
+                  />
+                  <div className="actions-row">
+                    <button
+                      className="button"
+                      disabled={busy || !editing.text.trim()}
+                      onClick={() => void change(requirement.id, { text: editing.text })}
+                    >
+                      Save
+                    </button>
+                    <button className="button" onClick={() => setEditing(undefined)}>
+                      Cancel
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  {requirement.text} <Badge value={requirement.status} />{" "}
+                  <button
+                    className="button"
+                    disabled={busy}
+                    onClick={() => setEditing({ id: requirement.id, text: requirement.text })}
+                  >
+                    Edit
+                  </button>{" "}
+                  {requirement.status === "open" ? (
+                    <>
+                      <button
+                        className="button"
+                        disabled={busy}
+                        onClick={() => void change(requirement.id, { status: "done" })}
+                      >
+                        Mark done
+                      </button>{" "}
+                      <button
+                        className="button"
+                        disabled={busy}
+                        onClick={() => void change(requirement.id, { status: "waived" })}
+                      >
+                        Waive
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      className="button"
+                      disabled={busy}
+                      onClick={() => void change(requirement.id, { status: "open" })}
+                    >
+                      Reopen
+                    </button>
+                  )}
+                </>
+              )}
             </li>
           ))}
         </ul>

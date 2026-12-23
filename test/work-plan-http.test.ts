@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { SqliteApprovalRepository } from "@overlord/core/adapters/sqlite-approvals";
+import { SqliteRequirementRepository } from "@overlord/core/adapters/sqlite-requirements";
 import type { AutonomyMode, TaskPlan, Work } from "@overlord/core/domain";
 import { createOverlordServer } from "../src/server.js";
 import { awaitingSteps, describePlan, workPlanHttp } from "../src/work-plan-http.js";
@@ -188,4 +189,84 @@ test("publishing is awaited once per Work until the owner decides it", async () 
     false,
   );
   approvals.close();
+});
+
+test("the owner edits, waives and reopens a requirement; the agent's evidence rule does not apply", async () => {
+  const f = await fixture();
+  const requirements = new SqliteRequirementRepository(
+    join(mkdtempSync(join(tmpdir(), "overlord-req-http-")), "r.db"),
+    () => "r1",
+  );
+  const flagged: string[] = [];
+  const server = createOverlordServer(f.store, { apiToken: "t" }, [
+    {
+      protectedRouter: workPlanHttp({
+        work: (id) => f.repository.getWork(id) ?? undefined,
+        plan: (workId): TaskPlan => ({ workId, revision: 0, tasks: [] }),
+        requirements: (workId) => requirements.list(workId),
+        planMode: () => "auto",
+        planDecision: () => undefined,
+        updateRequirement: (workId, id, update) => {
+          flagged.push(id);
+          return requirements.update(workId, id, update, "owner", "2026-01-02T00:00:00.000Z");
+        },
+      }),
+      close: async () => {},
+    },
+  ]);
+  await new Promise<void>((resolve) => server.server.listen(0, "127.0.0.1", resolve));
+  const address = server.server.address();
+  assert.ok(address && typeof address !== "string");
+  const url = "http://127.0.0.1:" + address.port;
+  const headers = { Authorization: "Bearer t", "Content-Type": "application/json" };
+  const patch = (path: string, body: unknown) =>
+    fetch(url + path, { method: "PATCH", headers, body: JSON.stringify(body) });
+  try {
+    const work = await f.service.create({
+      prompt: "Requirements",
+      agentId: "developer",
+      workspaceId: "empty",
+      environmentId: "docker",
+      idempotencyKey: "req-http-1",
+    });
+    const [first] = requirements.propose(
+      work.id,
+      [{ text: "WHEN a user logs out THEN the session ends" }],
+      "2026-01-01T00:00:00.000Z",
+    );
+    const path = `/work/${work.id}/requirements/${first.id}`;
+    const waived = (await (await patch(path, { status: "waived" })).json()) as {
+      requirements: { status: string }[];
+    };
+    assert.equal(waived.requirements[0].status, "waived");
+    const edited = await patch(path, { text: "WHEN a user logs out THEN every session ends" });
+    assert.equal(edited.status, 200);
+    assert.equal(
+      requirements.list(work.id)[0].text,
+      "WHEN a user logs out THEN every session ends",
+    );
+    assert.equal((await patch(path, { status: "open" })).status, 200);
+    assert.equal(
+      (await patch(path, { status: "done" })).status,
+      200,
+      "the owner may close it without evidence",
+    );
+    assert.equal(flagged.length, 4, "every change flags the Tasks that serve it");
+    assert.equal((await patch(path, { text: "  " })).status, 422);
+    assert.equal((await patch(path, { status: "maybe" })).status, 422);
+    assert.equal((await patch(path, { id: "x" })).status, 422);
+    assert.equal((await patch(path, {})).status, 422);
+    assert.equal(
+      (await patch(`/work/${work.id}/requirements/nope`, { status: "open" })).status,
+      404,
+    );
+    assert.equal(
+      (await patch(`/work/nope/requirements/${first.id}`, { status: "open" })).status,
+      404,
+    );
+  } finally {
+    await server.close();
+    requirements.close();
+    await f.close();
+  }
 });

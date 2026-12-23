@@ -661,6 +661,13 @@ function planView(): PlanViewOptions {
       approvalStore.find(workId, "requirements", undefined, revision),
     publishMode: (entry) => stepMode("publish", liveProfilePolicies(profileStore, entry)?.autonomy),
     publishDecision: (workId) => approvalStore.find(workId, "publish"),
+    updateRequirement: (workId, id, update) => {
+      const now = new Date().toISOString();
+      const list = requirementStore.update(workId, id, update, "owner", now);
+      // Like the agent's own change: the Tasks that serve it are flagged, nothing is blocked.
+      taskPlans.flagForRequirement(workId, id, now);
+      return list;
+    },
   };
 }
 

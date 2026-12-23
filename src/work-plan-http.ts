@@ -6,7 +6,9 @@ import {
   EnvironmentError,
   type ApprovalEvent,
   type AutonomyMode,
+  RequirementError,
   type Requirement,
+  type RequirementUpdate,
   type TaskPlan,
   type Work,
 } from "@overlord/core/domain";
@@ -27,6 +29,8 @@ export interface PlanViewOptions {
   /** Publishing (push, PR, GitHub credentials) is decided once per Work. */
   publishMode?: (work: Work) => AutonomyMode;
   publishDecision?: (workId: string) => ApprovalEvent | undefined;
+  /** The owner's change to a requirement (edit, waive, reopen, mark done); returns the Work's requirements. */
+  updateRequirement?: (workId: string, id: string, update: RequirementUpdate) => Requirement[];
 }
 
 /** What the owner is asked about a Work right now: its plan, its requirements and which of them wait. */
@@ -76,8 +80,35 @@ export function workPlanHttp(options: PlanViewOptions) {
     if (!work) throw new EnvironmentError("not_found", "Work not found");
     response.json(describePlan(options, work));
   });
+  router.patch("/work/:id/requirements/:requirementId", (request, response) => {
+    const work = options.work(String(request.params.id));
+    if (!work) throw new EnvironmentError("not_found", "Work not found");
+    if (!options.updateRequirement)
+      throw new EnvironmentError("not_found", "Requirements are not available");
+    const body = request.body as Record<string, unknown> | undefined;
+    const keys = Object.keys(body ?? {});
+    if (
+      !body ||
+      !keys.length ||
+      keys.some((key) => !["text", "status", "evidence"].includes(key)) ||
+      (body.text !== undefined && typeof body.text !== "string") ||
+      (body.evidence !== undefined && typeof body.evidence !== "string") ||
+      (body.status !== undefined && !["open", "done", "waived"].includes(String(body.status)))
+    )
+      throw new EnvironmentError("policy_denied", "Invalid requirement update");
+    const requirements = options.updateRequirement(work.id, String(request.params.requirementId), {
+      ...(body.text !== undefined && { text: body.text as string }),
+      ...(body.status !== undefined && { status: body.status as RequirementUpdate["status"] }),
+      ...(body.evidence !== undefined && { evidence: body.evidence as string }),
+    });
+    response.json({ requirements, requirementsRevision: requirementsRevision(requirements) });
+  });
   const errors: express.ErrorRequestHandler = (error, _request, response, next) => {
-    if (error instanceof EnvironmentError)
+    if (error instanceof RequirementError)
+      response
+        .status(error.code === "unknown_requirement" ? 404 : 422)
+        .json({ error: error.message });
+    else if (error instanceof EnvironmentError)
       response.status(error.code === "not_found" ? 404 : 422).json({ error: error.message });
     else next(error);
   };

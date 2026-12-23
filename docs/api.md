@@ -13,6 +13,10 @@ form `{ "error": "..." }` (404 not found, 409 conflict, 422 invalid request).
 | `GET /work/:id/events`       | SSE stream: sends the whole detail on every change (activity, plan, status). Heartbeat every 15 s. Use `curl -N` or `fetch` with an authorization header.                                                                |
 | `GET /work/:id/diff`         | Changes (`git status`/`diff`) of the workspace repositories, read-only. Only while an execution is in progress (409 otherwise).                                                                                          |
 | `POST /work/:id/turns`       | Next message `{prompt, idempotencyKey?}`. If the agent is working it is queued and read at the next turn (it does not interrupt the turn in progress).                                                                   |
+| `GET /work/:id/plan`         | Tasks, requirements and what waits for the owner (plan, requirements, publishing). |
+| `GET /work/:id/decisions`    | Approval decisions recorded for the Work. |
+| `POST /work/:id/decisions`   | `{step, decision: "approve"|"reject", revision?, note?}`: the single approval event (ADR 0016); starts the next turn. |
+| `PATCH /work/:id/requirements/:id` | Owner edit of a requirement: `{text?, status?: "open"|"done"|"waived", evidence?}`. |
 | `POST /work/:id/reconcile`   | Read-only check of external deliveries.                                                                                                                                                                                  |
 | `GET /usage`                 | Tokens, cost and time per Work, per agent and totals.                                                                                                                                                                     |
 | `GET/POST/DELETE /knowledge` | Per-repository notes (`{repository?, text}`), see below.                                                                                                                                                                 |

@@ -237,7 +237,8 @@ and T21; T13 (Costs and limits) is extended by T22.
 
 - [x] Requirement rows (id, text, open/done/waived) in `orchestration_requirements`; agent tools `propose_requirements` and `update_requirement` (done needs evidence or a linked check, waiving is the owner's); non-blocking warnings; tests in `test/requirements*.test.ts` and `test/requirement-tools.test.ts`
 - [x] Owner side: approve or reject the requirements from the console and from Linear
-- [ ] Owner side: waive or edit a requirement from the console and Linear
+- [x] Owner side: edit, mark done, waive or reopen a requirement from the console (`PATCH /work/:id/requirements/:requirementId`; changing one flags the Tasks that serve it, and a changed text asks for the requirements approval again when that step is `approve`)
+- [ ] Owner side: the same from Linear
 - [x] Editing a requirement flags the Tasks that serve it as `maybe_stale` (revision unchanged, nothing blocked)
 
 ### T25 Feedback signals (ADR 0021)
