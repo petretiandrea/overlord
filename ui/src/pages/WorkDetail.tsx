@@ -111,7 +111,6 @@ export function workState(detail: WorkDetail): {
         (last.activity?.tool
           ? `${last.activity.tool.label}: ${last.activity.tool.status === "running" ? "in progress" : "completed"}. Last activity ${time(last.activity.updatedAt)}.`
           : undefined) ??
-        detail.work.plan?.steps.find((step) => step.status === "in_progress")?.title ??
         "Execution in progress. You can add context: the message will be processed in the next turn.",
       tone: "running",
     };
@@ -245,8 +244,6 @@ export function WorkDetailView({
   const checks = [
     ...new Map((detail.work.verifications ?? []).map((check) => [check.command, check])).values(),
   ];
-  const steps = detail.work.plan?.steps ?? [];
-  const completed = steps.filter((step) => step.status === "completed").length;
   return (
     <>
       <section className={`work-state work-state-${state.tone}`} aria-live="polite">
@@ -485,49 +482,6 @@ export function WorkDetailView({
           </details>
         </div>
         <aside className="stack work-context" aria-label="Plan, checks and results">
-          <Panel
-            title="Plan"
-            action={
-              steps.length ? (
-                <small>
-                  {completed}/{steps.length}
-                </small>
-              ) : undefined
-            }
-          >
-            {steps.length ? (
-              <>
-                <ol className="work-plan">
-                  {steps.map((step, index) => (
-                    <li key={index} className={`work-plan-${step.status}`}>
-                      <span className="work-step-icon" aria-hidden="true">
-                        {step.status === "completed" ? "✓" : index + 1}
-                      </span>
-                      <div>
-                        <strong>{step.title}</strong>
-                        <small>
-                          {step.status === "completed"
-                            ? "Completed"
-                            : step.status === "in_progress"
-                              ? "In progress"
-                              : "To do"}
-                        </small>
-                      </div>
-                    </li>
-                  ))}
-                </ol>
-                {detail.work.plan?.explanation && (
-                  <p className="helper">{detail.work.plan.explanation}</p>
-                )}
-                <small className="helper">Updated {time(detail.work.plan?.updatedAt)}</small>
-              </>
-            ) : (
-              <p className="helper">
-                No plan recorded. For multi-step tasks, the agent can keep it here and update it
-                during the Work.
-              </p>
-            )}
-          </Panel>
           <ChangesPanel workId={detail.work.id} running={detail.work.status === "in_progress"} />
           <Panel title="Checks">
             {checks.length ? (

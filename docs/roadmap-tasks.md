@@ -176,7 +176,7 @@ and T21; T13 (Costs and limits) is extended by T22.
 
 - [x] Tables for Tasks and requirements; plan revision with compare-and-set; the `edit_plan` operations tool (`SqliteTaskRepository`, `test/tasks-sqlite.test.ts`, `test/edit-plan-tool.test.ts`)
 - [x] The old plan-approval flow is gone: no `request_plan_approval` tool, no `Work.approval`, no `POST /work/:id/approval`. Publishing follows the `publish` step like the others: decided once per Work with `POST /work/:id/decisions {step: "publish"}`, from the console ("Approve publishing") or from Linear (`/approve publish`)
-- [ ] Remove `update_work_plan` and `Work.plan` (the progress panel and `get_work_progress` still read them): show the Tasks of `edit_plan` there instead
+- [x] `update_work_plan` and `Work.plan` are gone: `edit_plan` is the only plan tool, `get_work_progress` returns the Tasks, requirements and verifications, and the Work page shows the Tasks panel (the old "Plan" side panel is removed)
 - [x] `Execution.taskId`; a Work with no plan runs as before, with no Task id
 - [x] Pure domain model (`packages/core/src/domain/tasks.ts`): Task, plan operations with compare-and-set, cycle check, ready rule, transitions; `test/tasks.test.ts`
 - [x] Persistence: `SqliteTaskRepository` (`orchestration_plans`, `orchestration_tasks`), immediate transactions, compare-and-set on the revision across connections; `test/tasks-sqlite.test.ts`

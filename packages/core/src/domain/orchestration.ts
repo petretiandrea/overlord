@@ -146,13 +146,6 @@ export interface RouteSnapshot {
   reason: string;
 }
 
-export interface WorkPlan {
-  revision: number;
-  executionId: string;
-  updatedAt: string;
-  explanation: string;
-  steps: { title: string; status: "pending" | "in_progress" | "completed" }[];
-}
 export interface WorkVerification {
   id: string;
   executionId: string;
@@ -174,7 +167,6 @@ export interface Work {
     "open" | "in_progress" | "waiting" | "completed" | "failed" | "canceled" | "needs_attention";
   createdAt: string;
   closedAt?: string | null;
-  plan?: WorkPlan;
   verifications?: WorkVerification[];
   pullRequests?: WorkPullRequest[];
 }
