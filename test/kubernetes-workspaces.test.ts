@@ -85,3 +85,8 @@ test("finalize checks the claim and never deletes it", async () => {
   kube.pvcs.clear();
   await assert.rejects(workspaces.finalize(work(), signal()), { code: "infrastructure" });
 });
+
+test("a PVC workspace is not shared across Task environments", () => {
+  const { workspaces } = setup();
+  assert.equal(workspaces.sharesAcrossEnvironments?.(work()) ?? false, false);
+});

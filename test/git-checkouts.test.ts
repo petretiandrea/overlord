@@ -5,7 +5,9 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { GitCheckouts } from "@overlord/core/adapters/git-checkouts";
 import { DirectoryWorkspaces } from "@overlord/core/adapters/directory-workspaces";
-import type { RepositoryCheckout } from "@overlord/core/domain";
+import { WorkspaceRegistry } from "@overlord/core/adapters/workspace-registry";
+import { FakeWorkspaces } from "./fixtures/environments.js";
+import type { RepositoryCheckout, Work } from "@overlord/core/domain";
 import { checked, run } from "@overlord/core";
 import { IngestEvent } from "@overlord/core/application";
 import { config, event, MemoryIngestionRepository } from "./fixtures/orchestration.js";
@@ -299,4 +301,21 @@ test("Task worktrees share the Work checkout; integration merges, reports confli
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test("a directory workspace and the registry that holds it share the workspace across environments", () => {
+  const directory = new DirectoryWorkspaces("unused-root", "unused-archive");
+  const work = { route: { workspace: { provider: "directory" } } } as unknown as Work;
+  assert.equal(directory.sharesAcrossEnvironments(), true);
+  assert.equal(
+    new WorkspaceRegistry(new Map([["directory", directory]])).sharesAcrossEnvironments(work),
+    true,
+  );
+  // A provider that does not declare the capability does not share.
+  const silent = new FakeWorkspaces();
+  silent.sharesAcrossEnvironments = undefined as never;
+  assert.equal(
+    new WorkspaceRegistry(new Map([["directory", silent]])).sharesAcrossEnvironments(work),
+    false,
+  );
 });
