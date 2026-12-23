@@ -201,7 +201,8 @@ and T21; T13 (Costs and limits) is extended by T22.
 ### T21 Autonomy per step and approval event (ADR 0016)
 
 - [x] Step modes (`auto | approve | off`), defaults, merge never `auto`, repository override, `decideStep`, reminder policy: pure domain in `packages/core/src/domain/autonomy.ts`, `test/autonomy.test.ts`
-- [ ] Gate the steps by mode (plan, requirements, publish, pr) and remove `requirePlanApproval`/`requireVerification` as global flags once the Profile (T22) supplies the modes
+- [x] `requirePlanApproval` removed: publication (managed push/PR and the native git/gh tokens) follows the Profile's `publish` mode (`approve` needs the human decision, `off` never publishes); `src/approval.ts`, `test/plan-approval.test.ts`
+- [ ] Gate requirements and pr by mode; `requireVerification` is still a global flag
 - [x] `approval.granted`/`approval.rejected` event: `SqliteApprovalRepository` (first decision per Work, step, target and revision wins) and `POST/GET /work/:id/decisions` (`src/step-decisions.ts`); tests `test/approvals-sqlite.test.ts`, `test/step-decisions.test.ts`
 - [ ] Linear and chat adapters, console panel, sending the reminders
 
@@ -213,6 +214,7 @@ and T21; T13 (Costs and limits) is extended by T22.
 - [x] Live read on running Works: the plan step's mode and `maxParallelTasks` come from the latest version of the Work's Profile (`liveProfilePolicies`, `TaskExecution.maxParallel`); the interim `requirePlanApproval` no longer decides it. A Work whose Profile is not stored (a manual start under the plain Profile) gets the defaults, so its plan waits for approval
 - [x] Manual start picks a Profile (`POST /work` `profileId`)
 - [x] The budget comes live from the Work's Profile (`TaskExecution.budget`): it counts every execution of the Work, Tasks included, and a spent budget starts no Task and moves the Work to `needs_attention` once the running ones end; test in `test/execution-scheduler-v3.test.ts`
+- [x] Console editor for Profiles and intake rules on the Rules page (`ui/src/pages/ProfileEditor.tsx`); typed against the admin API, no UI test harness in the repo
 - [ ] Live read of the other steps' modes as they are gated (requirements, publish, pr)
 - [ ] Budget counts all Tasks and correction Tasks
 

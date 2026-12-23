@@ -22,11 +22,9 @@ What remains here is the publication criterion:
 
 ## Plan approval
 
-```json
-"execution": { "requirePlanApproval": true }
-```
+Set the `publish` step of the Work's Profile to `approve` (autonomy per step, [ADR 0016](../adr/0016-autonomia-per-passo.md)); the console edits it on the Rules page. `auto` (the default) publishes alone and `off` never publishes.
 
-The agent gets `request_plan_approval`: it must first `update_work_plan`, then ask for approval
+With `approve` the agent gets `request_plan_approval`: it must first `update_work_plan`, then ask for approval
 and end the turn. Until approval is given, managed push, managed PR and the **GitHub
 token for native `git`/`gh`** are denied. The console shows the "Plan approval required" panel;
 `POST /work/:id/approval {decision: "approve"|"reject", note}` starts the next turn.
