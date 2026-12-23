@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { EnvironmentService } from "@overlord/core/application";
-import { defaultExecutionConfig, type ExecutionConfig } from "@overlord/core/domain";
+import type { AutonomyMode } from "@overlord/core/domain";
 import { PlanApproval } from "../src/approval.js";
 import { WorkTools } from "../src/work-tools.js";
 import { unifiedWorkHttp } from "../src/unified-work.js";
@@ -22,8 +22,8 @@ const checkout = {
 
 test("plan approval blocks publication until a human approves, then resumes the agent", async () => {
   const f = await fixture();
-  let config: ExecutionConfig = { ...defaultExecutionConfig, requirePlanApproval: true };
-  const approval = new PlanApproval(() => config);
+  let mode: AutonomyMode = "approve";
+  const approval = new PlanApproval(() => mode);
   const tools = new WorkTools(
     f.repository,
     { workspace: () => ({ repositories: [checkout] }) } as unknown as EnvironmentService,
@@ -134,16 +134,21 @@ test("plan approval blocks publication until a human approves, then resumes the 
     assert.equal(f.repository.getWork(work.id)!.status, "waiting");
 
     // Disabled policy: no tool, nothing blocked.
-    config = { ...defaultExecutionConfig };
+    mode = "auto";
     assert.ok(
       !tools.list(f.repository.getWork(work.id)!).some((t) => t.name === "request_plan_approval"),
     );
     assert.equal(
-      new PlanApproval(() => config).blocked({
+      approval.blocked({
         ...f.repository.getWork(work.id)!,
         approval: undefined,
       }),
       null,
+    );
+    mode = "off";
+    assert.match(
+      approval.blocked({ ...f.repository.getWork(work.id)!, approval: undefined })!,
+      /turned off/,
     );
     assert.deepEqual(seen.slice(0, 1), ["tool"]);
   } finally {
