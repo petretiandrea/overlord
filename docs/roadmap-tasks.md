@@ -202,7 +202,8 @@ and T21; T13 (Costs and limits) is extended by T22.
 
 - [x] Step modes (`auto | approve | off`), defaults, merge never `auto`, repository override, `decideStep`, reminder policy: pure domain in `packages/core/src/domain/autonomy.ts`, `test/autonomy.test.ts`
 - [x] `requirePlanApproval` removed: publication (managed push/PR and the native git/gh tokens) follows the Profile's `publish` mode (`approve` needs the human decision, `off` never publishes); `src/approval.ts`, `test/plan-approval.test.ts`
-- [ ] Gate requirements and pr by mode; `requireVerification` is still a global flag
+- [x] The `pr` step is gated by its mode (`stepBlocked` in `src/approval.ts`): `create_pull_request` is refused when the Profile sets `pr` to `off`, or to `approve` without an approval recorded for `pr` on `/work/:id/decisions`; tests `test/step-gate.test.ts`, `test/plan-approval.test.ts`
+- [ ] Gate requirements by mode; `requireVerification` is still a global flag
 - [x] `approval.granted`/`approval.rejected` event: `SqliteApprovalRepository` (first decision per Work, step, target and revision wins) and `POST/GET /work/:id/decisions` (`src/step-decisions.ts`); tests `test/approvals-sqlite.test.ts`, `test/step-decisions.test.ts`
 - [x] Console panel: `GET /work/:id/plan` (`src/work-plan-http.ts`, test `test/work-plan-http.test.ts`) and the Tasks panel on the Work page (`ui/src/pages/WorkTasks.tsx`) show the Tasks, requirements and whether the current plan revision waits; approve or reject posts the `plan` decision for that revision
 - [x] Reminders for a plan waiting for approval (`src/approval-reminders.ts`, every 10 minutes from `src/main.ts`): once after the Profile's `reminderAfterMs`, then at most daily, as a `resource.comment` published straight through the Work's publisher; the wait per plan revision lives in `orchestration_approval_reminders`; test `test/approval-reminders.test.ts`

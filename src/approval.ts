@@ -27,3 +27,20 @@ export const stepMode = (
   step: Parameters<typeof resolveMode>[0],
   autonomy: Parameters<typeof resolveMode>[1] | undefined,
 ): AutonomyMode => resolveMode(step, autonomy ?? {});
+
+/**
+ * Why a step may not run now, or null (ADR 0016): `off` never runs, `approve` needs an approval recorded for it,
+ * `auto` runs. Silence is never consent, and a rejection stays a rejection until a new decision is recorded.
+ */
+export function stepBlocked(
+  step: string,
+  mode: AutonomyMode,
+  decision: { type: "approval.granted" | "approval.rejected"; note?: string } | undefined,
+): string | null {
+  if (mode === "auto") return null;
+  if (mode === "off") return `The ${step} step is turned off for this Work.`;
+  if (decision?.type === "approval.granted") return null;
+  if (decision?.type === "approval.rejected")
+    return `The ${step} step was rejected${decision.note ? `: ${decision.note}` : ""}. Revise and ask the owner again.`;
+  return `The ${step} step needs the owner's approval: say so and end the turn; you will be told when it is approved.`;
+}
