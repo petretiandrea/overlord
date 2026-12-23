@@ -98,7 +98,6 @@ export interface PolicySet {
     persistent?: { key: string; principalId: string };
   };
   sessionContinuity: "resume_or_rehydrate";
-  concurrency: "serial_per_work";
   postExecution?: { comment?: boolean; reply?: WorkReply };
   workspaceRetention?: { archiveAfterMs: number };
 }
@@ -111,7 +110,6 @@ export const defaultPolicySet: Readonly<PolicySet> = {
     maxLifetimeMs: 24 * 60 * 60_000,
   },
   sessionContinuity: "resume_or_rehydrate",
-  concurrency: "serial_per_work",
 };
 
 export interface Integration {

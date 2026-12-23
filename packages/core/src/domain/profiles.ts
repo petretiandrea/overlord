@@ -21,7 +21,7 @@ export interface ProfileRepositoryOverride {
 }
 
 /** The Binding's runtime policies the Profile now carries (ADR 0017 follow-up): all optional, defaults apply. */
-export type ProfileRuntime = Partial<Omit<PolicySet, "version" | "concurrency">>;
+export type ProfileRuntime = Partial<Omit<PolicySet, "version">>;
 
 export interface Profile {
   id: string;

@@ -211,10 +211,11 @@ export const defaultExecutionConfig: Readonly<ExecutionConfig> = {
   allowedCredentials: [],
 };
 
+/** How many more executions may start now, across every Work: the controller's global cap. */
 export interface ConcurrencyPolicy {
   capacity(config: ExecutionConfig, active: number): number;
 }
-export class SerialWorkConcurrency implements ConcurrencyPolicy {
+export class GlobalCapacityConcurrency implements ConcurrencyPolicy {
   capacity(config: ExecutionConfig, active: number) {
     return Math.max(0, config.maxConcurrent - active);
   }
