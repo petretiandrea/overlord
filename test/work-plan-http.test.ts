@@ -1,0 +1,103 @@
+import assert from "node:assert/strict";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { SqliteApprovalRepository } from "@overlord/core/adapters/sqlite-approvals";
+import type { AutonomyMode, TaskPlan } from "@overlord/core/domain";
+import { createOverlordServer } from "../src/server.js";
+import { workPlanHttp } from "../src/work-plan-http.js";
+import { fixture } from "./fixtures/engine.js";
+
+test("the plan of a Work says whether its current revision still waits for the owner", async () => {
+  const f = await fixture();
+  const approvals = new SqliteApprovalRepository(
+    join(mkdtempSync(join(tmpdir(), "overlord-plan-http-")), "a.db"),
+  );
+  let mode: AutonomyMode = "approve";
+  const plan: TaskPlan = {
+    workId: "",
+    revision: 2,
+    tasks: [
+      {
+        id: "a",
+        workId: "",
+        title: "Do it",
+        status: "pending",
+        dependsOn: [],
+        notes: "",
+        requirementIds: [],
+        kind: "plan",
+        attempts: 0,
+        flags: [],
+        createdAt: "2026-01-01T00:00:00.000Z",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+      },
+    ],
+  };
+  const server = createOverlordServer(f.store, { apiToken: "t" }, [
+    {
+      protectedRouter: workPlanHttp({
+        work: (id) => f.repository.getWork(id) ?? undefined,
+        plan: (workId) => ({ ...plan, workId }),
+        requirements: () => [],
+        planMode: () => mode,
+        planDecision: (workId, revision) => approvals.find(workId, "plan", undefined, revision),
+      }),
+      close: async () => {},
+    },
+  ]);
+  await new Promise<void>((resolve) => server.server.listen(0, "127.0.0.1", resolve));
+  const address = server.server.address();
+  assert.ok(address && typeof address !== "string");
+  const url = "http://127.0.0.1:" + address.port;
+  const get = (path: string) => fetch(url + path, { headers: { Authorization: "Bearer t" } });
+  try {
+    const work = await f.service.create({
+      prompt: "Plan me",
+      agentId: "developer",
+      workspaceId: "empty",
+      environmentId: "docker",
+      idempotencyKey: "plan-http-1",
+    });
+    assert.equal((await get("/work/nope/plan")).status, 404);
+    let body = (await (await get(`/work/${work.id}/plan`)).json()) as {
+      awaitingDecision: boolean;
+      mode: string;
+      plan: TaskPlan;
+    };
+    assert.equal(body.awaitingDecision, true);
+    assert.equal(body.mode, "approve");
+    assert.equal(body.plan.tasks.length, 1);
+
+    approvals.record({
+      type: "approval.granted",
+      workId: work.id,
+      step: "plan",
+      revision: 1,
+      actor: "owner",
+      at: "2026-01-01T00:00:00.000Z",
+    });
+    body = (await (await get(`/work/${work.id}/plan`)).json()) as typeof body;
+    assert.equal(body.awaitingDecision, true, "a decision on another revision does not count");
+
+    approvals.record({
+      type: "approval.granted",
+      workId: work.id,
+      step: "plan",
+      revision: 2,
+      actor: "owner",
+      at: "2026-01-01T00:00:00.000Z",
+    });
+    body = (await (await get(`/work/${work.id}/plan`)).json()) as typeof body;
+    assert.equal(body.awaitingDecision, false);
+
+    mode = "auto";
+    plan.tasks = [];
+    body = (await (await get(`/work/${work.id}/plan`)).json()) as typeof body;
+    assert.equal(body.awaitingDecision, false, "an empty plan waits for nothing");
+  } finally {
+    await server.close();
+    await f.close();
+  }
+});

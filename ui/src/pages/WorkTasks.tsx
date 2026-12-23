@@ -1,0 +1,106 @@
+import { useEffect, useState } from "react";
+import type { ApprovalEvent, Requirement, TaskPlan } from "@overlord/core/domain";
+import { api } from "../api";
+import { Badge, Notice, Panel } from "../components";
+
+interface PlanView {
+  plan: TaskPlan;
+  requirements: Requirement[];
+  mode: "auto" | "approve" | "off";
+  decision: ApprovalEvent | null;
+  awaitingDecision: boolean;
+}
+
+/** The Tasks of a Work and its requirements; the owner approves or rejects the current plan revision here. */
+export function WorkTasks({ workId, refreshKey }: { workId: string; refreshKey: unknown }) {
+  const [view, setView] = useState<PlanView>();
+  const [note, setNote] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  async function load() {
+    setView(await api<PlanView>(`/work/${encodeURIComponent(workId)}/plan`));
+  }
+  useEffect(() => {
+    void load().catch((reason: unknown) => setError(String(reason)));
+  }, [workId, refreshKey]);
+  async function decide(decision: "approve" | "reject") {
+    if (!view) return;
+    setBusy(true);
+    setError("");
+    try {
+      await api(`/work/${encodeURIComponent(workId)}/decisions`, {
+        method: "POST",
+        body: JSON.stringify({
+          step: "plan",
+          decision,
+          revision: view.plan.revision,
+          ...(note.trim() && { note: note.trim() }),
+        }),
+      });
+      setNote("");
+      await load();
+    } catch (reason) {
+      setError(String(reason));
+    } finally {
+      setBusy(false);
+    }
+  }
+  if (!view || (!view.plan.tasks.length && !view.requirements.length))
+    return error ? <Notice tone="error">{error}</Notice> : null;
+  const title = (id: string) => view.plan.tasks.find((task) => task.id === id)?.title ?? id;
+  return (
+    <Panel title="Tasks and requirements">
+      {error && <Notice tone="error">{error}</Notice>}
+      {view.awaitingDecision && (
+        <>
+          <Notice>
+            The plan (revision {view.plan.revision}) waits for your decision. Editing it asks again.
+          </Notice>
+          <label htmlFor="plan-note">
+            Note (optional)
+            <textarea
+              id="plan-note"
+              value={note}
+              onChange={(event) => setNote(event.target.value)}
+            />
+          </label>
+          <div className="actions-row">
+            <button className="button" disabled={busy} onClick={() => void decide("approve")}>
+              Approve plan
+            </button>
+            <button className="button" disabled={busy} onClick={() => void decide("reject")}>
+              Reject plan
+            </button>
+          </div>
+        </>
+      )}
+      {view.decision?.type === "approval.rejected" && (
+        <Notice tone="error">
+          This revision was rejected{view.decision.note ? `: ${view.decision.note}` : "."}
+        </Notice>
+      )}
+      {view.mode === "off" && <Notice>The plan step is off: no Task runs for this Work.</Notice>}
+      <ol className="work-plan">
+        {view.plan.tasks.map((task) => (
+          <li key={task.id}>
+            <strong>{task.title}</strong> <Badge value={task.status} />
+            {task.flags.includes("maybe_stale") && <Badge value="maybe stale" />}
+            {task.dependsOn.length > 0 && (
+              <small className="helper"> after {task.dependsOn.map(title).join(", ")}</small>
+            )}
+            {task.outcome && <p className="helper">{task.outcome}</p>}
+          </li>
+        ))}
+      </ol>
+      {view.requirements.length > 0 && (
+        <ul>
+          {view.requirements.map((requirement) => (
+            <li key={requirement.id}>
+              {requirement.text} <Badge value={requirement.status} />
+            </li>
+          ))}
+        </ul>
+      )}
+    </Panel>
+  );
+}
