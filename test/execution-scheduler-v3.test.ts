@@ -806,3 +806,33 @@ test("an integration that throws fails the Task instead of marking it done", asy
     await f.resources.close();
   }
 });
+
+test("a Task is integrated while its execution still holds its environment", async () => {
+  const seen: Array<{ executionId: string; active: boolean }> = [];
+  const f: ReturnType<typeof withPlan> = withPlan(
+    [task("a", "ready")],
+    {},
+    async (work, _entry, executionId) => {
+      const allocation = f.repository.getAllocation(executionId);
+      seen.push({
+        executionId,
+        active: allocation?.status === "active" && allocation.workId === work.id,
+      });
+      return { outcome: "merged" };
+    },
+  );
+  try {
+    await f.scheduler.tick();
+    await f.scheduler.drain();
+    assert.deepEqual(
+      seen.map((entry) => entry.active),
+      [true],
+    );
+    assert.equal(seen[0].executionId, taskExecutions(f)[0].id);
+    assert.equal(f.repository.getAllocation(seen[0].executionId)?.status, "released");
+    assert.equal(f.plan.current().tasks[0].status, "done");
+  } finally {
+    await f.scheduler.close();
+    await f.resources.close();
+  }
+});
