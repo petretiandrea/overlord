@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { EnvironmentService } from "@overlord/core/application";
-import type { ExecutionConfig, RepositoryCheckout } from "@overlord/core/domain";
-import { defaultExecutionConfig } from "@overlord/core/domain";
+import type { RepositoryCheckout } from "@overlord/core/domain";
 import { EnvironmentChecks } from "../src/checks.js";
 import { WorkTools } from "../src/work-tools.js";
 import { fixture } from "./fixtures/engine.js";
@@ -41,7 +40,7 @@ function withBlueprint(
   f.repository.saveWorkState(work);
 }
 
-async function setup(overrides: Partial<ExecutionConfig> = {}) {
+async function setup(overrides: { requireVerification?: boolean } = {}) {
   const f = await fixture();
   const work = await f.service.create({
     prompt: "Verify",
@@ -81,15 +80,11 @@ async function setup(overrides: Partial<ExecutionConfig> = {}) {
       return { exitCode: state.results.get(script) ?? 0, output: `ran ${script}` };
     },
   };
-  const config: ExecutionConfig = {
-    ...defaultExecutionConfig,
-    requireVerification: true,
-    ...overrides,
-  };
+  const required = overrides.requireVerification ?? true;
   const checks = new EnvironmentChecks(
     f.repository,
     resources as unknown as EnvironmentService,
-    () => config,
+    () => required,
   );
   return { f, work, execution, state, checks };
 }
@@ -117,7 +112,7 @@ test("setup runs once per checkout and setup revision, and reports failures with
         workspace: () => ({ repositories: [checkout] }),
         execute: async () => ({ exitCode: 1, output: "npm ERR!" }),
       } as unknown as EnvironmentService,
-      () => defaultExecutionConfig,
+      () => false,
     );
     const failed = await changed.setup(execution.id, checkout, signal());
     assert.equal(failed.status, "failed");
@@ -126,11 +121,11 @@ test("setup runs once per checkout and setup revision, and reports failures with
     withBlueprint(f, execution.workId, { setup: [], verify: [] });
     assert.equal(
       (
-        await new EnvironmentChecks(
-          f.repository,
-          {} as EnvironmentService,
-          () => defaultExecutionConfig,
-        ).setup(execution.id, checkout, signal())
+        await new EnvironmentChecks(f.repository, {} as EnvironmentService, () => false).setup(
+          execution.id,
+          checkout,
+          signal(),
+        )
       ).status,
       "skipped",
     );
@@ -191,11 +186,11 @@ test("run_verification records authoritative results and gates PRs on the curren
   }
 });
 
-test("verification gate is off without requireVerification or checks; tool is exposed only when configured", async () => {
+test("verification gate is off when the Profile does not require it or without checks; tool is exposed only when configured", async () => {
   const { f, work, execution, checks } = await setup({ requireVerification: false });
   try {
     await checks.assertVerified(execution.id, checkout, signal());
-    assert.equal(checks.requiresVerification(checkout), false);
+    assert.equal(checks.requiresVerification(work.id), false);
     const tools = (r?: EnvironmentChecks) =>
       new WorkTools(
         f.repository,

@@ -26,9 +26,10 @@ form `{ "error": "..." }` (404 not found, 409 conflict, 422 invalid request).
    _Pull requests_, _Issues_ and _Checks_, events `pull_request_review`,
    `pull_request_review_comment`, `issue_comment`, `check_run`, `issues`.
 3. PRs created by Overlord are recorded on the Work. Reviews (with text or change requests),
-   comments and failed checks (`failure`, `timed_out`, `action_required`) **reopen the Work** with a
-   new turn. Bot messages are ignored. Limit: `execution.maxFollowUps` (default 3) per PR;
-   beyond the limit the event is ignored.
+   comments and failed checks (`failure`, `timed_out`, `action_required`) from a trusted sender become a
+   correction Task and **reopen the Work** with a new turn. Bot messages and untrusted senders are ignored.
+   Limit: `maxFeedbackCorrections` of the Work's Profile (default 3) correction Tasks per Work; beyond it the
+   Work needs attention.
 
 The App's automatic creation manifest does not yet enable the webhook: configure it by hand.
 

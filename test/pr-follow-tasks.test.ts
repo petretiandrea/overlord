@@ -45,7 +45,6 @@ async function setup(config: Partial<ExecutionConfig> = {}) {
       url: "https://github.com/acme/backend/pull/7",
       repository: "acme/backend",
       number: 7,
-      followUps: 0,
     },
   ];
   f.repository.saveWorkState(stored);
@@ -132,3 +131,32 @@ function PullRequestFollowerAt(
     { plans, newId: () => "fix-late", now: () => new Date(now) },
   );
 }
+
+test("the correction cap comes from the Work's Profile when it has one", async () => {
+  const { f, plans, work } = await setup();
+  const make = (now: string, id: string) =>
+    new PullRequestFollower(
+      f.repository,
+      (workId, prompt, key) => f.service.followUp(workId, prompt, key),
+      () => ({ ...defaultExecutionConfig, maxFollowUps: 5 }),
+      { plans, newId: () => id, now: () => new Date(now), maxCorrections: () => 1 },
+    );
+  assert.equal(
+    (
+      await make("2026-12-22T10:00:00.000Z", "fix-a").handle(
+        "pull_request_review",
+        "d1",
+        review("rev", "MEMBER", "one"),
+      )
+    ).status,
+    "followed",
+  );
+  const late = await make("2026-12-22T11:00:00.000Z", "fix-b").handle(
+    "pull_request_review",
+    "d2",
+    review("rev", "MEMBER", "two"),
+  );
+  assert.equal(late.status, "ignored", "the Profile's cap of 1 wins over the config's 5");
+  assert.equal(f.repository.getWork(work.id)!.status, "needs_attention");
+  plans.close();
+});

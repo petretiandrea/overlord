@@ -14,7 +14,7 @@ What remains here is the publication criterion:
 
 - **`run_verification {checkoutId}`**: Overlord runs the `verify` commands in the checkout and records on the
   Work the result, outcome and commit SHA (`source: "overlord"`), not self-declared by the agent.
-- **`requireVerification`**: `create_pull_request` is denied until every command has passed
+- **`requireVerification`** (a field of the Work's Profile, set on the Rules page): `create_pull_request` is denied until every command has passed
   on the **latest commit** and the tree is clean.
 - Limitation: native `git push` and `gh pr create` do not go through the gate. To block them you need
   `requirePlanApproval` (denies the tokens) and, above all, branch protection on GitHub.

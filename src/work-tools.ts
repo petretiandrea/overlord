@@ -7,6 +7,7 @@ import {
   RequirementError,
   requirementWarnings,
   parsePlanOperations,
+  type PlanOperation,
   type RepositoryCheckout,
   type Work,
 } from "@overlord/core/domain";
@@ -163,6 +164,10 @@ export class WorkTools {
     ) => Promise<RepositoryCheckout>,
     private readonly plans?: SqliteTaskRepository,
     private readonly requirements?: SqliteRequirementRepository,
+    /** Why an edit may not assign these agents to Tasks (registry and Profile), or null. */
+    private readonly agentProblem?: (operations: PlanOperation[], work: Work) => string | null,
+    /** Why the `pr` step may not run for this Work now (ADR 0016), or null. */
+    private readonly prBlocked?: (work: Work) => string | null,
   ) {}
   list(_work: Work): ExecutionTool[] {
     return [
@@ -279,6 +284,8 @@ export class WorkTools {
       if (typeof revision !== "number" || !Number.isInteger(revision) || revision < 0)
         throw new Error("Invalid expectedRevision");
       const operations = parsePlanOperations(args.operations);
+      const problem = this.agentProblem?.(operations, work);
+      if (problem) return { ok: false, code: "agent_not_allowed", message: problem };
       try {
         return {
           ok: true,
@@ -410,7 +417,7 @@ export class WorkTools {
         ?.repositories?.find((item) => item.id === checkoutId);
       if (!found || found.status !== "ready") throw new Error("Checkout not ready");
       let checkout: RepositoryCheckout = found;
-      const blocked = this.approval?.blocked(work);
+      const blocked = this.approval?.blocked(work) ?? this.prBlocked?.(work);
       if (blocked) throw new Error(blocked);
       // The agent pushes natively; Overlord only confirms the remote branch equals HEAD
       // and that every new commit is authored and committed by the App bot.
@@ -460,7 +467,6 @@ export class WorkTools {
                 url: receipt.url!,
                 repository: pr[1].toLowerCase(),
                 number: Number(pr[2]),
-                followUps: 0,
               },
             ];
           this.repository.saveWorkState(fresh);

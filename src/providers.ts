@@ -1,7 +1,8 @@
 import type { ExternalActionPublisher } from "@overlord/core/application";
-import type { ExecutionConfig } from "@overlord/core/domain";
+import type { ExecutionConfig, Work } from "@overlord/core/domain";
 import type { SqliteExecutionRepository } from "@overlord/core/adapters/sqlite-executions";
 import type { SqliteTaskRepository } from "@overlord/core/adapters/sqlite-tasks";
+import type { ApprovalRequest } from "./approval-commands.js";
 import type { CreateWork } from "./channels.js";
 import type { HttpExtension } from "./server.js";
 import type { UnifiedWorkService } from "./unified-work.js";
@@ -33,8 +34,12 @@ export interface ProviderHost {
   /** Adds a turn to an existing Work. */
   followUp(workId: string, prompt: string, key: string): Promise<unknown>;
   repository: SqliteExecutionRepository;
-  /** Task plans, when the engine has them; feedback becomes correction Tasks there. */
-  plans?: SqliteTaskRepository;
+  /** Task plans: feedback on a PR becomes correction Tasks there. */
+  plans: SqliteTaskRepository;
+  /** Correction Tasks a Work may get from feedback, from its Profile. */
+  maxCorrections?(work: Work): number | undefined;
+  /** Records an approval written as a command in a tracker or chat (`/approve`, `/reject`). */
+  approvals?: (request: ApprovalRequest) => Promise<{ message: string }>;
   /** Operator secrets live in the controller environment; never in config, DB or agents. */
   secret(name: string): string | undefined;
   /** Publishers by id; the outbox delivers external actions through them. */

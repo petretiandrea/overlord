@@ -101,3 +101,58 @@ test("the plan of a Work says whether its current revision still waits for the o
     await f.close();
   }
 });
+
+test("the plan view says when the requirements wait for the owner", async () => {
+  const f = await fixture();
+  const approvals = new SqliteApprovalRepository(
+    join(mkdtempSync(join(tmpdir(), "overlord-plan-http-")), "a.db"),
+  );
+  const requirements = [{ id: "r1", text: "Login works", status: "open" }] as never[];
+  const server = createOverlordServer(f.store, { apiToken: "t" }, [
+    {
+      protectedRouter: workPlanHttp({
+        work: (id) => f.repository.getWork(id) ?? undefined,
+        plan: (workId) => ({ workId, revision: 0, tasks: [] }),
+        requirements: () => requirements,
+        planMode: () => "auto",
+        planDecision: () => undefined,
+        requirementsMode: () => "approve",
+        requirementsDecision: (workId, revision) =>
+          approvals.find(workId, "requirements", undefined, revision),
+      }),
+      close: async () => {},
+    },
+  ]);
+  await new Promise<void>((resolve) => server.server.listen(0, "127.0.0.1", resolve));
+  const address = server.server.address();
+  assert.ok(address && typeof address !== "string");
+  const url = "http://127.0.0.1:" + address.port;
+  try {
+    const work = await f.service.create({
+      prompt: "Reqs",
+      agentId: "developer",
+      workspaceId: "empty",
+      environmentId: "docker",
+      idempotencyKey: "plan-http-req",
+    });
+    const get = async () =>
+      (await (
+        await fetch(`${url}/work/${work.id}/plan`, { headers: { Authorization: "Bearer t" } })
+      ).json()) as { awaitingRequirements: boolean; requirementsRevision: number };
+    let body = await get();
+    assert.equal(body.awaitingRequirements, true);
+    approvals.record({
+      type: "approval.granted",
+      workId: work.id,
+      step: "requirements",
+      revision: body.requirementsRevision,
+      actor: "owner",
+      at: "2026-01-01T00:00:00.000Z",
+    });
+    body = await get();
+    assert.equal(body.awaitingRequirements, false);
+  } finally {
+    await server.close();
+    await f.close();
+  }
+});

@@ -92,6 +92,7 @@ export function githubProvider(
                 [
                   new PullRequestFollower(host.repository, host.followUp, host.execution, {
                     plans: host.plans,
+                    maxCorrections: (work) => host.maxCorrections?.(work),
                   }),
                   new GitHubIssueIntake(host.createWork, host.execution),
                 ],
@@ -262,7 +263,7 @@ export class LinearProvider implements Provider {
     }
   }
   async http(host: ProviderHost) {
-    const intake = createLinearIntake(host.work(), this.store, host.publishers);
+    const intake = createLinearIntake(host.work(), this.store, host.publishers, host.approvals);
     this.managed = await createManagedLinearIntegration(
       join(this.dataDir, "state.db"),
       this.dataDir,

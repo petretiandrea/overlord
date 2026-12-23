@@ -169,3 +169,40 @@ test("a manual start resolves a Profile without a rule; missing or disabled defi
 test("a Profile runtime must be an object", () => {
   assert.throws(() => profile({ runtime: "x" }), ProfileError);
 });
+
+test("a Profile may require verification before a pull request, as a boolean only", () => {
+  const base = {
+    id: "p",
+    name: "P",
+    coordinator: "planner",
+    defaultEnvironment: "docker",
+    allowedAgents: [],
+  };
+  assert.equal(validateProfile({ ...base, requireVerification: true }).requireVerification, true);
+  assert.equal(effectiveProfile(validateProfile(base)).requireVerification, false);
+  assert.throws(
+    () => validateProfile({ ...base, requireVerification: "yes" }),
+    /Invalid requireVerification/,
+  );
+});
+
+test("a Profile lists who may approve from a chat, as trimmed unique ids", () => {
+  const base = {
+    id: "p",
+    name: "P",
+    coordinator: "planner",
+    defaultEnvironment: "docker",
+    allowedAgents: [],
+  };
+  assert.deepEqual(validateProfile({ ...base, approvers: [" ana ", "ana", "bob"] }).approvers, [
+    "ana",
+    "bob",
+  ]);
+  assert.deepEqual(effectiveProfile(validateProfile(base)).approvers, []);
+  assert.throws(() => validateProfile({ ...base, approvers: [""] }), /Invalid approvers/);
+  assert.throws(() => validateProfile({ ...base, approvers: "ana" }), /Invalid approvers/);
+  assert.throws(
+    () => validateProfile({ ...base, approvers: Array.from({ length: 21 }, (_, i) => "u" + i) }),
+    /Invalid approvers/,
+  );
+});

@@ -26,7 +26,7 @@ import { SessionUnavailable, budgetExceeded, type WorkBudget } from "../domain/e
 import type { WorkMigrationRecord } from "../domain/execution-policy.js";
 import type { OrchestrationConfig } from "../domain/orchestration.js";
 import { snapshotProfile } from "../domain/profiles.js";
-import type { Work, WorkInput } from "../domain/orchestration.js";
+import type { AgentDefinition, Work, WorkInput } from "../domain/orchestration.js";
 import { blockedByFailure, selectTasksToStart } from "../domain/tasks.js";
 import type { Task, TaskPlan, TaskStatus } from "../domain/tasks.js";
 import type { TaskWorktree } from "../domain/task-prompt.js";
@@ -101,6 +101,11 @@ export interface TaskExecution {
   maxParallel?(work: Work): number | undefined;
   /** The budget in force for this Work; absent means the execution config's budget. */
   budget?(work: Work): WorkBudget | undefined;
+  /**
+   * The agent a Task runs with (ADR 0019); absent, or undefined for a Task without its own agent, means the Work's
+   * agent. It throws when the Task's agent can no longer be used, which fails that execution.
+   */
+  agent?(work: Work, task: Task): AgentDefinition | undefined;
   /**
    * Gives the Task its own worktrees before its agent starts, inside its environment (ADR 0022); absent means the
    * Task works in the Work's checkouts like any other execution.
@@ -193,7 +198,8 @@ export class ExecutionScheduler {
     };
   }
   private leaseFor(execution: ScheduledExecution): AgentLoginLease | undefined {
-    const runtime = this.repository.getWork(execution.workId)?.route.agent.runtime;
+    const work = this.repository.getWork(execution.workId);
+    const runtime = work && this.agentOf(work, execution.taskId, true).runtime;
     return this.loginLeases.find((lease) => lease.runtime === runtime);
   }
   /** Queued executions that need a held login lease stay queued, with a visible reason. */
@@ -469,7 +475,6 @@ export class ExecutionScheduler {
           .filter((execution) => execution.workId === work.id && execution.taskId)
           .map((execution) => execution.taskId),
       );
-      const runtime = work.route.agent.runtime;
       const exceeded = budgetExceeded(this.budgetOf(work), this.repository.listExecutions(work.id));
       const decision = selectTasksToStart(
         { ...plan, tasks: plan.tasks.filter((task) => !taken.has(task.id)) },
@@ -480,8 +485,8 @@ export class ExecutionScheduler {
           maxParallelTasks: this.resources.sharesWorkspace(work)
             ? (this.tasks?.maxParallel?.(work) ?? this.config.maxParallelTasks ?? 1)
             : 1,
-          codexLeaseHeld: runtime === "codex" && active.length > 0,
-          runtimeOf: () => runtime,
+          codexLeaseHeld: active.some((entry) => this.leaseFor(entry)?.runtime === "codex"),
+          runtimeOf: (task) => this.agentOf(work, task.id, true).runtime,
           budgetExceeded: exceeded,
         },
       );
@@ -548,6 +553,18 @@ export class ExecutionScheduler {
    * A finished Task execution settles its Task. A failed Task keeps the Work waiting while other Tasks can still
    * run, and needs attention only when nothing is left to start or run. Runs outside the execution claim.
    */
+  /** The agent a Task runs with. With `lenient`, an agent that cannot be resolved falls back to the Work's. */
+  private agentOf(work: Work, taskId: string | undefined, lenient = false): AgentDefinition {
+    const resolve = this.tasks?.agent;
+    if (!taskId || !resolve) return work.route.agent;
+    try {
+      const task = this.tasks!.plans.getPlan(work.id).tasks.find((entry) => entry.id === taskId);
+      return (task && resolve.call(this.tasks, work, task)) ?? work.route.agent;
+    } catch (error) {
+      if (lenient) return work.route.agent;
+      throw error;
+    }
+  }
   private budgetOf(work: Work): WorkBudget | undefined {
     return this.tasks?.budget?.(work) ?? this.config.budget;
   }
@@ -748,7 +765,12 @@ export class ExecutionScheduler {
     };
     signal.addEventListener("abort", abortRuntime, { once: true });
     try {
-      const work = this.repository.getWork(execution.workId)!;
+      const stored = this.repository.getWork(execution.workId)!;
+      // The Task's own agent applies to this run only: the stored Work keeps the agent it was routed with.
+      const work: Work = {
+        ...stored,
+        route: { ...stored.route, agent: this.agentOf(stored, execution.taskId) },
+      };
       if (recovering)
         throw new ExecutionFailure(
           "runtime",

@@ -17,6 +17,7 @@ import {
 import {
   ArchiveClosedWorkspaces,
   ExecutionFailure,
+  PROFILE_DEFAULTS,
   resolveMode,
   ScopedCredentials,
 } from "@overlord/core/domain";
@@ -56,8 +57,12 @@ import { GitCheckouts } from "@overlord/core/adapters/git-checkouts";
 import { repositoryTools } from "./repository-tools.js";
 import { WorkTools } from "./work-tools.js";
 import { EnvironmentChecks } from "./checks.js";
-import { PlanApproval, stepMode } from "./approval.js";
-import { workPlanHttp } from "./work-plan-http.js";
+import { PlanApproval, stepBlocked, stepMode } from "./approval.js";
+import { awaitingSteps, workPlanHttp, type PlanViewOptions } from "./work-plan-http.js";
+import { approvalCommandHandler } from "./approval-commands.js";
+import { planAgentProblem } from "./task-agents.js";
+import { RegistryInstructions, taskAgent } from "./registry-agents.js";
+import { ApprovalReminders } from "./approval-reminders.js";
 import { AgentStore, run } from "@overlord/core";
 import { createOverlordServer } from "./server.js";
 import { DockerExecutionBackend } from "@overlord/docker";
@@ -152,6 +157,15 @@ let providerHost!: ProviderHost;
       work: () => work,
       repository: executions,
       plans: taskPlans,
+      maxCorrections: (work) => liveProfilePolicies(profileStore, work)?.maxFeedbackCorrections,
+      approvals: approvalCommandHandler({
+        findWork: (integrationId, resource) =>
+          environmentRepository.findWork(integrationId, resource) ?? undefined,
+        approvers: (entry) => liveProfilePolicies(profileStore, entry)?.approvers ?? [],
+        awaiting: (entry) => awaitingSteps(planView(), entry),
+        record: (event) => approvalStore.record(event),
+        followUp: (id, prompt, key) => work.followUp(id, prompt, key),
+      }),
       secret: (name) => process.env[name],
       publishers,
     };
@@ -305,7 +319,11 @@ let providerHost!: ProviderHost;
       checkouts,
       (value) => createHash("sha256").update(value).digest("hex"),
     );
-    const checks = new EnvironmentChecks(executions, resources, () => activeSettings.execution);
+    const checks = new EnvironmentChecks(
+      executions,
+      resources,
+      (work) => liveProfilePolicies(profileStore, work)?.requireVerification ?? false,
+    );
     const approval = new PlanApproval((work) =>
       stepMode("publish", liveProfilePolicies(profileStore, work)?.autonomy),
     );
@@ -340,6 +358,16 @@ let providerHost!: ProviderHost;
           repositories.confirmPublished(executionId, checkoutId, signal),
         taskPlans,
         requirementStore,
+        (operations, work) =>
+          planAgentProblem(operations, work, registryStore, (entry) =>
+            profileStore.getProfile(entry.route.profileId),
+          ),
+        (entry) =>
+          stepBlocked(
+            "pr",
+            stepMode("pr", liveProfilePolicies(profileStore, entry)?.autonomy),
+            approvalStore.find(entry.id, "pr"),
+          ),
       ),
       {
         available: (work) =>
@@ -450,7 +478,7 @@ let providerHost!: ProviderHost;
         ]),
         publishers,
         new KnowledgeInstructions(
-          sharedAgents!,
+          new RegistryInstructions(sharedAgents!, registryStore),
           knowledge,
           executions,
           () => activeSettings.execution,
@@ -471,8 +499,13 @@ let providerHost!: ProviderHost;
             resolveMode("plan", liveProfilePolicies(profileStore, work)?.autonomy ?? {}),
           parallelism: (work) => liveProfilePolicies(profileStore, work)?.maxParallelTasks,
           budget: (work) => liveProfilePolicies(profileStore, work)?.budget,
+          agent: taskAgent(registryStore, (work) => profileStore.getProfile(work.route.profileId)),
           planDecision: (workId, revision) =>
             approvalStore.find(workId, "plan", undefined, revision),
+          requirementsMode: (work) =>
+            stepMode("requirements", liveProfilePolicies(profileStore, work)?.autonomy),
+          requirementsDecision: (workId, revision) =>
+            approvalStore.find(workId, "requirements", undefined, revision),
         }),
       );
     }
@@ -535,13 +568,7 @@ const { server, executionServer, close } = createOverlordServer(
     },
     { protectedRouter: stepDecisionsHttp(work, approvalStore), close: async () => {} },
     {
-      protectedRouter: workPlanHttp({
-        work: (id) => environmentRepository.getWork(id) ?? undefined,
-        plan: (workId) => taskPlans.getPlan(workId),
-        requirements: (workId) => requirementStore.list(workId),
-        planMode: (work) => stepMode("plan", liveProfilePolicies(profileStore, work)?.autonomy),
-        planDecision: (workId, revision) => approvalStore.find(workId, "plan", undefined, revision),
-      }),
+      protectedRouter: workPlanHttp(planView()),
       close: async () => {},
     },
     { protectedRouter: profilesHttp(profileStore), close: async () => {} },
@@ -615,7 +642,64 @@ if (executionServer && executionPort !== undefined)
   executionServer.listen(executionPort, process.env.OVERLORD_EXECUTION_HOST ?? host, () =>
     console.log("Overlord execution endpoint listening on port " + executionPort),
   );
+/** What the owner is asked about a Work: the plan and requirements, with the modes and decisions in force. */
+function planView(): PlanViewOptions {
+  return {
+    work: (id) => environmentRepository.getWork(id) ?? undefined,
+    plan: (workId) => taskPlans.getPlan(workId),
+    requirements: (workId) => requirementStore.list(workId),
+    planMode: (entry) => stepMode("plan", liveProfilePolicies(profileStore, entry)?.autonomy),
+    planDecision: (workId, revision) => approvalStore.find(workId, "plan", undefined, revision),
+    requirementsMode: (entry) =>
+      stepMode("requirements", liveProfilePolicies(profileStore, entry)?.autonomy),
+    requirementsDecision: (workId, revision) =>
+      approvalStore.find(workId, "requirements", undefined, revision),
+  };
+}
+
+const reminders = new ApprovalReminders({
+  openWorks: () =>
+    environmentRepository
+      .listWorks()
+      .filter((entry) => ["open", "in_progress", "waiting"].includes(entry.status)),
+  plan: (workId) => taskPlans.getPlan(workId),
+  planMode: (entry) => stepMode("plan", liveProfilePolicies(profileStore, entry)?.autonomy),
+  planDecision: (workId, revision) => approvalStore.find(workId, "plan", undefined, revision),
+  afterMs: (entry) =>
+    liveProfilePolicies(profileStore, entry)?.reminderAfterMs ?? PROFILE_DEFAULTS.reminderAfterMs,
+  state: {
+    get: (workId, revision) => approvalStore.reminderState(workId, "plan", revision),
+    save: (workId, revision, state) =>
+      approvalStore.saveReminderState(workId, "plan", revision, state),
+  },
+  remind: async (entry, body, key) => {
+    const publisher = publishers.get(entry.integrationId);
+    if (!publisher?.supports("resource.comment"))
+      throw new Error("No publisher can comment on this Work");
+    await publisher.publish(
+      {
+        id: key,
+        integrationId: entry.integrationId,
+        workId: entry.id,
+        executionId: environmentRepository.listExecutions(entry.id).at(-1)?.id ?? "",
+        kind: "resource.comment",
+        target: {
+          provider: entry.resource.provider,
+          type: entry.resource.type,
+          id: entry.resource.id,
+        },
+        idempotencyKey: key,
+        attributes: { body },
+      },
+      AbortSignal.timeout(30000),
+    );
+  },
+});
+const reminderTimer = setInterval(() => void reminders.tick().catch(() => {}), 10 * 60 * 1000);
+reminderTimer.unref();
+
 async function shutdown() {
+  clearInterval(reminderTimer);
   stopProviders();
   await close();
   environmentRepository.close();

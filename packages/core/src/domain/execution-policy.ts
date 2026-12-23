@@ -183,8 +183,6 @@ export interface ExecutionConfig {
   detectToolchains?: boolean;
   allowedActions: readonly string[];
   allowedCredentials: readonly string[];
-  /** When true, PRs need Overlord-run verification passing on the current HEAD. */
-  requireVerification?: boolean;
   /** Max times review/CI events on a PR may reopen a Work (default 3). */
   maxFollowUps?: number;
   /** GitHub logins whose PR feedback may start work; empty means repository members only (ADR 0021). */

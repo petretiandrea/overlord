@@ -1,0 +1,97 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import type {
+  Profile,
+  RegistryAgent,
+  RegistrySkill,
+  RegistryTool,
+  Task,
+  Work,
+} from "@overlord/core/domain";
+import {
+  RegistryInstructions,
+  registryAgentDefinition,
+  taskAgent,
+} from "../src/registry-agents.js";
+
+const skill: RegistrySkill = {
+  kind: "skill",
+  id: "style",
+  version: 1,
+  state: "active",
+  name: "Style",
+  description: "d",
+  body: "Prefer small functions.",
+};
+const agent = (state: RegistryAgent["state"]): RegistryAgent => ({
+  kind: "agent",
+  id: "rev",
+  version: 2,
+  state,
+  name: "Reviewer",
+  role: "reviewer",
+  runtime: "claude",
+  model: "opus",
+  effort: "high",
+  instructions: "Review the diff.",
+  capabilities: ["review"],
+  skills: [{ id: "style", version: 1 }],
+  tools: [],
+});
+const registry = (entity?: RegistryAgent) => ({
+  get: () => entity,
+  list: (kind: "skill" | "tool"): (RegistrySkill | RegistryTool)[] =>
+    kind === "skill" ? [skill] : [],
+});
+const profile = (allowedAgents: string[]) =>
+  ({ id: "p", coordinator: "planner", allowedAgents }) as unknown as Profile;
+const work = { route: { profileId: "p" } } as unknown as Work;
+const task = (withAgent = true) =>
+  ({ id: "t", ...(withAgent && { agentRef: { id: "rev", version: 2 } }) }) as unknown as Task;
+
+test("a registry agent becomes the definition the runtimes already understand", () => {
+  assert.deepEqual(registryAgentDefinition(agent("active")), {
+    id: "rev",
+    name: "Reviewer",
+    version: 2,
+    runtime: "claude",
+    instructionsRef: "registry:rev:2",
+    capabilities: ["review"],
+    settings: { model: "opus", effort: "high" },
+  });
+});
+
+test("a Task without an agent keeps the Work's; a draft, missing or disallowed one fails", () => {
+  const resolve = (entity: RegistryAgent | undefined, allowed: string[]) =>
+    taskAgent(registry(entity), () => profile(allowed))(work, task());
+  assert.equal(taskAgent(registry(), () => profile([]))(work, task(false)), undefined);
+  assert.equal(resolve(agent("active"), ["rev"])!.id, "rev");
+  assert.equal(resolve(agent("retired"), ["rev"])!.id, "rev", "a retired version still finishes");
+  assert.throws(() => resolve(agent("draft"), ["rev"]), /cannot be used/);
+  assert.throws(() => resolve(undefined, ["rev"]), /cannot be used/);
+  assert.throws(() => resolve(agent("active"), []), /cannot be used/);
+});
+
+test("registry instructions are the agent's text and skills; other references go to the base", async () => {
+  const base = { load: async () => "from base" };
+  const instructions = new RegistryInstructions(base, registry(agent("active")));
+  const viaRegistry = {
+    route: { agent: registryAgentDefinition(agent("active")) },
+  } as unknown as Work;
+  const text = await instructions.load(viaRegistry, new AbortController().signal);
+  assert.match(text, /Review the diff\./);
+  assert.match(text, /## Skill: Style\nPrefer small functions\./);
+  const plain = {
+    route: { agent: { ...registryAgentDefinition(agent("active")), instructionsRef: "x.md" } },
+  } as unknown as Work;
+  assert.equal(await instructions.load(plain, new AbortController().signal), "from base");
+  const tampered = {
+    route: {
+      agent: { ...registryAgentDefinition(agent("active")), instructionsRef: "registry:rev:9" },
+    },
+  } as unknown as Work;
+  await assert.rejects(
+    instructions.load(tampered, new AbortController().signal),
+    /Pinned registry agent unavailable/,
+  );
+});
