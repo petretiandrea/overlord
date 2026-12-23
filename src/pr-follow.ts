@@ -7,6 +7,7 @@ import {
   type ExecutionConfig,
   type FeedbackSignal,
   type SignalKind,
+  type Work,
 } from "@overlord/core/domain";
 import type { SqliteTaskRepository } from "@overlord/core/adapters/sqlite-tasks";
 import type { SqliteExecutionRepository } from "@overlord/core/adapters/sqlite-executions";
@@ -29,6 +30,8 @@ export class PullRequestFollower {
     private readonly options: {
       /** When present, trusted feedback becomes a correction Task and untrusted senders never start work. */
       plans?: SqliteTaskRepository;
+      /** Correction Tasks a Work may get from feedback (ADR 0021); absent means `maxFollowUps` of the config. */
+      maxCorrections?: (work: Work) => number | undefined;
       newId?: () => string;
       now?: () => Date;
     } = {},
@@ -43,7 +46,7 @@ export class PullRequestFollower {
     if (!found) return { status: "ignored", reason: "no work owns this pull request" };
     const { work, index } = found;
     const plans = this.options.plans;
-    if (plans) return this.handleSignal(plans, work.id, event, delivery, payload, prompt);
+    if (plans) return this.handleSignal(plans, work, event, delivery, payload, prompt);
     const limit = this.config().maxFollowUps ?? 3;
     if ((work.pullRequests![index].followUps ?? 0) >= limit)
       return { status: "ignored", reason: "follow-up limit reached", workId: work.id };
@@ -67,17 +70,18 @@ export class PullRequestFollower {
   /** ADR 0021: the signal is trusted or it is ignored; a trusted one becomes a correction Task. */
   private async handleSignal(
     plans: SqliteTaskRepository,
-    workId: string,
+    work: Work,
     event: string,
     delivery: string,
     payload: Payload,
     prompt: string,
   ): Promise<FollowResult> {
+    const workId = work.id;
     const signal = this.signal(event, delivery, payload, prompt);
     if (!isTrustedSender(signal, { owners: this.config().feedbackOwners ?? [] }))
       return { status: "ignored", reason: "untrusted sender", workId };
     const now = (this.options.now ?? (() => new Date()))().toISOString();
-    const cap = this.config().maxFollowUps ?? 3;
+    const cap = this.options.maxCorrections?.(work) ?? this.config().maxFollowUps ?? 3;
     const current = plans.getPlan(workId);
     const result = planCorrection(current, signal, {
       now,

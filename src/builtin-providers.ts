@@ -92,6 +92,7 @@ export function githubProvider(
                 [
                   new PullRequestFollower(host.repository, host.followUp, host.execution, {
                     plans: host.plans,
+                    maxCorrections: (work) => host.maxCorrections?.(work),
                   }),
                   new GitHubIssueIntake(host.createWork, host.execution),
                 ],
