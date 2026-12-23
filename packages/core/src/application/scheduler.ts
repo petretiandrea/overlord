@@ -94,6 +94,8 @@ export interface TaskExecution {
   plans: TaskPlanStore;
   /** The prompt of one Task (rules excluded: they travel as the instructions). */
   context(work: Work, task: Task, plan: TaskPlan, worktrees: readonly TaskWorktree[]): string;
+  /** False while the plan may not run yet (for example, it awaits approval); absent means it may. */
+  mayStart?(work: Work, plan: TaskPlan): boolean;
   /**
    * Gives the Task its own worktrees before its agent starts, inside its environment (ADR 0022); absent means the
    * Task works in the Work's checkouts like any other execution.
@@ -462,6 +464,7 @@ export class ExecutionScheduler {
       if (!openStates.includes(work.status)) continue;
       const plan = plans.getPlan(work.id);
       if (plan.tasks.length === 0) continue;
+      if (this.tasks?.mayStart && !this.tasks.mayStart(work, plan)) continue;
       const taken = new Set(
         active
           .filter((execution) => execution.workId === work.id && execution.taskId)

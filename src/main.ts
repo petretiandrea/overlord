@@ -458,6 +458,10 @@ let providerHost!: ProviderHost;
           goal: (workId) => executions.listInputs(workId)[0]?.input ?? "",
           workspace: (workId) => resources.workspace(workId),
           checkouts,
+          // Interim: the legacy flag stands in for the Profile's `plan` mode until the Profile replaces the Binding.
+          planMode: () => (settings.execution.requirePlanApproval ? "approve" : "auto"),
+          planDecision: (workId, revision) =>
+            approvalStore.find(workId, "plan", undefined, revision),
         }),
       );
     }
