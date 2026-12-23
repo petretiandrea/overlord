@@ -95,7 +95,7 @@ export async function acceptDelivery(
     agentId: source.agentId,
     environmentId: source.environmentId,
     workspaceId: source.workspaceId,
-    bindingId: source.bindingId,
+    profileId: source.profileId,
     idempotencyKey: `wh-${source.id}-${createHash("sha256").update(identity).digest("hex").slice(0, 40)}`,
     repositoryHints: source.repositoryHints,
     reply: replyFromConfig(source.reply),

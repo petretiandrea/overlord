@@ -8,7 +8,7 @@ import { SqliteExecutionRepository } from "@overlord/core/adapters/sqlite-execut
 import { DirectoryWorkspaces } from "@overlord/core/adapters/directory-workspaces";
 import { DockerExecutionBackend } from "@overlord/docker";
 import { LinearStore } from "@overlord/linear";
-import { FileBindingConfigurationStore } from "../../src/orchestration-config-store.js";
+import { FileConfigurationStore } from "../../src/orchestration-config-store.js";
 import { orchestrationConfigSchema } from "../../src/orchestration-config.js";
 import { BackendCatalog } from "../../src/backend-catalog.js";
 import { UnifiedWorkService } from "../../src/unified-work.js";
@@ -41,22 +41,15 @@ export async function fixture(executionOverrides: Record<string, unknown> = {}) 
   });
   raw.integrations[0].id = "linear:org";
   raw.integrations[0].eventTypes = ["work.requested", "input.received", "work.cancel.requested"];
-  raw.bindings = [
-    {
-      ...raw.bindings[0],
-      integrationId: "linear:org",
-      workspaceId: "empty",
-      environmentId: "docker",
-      match: {},
-    },
-  ];
+  raw.profiles = [{ ...raw.profiles[0], defaultEnvironment: "docker" }];
+  raw.intakeRules = [{ ...raw.intakeRules[0], integrationId: "linear:org", match: {} }];
   const settings = orchestrationConfigSchema.parse({
     ...raw,
     environmentManagement: { enabled: true },
     execution: { enabled: true, allowedCredentials: ["linear.write"], ...executionOverrides },
   });
   await writeFile(path, JSON.stringify(settings));
-  const configuration = new FileBindingConfigurationStore(path, settings);
+  const configuration = new FileConfigurationStore(path, settings);
   const repository = new SqliteExecutionRepository(database);
   const store = new AgentStore(database);
   const linearStore = new LinearStore(database);

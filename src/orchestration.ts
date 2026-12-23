@@ -3,7 +3,7 @@ import { type EnvironmentService, type ExecutionScheduler } from "@overlord/core
 import { EnvironmentError } from "@overlord/core/domain";
 import { SqliteIngestionRepository } from "@overlord/core/adapters/sqlite-ingestion";
 import { orchestrationConfigSchema } from "./orchestration-config.js";
-import type { BindingConfigurationStore } from "./orchestration-config-store.js";
+import type { ConfigurationStore } from "./orchestration-config-store.js";
 import { ZodError } from "zod";
 
 /** Authenticated V2 operations; scheduling, remote compute and retention remain opt-in. */
@@ -13,10 +13,10 @@ export function createOrchestrationIntegration(
   resources?: EnvironmentService,
   scheduler?: ExecutionScheduler,
   persistence?: SqliteIngestionRepository,
-  configurationStore?: BindingConfigurationStore,
+  configurationStore?: ConfigurationStore,
   agentCatalog?: {
     assertCanDelete(id: string): void;
-    usage(id: string): { bindings: number; works: number };
+    usage(id: string): { profiles: number; works: number };
   },
 ) {
   let settings = orchestrationConfigSchema.parse(input);
@@ -31,28 +31,6 @@ export function createOrchestrationIntegration(
     await refreshConfiguration();
     response.json({ configuration: settings, editable: Boolean(configurationStore) });
   });
-  for (const method of ["put", "delete"] as const) {
-    protectedRouter[method]("/orchestration/bindings/:id", async (request, response) => {
-      if (!configurationStore) {
-        response.status(503).json({ error: "Binding configuration is read-only" });
-        return;
-      }
-      if (
-        !Number.isSafeInteger(request.body?.expectedRevision) ||
-        request.body.expectedRevision < 1
-      ) {
-        response.status(400).json({ error: "expectedRevision required" });
-        return;
-      }
-      settings = await configurationStore.update(
-        String(request.params.id),
-        method === "delete" ? null : request.body.binding,
-        request.body.expectedRevision,
-      );
-      response.json({ configuration: settings, editable: true });
-    });
-  }
-
   protectedRouter.get("/orchestration/status", (_request, response) => {
     response.json({
       phase: 4,
@@ -239,13 +217,13 @@ export function createOrchestrationIntegration(
       response.status(503).json({ error: "Execution disabled" });
       return;
     }
-    if (typeof request.body?.bindingId !== "string") {
-      response.status(400).json({ error: "bindingId required" });
+    if (typeof request.body?.profileId !== "string") {
+      response.status(400).json({ error: "profileId required" });
       return;
     }
     try {
       await refreshConfiguration();
-      scheduler.migrateWork(String(request.params.id), request.body.bindingId, settings);
+      scheduler.migrateWork(String(request.params.id), request.body.profileId, settings);
       response.json({ migrated: true });
     } catch (error) {
       next(error);
@@ -270,7 +248,7 @@ export function createOrchestrationIntegration(
         else if (command === "close") scheduler.closeWork(id);
         else {
           // A retry after the environment was fixed must not replay the stale copy the Work kept:
-          // re-snapshot from the Work's own binding (migration reopens the Work), else plain retry.
+          // re-snapshot from the Work's own Profile (migration reopens the Work), else plain retry.
           const work = repository.getWork(id);
           if (work && work.status !== "waiting") {
             await refreshConfiguration();
@@ -279,11 +257,11 @@ export function createOrchestrationIntegration(
             );
             if (current && current.version !== work.route.environment.version)
               try {
-                scheduler.migrateWork(id, work.route.bindingId, settings);
+                scheduler.migrateWork(id, work.route.profileId, settings);
                 response.status(202).json({ accepted: true });
                 return;
               } catch {
-                // No matching binding (e.g. a manual request): fall through to a plain retry.
+                // No matching Profile (e.g. a manual request): fall through to a plain retry.
               }
           }
           scheduler.retryWork(id);
@@ -327,7 +305,7 @@ export function createOrchestrationIntegration(
   protectedRouter.use(errors);
   return {
     beforeDeleteAgent: (id: string) => agentCatalog?.assertCanDelete(id),
-    agentUsage: (id: string) => agentCatalog?.usage(id) ?? { bindings: 0, works: 0 },
+    agentUsage: (id: string) => agentCatalog?.usage(id) ?? { profiles: 0, works: 0 },
     protectedRouter,
     start: async () => {
       if (!resources || timer) return;

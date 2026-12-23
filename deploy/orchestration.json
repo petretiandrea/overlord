@@ -42,7 +42,6 @@
       "network": "egress"
     }
   ],
-  "bindings": [],
   "execution": {
     "enabled": true,
     "allowNetworkEgress": true,

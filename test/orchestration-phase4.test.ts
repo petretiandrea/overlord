@@ -5,11 +5,19 @@ import { mkdtemp, rm, writeFile, open } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { EnvironmentService, IngestEvent } from "@overlord/core/application";
-import { ArchiveClosedWorkspaces, type Work } from "@overlord/core/domain";
+import { ArchiveClosedWorkspaces, validateProfile, type Work } from "@overlord/core/domain";
 import { SqliteEnvironmentRepository } from "@overlord/core/adapters/sqlite-environments";
-import { FileBindingConfigurationStore } from "../src/orchestration-config-store.js";
-import { orchestrationConfigSchema } from "../src/orchestration-config.js";
-import { config, event, MemoryIngestionRepository } from "./fixtures/orchestration.js";
+import { FileConfigurationStore } from "../src/orchestration-config-store.js";
+import {
+  orchestrationConfigSchema,
+  type OrchestrationSettings,
+} from "../src/orchestration-config.js";
+import {
+  config,
+  event,
+  MemoryIngestionRepository,
+  profileRuntime,
+} from "./fixtures/orchestration.js";
 import {
   FakeBackend,
   FakeWorkspaces,
@@ -20,12 +28,14 @@ const signal = () => AbortSignal.timeout(10000);
 function fixture() {
   const source = new MemoryIngestionRepository();
   const settings = config();
-  settings.bindings[0].policies.environmentLifecycle = {
-    mode: "persistent",
-    persistent: { key: "scope", principalId: "developer" },
-    idleTimeoutMs: 1000,
-    maxLifetimeMs: 10000,
-  };
+  profileRuntime(settings, {
+    environmentLifecycle: {
+      mode: "persistent",
+      persistent: { key: "scope", principalId: "developer" },
+      idleTimeoutMs: 1000,
+      maxLifetimeMs: 10000,
+    },
+  });
   new IngestEvent(source, settings, randomUUID).execute(event());
   const work = source.works[0];
   const repository = new MemoryEnvironmentRepository();
@@ -172,7 +182,7 @@ test("SQLite independent connections arbitrate scope claims and preserve them th
   }
 });
 
-test("retention requires terminal closure time and no live compute; binding override takes precedence", () => {
+test("retention requires terminal closure time and no live compute; the Profile override takes precedence", () => {
   const { work } = fixture();
   const workspace = {
     id: "ws",
@@ -195,39 +205,40 @@ test("retention requires terminal closure time and no live compute; binding over
   );
 });
 
-test("binding store CAS, concurrent writers and pinned Work snapshots", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "overlord-binding-store-"));
+test("configuration store CAS, concurrent writers and pinned Work snapshots", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "overlord-config-store-"));
   const path = join(directory, "orchestration.json");
   const settings = orchestrationConfigSchema.parse(config());
   await writeFile(path, JSON.stringify(settings));
-  const store = new FileBindingConfigurationStore(path, settings);
-  const other = new FileBindingConfigurationStore(path, settings);
+  const store = new FileConfigurationStore(path, settings);
+  const other = new FileConfigurationStore(path, settings);
   const repository = new MemoryIngestionRepository();
   const ingest = new IngestEvent(repository, settings, randomUUID);
   ingest.execute(event());
+  const change = (settings: OrchestrationSettings) => {
+    settings.environments[0].version++;
+  };
   try {
-    const binding = { ...settings.bindings[0], priority: 200 };
     const results = await Promise.allSettled([
-      store.update(binding.id, binding, 1),
-      other.update(binding.id, binding, 1),
+      store.updateRouting(change, 1),
+      other.updateRouting(change, 1),
     ]);
     assert.equal(results.filter((result) => result.status === "fulfilled").length, 1);
     assert.equal((await store.load()).revision, 2);
-    await assert.rejects(store.update(binding.id, binding, 1), /revision changed/);
+    await assert.rejects(store.updateRouting(change, 1), /revision changed/);
     ingest.replaceConfiguration(await store.load());
     ingest.execute(event({ id: "next", providerEventId: "next" }));
     assert.equal(repository.works.length, 1);
-    assert.equal(repository.works[0].route.bindingVersion, 1);
-    await assert.rejects(store.update("wrong", binding, 2), /ID must match/);
+    assert.equal(repository.works[0].route.profileVersion, 1);
     const lock = await open(`${path}.lock`, "wx");
     try {
-      await assert.rejects(store.update(binding.id, binding, 2), /writer lock/);
+      await assert.rejects(store.updateRouting(change, 2), /writer lock/);
     } finally {
       await lock.close();
       await rm(`${path}.lock`);
     }
-    const next = await store.update(binding.id, null, 2);
-    assert.equal(next.bindings.length, 1);
+    const next = await store.updateRouting(change, 2);
+    assert.equal(next.revision, 3);
     await writeFile(
       path,
       JSON.stringify({ ...next, execution: { ...next.execution, allowNetworkEgress: true } }),
@@ -238,18 +249,19 @@ test("binding store CAS, concurrent writers and pinned Work snapshots", async ()
   }
 });
 
-test("phase 4 configuration validates scoped lifetime and remote provider pairing", () => {
+test("a Profile validates scoped lifetime; remote backends need a matching workspace provider", () => {
+  const lifecycle = { mode: "persistent", idleTimeoutMs: 1000, maxLifetimeMs: 10000 };
+  const profile = (environmentLifecycle: Record<string, unknown>) =>
+    validateProfile({ ...config().profiles[0], runtime: { environmentLifecycle } });
+  assert.throws(() => profile(lifecycle), /Persistent requires/);
+  const scoped = { ...lifecycle, persistent: { key: "scope", principalId: "principal" } };
+  assert.equal(profile(scoped).runtime?.environmentLifecycle?.mode, "persistent");
+  assert.throws(() => profile({ ...scoped, maxLifetimeMs: 2592000001 }), /Persistent requires/);
+  assert.throws(
+    () => profile({ ...scoped, mode: "per_work" }),
+    /Persistent scope requires persistent mode/,
+  );
   const settings = orchestrationConfigSchema.parse(config());
-  settings.bindings[0].policies.environmentLifecycle.mode = "persistent";
-  assert.equal(orchestrationConfigSchema.safeParse(settings).success, false);
-  settings.bindings[0].policies.environmentLifecycle.persistent = {
-    key: "scope",
-    principalId: "principal",
-  };
-  assert.equal(orchestrationConfigSchema.safeParse(settings).success, true);
-  settings.bindings[0].policies.environmentLifecycle.maxLifetimeMs = 2592000001;
-  assert.equal(orchestrationConfigSchema.safeParse(settings).success, false);
-  settings.bindings[0].policies.environmentLifecycle.maxLifetimeMs = 10000;
   settings.sshBackends = [
     {
       id: "remote",

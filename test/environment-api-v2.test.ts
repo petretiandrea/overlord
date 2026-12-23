@@ -8,7 +8,7 @@ import { AgentStore } from "@overlord/core";
 import { IngestEvent, EnvironmentService } from "@overlord/core/application";
 import { SqliteEnvironmentRepository } from "@overlord/core/adapters/sqlite-environments";
 import { createOrchestrationIntegration } from "../src/orchestration.js";
-import { FileBindingConfigurationStore } from "../src/orchestration-config-store.js";
+import { FileConfigurationStore } from "../src/orchestration-config-store.js";
 import { orchestrationConfigSchema } from "../src/orchestration-config.js";
 import { createOverlordServer } from "../src/server.js";
 import { config, event } from "./fixtures/orchestration.js";
@@ -39,7 +39,7 @@ test("phase 2 API authenticates allocations/releases, exposes durable resources,
     resources,
     undefined,
     undefined,
-    new FileBindingConfigurationStore(configPath, settings),
+    new FileConfigurationStore(configPath, settings),
   );
   const app = createOverlordServer(store, { apiToken: "admin" }, [extension]);
   try {
@@ -105,7 +105,6 @@ test("phase 2 API authenticates allocations/releases, exposes durable resources,
       ["GET", "/orchestration/configuration"],
       ["GET", "/orchestration/scopes"],
       ["GET", "/orchestration/workspaces"],
-      ["PUT", "/orchestration/bindings/alpha"],
       ["POST", "/orchestration/scopes/release"],
       ["POST", `/orchestration/works/${workId}/archive`],
       [
@@ -115,36 +114,11 @@ test("phase 2 API authenticates allocations/releases, exposes durable resources,
     ]) {
       assert.equal((await fetch(`${base}${endpoint}`, { method })).status, 401);
     }
-    const update = (body: unknown) =>
-      fetch(`${base}/orchestration/bindings/alpha`, {
-        method: "PUT",
-        headers,
-        body: JSON.stringify(body),
-      });
-    assert.equal((await update({})).status, 400);
-    assert.equal(
-      (
-        await update({
-          expectedRevision: 1,
-          binding: { ...settings.bindings[0], agentId: "missing" },
-        })
-      ).status,
-      422,
-    );
-    assert.equal(
-      (await update({ expectedRevision: 1, binding: { ...settings.bindings[0], priority: 101 } }))
-        .status,
-      200,
-    );
-    assert.equal(
-      (await update({ expectedRevision: 1, binding: settings.bindings[0] })).status,
-      409,
-    );
     const current = await (await fetch(`${base}/orchestration/configuration`, { headers })).json();
-    assert.equal(current.configuration.revision, 2);
+    assert.equal(current.configuration.revision, 1);
     assert.equal(current.editable, true);
     const pinned = await (await fetch(`${base}/orchestration/works/${workId}`, { headers })).json();
-    assert.equal(pinned.work.route.bindingVersion, 1);
+    assert.equal(pinned.work.route.profileVersion, 1);
     assert.equal(
       (await (await fetch(`${base}/orchestration/workspaces`, { headers })).json()).length,
       1,

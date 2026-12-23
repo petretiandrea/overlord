@@ -11,7 +11,7 @@ export type CreateWork = (request: {
   agentId: string;
   environmentId: string;
   workspaceId?: string;
-  bindingId?: string;
+  profileId?: string;
   idempotencyKey: string;
   repositoryHints?: string[];
   reply?: WorkReply;
@@ -65,7 +65,7 @@ export class GitHubIssueIntake {
       agentId: channel.agentId,
       environmentId: channel.environmentId,
       workspaceId: channel.workspaceId,
-      bindingId: channel.bindingId,
+      profileId: channel.profileId,
       idempotencyKey: safeKey("gh-" + delivery),
       repositoryHints: [`https://github.com/${repository}.git`],
       reply: channel.reply === false ? undefined : githubReply(repository, Number(issue.number)),
@@ -169,7 +169,7 @@ export function slackHttp(options: {
         agentId: channel.agentId,
         environmentId: channel.environmentId,
         workspaceId: channel.workspaceId,
-        bindingId: channel.bindingId,
+        profileId: channel.profileId,
         idempotencyKey: safeKey("slack-" + String(body.event_id ?? event.ts)),
         reply:
           channel.reply === false || !options.botToken

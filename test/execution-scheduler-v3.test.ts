@@ -10,6 +10,7 @@ import {
 } from "@overlord/core/application";
 import {
   defaultExecutionConfig,
+  defaultPolicySet,
   ExecutionFailure,
   type ExecutionSession,
   type ScheduledExecution,
@@ -19,7 +20,12 @@ import {
   type Task,
   type TaskPlan,
 } from "@overlord/core/domain";
-import { config, event, MemoryIngestionRepository } from "./fixtures/orchestration.js";
+import {
+  config,
+  event,
+  MemoryIngestionRepository,
+  profileRuntime,
+} from "./fixtures/orchestration.js";
 import { FakeBackend, FakeWorkspaces } from "./fixtures/environments.js";
 import { FakeRuntime, MemoryExecutionRepository } from "./fixtures/executions.js";
 
@@ -30,7 +36,9 @@ function fixture(
   let now = Date.now();
   const source = new MemoryIngestionRepository();
   const settings = config();
-  settings.bindings[0].policies.environmentLifecycle.mode = mode;
+  profileRuntime(settings, {
+    environmentLifecycle: { ...defaultPolicySet.environmentLifecycle, mode },
+  });
   new IngestEvent(source, settings, randomUUID).execute(event());
   const repository = new MemoryExecutionRepository();
   const work = source.works[0];
@@ -436,14 +444,14 @@ test("run deadline terminates compute even if runtime fails to settle its promis
   }
 });
 
-test("explicit binding migration preserves Work/input history, invalidates native handle and rejects checkout changes", async () => {
+test("explicit Profile migration preserves Work/input history, invalidates native handle and rejects checkout changes", async () => {
   const f = fixture();
   try {
     await step(f.scheduler);
     const original = f.repository.getWork(f.work.id)!;
     const updated = config();
     updated.environments[0].version = 2;
-    updated.bindings[0].version = 2;
+    updated.profiles[0].version = 2;
     f.scheduler.migrateWork(f.work.id, "alpha", updated);
     assert.equal(f.repository.getWork(f.work.id)?.id, original.id);
     assert.equal(f.repository.getExecutionSession(f.work.id).consumedThrough, 1);

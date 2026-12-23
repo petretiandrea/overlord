@@ -1,6 +1,6 @@
 import Database from "better-sqlite3";
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import type { AgentStore } from "../agents.js";
 import type { AgentInstructions } from "../application/scheduler.js";
@@ -14,6 +14,8 @@ import {
 /** One identity catalog; immutable execution versions are snapshots, not another registry. */
 export class SharedAgentCatalog implements AgentInstructions {
   private readonly db: Database.Database;
+  /** Profiles that name an agent as coordinator or allowed agent; set once the Profile store exists. */
+  profiles?: () => { coordinator: string; allowedAgents: readonly string[] }[];
   constructor(
     databasePath: string,
     private readonly store: AgentStore,
@@ -90,10 +92,9 @@ export class SharedAgentCatalog implements AgentInstructions {
     return row.instructions;
   }
   usage(id: string) {
-    const configuration = JSON.parse(readFileSync(this.configurationPath, "utf8")) as {
-      bindings: { agentId: string }[];
-    };
-    const bindings = configuration.bindings.filter((binding) => binding.agentId === id).length;
+    const profiles = (this.profiles?.() ?? []).filter(
+      (profile) => profile.coordinator === id || profile.allowedAgents.includes(id),
+    ).length;
     const hasWorks = this.db
       .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='orchestration_works'")
       .get();
@@ -106,7 +107,7 @@ export class SharedAgentCatalog implements AgentInstructions {
             .get(id) as { count: number }
         ).count
       : 0;
-    return { bindings, works };
+    return { profiles, works };
   }
   assertCanDelete(id: string) {
     if (existsSync(`${this.configurationPath}.lock`))
@@ -115,10 +116,10 @@ export class SharedAgentCatalog implements AgentInstructions {
         "Agent configuration update in progress; retry deletion",
       );
     const usage = this.usage(id);
-    if (usage.bindings || usage.works)
+    if (usage.profiles || usage.works)
       throw new EnvironmentError(
         "conflict",
-        "Agent used by rules or Works; disable it or remove unused rules first",
+        "Agent used by Profiles or Works; disable it or remove it from unused Profiles first",
       );
   }
   close() {

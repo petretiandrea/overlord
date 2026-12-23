@@ -1,7 +1,12 @@
 import { open, readFile, rename, unlink } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import { EnvironmentError, type AgentDefinition } from "@overlord/core/domain";
+import {
+  EnvironmentError,
+  type AgentDefinition,
+  type IntakeRule,
+  type Profile,
+} from "@overlord/core/domain";
 import {
   automationKeys,
   orchestrationConfigSchema,
@@ -18,21 +23,16 @@ const frozen = (settings: OrchestrationSettings) => ({
   ),
 });
 
-export interface BindingConfigurationStore {
+export interface ConfigurationStore {
   load(): Promise<OrchestrationSettings>;
-  update(
-    id: string,
-    binding: unknown | null,
-    expectedRevision: number,
-  ): Promise<OrchestrationSettings>;
   updateRouting?(
     change: (settings: OrchestrationSettings) => void,
     expectedRevision: number,
   ): Promise<OrchestrationSettings>;
 }
 
-/** Only routing bindings may change without restarting runtime/security adapters. */
-export class FileBindingConfigurationStore implements BindingConfigurationStore {
+/** Only definitions (workspaces, environments) may change without restarting runtime/security adapters. */
+export class FileConfigurationStore implements ConfigurationStore {
   private current: OrchestrationSettings;
   /** Called after a change was saved, so running components can adopt the live-editable parts. */
   onChange?: (settings: OrchestrationSettings) => void;
@@ -40,8 +40,13 @@ export class FileBindingConfigurationStore implements BindingConfigurationStore 
     private readonly path: string,
     private readonly startup: OrchestrationSettings,
     private readonly agents?: () => AgentDefinition[],
+    /** Profiles and Intake rules live in their own versioned store; every read sees their latest versions. */
+    private readonly routes?: () => { profiles: Profile[]; intakeRules: IntakeRule[] },
   ) {
-    this.current = startup;
+    this.current = this.withRoutes(startup);
+  }
+  private withRoutes(settings: OrchestrationSettings): OrchestrationSettings {
+    return this.routes ? { ...settings, ...structuredClone(this.routes()) } : settings;
   }
   peek() {
     return structuredClone(this.current);
@@ -60,8 +65,14 @@ export class FileBindingConfigurationStore implements BindingConfigurationStore 
       Object.fromEntries(
         Object.entries(frozen(settings)).filter(
           ([key]) =>
-            !["bindings", "revision", "integrations", "workspaces", "environments"].includes(key) &&
-            !(this.agents && key === "agents"),
+            ![
+              "profiles",
+              "intakeRules",
+              "revision",
+              "integrations",
+              "workspaces",
+              "environments",
+            ].includes(key) && !(this.agents && key === "agents"),
         ),
       );
     if (!isDeepStrictEqual(globals(current), globals(this.startup)))
@@ -69,25 +80,8 @@ export class FileBindingConfigurationStore implements BindingConfigurationStore 
         "conflict",
         "Restart required for definition, backend or security changes",
       );
-    this.current = current;
-    return current;
-  }
-  async update(id: string, input: unknown | null, expectedRevision: number) {
-    return this.updateRouting((current) => {
-      const existing = current.bindings.find((binding) => binding.id === id);
-      if (input === null && !existing) throw new EnvironmentError("not_found", "Binding not found");
-      if (
-        input !== null &&
-        (!input || typeof input !== "object" || (input as { id?: unknown }).id !== id)
-      )
-        throw new EnvironmentError("policy_denied", "Binding ID must match route");
-      current.bindings = current.bindings.filter((binding) => binding.id !== id);
-      if (input !== null)
-        current.bindings.push({
-          ...input,
-          version: (existing?.version ?? 0) + 1,
-        } as OrchestrationSettings["bindings"][number]);
-    }, expectedRevision);
+    this.current = this.withRoutes(current);
+    return this.current;
   }
   async updateRouting(change: (settings: OrchestrationSettings) => void, expectedRevision: number) {
     const lockPath = `${this.path}.lock`;
@@ -108,12 +102,20 @@ export class FileBindingConfigurationStore implements BindingConfigurationStore 
           "Configuration revision changed; reload before saving",
         );
       const updated = structuredClone(current);
+      const { profiles, intakeRules } = current;
       change(updated);
       const security = (settings: OrchestrationSettings) =>
         Object.fromEntries(
           Object.entries(frozen(settings)).filter(
             ([key]) =>
-              !["revision", "bindings", "integrations", "workspaces", "environments"].includes(key),
+              ![
+                "revision",
+                "profiles",
+                "intakeRules",
+                "integrations",
+                "workspaces",
+                "environments",
+              ].includes(key),
           ),
         );
       if (!isDeepStrictEqual(security(updated), security(current)))
@@ -121,23 +123,22 @@ export class FileBindingConfigurationStore implements BindingConfigurationStore 
           "policy_denied",
           "Routing changes cannot change agents, runtime registration or security permissions",
         );
-      const next = orchestrationConfigSchema.parse({
-        ...updated,
-        revision: current.revision + 1,
-      });
+      const next = orchestrationConfigSchema.parse({ ...updated, revision: current.revision + 1 });
       const file = await open(temporary, "wx", 0o600);
       try {
+        // With a Profile store the file never holds Profiles or rules; without one (tests) it keeps them.
+        const persisted = this.routes ? { ...next, profiles: [], intakeRules: [] } : next;
         await file.writeFile(
-          `${JSON.stringify(this.agents ? { ...next, agents: [] } : next, null, 2)}\n`,
+          `${JSON.stringify(this.agents ? { ...persisted, agents: [] } : persisted, null, 2)}\n`,
         );
         await file.sync();
       } finally {
         await file.close();
       }
       await rename(temporary, this.path);
-      this.current = next;
-      this.onChange?.(next);
-      return next;
+      this.current = this.routes ? { ...next, profiles, intakeRules } : next;
+      this.onChange?.(this.current);
+      return this.current;
     } finally {
       await lock.close();
       await unlink(temporary).catch(() => {});

@@ -158,7 +158,8 @@ test("configuration accepts well-formed sources and rejects unsafe ones", () => 
       agents: [],
       workspaces: [],
       environments: [],
-      bindings: [],
+      profiles: [],
+      intakeRules: [],
       execution: { webhooks: [webhook] },
     });
   assert.ok(parse(base).success);
@@ -286,7 +287,8 @@ test("configuration validates schedules", () => {
       agents: [],
       workspaces: [],
       environments: [],
-      bindings: [],
+      profiles: [],
+      intakeRules: [],
       execution: { schedules: [schedule] },
     });
   assert.ok(parse(base).success);

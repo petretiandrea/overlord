@@ -1,6 +1,6 @@
 import express from "express";
 import { EnvironmentError } from "@overlord/core/domain";
-import type { FileBindingConfigurationStore } from "./orchestration-config-store.js";
+import type { FileConfigurationStore } from "./orchestration-config-store.js";
 import { automationKeys, automationSchema } from "./orchestration-config.js";
 import type { ProviderStatus } from "./providers.js";
 
@@ -9,7 +9,7 @@ import type { ProviderStatus } from "./providers.js";
  * Only these `execution` keys change live; everything else still needs a restart.
  */
 export function automationHttp(
-  configuration: FileBindingConfigurationStore,
+  configuration: FileConfigurationStore,
   statuses: () => ProviderStatus[],
 ) {
   const protectedRouter = express.Router();

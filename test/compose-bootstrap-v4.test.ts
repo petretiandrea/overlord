@@ -14,7 +14,8 @@ test("Compose seeds fresh configuration once; preserves edits without importing 
     const settings = orchestrationConfigSchema.parse(JSON.parse(await readFile(path, "utf8")));
     assert.equal(settings.execution.enabled, true);
     assert.deepEqual(settings.agents, []);
-    assert.deepEqual(settings.bindings, []);
+    assert.deepEqual(settings.profiles, []);
+    assert.deepEqual(settings.intakeRules, []);
     assert.equal(settings.workspaces[0].provider, "directory");
     settings.revision = 7;
     await writeFile(path, JSON.stringify(settings));

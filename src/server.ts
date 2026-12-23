@@ -12,7 +12,7 @@ export interface ServerConfig {
 }
 export interface HttpExtension {
   beforeDeleteAgent?(id: string): void;
-  agentUsage?(id: string): { bindings: number; works: number };
+  agentUsage?(id: string): { profiles: number; works: number };
   /** Counters for /health; throw to report the service as unhealthy. */
   health?(): Record<string, number>;
   publicRouter?: Router;
@@ -92,15 +92,15 @@ export function createOverlordServer(
       (result, extension) => {
         const next = extension.agentUsage?.(id);
         return {
-          bindings: result.bindings + (next?.bindings ?? 0),
+          profiles: result.profiles + (next?.profiles ?? 0),
           works: result.works + (next?.works ?? 0),
         };
       },
-      { bindings: 0, works: 0 },
+      { profiles: 0, works: 0 },
     );
   const present = (agent: NonNullable<ReturnType<AgentStore["getAgent"]>>) => ({
     ...agent,
-    orchestrationBindingCount: usage(agent.id).bindings,
+    orchestrationProfileCount: usage(agent.id).profiles,
     orchestrationWorkCount: usage(agent.id).works,
   });
   app.get("/agents", (_req, res) => res.json(store.listAgents().map(present)));

@@ -7,7 +7,12 @@ import {
   IsolatedWorkMaterialization,
   type Work,
 } from "@overlord/core/domain";
-import { config, event, MemoryIngestionRepository } from "./fixtures/orchestration.js";
+import {
+  config,
+  event,
+  MemoryIngestionRepository,
+  profileRuntime,
+} from "./fixtures/orchestration.js";
 import {
   FakeBackend,
   FakeWorkspaces,
@@ -21,11 +26,9 @@ function fixture(mode: "per_work" | "per_execution" = "per_work") {
   const ids = () => `id-${++next}`;
   const source = new MemoryIngestionRepository();
   const settings = config();
-  settings.bindings[0].policies.environmentLifecycle = {
-    mode,
-    idleTimeoutMs: 1000,
-    maxLifetimeMs: 10000,
-  };
+  profileRuntime(settings, {
+    environmentLifecycle: { mode, idleTimeoutMs: 1000, maxLifetimeMs: 10000 },
+  });
   new IngestEvent(source, settings, ids).execute(event());
   const work = source.works[0];
   const repository = new MemoryEnvironmentRepository();

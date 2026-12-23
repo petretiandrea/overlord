@@ -127,7 +127,7 @@ export class SchedulePoller {
               agentId: schedule.agentId,
               environmentId: schedule.environmentId,
               workspaceId: schedule.workspaceId,
-              bindingId: schedule.bindingId,
+              profileId: schedule.profileId,
               idempotencyKey: `sched-${schedule.id}-${createHash("sha256").update(String(minute)).digest("hex").slice(0, 16)}`,
               repositoryHints: schedule.repositoryHints,
               reply: replyFromConfig(schedule.reply),

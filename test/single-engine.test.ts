@@ -146,9 +146,11 @@ test("manual and signed-normalized Linear use one durable scheduler, pin routes 
       adapter,
     );
     assert.equal(f.repository.listWorks().length, 3);
-    await f.configuration.update("alpha", { ...f.settings.bindings[0], priority: 71 }, 1);
+    await f.configuration.updateRouting((settings) => {
+      settings.intakeRules[0].priority = 71;
+    }, 1);
     await f.service.followUp(issue.id, "Follow-up", "follow-linear");
-    assert.equal(f.repository.getWork(issue.id)?.route.bindingVersion, 1);
+    assert.equal(f.repository.getWork(issue.id)?.route.profileVersion, 1);
     for (let i = 0; i < 6; i++) {
       await f.scheduler.tick();
       await f.scheduler.drain();
@@ -227,11 +229,9 @@ test("single-engine HTTP requires auth, retires old routes and stores manual inp
       providerEventId: "unassigned",
       context: { project: "elsewhere" },
     });
-    await f.configuration.update(
-      "alpha",
-      { ...f.settings.bindings[0], match: { project: "project-only" } },
-      1,
-    );
+    await f.configuration.updateRouting((settings) => {
+      settings.intakeRules[0].match = { project: "project-only" };
+    }, 1);
     assert.equal(
       (await f.service.ingest(missing, JSON.stringify(missing))).record.status,
       "unroutable",
@@ -240,7 +240,9 @@ test("single-engine HTTP requires auth, retires old routes and stores manual inp
       ((await (await fetch(url + "/routing/unassigned", { headers })).json()) as unknown[]).length,
       1,
     );
-    await f.configuration.update("alpha", f.settings.bindings[0], 2);
+    await f.configuration.updateRouting((settings) => {
+      settings.intakeRules[0].match = {};
+    }, 2);
     assert.equal(
       (
         await fetch(url + "/routing/events/unassigned/retry", {
@@ -577,11 +579,9 @@ test("fresh Linear prompt resumes same closed Work; stale deliveries and duplica
     await bridge.ingest(payload("first", "prompted"), "second-delivery", adapter);
     assert.equal(f.repository.getWork(work.id)?.status, "canceled");
     const current = await f.configuration.load();
-    await f.configuration.update(
-      "alpha",
-      { ...current.bindings[0], enabled: false },
-      current.revision,
-    );
+    await f.configuration.updateRouting((settings) => {
+      settings.intakeRules[0].enabled = false;
+    }, current.revision);
     adapter.executionSession = async (id) => ({
       id,
       issue: {
@@ -602,7 +602,7 @@ test("fresh Linear prompt resumes same closed Work; stale deliveries and duplica
       adapter,
     );
     assert.equal(replies.at(-1)?.type, "error");
-    assert.match(replies.at(-1)!.body, /No binding|No matching binding|Check Rules/);
+    assert.match(replies.at(-1)!.body, /No intake rule|Check Rules/);
     assert.equal(f.repository.listWorks().length, 1);
   } finally {
     await adapter.close();

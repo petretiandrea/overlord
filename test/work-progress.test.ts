@@ -85,7 +85,8 @@ test("every guided-setup toolchain produces a blueprint the configuration accept
       integrations: [],
       agents: [],
       workspaces: [],
-      bindings: [],
+      profiles: [],
+      intakeRules: [],
       environments: [
         {
           id: "e",

@@ -1,4 +1,5 @@
 /** Provider-neutral orchestration model. No persistence, transport or SDK dependencies. */
+import { resolveIntake, snapshotProfile, type IntakeRule, type Profile } from "./profiles.js";
 export interface ExternalResourceRef {
   provider: string;
   type: string;
@@ -120,33 +121,24 @@ export interface Integration {
   createWorkOn: readonly string[];
 }
 
-export interface Binding {
-  id: string;
-  version: number;
-  integrationId: string;
-  enabled: boolean;
-  match: { project?: string; team?: string; attributes?: Readonly<Record<string, string>> };
-  priority: number;
-  agentId: string;
-  workspaceId: string;
-  environmentId: string;
-  policies: PolicySet;
-  repositoryHints?: readonly string[];
-}
-
 export interface OrchestrationConfig {
   version: 1;
   integrations: Integration[];
   agents: AgentDefinition[];
   workspaces: WorkspaceDefinition[];
   environments: EnvironmentDefinition[];
-  bindings: Binding[];
+  /** Latest version of every Profile and Intake rule, merged in from their store (ADR 0017). */
+  profiles: Profile[];
+  intakeRules: IntakeRule[];
 }
 
 export interface RouteSnapshot {
   repositoryHints?: readonly string[];
-  bindingId: string;
-  bindingVersion: number;
+  /** The Profile and, when an Intake rule chose it, the rule this Work started under (audit, never re-evaluated). */
+  profileId: string;
+  profileVersion: number;
+  ruleId?: string;
+  ruleVersion?: number;
   agent: AgentDefinition;
   workspace: WorkspaceDefinition;
   environment: EnvironmentDefinition;
@@ -234,68 +226,13 @@ export interface RoutingPolicy {
   resolve(event: TriggerEvent, config: OrchestrationConfig): RouteDecision;
 }
 
-/** Specificity precedes configured priority. Ties fail closed instead of picking arbitrarily. */
+/** Intake rules pick a Profile by specificity, then priority. Ties fail closed instead of picking arbitrarily. */
 export class DeterministicRoutingPolicy implements RoutingPolicy {
   resolve(event: TriggerEvent, config: OrchestrationConfig): RouteDecision {
-    const specificity = (binding: Binding) =>
-      binding.match.project ? 2 : binding.match.team ? 1 : 0;
-    const candidates = config.bindings
-      .filter(
-        (binding) =>
-          binding.enabled &&
-          binding.integrationId === event.integrationId &&
-          (binding.match.project === undefined ||
-            binding.match.project === event.context.project) &&
-          (binding.match.team === undefined || binding.match.team === event.context.team) &&
-          Object.entries(binding.match.attributes ?? {}).every(
-            ([key, value]) => event.context[key] === value,
-          ),
-      )
-      .sort((a, b) => specificity(b) - specificity(a) || b.priority - a.priority);
-    const binding = candidates[0];
-    if (!binding)
-      return { outcome: "unroutable", reason: "No configured binding matches resource" };
-    if (
-      candidates[1] &&
-      specificity(binding) === specificity(candidates[1]) &&
-      binding.priority === candidates[1].priority
-    )
-      return {
-        outcome: "unroutable",
-        reason: "Ambiguous bindings at equal specificity and priority",
-      };
-    return snapshotBinding(
-      binding,
-      config,
-      `Binding ${binding.id}@${binding.version}; specificity=${specificity(binding)}; priority=${binding.priority}`,
-    );
+    const decision = resolveIntake(event, config.intakeRules, config.profiles);
+    if (decision.outcome !== "routed") return decision;
+    return snapshotProfile(decision.profile, config, decision.reason, decision.rule);
   }
-}
-
-export function snapshotBinding(
-  binding: Binding,
-  config: OrchestrationConfig,
-  reason: string,
-): RouteDecision {
-  const agent = config.agents.find((item) => item.id === binding.agentId);
-  const workspace = config.workspaces.find((item) => item.id === binding.workspaceId);
-  const environment = config.environments.find((item) => item.id === binding.environmentId);
-  if (!agent || !workspace || !environment)
-    return { outcome: "unroutable", reason: "Binding references missing definition" };
-  if (agent.enabled === false) return { outcome: "unroutable", reason: "Agent disabled" };
-  return {
-    outcome: "routed",
-    route: structuredClone({
-      bindingId: binding.id,
-      bindingVersion: binding.version,
-      agent,
-      workspace,
-      environment,
-      policies: binding.policies,
-      repositoryHints: binding.repositoryHints ?? [],
-      reason,
-    }),
-  };
 }
 
 export interface TriggerEligibilityPolicy {
