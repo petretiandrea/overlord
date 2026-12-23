@@ -24,6 +24,9 @@ export interface PlanViewOptions {
   planDecision: (workId: string, revision: number) => ApprovalEvent | undefined;
   requirementsMode?: (work: Work) => AutonomyMode;
   requirementsDecision?: (workId: string, revision: number) => ApprovalEvent | undefined;
+  /** Publishing (push, PR, GitHub credentials) is decided once per Work. */
+  publishMode?: (work: Work) => AutonomyMode;
+  publishDecision?: (workId: string) => ApprovalEvent | undefined;
 }
 
 /** What the owner is asked about a Work right now: its plan, its requirements and which of them wait. */
@@ -34,6 +37,7 @@ export function describePlan(options: PlanViewOptions, work: Work) {
   const requirements = options.requirements(work.id);
   const revision = requirementsRevision(requirements);
   const requirementsDecision = options.requirementsDecision?.(work.id, revision);
+  const publishDecision = options.publishDecision?.(work.id);
   return {
     plan,
     requirements,
@@ -45,6 +49,10 @@ export function describePlan(options: PlanViewOptions, work: Work) {
       decideStep(options.requirementsMode(work), requirementsDecision).action === "wait",
     mode,
     decision: decision ?? null,
+    publishDecision: publishDecision ?? null,
+    awaitingPublish:
+      !!options.publishMode &&
+      decideStep(options.publishMode(work), publishDecision).action === "wait",
     awaitingDecision: plan.tasks.length > 0 && decideStep(mode, decision).action === "wait",
   };
 }
@@ -57,6 +65,7 @@ export function awaitingSteps(options: PlanViewOptions, work: Work): AwaitingSte
       ? [{ step: "requirements" as const, revision: view.requirementsRevision }]
       : []),
     ...(view.awaitingDecision ? [{ step: "plan" as const, revision: view.plan.revision }] : []),
+    ...(view.awaitingPublish ? [{ step: "publish" as const }] : []),
   ];
 }
 

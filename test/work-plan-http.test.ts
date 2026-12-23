@@ -4,9 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { SqliteApprovalRepository } from "@overlord/core/adapters/sqlite-approvals";
-import type { AutonomyMode, TaskPlan } from "@overlord/core/domain";
+import type { AutonomyMode, TaskPlan, Work } from "@overlord/core/domain";
 import { createOverlordServer } from "../src/server.js";
-import { workPlanHttp } from "../src/work-plan-http.js";
+import { awaitingSteps, describePlan, workPlanHttp } from "../src/work-plan-http.js";
 import { fixture } from "./fixtures/engine.js";
 
 test("the plan of a Work says whether its current revision still waits for the owner", async () => {
@@ -155,4 +155,37 @@ test("the plan view says when the requirements wait for the owner", async () => 
     await server.close();
     await f.close();
   }
+});
+
+test("publishing is awaited once per Work until the owner decides it", async () => {
+  const approvals = new SqliteApprovalRepository(
+    join(mkdtempSync(join(tmpdir(), "overlord-plan-http-")), "a.db"),
+  );
+  const options = {
+    work: () => undefined,
+    plan: (workId: string): TaskPlan => ({ workId, revision: 0, tasks: [] }),
+    requirements: () => [],
+    planMode: () => "auto" as AutonomyMode,
+    planDecision: () => undefined,
+    publishMode: () => "approve" as AutonomyMode,
+    publishDecision: (workId: string) => approvals.find(workId, "publish"),
+  };
+  const work = { id: "w1" } as unknown as Work;
+  assert.equal(describePlan(options, work).awaitingPublish, true);
+  assert.deepEqual(awaitingSteps(options, work), [{ step: "publish" }]);
+  approvals.record({
+    type: "approval.granted",
+    workId: "w1",
+    step: "publish",
+    actor: "owner",
+    at: "2026-01-01T00:00:00.000Z",
+  });
+  assert.equal(describePlan(options, work).awaitingPublish, false);
+  assert.deepEqual(awaitingSteps(options, work), []);
+  assert.equal(
+    describePlan({ ...options, publishMode: () => "auto" as AutonomyMode }, { id: "w2" } as Work)
+      .awaitingPublish,
+    false,
+  );
+  approvals.close();
 });

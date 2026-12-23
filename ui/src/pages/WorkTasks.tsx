@@ -9,6 +9,8 @@ interface PlanView {
   mode: "auto" | "approve" | "off";
   decision: ApprovalEvent | null;
   awaitingDecision: boolean;
+  publishDecision: ApprovalEvent | null;
+  awaitingPublish: boolean;
   requirementsRevision: number;
   requirementsDecision: ApprovalEvent | null;
   awaitingRequirements: boolean;
@@ -26,7 +28,10 @@ export function WorkTasks({ workId, refreshKey }: { workId: string; refreshKey: 
   useEffect(() => {
     void load().catch((reason: unknown) => setError(String(reason)));
   }, [workId, refreshKey]);
-  async function decide(decision: "approve" | "reject", step: "plan" | "requirements" = "plan") {
+  async function decide(
+    decision: "approve" | "reject",
+    step: "plan" | "requirements" | "publish" = "plan",
+  ) {
     if (!view) return;
     setBusy(true);
     setError("");
@@ -36,7 +41,8 @@ export function WorkTasks({ workId, refreshKey }: { workId: string; refreshKey: 
         body: JSON.stringify({
           step,
           decision,
-          revision: step === "plan" ? view.plan.revision : view.requirementsRevision,
+          ...(step === "plan" && { revision: view.plan.revision }),
+          ...(step === "requirements" && { revision: view.requirementsRevision }),
           ...(note.trim() && { note: note.trim() }),
         }),
       });
@@ -48,7 +54,7 @@ export function WorkTasks({ workId, refreshKey }: { workId: string; refreshKey: 
       setBusy(false);
     }
   }
-  if (!view || (!view.plan.tasks.length && !view.requirements.length))
+  if (!view || (!view.plan.tasks.length && !view.requirements.length && !view.awaitingPublish))
     return error ? <Notice tone="error">{error}</Notice> : null;
   const title = (id: string) => view.plan.tasks.find((task) => task.id === id)?.title ?? id;
   return (
@@ -105,6 +111,36 @@ export function WorkTasks({ workId, refreshKey }: { workId: string; refreshKey: 
             </button>
           </div>
         </>
+      )}
+      {view.awaitingPublish && (
+        <>
+          <Notice>
+            Publishing (push, pull request, GitHub credentials) waits for your decision. You can
+            decide ahead of time.
+          </Notice>
+          <div className="actions-row">
+            <button
+              className="button"
+              disabled={busy}
+              onClick={() => void decide("approve", "publish")}
+            >
+              Approve publishing
+            </button>
+            <button
+              className="button"
+              disabled={busy}
+              onClick={() => void decide("reject", "publish")}
+            >
+              Reject publishing
+            </button>
+          </div>
+        </>
+      )}
+      {view.publishDecision?.type === "approval.rejected" && (
+        <Notice tone="error">
+          Publishing was rejected
+          {view.publishDecision.note ? `: ${view.publishDecision.note}` : "."}
+        </Notice>
       )}
       {view.decision?.type === "approval.rejected" && (
         <Notice tone="error">

@@ -153,13 +153,6 @@ export interface WorkPlan {
   explanation: string;
   steps: { title: string; status: "pending" | "in_progress" | "completed" }[];
 }
-export interface WorkApproval {
-  status: "pending" | "approved" | "rejected";
-  planRevision: number;
-  requestedAt: string;
-  decidedAt?: string;
-  note?: string;
-}
 export interface WorkVerification {
   id: string;
   executionId: string;
@@ -183,7 +176,6 @@ export interface Work {
   closedAt?: string | null;
   plan?: WorkPlan;
   verifications?: WorkVerification[];
-  approval?: WorkApproval;
   pullRequests?: WorkPullRequest[];
 }
 /** PR opened through Overlord; webhook events on it become correction Tasks (bounded per Work). */

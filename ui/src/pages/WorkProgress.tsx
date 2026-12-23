@@ -25,7 +25,6 @@ export function workProgress(detail: WorkDetail): { steps: ProgressStep[]; next:
   const last = executions.at(-1);
   const failed = ["failed", "needs_attention"].includes(work.status);
   const closed = ["completed", "canceled"].includes(work.status);
-  const pendingApproval = work.approval?.status === "pending";
   const started = executions.some((item) => !["queued", "provisioning"].includes(item.status));
   const provisioning = last?.status === "provisioning";
   const running = last?.status === "running";
@@ -41,20 +40,6 @@ export function workProgress(detail: WorkDetail): { steps: ProgressStep[]; next:
       label: "Environment ready",
       state: started ? "done" : failed && !started ? "failed" : provisioning ? "current" : "todo",
     },
-    ...(work.approval
-      ? [
-          {
-            id: "approval",
-            label: "Plan approved",
-            state:
-              work.approval.status === "approved"
-                ? ("done" as const)
-                : work.approval.status === "rejected"
-                  ? ("failed" as const)
-                  : ("current" as const),
-          },
-        ]
-      : []),
     {
       id: "agent",
       label: "Agent working",
@@ -87,13 +72,7 @@ export function workProgress(detail: WorkDetail): { steps: ProgressStep[]; next:
   ];
 
   let next: NextAction;
-  if (pendingApproval)
-    next = {
-      who: "you",
-      title: "Approve or reject the plan",
-      text: "The agent has proposed a plan and is waiting for your decision before publishing anything. You can find the plan in the “Plan approval required” box below.",
-    };
-  else if (failed) {
+  if (failed) {
     const error = last?.error ?? "";
     next = /blueprint|Docker environment|configuration accepts/i.test(error)
       ? {

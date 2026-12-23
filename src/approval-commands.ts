@@ -3,25 +3,27 @@ import { followUpText } from "./step-decisions.js";
 
 export interface ApprovalCommand {
   decision: "approve" | "reject";
-  step?: "plan" | "requirements";
+  step?: AwaitingStep["step"];
   note?: string;
 }
 
 /** `/approve`, `/reject`, optionally `plan` or `requirements`, then an optional note. Anything else is not a command. */
 export function parseApprovalCommand(text: string): ApprovalCommand | null {
-  const match = /^\s*\/(approve|reject)(?:\s+(plan|requirements)\b)?(?:\s+([\s\S]*))?$/i.exec(text);
+  const match =
+    /^\s*\/(approve|reject)(?:\s+(plan|requirements|publish)\b)?(?:\s+([\s\S]*))?$/i.exec(text);
   if (!match) return null;
   const note = match[3]?.trim();
   return {
     decision: match[1].toLowerCase() as ApprovalCommand["decision"],
-    ...(match[2] && { step: match[2].toLowerCase() as "plan" | "requirements" }),
+    ...(match[2] && { step: match[2].toLowerCase() as AwaitingStep["step"] }),
     ...(note && { note: note.slice(0, 4000) }),
   };
 }
 
 export interface AwaitingStep {
-  step: "plan" | "requirements";
-  revision: number;
+  step: "plan" | "requirements" | "publish";
+  /** Absent for a step decided once per Work, like publishing. */
+  revision?: number;
 }
 
 export interface ApprovalRequest {
@@ -69,7 +71,7 @@ export function approvalCommandHandler(deps: {
       type: granted ? "approval.granted" : "approval.rejected",
       workId: work.id,
       step: target.step,
-      revision: target.revision,
+      ...(target.revision !== undefined && { revision: target.revision }),
       actor: request.actorId,
       ...(request.command.note && { note: request.command.note }),
       at: (deps.now?.() ?? new Date()).toISOString(),
@@ -78,7 +80,7 @@ export function approvalCommandHandler(deps: {
     await deps.followUp(
       work.id,
       followUpText(target.step, granted, request.command.note),
-      `approval:${work.id}:${target.step}:${target.revision}:${request.command.decision}`,
+      `approval:${work.id}:${target.step}:${target.revision ?? ""}:${request.command.decision}`,
     );
     return { message: `${granted ? "Approved" : "Rejected"} the ${target.step}.` };
   };

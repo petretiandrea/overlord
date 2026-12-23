@@ -15,7 +15,6 @@ import type { SqliteTaskRepository } from "@overlord/core/adapters/sqlite-tasks"
 import type { SqliteRequirementRepository } from "@overlord/core/adapters/sqlite-requirements";
 import type { LinearClient } from "@overlord/linear";
 import type { EnvironmentChecks } from "./checks.js";
-import type { PlanApproval } from "./approval.js";
 import type { KnowledgeStore } from "./knowledge.js";
 
 export interface ExecutionTool {
@@ -133,12 +132,6 @@ const noteTool: ExecutionTool = {
     "Save a durable, short fact about a repository for FUTURE Works (build/test commands, conventions, pitfalls). Not for task status. Notes are shown to later agents as unverified hints. Never include secrets.",
   inputSchema: schema({ note: string, repository: string }, ["note"]),
 };
-const approvalTool: ExecutionTool = {
-  name: "request_plan_approval",
-  description:
-    "Ask the user to approve your plan before publishing. Call update_work_plan first, then this tool, then END YOUR TURN and wait: publication (push, PR, GitHub credentials) stays blocked until a human approves. A rejection returns with their note in the next turn.",
-  inputSchema: schema({ summary: string }, ["summary"]),
-};
 const verificationTool: ExecutionTool = {
   name: "run_verification",
   description:
@@ -155,7 +148,8 @@ export class WorkTools {
     private readonly scheduler: () => ExecutionScheduler,
     private readonly linear: (work: Work) => Promise<IssueClient>,
     private readonly checks?: EnvironmentChecks,
-    private readonly approval?: PlanApproval,
+    /** Why publishing (push, PR, GitHub credentials) may not happen for this Work now (`publish` step), or null. */
+    private readonly publishBlocked?: (work: Work) => string | null,
     private readonly knowledge?: KnowledgeStore,
     private readonly publication?: (
       executionId: string,
@@ -173,7 +167,6 @@ export class WorkTools {
     return [
       ...progressTools,
       ...(this.checks?.hasVerification(_work) ? [verificationTool] : []),
-      ...(this.approval?.required(_work) ? [approvalTool] : []),
       ...(this.plans ? [editPlanTool] : []),
       ...(this.requirements ? requirementTools : []),
       ...(this.knowledge ? [noteTool] : []),
@@ -387,27 +380,6 @@ export class WorkTools {
         },
         signal,
       );
-    if (name === "request_plan_approval") {
-      const summary = field("summary", true, 4000)!;
-      return this.repository.transaction(() => {
-        signal.throwIfAborted();
-        const fresh = this.work(executionId);
-        if (!fresh.plan?.steps.length)
-          throw new Error("Define the plan with update_work_plan first");
-        if (fresh.approval?.status === "approved") return fresh.approval;
-        fresh.approval = {
-          status: "pending",
-          planRevision: fresh.plan.revision,
-          requestedAt: new Date().toISOString(),
-          note: summary,
-        };
-        this.repository.saveWorkState(fresh);
-        return {
-          ...fresh.approval,
-          instruction: "Approval requested. End your turn now and wait.",
-        };
-      });
-    }
     if (name === "run_verification")
       return this.checks!.verify(executionId, field("checkoutId", true, 128)!, signal);
     if (name === "create_pull_request") {
@@ -417,7 +389,7 @@ export class WorkTools {
         ?.repositories?.find((item) => item.id === checkoutId);
       if (!found || found.status !== "ready") throw new Error("Checkout not ready");
       let checkout: RepositoryCheckout = found;
-      const blocked = this.approval?.blocked(work) ?? this.prBlocked?.(work);
+      const blocked = this.publishBlocked?.(work) ?? this.prBlocked?.(work);
       if (blocked) throw new Error(blocked);
       // The agent pushes natively; Overlord only confirms the remote branch equals HEAD
       // and that every new commit is authored and committed by the App bot.

@@ -17,18 +17,19 @@ What remains here is the publication criterion:
 - **`requireVerification`** (a field of the Work's Profile, set on the Rules page): `create_pull_request` is denied until every command has passed
   on the **latest commit** and the tree is clean.
 - Limitation: native `git push` and `gh pr create` do not go through the gate. To block them you need
-  `requirePlanApproval` (denies the tokens) and, above all, branch protection on GitHub.
+  the `publish` step in `approve` mode (denies the tokens) and, above all, branch protection on GitHub.
 - Commands come only from the admin configuration, never from the model.
 
 ## Plan approval
 
 Set the `publish` step of the Work's Profile to `approve` (autonomy per step, [ADR 0016](../adr/0016-autonomia-per-passo.md)); the console edits it on the Rules page. `auto` (the default) publishes alone and `off` never publishes.
 
-With `approve` the agent gets `request_plan_approval`: it must first `update_work_plan`, then ask for approval
-and end the turn. Until approval is given, managed push, managed PR and the **GitHub
-token for native `git`/`gh`** are denied. The console shows the "Plan approval required" panel;
-`POST /work/:id/approval {decision: "approve"|"reject", note}` starts the next turn.
-A rejection returns to the agent with the note; it can propose a new plan.
+With `approve` the agent has no tool to ask: it says that publishing needs your approval and ends the turn. Until
+you decide, managed push, managed PR and the **GitHub token for native `git`/`gh`** are denied. The console shows
+"Approve publishing" and "Reject publishing" on the Work (you can decide ahead of time), Linear accepts
+`/approve publish` and `/reject publish [note]` from the Profile's approvers, and the API is
+`POST /work/:id/decisions {step: "publish", decision, note}`, which starts the next turn. A rejection returns to the
+agent with the note.
 
 Limitation: approval governs **publication**, not local changes in the isolated workspace.
 
