@@ -199,7 +199,7 @@ and T21; T13 (Costs and limits) is extended by T22.
 - [x] Composition root: `src/task-execution.ts` (`createTaskExecution`, `taskKey`) wires the plan store, the Task prompt (goal, linked requirements, worktrees), worktrees and git integration into `ExecutionScheduler` in `src/main.ts`; with a plan whose Tasks are `ready`, the scheduler now runs them (`maxParallelTasks` still comes from the execution config, not yet from the Profile)
 - [x] Plan approval gate: `TaskExecution.mayStart`; `createTaskExecution` runs a plan only when `decideStep(planMode, decision for the current plan revision)` proceeds, so an edit of the plan asks again and silence never starts it. Interim: the mode comes from the legacy `requirePlanApproval` flag until the Profile replaces the Binding (T22); approvals arrive through `POST /work/:id/decisions` with `step: plan` and the plan `revision`
 - [x] Wire the decision into `ExecutionScheduler`: executions, session and lease per Task, parallel Tasks (see T23)
-- [ ] Drop the `concurrency: "serial_per_work"` field of `PolicySet`, which no longer describes how Tasks run
+- [x] The `concurrency: "serial_per_work"` field of `PolicySet` is gone, and the global cap is `GlobalCapacityConcurrency`
 
 ### T21 Autonomy per step and approval event (ADR 0016)
 
