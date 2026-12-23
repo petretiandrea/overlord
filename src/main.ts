@@ -17,6 +17,7 @@ import {
 import {
   ArchiveClosedWorkspaces,
   ExecutionFailure,
+  resolveMode,
   ScopedCredentials,
 } from "@overlord/core/domain";
 import { DirectoryWorkspaces } from "@overlord/core/adapters/directory-workspaces";
@@ -62,7 +63,7 @@ import { DockerExecutionBackend } from "@overlord/docker";
 import { ClaudeCodeRuntime } from "@overlord/claude";
 import { CodexChatGptCredentials, CodexRuntime } from "@overlord/codex";
 import { AgentLoginLease } from "@overlord/core/application";
-import { createTaskExecution } from "./task-execution.js";
+import { createTaskExecution, liveProfilePolicies } from "./task-execution.js";
 import { GitHubAppAuth, GitHubAppApiError, type GitHubPermissions } from "@overlord/github";
 import { LinearStore } from "@overlord/linear";
 import { createSetupIntegration } from "./setup.js";
@@ -462,8 +463,10 @@ let providerHost!: ProviderHost;
           goal: (workId) => executions.listInputs(workId)[0]?.input ?? "",
           workspace: (workId) => resources.workspace(workId),
           checkouts,
-          // Interim: the legacy flag stands in for the Profile's `plan` mode until the Profile replaces the Binding.
-          planMode: () => (settings.execution.requirePlanApproval ? "approve" : "auto"),
+          // The Profile's current version, so a step's mode and the parallelism change on a running Work.
+          planMode: (work) =>
+            resolveMode("plan", liveProfilePolicies(profileStore, work)?.autonomy ?? {}),
+          parallelism: (work) => liveProfilePolicies(profileStore, work)?.maxParallelTasks,
           planDecision: (workId, revision) =>
             approvalStore.find(workId, "plan", undefined, revision),
         }),

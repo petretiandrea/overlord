@@ -8,8 +8,10 @@ import {
 import {
   buildTaskPrompt,
   decideStep,
+  effectiveProfile,
   type ApprovalEvent,
   type AutonomyMode,
+  type Profile,
   type Requirement,
   type Work,
   type WorkspaceInstance,
@@ -34,6 +36,8 @@ export function createTaskExecution(options: {
   planMode: (work: Work) => AutonomyMode;
   /** The decision recorded for this exact plan revision, if any. */
   planDecision: (workId: string, revision: number) => ApprovalEvent | undefined;
+  /** Tasks of this Work that may run at once; absent means the execution config's limit. */
+  parallelism?: (work: Work) => number | undefined;
 }): TaskExecution {
   const git = new TaskGitIntegration(options.workspace, options.checkouts, taskKey);
   return {
@@ -43,6 +47,7 @@ export function createTaskExecution(options: {
     mayStart: (work, plan) =>
       decideStep(options.planMode(work), options.planDecision(work.id, plan.revision)).action ===
       "proceed",
+    maxParallel: options.parallelism,
     context: (work, task, plan, worktrees) =>
       buildTaskPrompt({
         rules: "",
@@ -56,4 +61,17 @@ export function createTaskExecution(options: {
     prepare: (work, task, executionId, signal) => git.prepare(work, task, executionId, signal),
     integrate: (work, task, executionId, signal) => git.integrate(work, task, executionId, signal),
   };
+}
+
+/**
+ * The policies of the Profile a Work started under, read at their latest version so the owner can change a step's
+ * mode or the parallelism of a running Work (ADR 0017). A Work whose Profile is not stored (a manual start under
+ * the plain Profile) gets the defaults.
+ */
+export function liveProfilePolicies(
+  profiles: { getProfile(id: string): Profile | undefined },
+  work: Work,
+) {
+  const profile = profiles.getProfile(work.route.profileId);
+  return profile ? effectiveProfile(profile) : undefined;
 }
