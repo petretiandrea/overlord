@@ -197,7 +197,7 @@ export function App() {
           {page === "environments" && <OrchestrationPage view="environments" />}
           {page === "workspaces" && <WorkspacesPage />}
           {page === "agents" && <AgentsPage />}
-          {page === "registry" && <RegistryPage />}
+          {page === "registry" && <RegistryPage collections={["skills", "tools"]} />}
           {page === "notes" && <NotesPage />}
           {page === "setup" && <SetupPage />}
           {page === "usage" && <UsagePage />}

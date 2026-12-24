@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { AgentDefinition, IntakeRule, Profile } from "@overlord/core/domain";
 import { api } from "../api";
 import { Notice, Panel } from "../components";
@@ -48,6 +48,18 @@ export function ProfileEditor({
   const [rule, setRule] = useState<IntakeRule>(blankRule());
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [specialists, setSpecialists] = useState<{ id: string; name: string; role: string }[]>([]);
+  useEffect(() => {
+    void api<{ entities: { id: string; name: string; role: string; state: string }[] }>(
+      "/registry/agents",
+    )
+      .then(({ entities }) => {
+        const seen = new Map<string, { id: string; name: string; role: string }>();
+        for (const entity of entities) if (entity.state === "active") seen.set(entity.id, entity);
+        setSpecialists([...seen.values()]);
+      })
+      .catch(() => setSpecialists([]));
+  }, []);
   async function save(url: string, body: unknown) {
     setBusy(true);
     setError("");
@@ -157,15 +169,20 @@ export function ProfileEditor({
               </select>
             </label>
             <fieldset>
-              <legend>Agents a Task may use (none: only the coordinator)</legend>
-              {agents.map((agent) => (
+              <legend>Specialists a Task may use (none: every Task uses the coordinator)</legend>
+              {!specialists.length && (
+                <small className="helper">
+                  No active specialist agents. Add some at the bottom of the Agents page.
+                </small>
+              )}
+              {specialists.map((agent) => (
                 <label key={agent.id}>
                   <input
                     type="checkbox"
                     checked={profile.allowedAgents.includes(agent.id)}
                     onChange={() => toggleAgent(agent.id)}
                   />{" "}
-                  {agent.name}
+                  {agent.name} · {agent.role}
                 </label>
               ))}
             </fieldset>
