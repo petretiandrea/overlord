@@ -181,8 +181,16 @@ export function OrchestrationPage({ view }: { view: "profiles" | "rules" | "envi
                 profiles={catalog.configuration.profiles}
                 rules={catalog.configuration.intakeRules}
                 integrations={[
-                  "linear",
-                  ...catalog.configuration.integrations.map((entry) => entry.id),
+                  ...[
+                    ...new Set(catalog.configuration.integrations.map((entry) => entry.provider)),
+                  ].map((provider) => ({
+                    id: provider,
+                    label: "Every " + provider + " workspace",
+                  })),
+                  ...catalog.configuration.integrations.map((entry) => ({
+                    id: entry.id,
+                    label: entry.id,
+                  })),
                 ]}
                 onSaved={refresh}
               />
