@@ -373,7 +373,7 @@ export function ActivityPage() {
                 <p className="helper">
                   A Profile sets how the Work is run (approvals, parallel Tasks, budget) and
                   preselects the agent and environment below. Create Profiles under{" "}
-                  <a href="/app/profiles">Profiles</a>.
+                  <a href="/app/teams">Teams</a>.
                 </p>
                 <details className="work-setup">
                   <summary>Repositories and file space · optional</summary>
