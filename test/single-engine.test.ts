@@ -240,6 +240,23 @@ test("single-engine HTTP requires auth, retires old routes and stores manual inp
       ((await (await fetch(url + "/routing/unassigned", { headers })).json()) as unknown[]).length,
       1,
     );
+    for (let attempt = 0; attempt < 3; attempt++)
+      assert.equal(
+        (
+          await fetch(url + "/routing/events/unassigned/retry", {
+            method: "POST",
+            headers,
+            body: "{}",
+          })
+        ).status,
+        409,
+        "a request that still has no rule stays unassigned",
+      );
+    assert.equal(
+      ((await (await fetch(url + "/routing/unassigned", { headers })).json()) as unknown[]).length,
+      1,
+      "reprocessing it again and again does not list the same request many times",
+    );
     await f.configuration.updateRouting((settings) => {
       settings.intakeRules[0].match = {};
     }, 2);

@@ -88,6 +88,17 @@ test("the most specific rule wins, then priority; ties fail closed", () => {
   assert.equal(higher.outcome === "routed" && higher.rule.id, "b");
 });
 
+test("a rule that names only the provider matches every integration of it, and nothing that merely starts alike", () => {
+  const profiles = [profile()];
+  const routed = (integrationId: string) =>
+    resolveIntake(event({}), [rule({ integrationId })], profiles).outcome;
+  assert.equal(routed("linear"), "routed", "linear covers linear:main");
+  assert.equal(routed("linear:main"), "routed");
+  assert.equal(routed("linear:other"), "unroutable");
+  assert.equal(routed("lin"), "unroutable");
+  assert.equal(routed("linear:ma"), "unroutable");
+});
+
 test("disabled rules, other integrations, attributes and missing Profiles do not route", () => {
   const profiles = [profile()];
   assert.equal(
