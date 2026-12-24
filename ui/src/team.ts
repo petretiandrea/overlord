@@ -69,3 +69,13 @@ export function teamSummary(team: {
   if (off.length) sentences.push("Skipped: " + list(off) + ".");
   return sentences.join(" ");
 }
+
+/** Whether a step of the Team form has what it needs, so the timeline lets the owner move on. */
+export function teamStepReady(
+  stage: number,
+  team: { id: string; name: string; coordinator: string; defaultEnvironment: string },
+): boolean {
+  if (stage === 0) return !!team.id.trim() && !!team.name.trim() && !!team.coordinator;
+  if (stage === 1) return !!team.defaultEnvironment;
+  return true;
+}

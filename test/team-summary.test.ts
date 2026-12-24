@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { teamSummary } from "../ui/src/team.js";
+import { teamSummary, teamStepReady } from "../ui/src/team.js";
 
 test("a Team reads as a few plain sentences", () => {
   assert.equal(
@@ -45,4 +45,16 @@ test("one parallel Task reads as singular", () => {
     maxParallelTasks: 1,
   });
   assert.match(text, /up to 1 Task at once/);
+});
+
+test("a Team form step is ready once it has what it needs", () => {
+  const empty = { id: "", name: "", coordinator: "", defaultEnvironment: "" };
+  assert.equal(teamStepReady(0, empty), false);
+  assert.equal(
+    teamStepReady(0, { ...empty, id: "careful", name: "Careful", coordinator: "planner" }),
+    true,
+  );
+  assert.equal(teamStepReady(1, empty), false);
+  assert.equal(teamStepReady(1, { ...empty, defaultEnvironment: "docker" }), true);
+  assert.equal(teamStepReady(2, empty), true, "approvals and limits have defaults");
 });
