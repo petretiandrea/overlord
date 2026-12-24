@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { parseAgentEvent, parseProjectCommentMention, type LinearIntake } from "@overlord/linear";
 import type { ExternalActionPublisher } from "@overlord/core/application";
 import { LinearExecutionPublisher, type LinearStore } from "@overlord/linear";
-import { ScopedCredentials, type TriggerEvent } from "@overlord/core/domain";
+import { ScopedCredentials, type Integration, type TriggerEvent } from "@overlord/core/domain";
 import type { UnifiedWorkService } from "./unified-work.js";
 import { parseApprovalCommand, type ApprovalRequest } from "./approval-commands.js";
 
@@ -14,23 +14,47 @@ export function createLinearIntake(
   approve?: (request: ApprovalRequest) => Promise<{ message: string }>,
 ): LinearIntake {
   const integrationFor = (organizationId: string) => "linear:" + organizationId;
+  /**
+   * Adds the Linear integration, or completes one registered before it declared how it answers. A Linear request is
+   * answered where it was made (the agent session, or a comment), so Works from it comment back by default; an
+   * explicit `answerInPlace: false` in the configuration is left alone.
+   */
+  const registerIntegration = (
+    integrations: Integration[],
+    integrationId: string,
+    answerInPlace: boolean,
+  ) => {
+    const existing = integrations.find((entry) => entry.id === integrationId);
+    if (existing) existing.answerInPlace ??= answerInPlace;
+    else
+      integrations.push({
+        id: integrationId,
+        provider: "linear",
+        eventTypes: ["work.requested", "input.received", "work.cancel.requested"],
+        createWorkOn: ["work.requested"],
+        answerInPlace,
+      });
+  };
+  /** Answering needs the write credential and the comment action: without them the Work stays quiet instead of failing every reply. */
+  const canAnswer = (execution: {
+    allowedCredentials: readonly string[];
+    allowedActions: readonly string[];
+  }) =>
+    execution.allowedCredentials.includes("linear.write") &&
+    execution.allowedActions.includes("resource.comment");
   return {
     async installed(organizationId) {
       for (let attempt = 0; attempt < 3; attempt++) {
         const config = await work.configuration.load();
         const integrationId = integrationFor(organizationId);
-        if (config.integrations.some((entry) => entry.id === integrationId)) return;
+        const registered = config.integrations.find((entry) => entry.id === integrationId);
+        if (registered && registered.answerInPlace !== undefined) return;
         if (!work.configuration.updateRouting)
           throw new Error("Integration registration unavailable");
         try {
           await work.configuration.updateRouting(
             (next) =>
-              next.integrations.push({
-                id: integrationId,
-                provider: "linear",
-                eventTypes: ["work.requested", "input.received", "work.cancel.requested"],
-                createWorkOn: ["work.requested"],
-              }),
+              registerIntegration(next.integrations, integrationId, canAnswer(next.execution)),
             config.revision,
           );
           return;
@@ -48,17 +72,14 @@ export function createLinearIntake(
       if (!organizationId || !adapter.installedOrganizations().includes(organizationId)) return;
       let config = await work.configuration.load();
       const integrationId = integrationFor(organizationId);
-      if (!config.integrations.some((entry) => entry.id === integrationId)) {
+      if (
+        config.integrations.find((entry) => entry.id === integrationId)?.answerInPlace === undefined
+      ) {
         if (!work.configuration.updateRouting)
           throw new Error("Integration registration unavailable");
         config = await work.configuration.updateRouting(
           (next) =>
-            next.integrations.push({
-              id: integrationId,
-              provider: "linear",
-              eventTypes: ["work.requested", "input.received", "work.cancel.requested"],
-              createWorkOn: ["work.requested"],
-            }),
+            registerIntegration(next.integrations, integrationId, canAnswer(next.execution)),
           config.revision,
         );
       }

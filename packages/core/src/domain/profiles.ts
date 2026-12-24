@@ -352,6 +352,8 @@ export function snapshotProfile(
   definitions: ProfileRouteDefinitions,
   reason: string,
   rule?: IntakeRule,
+  /** The integration answers requests in place: the Work comments back unless the Team's runtime says otherwise. */
+  answerInPlace?: boolean,
 ): RouteDecision {
   const agent = definitions.agents.find((item) => item.id === profile.coordinator);
   const environment = definitions.environments.find(
@@ -371,6 +373,9 @@ export function snapshotProfile(
       ...defaultPolicySet.environmentLifecycle,
       ...runtime.environmentLifecycle,
     },
+    ...((answerInPlace || runtime.postExecution) && {
+      postExecution: { ...(answerInPlace && { comment: true }), ...runtime.postExecution },
+    }),
   };
   return {
     outcome: "routed",

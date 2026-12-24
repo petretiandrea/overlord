@@ -3,7 +3,11 @@ import { mkdtemp, writeFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { AgentStore } from "@overlord/core";
-import { EnvironmentService, ExecutionScheduler } from "@overlord/core/application";
+import {
+  EnvironmentService,
+  ExecutionScheduler,
+  type ExternalActionPublisher,
+} from "@overlord/core/application";
 import { SqliteExecutionRepository } from "@overlord/core/adapters/sqlite-executions";
 import { DirectoryWorkspaces } from "@overlord/core/adapters/directory-workspaces";
 import { DockerExecutionBackend } from "@overlord/docker";
@@ -46,7 +50,12 @@ export async function fixture(executionOverrides: Record<string, unknown> = {}) 
   const settings = orchestrationConfigSchema.parse({
     ...raw,
     environmentManagement: { enabled: true },
-    execution: { enabled: true, allowedCredentials: ["linear.write"], ...executionOverrides },
+    execution: {
+      enabled: true,
+      allowedCredentials: ["linear.write"],
+      allowedActions: ["resource.comment"],
+      ...executionOverrides,
+    },
   });
   await writeFile(path, JSON.stringify(settings));
   const configuration = new FileConfigurationStore(path, settings);
@@ -62,11 +71,13 @@ export async function fixture(executionOverrides: Record<string, unknown> = {}) 
     (value) => value,
   );
   const runtime = new FakeRuntime();
+  /** Shared with the Linear intake, which registers its publisher here the way the composition root does. */
+  const publishers = new Map<string, ExternalActionPublisher>();
   const scheduler = new ExecutionScheduler(
     repository,
     resources,
     new Map([["runtime-x", runtime]]),
-    new Map(),
+    publishers,
     {
       async load() {
         return "Trusted instructions";
@@ -94,6 +105,7 @@ export async function fixture(executionOverrides: Record<string, unknown> = {}) 
     directory,
     database,
     path,
+    publishers,
     settings,
     configuration,
     repository,
