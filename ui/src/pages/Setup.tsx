@@ -205,7 +205,7 @@ export function SetupPage() {
   return (
     <>
       <PageHeader
-        eyebrow="CONFIGURATION"
+        eyebrow="SET UP"
         title="Guided Setup"
         description="In four steps you get everything a Work needs: the engine, an agent, its environment and a Profile that ties them together (how much the agent may do alone). It ends with a test Work that changes nothing."
       />

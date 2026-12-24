@@ -194,9 +194,9 @@ export function AutomationPage() {
   return (
     <>
       <PageHeader
-        eyebrow="Auto-start"
+        eyebrow="AUTO-START"
         title="Automations"
-        description="What starts a Work and where the reply goes: connected providers, webhooks, schedules and channels. Changes take effect immediately, with no restart."
+        description="What starts a Work on its own and where the reply goes: webhooks, schedules and channels. Each one runs under a Profile. Rules for Linear tickets are under Intake rules. Changes take effect immediately, with no restart."
       />
       <div className="actions-row" role="tablist">
         {(
@@ -305,18 +305,53 @@ interface Pickers {
 function Pickers({
   agentId,
   environmentId,
+  profileId,
   agents,
   environments,
   onChange,
 }: {
   agentId: string;
   environmentId: string;
+  profileId?: string;
   agents: AgentDefinition[];
   environments: string[];
-  onChange: (change: { agentId?: string; environmentId?: string }) => void;
+  onChange: (change: { agentId?: string; environmentId?: string; profileId?: string }) => void;
 }) {
+  const [profiles, setProfiles] = useState<
+    { id: string; name: string; coordinator: string; defaultEnvironment: string }[]
+  >([]);
+  useEffect(() => {
+    void api<{ configuration: OrchestrationConfig }>("/orchestration/configuration")
+      .then((value) => setProfiles(value.configuration.profiles))
+      .catch(() => setProfiles([]));
+  }, []);
   return (
     <>
+      <label>
+        Profile
+        <select
+          value={profileId ?? ""}
+          onChange={(e) => {
+            const next = profiles.find((entry) => entry.id === e.target.value);
+            onChange(
+              next
+                ? {
+                    profileId: next.id,
+                    agentId: next.coordinator,
+                    environmentId: next.defaultEnvironment,
+                  }
+                : { profileId: undefined },
+            );
+          }}
+        >
+          <option value="">None: one agent, default approvals</option>
+          {profiles.map((profile) => (
+            <option key={profile.id} value={profile.id}>
+              {profile.name}
+            </option>
+          ))}
+        </select>
+      </label>
       <label>
         Agent
         <select required value={agentId} onChange={(e) => onChange({ agentId: e.target.value })}>
@@ -516,6 +551,7 @@ function Webhooks({
         <Pickers
           agentId={form.agentId}
           environmentId={form.environmentId}
+          profileId={form.profileId}
           agents={agents}
           environments={environments}
           onChange={(change) => setForm({ ...form, ...change })}
@@ -664,6 +700,7 @@ function Schedules({
         <Pickers
           agentId={form.agentId}
           environmentId={form.environmentId}
+          profileId={form.profileId}
           agents={agents}
           environments={environments}
           onChange={(change) => setForm({ ...form, ...change })}
@@ -743,6 +780,7 @@ function Channels({
             <Pickers
               agentId={channel.agentId}
               environmentId={channel.environmentId}
+              profileId={channel.profileId}
               agents={agents}
               environments={environments}
               onChange={(change) => set(name, { ...channel, ...change })}

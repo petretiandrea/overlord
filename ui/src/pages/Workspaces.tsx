@@ -55,7 +55,7 @@ export function WorkspacesPage() {
   return (
     <>
       <PageHeader
-        eyebrow="WORKS"
+        eyebrow="ADVANCED"
         title="Work Files"
         description="Each Work has its own folder with the repositories the agent cloned and its changes. Here you can see what is kept and archive the files of closed Works: archiving deletes nothing, and the files come back on the next execution."
       />
