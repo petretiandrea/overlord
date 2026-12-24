@@ -16,7 +16,7 @@ export function ProjectsPage() {
   return (
     <>
       <PageHeader
-        eyebrow="CONFIGURATION"
+        eyebrow="ADVANCED"
         title="Accessible repositories"
         description="Repositories the GitHub App can access (managed under Connections). You don't need to register them: name the repository in the request and the agent clones it into its own Work."
       />

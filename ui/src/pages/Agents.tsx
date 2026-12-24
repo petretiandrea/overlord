@@ -100,7 +100,7 @@ export function AgentsPage() {
   return (
     <>
       <PageHeader
-        eyebrow="AGENTS"
+        eyebrow="SET UP"
         title="Agents"
         description="The agent that runs a Work is the coordinator: it reads the request, writes the requirements and the plan and does the work. Create it here (engine Codex or Claude Code, plus instructions). A Profile then picks it. Further down you can add specialist agents (for example a reviewer) that the coordinator may give single Tasks to."
       />

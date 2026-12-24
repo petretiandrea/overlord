@@ -157,7 +157,7 @@ export function IntegrationsPage() {
   return (
     <>
       <PageHeader
-        eyebrow="CONNECTIONS"
+        eyebrow="SET UP"
         title="Connections"
         description="Connect the services Overlord uses: the agent engines (Codex, Claude Code), GitHub for code and Linear for tickets. Credentials stay on the server and are never shown. Slack and generic webhooks are managed under Automations."
       />

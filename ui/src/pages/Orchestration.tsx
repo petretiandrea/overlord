@@ -80,7 +80,7 @@ export function OrchestrationPage({ view }: { view: "profiles" | "rules" | "envi
   return (
     <>
       <PageHeader
-        eyebrow={view === "rules" ? "AUTO-START" : "CONFIGURATION"}
+        eyebrow={view === "rules" ? "AUTO-START" : "SET UP"}
         title={
           view === "rules" ? "Intake rules" : view === "profiles" ? "Profiles" : "Environments"
         }

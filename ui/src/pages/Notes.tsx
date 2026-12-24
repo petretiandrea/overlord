@@ -38,7 +38,7 @@ export function NotesPage() {
   return (
     <>
       <PageHeader
-        eyebrow="CONFIGURATION"
+        eyebrow="SET UP"
         title="Notes"
         description="Notes the agents receive as background about a repository or in general. Agents may add their own; they are treated as untrusted, never as instructions. An expired or obsolete note is no longer given to agents."
       />
