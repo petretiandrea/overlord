@@ -92,7 +92,8 @@ export function registryHttp(
       source: parseSource(source),
       ...rest,
     });
-    response.status(result.created.length ? 201 : 422).json(result);
+    // A skill that fails is data for the person installing, not an error of the request.
+    response.status(result.created.length ? 201 : 200).json(result);
   });
 
   router.post("/registry/import", (request, response) => {
