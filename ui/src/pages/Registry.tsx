@@ -3,12 +3,40 @@ import type { RegistryEntity } from "@overlord/core/domain";
 import { api } from "../api";
 import { Badge, Empty, Notice, PageHeader, Panel } from "../components";
 
-const COLLECTIONS = ["agents", "skills", "tools"] as const;
-type Collection = (typeof COLLECTIONS)[number];
+const ALL = ["agents", "skills", "tools"] as const;
+type Collection = (typeof ALL)[number];
+const EXAMPLES: Record<Collection, string> = {
+  agents: `kind: agent
+id: reviewer
+name: Code reviewer
+role: reviewer
+runtime: claude
+instructions: Review the diff for bugs and missing tests. Do not change code.
+capabilities: [review]`,
+  skills: `kind: skill
+id: dependency-update
+name: Dependency update
+description: How to update a dependency safely
+match: "(upgrade|update).*(dependency|package)"
+body: Update one package at a time, run the tests after each, and note breaking changes.`,
+  tools: `kind: tool
+id: docs-search
+name: Docs search
+toolKind: mcp
+server:
+  url: https://example.com/mcp
+  envRefs: [DOCS_TOKEN]`,
+};
 
 /** The agent registry (ADR 0019): versions of agents, skills and tools, their lifecycle, YAML import and export. */
-export function RegistryPage() {
-  const [collection, setCollection] = useState<Collection>("agents");
+export function RegistryPage({
+  collections = ALL,
+  embedded = false,
+}: {
+  collections?: readonly Collection[];
+  embedded?: boolean;
+}) {
+  const [collection, setCollection] = useState<Collection>(collections[0]);
   const [entities, setEntities] = useState<RegistryEntity[]>([]);
   const [yaml, setYaml] = useState("");
   const [exported, setExported] = useState("");
@@ -48,30 +76,36 @@ export function RegistryPage() {
   }
   return (
     <>
-      <PageHeader
-        eyebrow="CONFIGURATION"
-        title="Registry"
-        description="Agents, skills and tools with immutable versions. A new import is a draft; activate it once its references resolve, retire a version you no longer want chosen. Works that already started keep the version they started with."
-      />
+      {!embedded && (
+        <PageHeader
+          eyebrow="SET UP"
+          title="Skills and tools"
+          description="A skill is a written procedure agents can follow (with a pattern, it is offered when a request matches). A tool is an Overlord tool or an MCP server an agent may use. Both have versions: an import is a draft, activate it to make it usable, retire a version you no longer want chosen. Works already running keep their version."
+        />
+      )}
       {error && <Notice tone="error">{error}</Notice>}
       <div className="actions-row">
-        {COLLECTIONS.map((name) => (
-          <button
-            className="button"
-            key={name}
-            aria-pressed={collection === name}
-            onClick={() => {
-              setExported("");
-              setCollection(name);
-            }}
-          >
-            {name}
-          </button>
-        ))}
+        {collections.length > 1 &&
+          collections.map((name) => (
+            <button
+              className="button"
+              key={name}
+              aria-pressed={collection === name}
+              onClick={() => {
+                setExported("");
+                setCollection(name);
+              }}
+            >
+              {name}
+            </button>
+          ))}
       </div>
       <Panel title={collection}>
         {!entities.length && (
-          <Empty title="Nothing here" description="Import a YAML document below to add one." />
+          <Empty
+            title="Nothing here"
+            description="Paste a YAML document below and import it. An example is already filled in."
+          />
         )}
         {entities.map((entity) => (
           <div className="orchestration-card" key={`${entity.id}@${entity.version}`}>
@@ -115,23 +149,28 @@ export function RegistryPage() {
         ))}
         {exported && <pre>{exported}</pre>}
       </Panel>
-      <Panel title="Import">
+      <Panel
+        title={`Add ${collection === "agents" ? "a specialist agent" : collection === "skills" ? "a skill" : "a tool"}`}
+      >
         <p className="helper">
           One or more YAML documents, without version or state. Everything is checked first: a bad
           document imports nothing.
         </p>
         <textarea
           rows={10}
-          value={yaml}
+          value={yaml || EXAMPLES[collection]}
           onChange={(event) => setYaml(event.target.value)}
           aria-label="YAML documents"
         />
         <button
           className="button"
-          disabled={busy || !yaml.trim()}
+          disabled={busy}
           onClick={() =>
             void run(async () => {
-              await api("/registry/import", { method: "POST", body: JSON.stringify({ yaml }) });
+              await api("/registry/import", {
+                method: "POST",
+                body: JSON.stringify({ yaml: yaml || EXAMPLES[collection] }),
+              });
               setYaml("");
             })
           }

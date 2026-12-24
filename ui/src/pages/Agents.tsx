@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, type AgentDefinition } from "../api";
 import { Badge, Notice, PageHeader, Panel } from "../components";
+import { RegistryPage } from "./Registry";
 
 type Model = { id: string; efforts: string[]; isDefault: boolean };
 const claudeModels = ["sonnet", "opus", "haiku"];
@@ -101,7 +102,7 @@ export function AgentsPage() {
       <PageHeader
         eyebrow="AGENTS"
         title="Agents"
-        description="For a first complete agent, use the Guided Setup. An agent is a role with its own instructions and an engine (Codex or Claude Code). A Profile picks it as the coordinator of a Work (and the agents its Tasks may use), so create the agent first and then the Profile."
+        description="The agent that runs a Work is the coordinator: it reads the request, writes the requirements and the plan and does the work. Create it here (engine Codex or Claude Code, plus instructions). A Profile then picks it. Further down you can add specialist agents (for example a reviewer) that the coordinator may give single Tasks to."
       />
       {error && <Notice tone="error">{error}</Notice>}
       <div className="activity-grid">
@@ -266,6 +267,12 @@ export function AgentsPage() {
           </Panel>
         </div>
       </div>
+      <h2>Specialist agents for Tasks (optional)</h2>
+      <p className="helper">
+        Without specialists every Task runs with the coordinator. A specialist has a role and a
+        version; a Profile says which ones a Work may use.
+      </p>
+      <RegistryPage collections={["agents"]} embedded />
     </>
   );
 }
