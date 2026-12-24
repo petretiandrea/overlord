@@ -138,6 +138,17 @@ const activeStates = ["queued", "provisioning", "running"];
 const openStates = ["open", "in_progress", "waiting"];
 
 /** Durable FIFO scheduling. Technology-specific invocation and delivery remain adapters. */
+/** What one execution call shares with the pieces `execute` is split into. */
+interface ExecutionRun {
+  runtime?: AgentRuntime;
+  invoked: boolean;
+  allocated: boolean;
+  cleanupFailed: boolean;
+  progressTail: Promise<void>;
+  settle: "done" | "failed" | null;
+  stopped: boolean;
+}
+
 export class ExecutionScheduler {
   private readonly shutdown = new AbortController();
   private readonly jobs = new Set<Promise<void>>();
@@ -692,22 +703,26 @@ export class ExecutionScheduler {
     };
   }
 
-  private async execute(
+  /** State one `execute` call shares with the pieces it is split into. */
+  private newRun(): ExecutionRun {
+    return {
+      invoked: false,
+      allocated: false,
+      cleanupFailed: false,
+      progressTail: Promise.resolve(),
+      settle: null,
+      stopped: false,
+    };
+  }
+
+  /** Records what the runtime reports and forwards agent messages as progress comments. */
+  private activityRecorder(
     execution: ScheduledExecution,
     owner: string,
-    recovering: boolean,
-  ): Promise<void> {
-    const controller = new AbortController();
-    const timeout = AbortSignal.timeout(this.config.runTimeoutMs);
-    const signal = AbortSignal.any([controller.signal, timeout, this.shutdown.signal]);
-    let runtime: AgentRuntime | undefined;
-    let invoked = false;
-    let allocated = false;
-    let cleanupFailed = false;
-    let progressTail: Promise<void> = Promise.resolve();
-    let settle = null as "done" | "failed" | null;
-    let stopped = false;
-    const activity = (event: RuntimeActivity) => {
+    signal: AbortSignal,
+    run: ExecutionRun,
+  ): (event: RuntimeActivity) => void {
+    return (event) => {
       let source: Work | undefined;
       const accepted = this.repository.withExecutionClaim(execution.id, owner, this.clock(), () => {
         const current = this.repository.getExecution(execution.id)!;
@@ -735,7 +750,7 @@ export class ExecutionScheduler {
         source.route.policies.postExecution?.comment
       ) {
         const work = source;
-        progressTail = progressTail
+        run.progressTail = run.progressTail
           .then(async () => {
             if (!this.repository.withExecutionClaim(execution.id, owner, this.clock(), () => {}))
               return;
@@ -760,7 +775,15 @@ export class ExecutionScheduler {
           });
       }
     };
-    const heartbeat = setInterval(
+  }
+
+  /** Renews the lease and aborts the run when the lease is lost, the Work is closed or a stop was asked. */
+  private startHeartbeat(
+    execution: ScheduledExecution,
+    owner: string,
+    controller: AbortController,
+  ): ReturnType<typeof setInterval> {
+    return setInterval(
       () => {
         try {
           const current = this.repository.getExecution(execution.id);
@@ -784,9 +807,207 @@ export class ExecutionScheduler {
       },
       Math.max(100, Math.floor(this.config.leaseMs / 3)),
     );
+  }
+
+  /** Starts or resumes the runtime; a rejected native handle falls back to rehydrating from the inputs. */
+  private async invokeRuntime(call: {
+    runtime: AgentRuntime;
+    request: AgentRunRequest;
+    continuity: NonNullable<ScheduledExecution["continuity"]>;
+    session: ExecutionSession;
+    work: Work;
+    execution: ScheduledExecution;
+    owner: string;
+    worktrees: readonly TaskWorktree[];
+    signal: AbortSignal;
+    activity: (event: RuntimeActivity) => void;
+  }): Promise<AgentRunResult> {
+    const { runtime, request, continuity, session, work, execution, owner, worktrees, signal } =
+      call;
+    try {
+      return continuity === "resume"
+        ? await this.bounded(runtime.resume(request, signal, call.activity), signal)
+        : await this.bounded(runtime.start(request, signal, call.activity), signal);
+    } catch (error) {
+      if (!(error instanceof SessionUnavailable) || continuity !== "resume") throw error;
+      request.session = {
+        ...session,
+        handle: null,
+        handleEnvironmentId: null,
+      } as ExecutionSession;
+      request.context = this.contextOf(work, execution, false, session.consumedThrough, worktrees);
+      signal.throwIfAborted();
+      if (
+        !this.repository.withExecutionClaim(execution.id, owner, this.clock(), () => {
+          const current = this.repository.getExecution(execution.id)!;
+          if (
+            current.cancelRequested ||
+            !openStates.includes(this.repository.getWork(work.id)!.status)
+          )
+            throw new ExecutionFailure("policy_denied", "Execution canceled before rehydration");
+          current.continuity = "rehydrate";
+          current.decision = `Native handle rejected; rehydrate inputs through ${execution.inputWatermark}`;
+          this.repository.saveExecution(current);
+        })
+      )
+        throw new ExecutionFailure("runtime", "Execution lease lost before rehydration");
+      return await this.bounded(runtime.start(request, signal, call.activity), signal);
+    }
+  }
+
+  /** Stores a finished run: the output, usage and session, and the post-execution actions. */
+  private recordSuccess(done: {
+    execution: ScheduledExecution;
+    owner: string;
+    work: Work;
+    environmentId: string;
+    workspace: WorkspaceInstance | null;
+    result: AgentRunResult;
+    runStartedAt: number;
+    run: ExecutionRun;
+  }): void {
+    const { execution, owner, work, result, run } = done;
+    this.repository.withExecutionClaim(execution.id, owner, this.clock(), () => {
+      const current = this.repository.getExecution(execution.id)!;
+      const freshWork = this.repository.getWork(work.id)!;
+      const session = this.sessionOf(execution);
+      if (current.cancelRequested || !openStates.includes(freshWork.status)) {
+        run.allocated = true;
+        current.status = "canceled";
+        run.stopped = true;
+        session.status = "interrupted";
+        session.handle = null;
+        session.handleEnvironmentId = null;
+      } else {
+        current.status = "succeeded";
+        current.output = result.output;
+        current.usage = {
+          inputTokens: result.usage?.inputTokens ?? 0,
+          outputTokens: result.usage?.outputTokens ?? 0,
+          costUsd: result.usage?.costUsd,
+          durationMs: Math.max(0, this.clock() - done.runStartedAt),
+        };
+        session.status = "idle";
+        session.consumedThrough = current.inputWatermark;
+        session.handle = result.handle;
+        session.handleEnvironmentId = done.environmentId;
+        freshWork.status = "waiting";
+        this.enqueuePostExecution(
+          freshWork,
+          current,
+          this.resources.workspace(work.id) ?? done.workspace,
+        );
+      }
+      current.finishedAt = new Date(this.clock()).toISOString();
+      current.lease = null;
+      this.repository.saveExecution(current);
+      this.saveSessionOf(session, execution);
+      this.repository.saveWorkState(freshWork);
+      if (current.status === "succeeded") run.settle = "done";
+    });
+  }
+
+  /** Stores a failed or stopped run and decides between a retry and the end of the Work or Task. */
+  private async recordFailure(failed: {
+    execution: ScheduledExecution;
+    owner: string;
+    error: unknown;
+    recovering: boolean;
+    timeout: AbortSignal;
+    signal: AbortSignal;
+    run: ExecutionRun;
+  }): Promise<void> {
+    const { execution, owner, error, recovering, timeout, signal, run } = failed;
+    // Before retrying or accepting a stale completion, stop any possibly live command.
+    await this.bounded(run.progressTail, signal).catch(() => {});
+    try {
+      await this.resources.abortAllocation(execution.id, AbortSignal.timeout(120000));
+      run.allocated = false;
+    } catch {
+      run.cleanupFailed = true;
+      this.lastError = "Execution compute cleanup requires reconciliation";
+    }
+    const failure =
+      error instanceof ExecutionFailure
+        ? error
+        : error instanceof EnvironmentError
+          ? new ExecutionFailure(
+              error.code === "infrastructure" || error.code === "conflict"
+                ? "infrastructure"
+                : error.code === "unsupported_capability"
+                  ? "unsupported_capability"
+                  : "policy_denied",
+              error.message,
+              !run.invoked && ["infrastructure", "conflict"].includes(error.code),
+            )
+          : new ExecutionFailure(
+              run.invoked ? "runtime" : "infrastructure",
+              "Execution failed; review required",
+              !run.invoked,
+            );
+    this.repository.withExecutionClaim(execution.id, owner, this.clock(), () => {
+      const current = this.repository.getExecution(execution.id)!;
+      const work = this.repository.getWork(current.workId)!;
+      const session = this.sessionOf(execution);
+      run.stopped = current.cancelRequested || !openStates.includes(work.status);
+      current.status = run.stopped ? "canceled" : timeout.aborted ? "timed_out" : "failed";
+      current.error = run.stopped ? "Execution canceled" : failure.message;
+      current.failureClass = failure.failureClass;
+      current.finishedAt = new Date(this.clock()).toISOString();
+      current.lease = null;
+      session.status = "interrupted";
+      session.handle = null;
+      session.handleEnvironmentId = null;
+      this.repository.saveExecution(current);
+      this.saveSessionOf(session, execution);
+      if (!run.stopped) {
+        const delay =
+          !recovering &&
+          (!run.invoked || failure.safeToRetry) &&
+          !run.cleanupFailed &&
+          (!signal.aborted || this.shutdown.signal.aborted)
+            ? this.policies.retry.delay(failure, current.attempt, this.config)
+            : null;
+        // A Task failure must not stop its siblings: `settleTask` decides the Work status once the plan is known.
+        if (delay !== null) work.status = "waiting";
+        else if (!execution.taskId)
+          work.status =
+            run.invoked || recovering || run.cleanupFailed ? "needs_attention" : "failed";
+        this.repository.saveWorkState(work);
+        if (delay !== null) {
+          const retry = this.queued(
+            work.id,
+            session.id,
+            current.inputWatermark,
+            current.attempt + 1,
+            this.clock() + delay,
+          );
+          if (execution.taskId) retry.taskId = execution.taskId;
+          this.repository.insertExecution(retry);
+        } else {
+          run.settle = "failed";
+          this.enqueuePostExecution(work, current, this.resources.workspace(work.id));
+          this.repository.saveExecution(current);
+          this.repository.saveWorkState(work);
+        }
+      }
+    });
+  }
+
+  private async execute(
+    execution: ScheduledExecution,
+    owner: string,
+    recovering: boolean,
+  ): Promise<void> {
+    const controller = new AbortController();
+    const timeout = AbortSignal.timeout(this.config.runTimeoutMs);
+    const signal = AbortSignal.any([controller.signal, timeout, this.shutdown.signal]);
+    const run = this.newRun();
+    const activity = this.activityRecorder(execution, owner, signal, run);
+    const heartbeat = this.startHeartbeat(execution, owner, controller);
     const abortRuntime = () => {
-      if (runtime?.capabilities().cancellation)
-        void runtime.cancel(execution.id, AbortSignal.timeout(30000)).catch(() => {});
+      if (run.runtime?.capabilities().cancellation)
+        void run.runtime.cancel(execution.id, AbortSignal.timeout(30000)).catch(() => {});
     };
     signal.addEventListener("abort", abortRuntime, { once: true });
     try {
@@ -805,7 +1026,8 @@ export class ExecutionScheduler {
         controller.abort();
         signal.throwIfAborted();
       }
-      runtime = this.runtimes.get(work.route.agent.runtime);
+      run.runtime = this.runtimes.get(work.route.agent.runtime);
+      const runtime = run.runtime;
       if (!runtime)
         throw new ExecutionFailure("unsupported_capability", "Agent runtime not registered");
       this.policies.network.authorize(work, runtime.capabilities(), this.config);
@@ -837,7 +1059,7 @@ export class ExecutionScheduler {
         signal,
         execution.taskId,
       );
-      allocated = true;
+      run.allocated = true;
       const worktrees =
         execution.taskId && this.tasks?.prepare
           ? await this.bounded(
@@ -911,172 +1133,47 @@ export class ExecutionScheduler {
           "Execution lease lost before runtime invocation",
         );
       signal.throwIfAborted();
-      invoked = true;
-      let result: AgentRunResult;
-      try {
-        result =
-          continuity === "resume"
-            ? await this.bounded(runtime.resume(request, signal, activity), signal)
-            : await this.bounded(runtime.start(request, signal, activity), signal);
-      } catch (error) {
-        if (!(error instanceof SessionUnavailable) || continuity !== "resume") throw error;
-        request.session = {
-          ...session,
-          handle: null,
-          handleEnvironmentId: null,
-        } as ExecutionSession;
-        request.context = this.contextOf(
-          work,
-          execution,
-          false,
-          session.consumedThrough,
-          worktrees,
-        );
-        signal.throwIfAborted();
-        if (
-          !this.repository.withExecutionClaim(execution.id, owner, this.clock(), () => {
-            const current = this.repository.getExecution(execution.id)!;
-            if (
-              current.cancelRequested ||
-              !openStates.includes(this.repository.getWork(work.id)!.status)
-            )
-              throw new ExecutionFailure("policy_denied", "Execution canceled before rehydration");
-            current.continuity = "rehydrate";
-            current.decision = `Native handle rejected; rehydrate inputs through ${execution.inputWatermark}`;
-            this.repository.saveExecution(current);
-          })
-        )
-          throw new ExecutionFailure("runtime", "Execution lease lost before rehydration");
-        result = await this.bounded(runtime.start(request, signal, activity), signal);
-      }
+      run.invoked = true;
+      const result = await this.invokeRuntime({
+        runtime,
+        request,
+        continuity,
+        session,
+        work,
+        execution,
+        owner,
+        worktrees,
+        signal,
+        activity,
+      });
       signal.throwIfAborted();
-      await this.bounded(progressTail, signal);
+      await this.bounded(run.progressTail, signal);
       // The Task's environment still mounts the Work's workspace: merge its branch before releasing it.
       const integrated = execution.taskId ? await this.integrate(execution) : undefined;
       await this.resources.release(execution.id, AbortSignal.timeout(120000));
-      allocated = false;
-      this.repository.withExecutionClaim(execution.id, owner, this.clock(), () => {
-        const current = this.repository.getExecution(execution.id)!;
-        const freshWork = this.repository.getWork(work.id)!;
-        session = this.sessionOf(execution);
-        if (current.cancelRequested || !openStates.includes(freshWork.status)) {
-          allocated = true;
-          current.status = "canceled";
-          stopped = true;
-          session.status = "interrupted";
-          session.handle = null;
-          session.handleEnvironmentId = null;
-        } else {
-          current.status = "succeeded";
-          current.output = result.output;
-          current.usage = {
-            inputTokens: result.usage?.inputTokens ?? 0,
-            outputTokens: result.usage?.outputTokens ?? 0,
-            costUsd: result.usage?.costUsd,
-            durationMs: Math.max(0, this.clock() - runStartedAt),
-          };
-          session.status = "idle";
-          session.consumedThrough = current.inputWatermark;
-          session.handle = result.handle;
-          session.handleEnvironmentId = prepared.environment.id;
-          freshWork.status = "waiting";
-          this.enqueuePostExecution(
-            freshWork,
-            current,
-            this.resources.workspace(work.id) ?? prepared.workspace,
-          );
-        }
-        current.finishedAt = new Date(this.clock()).toISOString();
-        current.lease = null;
-        this.repository.saveExecution(current);
-        this.saveSessionOf(session, execution);
-        this.repository.saveWorkState(freshWork);
-        if (current.status === "succeeded") settle = "done";
+      run.allocated = false;
+      this.recordSuccess({
+        execution,
+        owner,
+        work,
+        environmentId: prepared.environment.id,
+        workspace: prepared.workspace,
+        result,
+        runStartedAt,
+        run,
       });
-      if (settle) await this.settleTask(execution, settle, integrated);
-      else if (stopped) this.releaseTask(execution);
+      if (run.settle) await this.settleTask(execution, run.settle, integrated);
+      else if (run.stopped) this.releaseTask(execution);
     } catch (error) {
-      // Before retrying or accepting a stale completion, stop any possibly live command.
-      await this.bounded(progressTail, signal).catch(() => {});
-      try {
-        await this.resources.abortAllocation(execution.id, AbortSignal.timeout(120000));
-        allocated = false;
-      } catch {
-        cleanupFailed = true;
-        this.lastError = "Execution compute cleanup requires reconciliation";
-      }
-      const failure =
-        error instanceof ExecutionFailure
-          ? error
-          : error instanceof EnvironmentError
-            ? new ExecutionFailure(
-                error.code === "infrastructure" || error.code === "conflict"
-                  ? "infrastructure"
-                  : error.code === "unsupported_capability"
-                    ? "unsupported_capability"
-                    : "policy_denied",
-                error.message,
-                !invoked && ["infrastructure", "conflict"].includes(error.code),
-              )
-            : new ExecutionFailure(
-                invoked ? "runtime" : "infrastructure",
-                "Execution failed; review required",
-                !invoked,
-              );
-      this.repository.withExecutionClaim(execution.id, owner, this.clock(), () => {
-        const current = this.repository.getExecution(execution.id)!;
-        const work = this.repository.getWork(current.workId)!;
-        const session = this.sessionOf(execution);
-        stopped = current.cancelRequested || !openStates.includes(work.status);
-        current.status = stopped ? "canceled" : timeout.aborted ? "timed_out" : "failed";
-        current.error = stopped ? "Execution canceled" : failure.message;
-        current.failureClass = failure.failureClass;
-        current.finishedAt = new Date(this.clock()).toISOString();
-        current.lease = null;
-        session.status = "interrupted";
-        session.handle = null;
-        session.handleEnvironmentId = null;
-        this.repository.saveExecution(current);
-        this.saveSessionOf(session, execution);
-        if (!stopped) {
-          const delay =
-            !recovering &&
-            (!invoked || failure.safeToRetry) &&
-            !cleanupFailed &&
-            (!signal.aborted || this.shutdown.signal.aborted)
-              ? this.policies.retry.delay(failure, current.attempt, this.config)
-              : null;
-          // A Task failure must not stop its siblings: `settleTask` decides the Work status once the plan is known.
-          if (delay !== null) work.status = "waiting";
-          else if (!execution.taskId)
-            work.status = invoked || recovering || cleanupFailed ? "needs_attention" : "failed";
-          this.repository.saveWorkState(work);
-          if (delay !== null) {
-            const retry = this.queued(
-              work.id,
-              session.id,
-              current.inputWatermark,
-              current.attempt + 1,
-              this.clock() + delay,
-            );
-            if (execution.taskId) retry.taskId = execution.taskId;
-            this.repository.insertExecution(retry);
-          } else {
-            settle = "failed";
-            this.enqueuePostExecution(work, current, this.resources.workspace(work.id));
-            this.repository.saveExecution(current);
-            this.repository.saveWorkState(work);
-          }
-        }
-      });
-      if (settle) await this.settleTask(execution, settle);
-      else if (stopped) this.releaseTask(execution);
+      await this.recordFailure({ execution, owner, error, recovering, timeout, signal, run });
+      if (run.settle) await this.settleTask(execution, run.settle);
+      else if (run.stopped) this.releaseTask(execution);
     } finally {
       clearInterval(heartbeat);
       // The runtime has already written the refreshed login back; only now can another run start.
       this.leaseFor(execution)?.release(execution.id);
       signal.removeEventListener("abort", abortRuntime);
-      if (allocated)
+      if (run.allocated)
         await this.resources
           .abortAllocation(execution.id, AbortSignal.timeout(120000))
           .catch(() => {
