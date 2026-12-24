@@ -2,6 +2,15 @@ import express from "express";
 import { z } from "zod";
 import { parseAllDocuments, stringify } from "yaml";
 import { RegistryError, validateEntity, type RegistryKind } from "@overlord/core/domain";
+import {
+  SourceError,
+  catalogOf,
+  fetchGithubFiles,
+  installSkills,
+  parseSource,
+  sourceKey,
+  type GithubFiles,
+} from "./skill-sources.js";
 import type { SqliteRegistryRepository } from "@overlord/core/adapters/sqlite-registry";
 
 const KINDS: Record<string, RegistryKind> = { agents: "agent", skills: "skill", tools: "tool" };
@@ -20,7 +29,10 @@ function toFile(entity: Record<string, unknown>) {
  * Admin API for the agent registry (ADR 0019). Definitions travel as YAML documents so they can live in
  * git and be reviewed in a PR; the database stays the source for execution.
  */
-export function registryHttp(registry: SqliteRegistryRepository) {
+export function registryHttp(
+  registry: SqliteRegistryRepository,
+  github: GithubFiles = fetchGithubFiles(),
+) {
   const router = express.Router();
   const kindOf = (value: unknown): RegistryKind => {
     const kind = KINDS[String(value)];
@@ -41,6 +53,46 @@ export function registryHttp(registry: SqliteRegistryRepository) {
         ...(runtime !== undefined && { runtime }),
       }),
     });
+  });
+
+  // Skills from a GitHub repository or marketplace. Specific paths come before `/registry/:collection`.
+  const sourceBody = z.strictObject({ source: z.string().min(1).max(300) });
+  const installBody = z.strictObject({
+    source: z.string().min(1).max(300),
+    paths: z.array(z.string().max(300)).min(1).max(50),
+    prefix: z.string().max(31).optional(),
+  });
+  router.get("/registry/sources", (_request, response) => {
+    response.json({ sources: registry.listSources() });
+  });
+  router.put("/registry/sources", (request, response) => {
+    const body = sourceBody.safeParse(request.body);
+    if (!body.success) throw new RegistryError("invalid", "Body must be { source }");
+    const key = sourceKey(parseSource(body.data.source));
+    registry.addSource(key);
+    response.status(201).json({ source: key });
+  });
+  router.delete("/registry/sources", (request, response) => {
+    const body = sourceBody.safeParse(request.body);
+    if (!body.success) throw new RegistryError("invalid", "Body must be { source }");
+    registry.removeSource(body.data.source);
+    response.status(204).end();
+  });
+  router.post("/registry/sources/catalog", async (request, response) => {
+    const body = sourceBody.safeParse(request.body);
+    if (!body.success) throw new RegistryError("invalid", "Body must be { source }");
+    response.json(await catalogOf(github, parseSource(body.data.source)));
+  });
+  router.post("/registry/sources/install", async (request, response) => {
+    const body = installBody.safeParse(request.body);
+    if (!body.success)
+      throw new RegistryError("invalid", "Body must be { source, paths, prefix? }");
+    const { source, ...rest } = body.data;
+    const result = await installSkills(github, registry, {
+      source: parseSource(source),
+      ...rest,
+    });
+    response.status(result.created.length ? 201 : 422).json(result);
   });
 
   router.post("/registry/import", (request, response) => {
@@ -114,7 +166,9 @@ export function registryHttp(registry: SqliteRegistryRepository) {
   });
 
   const errors: express.ErrorRequestHandler = (error, _request, response, next) => {
-    if (error instanceof RegistryError)
+    if (error instanceof SourceError)
+      response.status(error.code === "invalid_source" ? 422 : 502).json({ error: error.message });
+    else if (error instanceof RegistryError)
       response
         .status(error.code === "invalid_transition" ? 409 : 422)
         .json({ error: error.message });

@@ -31,7 +31,29 @@ export class SqliteRegistryRepository {
         kind TEXT NOT NULL, id TEXT NOT NULL, version INTEGER NOT NULL, state TEXT NOT NULL,
         record TEXT NOT NULL, PRIMARY KEY (kind, id, version)
       );
+      CREATE TABLE IF NOT EXISTS registry_sources (
+        source TEXT PRIMARY KEY, added_at TEXT NOT NULL
+      );
     `);
+  }
+
+  /** Repositories the administrator saved to browse for skills ("owner/repo" or "owner/repo@ref"). */
+  listSources(): string[] {
+    return (
+      this.db.prepare("SELECT source FROM registry_sources ORDER BY added_at, source").all() as {
+        source: string;
+      }[]
+    ).map((row) => row.source);
+  }
+
+  addSource(source: string): void {
+    this.db
+      .prepare("INSERT OR IGNORE INTO registry_sources(source, added_at) VALUES (?, ?)")
+      .run(source, new Date().toISOString());
+  }
+
+  removeSource(source: string): void {
+    this.db.prepare("DELETE FROM registry_sources WHERE source = ?").run(source);
   }
 
   /** Validates the definition and stores it as the next draft version of its id. */

@@ -5,23 +5,23 @@ form `{ "error": "..." }` (404 not found, 409 conflict, 422 invalid request).
 
 ## Works
 
-| Method and path              | Purpose                                                                                                                                                                                                                  |
-| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `POST /work`                 | Creates a Work: `{prompt, agentId, environmentId, workspaceId?, profileId?, idempotencyKey?, repositoryHints?}`. With the same `idempotencyKey` and the same body it returns the same Work; a different body → 409.          |
-| `GET /work`                  | List of Works.                                                                                                                                                                                                            |
-| `GET /work/:id`              | Detail: inputs, executions (with `usage`), outbox, workspace, `recovery`.                                                                                                                                                |
-| `GET /work/:id/events`       | SSE stream: sends the whole detail on every change (activity, plan, status). Heartbeat every 15 s. Use `curl -N` or `fetch` with an authorization header.                                                                |
-| `GET /work/:id/diff`         | Changes (`git status`/`diff`) of the workspace repositories, read-only. Only while an execution is in progress (409 otherwise).                                                                                          |
-| `POST /work/:id/turns`       | Next message `{prompt, idempotencyKey?}`. If the agent is working it is queued and read at the next turn (it does not interrupt the turn in progress).                                                                   |
-| `GET /work/:id/plan`         | Tasks, requirements and what waits for the owner (plan, requirements, publishing). |
-| `GET /work/:id/decisions`    | Approval decisions recorded for the Work. |
-| `POST /work/:id/decisions`   | `{step, decision: "approve"|"reject", revision?, note?}`: the single approval event (ADR 0016); starts the next turn. |
-| `PATCH /work/:id/requirements/:id` | Owner edit of a requirement: `{text?, status?: "open"|"done"|"waived", evidence?}`. |
-| `POST /work/:id/tasks/:id/retry` | Retry a Task that failed or is in conflict (409 for any other status). |
-| `POST /work/:id/reconcile`   | Read-only check of external deliveries.                                                                                                                                                                                  |
-| `GET /usage`                 | Tokens, cost and time per Work, per agent and totals.                                                                                                                                                                     |
-| `GET/POST/DELETE /knowledge` | Per-repository notes (`{repository?, text}`), see below.                                                                                                                                                                 |
-| `GET /health`                | `{ok, engine}`; 503 if the engine is not healthy.                                                                                                                                                                        |
+| Method and path                    | Purpose                                                                                                                                                                                                             |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `POST /work`                       | Creates a Work: `{prompt, agentId, environmentId, workspaceId?, profileId?, idempotencyKey?, repositoryHints?}`. With the same `idempotencyKey` and the same body it returns the same Work; a different body → 409. |
+| `GET /work`                        | List of Works.                                                                                                                                                                                                      |
+| `GET /work/:id`                    | Detail: inputs, executions (with `usage`), outbox, workspace, `recovery`.                                                                                                                                           |
+| `GET /work/:id/events`             | SSE stream: sends the whole detail on every change (activity, plan, status). Heartbeat every 15 s. Use `curl -N` or `fetch` with an authorization header.                                                           |
+| `GET /work/:id/diff`               | Changes (`git status`/`diff`) of the workspace repositories, read-only. Only while an execution is in progress (409 otherwise).                                                                                     |
+| `POST /work/:id/turns`             | Next message `{prompt, idempotencyKey?}`. If the agent is working it is queued and read at the next turn (it does not interrupt the turn in progress).                                                              |
+| `GET /work/:id/plan`               | Tasks, requirements and what waits for the owner (plan, requirements, publishing).                                                                                                                                  |
+| `GET /work/:id/decisions`          | Approval decisions recorded for the Work.                                                                                                                                                                           |
+| `POST /work/:id/decisions`         | `{step, decision: "approve"                                                                                                                                                                                         | "reject", revision?, note?}`: the single approval event (ADR 0016); starts the next turn. |
+| `PATCH /work/:id/requirements/:id` | Owner edit of a requirement: `{text?, status?: "open"                                                                                                                                                               | "done"                                                                                    | "waived", evidence?}`. |
+| `POST /work/:id/tasks/:id/retry`   | Retry a Task that failed or is in conflict (409 for any other status).                                                                                                                                              |
+| `POST /work/:id/reconcile`         | Read-only check of external deliveries.                                                                                                                                                                             |
+| `GET /usage`                       | Tokens, cost and time per Work, per agent and totals.                                                                                                                                                               |
+| `GET/POST/DELETE /knowledge`       | Per-repository notes (`{repository?, text}`), see below.                                                                                                                                                            |
+| `GET /health`                      | `{ok, engine}`; 503 if the engine is not healthy.                                                                                                                                                                   |
 
 ## Following PRs (GitHub webhook)
 
@@ -44,6 +44,26 @@ over the Work's **already completed** executions. When exceeded, the new executi
 "Work budget exceeded" and the Work needs attention. The check happens at the start of an
 execution, not mid-turn: a single turn can exceed the limit. Claude Code reports cost in
 USD; Codex only tokens. Console → "Costs".
+
+## Skills from GitHub
+
+Skills can be imported from a public GitHub repository or marketplace (a repository with
+`.claude-plugin/marketplace.json`) instead of pasted as YAML. Only files are read, over HTTPS from
+`api.github.com` and `raw.githubusercontent.com`; there is no git and nothing runs in an agent environment.
+Private repositories are not supported, and GitHub rate limits unauthenticated calls.
+
+- `PUT /registry/sources` `{ source }`, `DELETE /registry/sources` `{ source }`, `GET /registry/sources`: the
+  repositories saved to browse. A source is `owner/repo`, `owner/repo@ref` or a `https://github.com/owner/repo` URL.
+- `POST /registry/sources/catalog` `{ source }`: what the repository offers at one commit, grouped by plugin: each
+  skill with its id, description, the text files next to it that would be imported, and the files that would not
+  (scripts, agent manifests). Plugins that live in another repository are listed as `external`.
+- `POST /registry/sources/install` `{ source, paths, prefix? }`: installs the chosen skill directories as **drafts**,
+  each with `source` (repository, ref, the exact commit, path) and its files. A skill whose id is used by a different
+  skill is not overwritten: install it with a `prefix`. Installing the same skill again adds its next version.
+
+A skill is text that an agent reads, so an imported one is never active until someone has read it and activated it.
+A skill assigned to an agent reaches it as an on-demand skill with the files next to it, not pasted into its
+instructions.
 
 ## Knowledge and playbooks
 
