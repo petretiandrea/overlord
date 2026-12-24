@@ -119,6 +119,11 @@ export interface Integration {
   provider: string;
   eventTypes: readonly string[];
   createWorkOn: readonly string[];
+  /**
+   * Requests from this integration are answered where they were made (a comment, a reply), unless the Team's
+   * runtime says otherwise. The integration's own code sets it; the domain does not know which providers do.
+   */
+  answerInPlace?: boolean;
 }
 
 export interface OrchestrationConfig {
@@ -214,7 +219,14 @@ export class DeterministicRoutingPolicy implements RoutingPolicy {
   resolve(event: TriggerEvent, config: OrchestrationConfig): RouteDecision {
     const decision = resolveIntake(event, config.intakeRules, config.profiles);
     if (decision.outcome !== "routed") return decision;
-    return snapshotProfile(decision.profile, config, decision.reason, decision.rule);
+    return snapshotProfile(
+      decision.profile,
+      config,
+      decision.reason,
+      decision.rule,
+      config.integrations.find((integration) => integration.id === event.integrationId)
+        ?.answerInPlace,
+    );
   }
 }
 

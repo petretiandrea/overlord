@@ -146,6 +146,7 @@ export const orchestrationConfigSchema = z
         provider: id,
         eventTypes: z.array(id).min(1),
         createWorkOn: z.array(id),
+        answerInPlace: z.boolean().optional(),
       }),
     ),
     agents: z

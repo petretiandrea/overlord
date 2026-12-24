@@ -151,6 +151,24 @@ test("a Profile resolves to a route with default policies, its runtime overrides
   assert.deepEqual(decision.route.repositoryHints, ["a/b"]);
 });
 
+test("an integration that answers in place makes the Work comment back, unless the runtime says otherwise", () => {
+  const policy = (answerInPlace: boolean | undefined, runtime?: object) => {
+    const decision = snapshotProfile(
+      profile(runtime ? { runtime } : {}),
+      definitions,
+      "why",
+      undefined,
+      answerInPlace,
+    );
+    assert.equal(decision.outcome, "routed");
+    return decision.outcome === "routed" ? decision.route.policies.postExecution : undefined;
+  };
+  assert.deepEqual(policy(true), { comment: true });
+  assert.equal(policy(undefined), undefined);
+  assert.equal(policy(false), undefined);
+  assert.deepEqual(policy(true, { postExecution: { comment: false } }), { comment: false });
+});
+
 test("a manual start resolves a Profile without a rule; missing or disabled definitions are unroutable", () => {
   const manual = snapshotProfile(profile(), definitions, "manual");
   assert.equal(manual.outcome === "routed" && manual.route.ruleId, undefined);

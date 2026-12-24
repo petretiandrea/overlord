@@ -83,7 +83,7 @@ test("manual and signed-normalized Linear use one durable scheduler, pin routes 
     await f.service.followUp(first.id, "Continue research", "follow-one");
     assert.equal(f.repository.listInputs(first.id).length, 2);
     f.linearStore.saveCredential("org", "fixture", null, null);
-    const bridge = createLinearIntake(f.service, f.linearStore, new Map());
+    const bridge = createLinearIntake(f.service, f.linearStore, f.publishers);
     adapter = new LinearAdapter(
       f.linearStore,
       {
@@ -118,10 +118,20 @@ test("manual and signed-normalized Linear use one durable scheduler, pin routes 
       promptContext: "Fix issue",
     };
     // No acknowledgement/provider network call in test.
+    const answered: string[] = [];
     adapter.executionClient = async () =>
-      ({ async createActivity() {}, async addSessionExternalUrl() {} }) as Awaited<
-        ReturnType<LinearAdapter["executionClient"]>
-      >;
+      ({
+        async createActivity(_session: string, kind: string) {
+          answered.push("activity:" + kind);
+        },
+        async createProjectComment() {
+          answered.push("project-comment");
+        },
+        async createIssueCommentWithId() {
+          answered.push("issue-comment");
+        },
+        async addSessionExternalUrl() {},
+      }) as unknown as Awaited<ReturnType<LinearAdapter["executionClient"]>>;
     await bridge.ingest(payload, "delivery-one", adapter);
     await bridge.ingest(payload, "delivery-one", adapter);
     const issue = f.repository.findWork("linear:org", {
@@ -146,9 +156,12 @@ test("manual and signed-normalized Linear use one durable scheduler, pin routes 
       adapter,
     );
     assert.equal(f.repository.listWorks().length, 3);
-    await f.configuration.updateRouting((settings) => {
-      settings.intakeRules[0].priority = 71;
-    }, 1);
+    await f.configuration.updateRouting(
+      (settings) => {
+        settings.intakeRules[0].priority = 71;
+      },
+      (await f.configuration.load()).revision,
+    );
     await f.service.followUp(issue.id, "Follow-up", "follow-linear");
     assert.equal(f.repository.getWork(issue.id)?.route.profileVersion, 1);
     for (let i = 0; i < 6; i++) {
@@ -156,6 +169,13 @@ test("manual and signed-normalized Linear use one durable scheduler, pin routes 
       await f.scheduler.drain();
     }
     assert.equal(f.runtime.calls.length, 5);
+    // The Linear requests are answered where they were made: the session (start and follow-up) and the project thread.
+    assert.deepEqual([...answered].sort(), [
+      "activity:response",
+      "activity:response",
+      "activity:thought",
+      "project-comment",
+    ]);
     assert.ok(f.repository.listWorks().every((work) => work.status === "waiting"));
     const workspace = f.resources.workspace(first.id)!;
     await writeFile(join(workspace.location, "dirty.txt"), "preserved");
