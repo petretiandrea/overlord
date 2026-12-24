@@ -46,6 +46,26 @@ export function Badge({ value }: { value: string }) {
   );
 }
 
+/** Numbered steps of a flow: the ones before `current` are done, `current` is the one to do next. */
+export function Steps({ labels, current }: { labels: readonly string[]; current: number }) {
+  return (
+    <ol className="steps">
+      {labels.map((label, index) => (
+        <li
+          key={label}
+          className={index < current ? "done" : index === current ? "current" : ""}
+          aria-current={index === current ? "step" : undefined}
+        >
+          <span className="steps-mark" aria-hidden="true">
+            {index < current ? "✓" : index + 1}
+          </span>
+          {label}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
 export function Panel({
   title,
   action,

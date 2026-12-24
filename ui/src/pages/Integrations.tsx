@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { CheckCircle2, Copy, ExternalLink, RefreshCw, Unplug } from "lucide-react";
 import { api } from "../api";
-import { Badge, Notice, PageHeader, Panel } from "../components";
+import { Badge, Notice, PageHeader, Panel, Steps } from "../components";
+import { claudeSteps, codexSteps, githubSteps, linearSteps } from "../integrationSteps";
 
 interface LoginJob {
   state: "running" | "done" | "failed";
@@ -158,14 +159,14 @@ export function IntegrationsPage() {
     <>
       <PageHeader
         eyebrow="SET UP"
-        title="Connections"
+        title="Integrations"
         description="Connect the services Overlord uses: the agent engines (Codex, Claude Code), GitHub for code and Linear for tickets. Credentials stay on the server and are never shown. Slack and generic webhooks are managed under Automations."
       />
       {error && <Notice tone="error">{error}</Notice>}
       {message && <Notice tone="success">{message}</Notice>}
       <div className="integration-grid">
         <Panel
-          title="Codex ChatGPT"
+          title="Codex (ChatGPT)"
           action={
             <Badge
               value={
@@ -178,6 +179,13 @@ export function IntegrationsPage() {
             />
           }
         >
+          <Steps
+            {...codexSteps({
+              connected: codex && codexLogin?.state !== "login_required",
+              loginRunning: job?.state === "running",
+              codeShown: !!job?.deviceCode,
+            })}
+          />
           <p className="panel-description">
             Uses your ChatGPT subscription. The login is shared across Overlord workspaces.
           </p>
@@ -255,6 +263,7 @@ export function IntegrationsPage() {
           title="Claude Code"
           action={<Badge value={claude.configured ? "Connected" : "Not connected"} />}
         >
+          <Steps {...claudeSteps({ configured: claude.configured })} />
           <p className="panel-description">
             Uses your Claude subscription through the setup-token token. The credential stays on the
             Overlord server and is never shown or passed to the repository.
@@ -333,9 +342,15 @@ export function IntegrationsPage() {
           </details>
         </Panel>
         <Panel
-          title="GitHub App"
+          title="GitHub"
           action={<Badge value={github?.configured ? "Connected" : "Not connected"} />}
         >
+          <Steps
+            {...githubSteps({
+              appCreated: !!github?.configured,
+              accessVerified: githubProjects.some((project) => project.installed),
+            })}
+          />
           <p className="panel-description">
             Cloning, push and pull requests use the GitHub App identity inside the containers.
           </p>
@@ -421,7 +436,7 @@ export function IntegrationsPage() {
           ))}
         </Panel>
         <Panel
-          title="Linear Agent"
+          title="Linear"
           action={
             <Badge
               value={
@@ -434,6 +449,13 @@ export function IntegrationsPage() {
             />
           }
         >
+          <Steps
+            {...linearSteps({
+              publicUrl: publicUrl.trim().length > 0,
+              credentialsSaved: !!linearConfig?.configured,
+              installed: linear.length > 0,
+            })}
+          />
           <p className="panel-description">
             Linear triggers tasks and receives updates. Workspace management stays in Overlord.
           </p>
