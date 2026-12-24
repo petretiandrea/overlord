@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { ApprovalEvent, Requirement, TaskPlan } from "@overlord/core/domain";
 import { api } from "../api";
 import { Badge, Notice, Panel } from "../components";
+import { TaskGraph } from "./TaskGraph";
 
 interface PlanView {
   plan: TaskPlan;
@@ -88,13 +89,12 @@ export function WorkTasks({ workId, refreshKey }: { workId: string; refreshKey: 
   }
   if (!view || (!view.plan.tasks.length && !view.requirements.length && !view.awaitingPublish))
     return error ? <Notice tone="error">{error}</Notice> : null;
-  const title = (id: string) => view.plan.tasks.find((task) => task.id === id)?.title ?? id;
   return (
     <Panel title="Tasks and requirements">
       {error && <Notice tone="error">{error}</Notice>}
       {view.awaitingRequirements && (
         <>
-          <Notice>
+          <Notice tone="ask">
             The requirements wait for your decision before any Task starts. Changing one asks again.
           </Notice>
           <div className="actions-row">
@@ -123,7 +123,7 @@ export function WorkTasks({ workId, refreshKey }: { workId: string; refreshKey: 
       )}
       {view.awaitingDecision && (
         <>
-          <Notice>
+          <Notice tone="ask">
             The plan (revision {view.plan.revision}) waits for your decision. Editing it asks again.
           </Notice>
           <label htmlFor="plan-note">
@@ -146,7 +146,7 @@ export function WorkTasks({ workId, refreshKey }: { workId: string; refreshKey: 
       )}
       {view.awaitingPublish && (
         <>
-          <Notice>
+          <Notice tone="ask">
             Publishing (push, pull request, GitHub credentials) waits for your decision. You can
             decide ahead of time.
           </Notice>
@@ -180,26 +180,23 @@ export function WorkTasks({ workId, refreshKey }: { workId: string; refreshKey: 
         </Notice>
       )}
       {view.mode === "off" && <Notice>The plan step is off: no Task runs for this Work.</Notice>}
-      <ol className="work-plan">
-        {view.plan.tasks.map((task) => (
-          <li key={task.id}>
-            <strong>{task.title}</strong> <Badge value={task.status} />
-            {(task.status === "failed" || task.status === "conflict") && (
-              <>
-                {" "}
-                <button className="button" disabled={busy} onClick={() => void retry(task.id)}>
-                  Retry
-                </button>
-              </>
-            )}
-            {task.flags.includes("maybe_stale") && <Badge value="maybe stale" />}
-            {task.dependsOn.length > 0 && (
-              <small className="helper"> after {task.dependsOn.map(title).join(", ")}</small>
-            )}
-            {task.outcome && <p className="helper">{task.outcome}</p>}
-          </li>
-        ))}
-      </ol>
+      {view.plan.tasks.length > 0 && (
+        <>
+          <p className="helper">Each Task waits for the ones on its left.</p>
+          <TaskGraph tasks={view.plan.tasks} busy={busy} onRetry={(id) => void retry(id)} />
+          {view.plan.tasks.some((task) => task.outcome) && (
+            <ul className="task-outcomes">
+              {view.plan.tasks
+                .filter((task) => task.outcome)
+                .map((task) => (
+                  <li key={task.id}>
+                    <strong>{task.title}</strong>: {task.outcome}
+                  </li>
+                ))}
+            </ul>
+          )}
+        </>
+      )}
       {view.requirements.length > 0 && (
         <ul>
           {view.requirements.map((requirement) => (

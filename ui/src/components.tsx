@@ -157,7 +157,7 @@ export function Notice({
   tone = "info",
 }: {
   children: ReactNode;
-  tone?: "info" | "error" | "success";
+  tone?: "info" | "error" | "success" | "ask";
 }) {
   return (
     <p className={`notice notice-${tone}`} role="status">
