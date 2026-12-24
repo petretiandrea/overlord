@@ -654,6 +654,7 @@ const stopProviders = providers.start(providerHost);
 function planView(): PlanViewOptions {
   return {
     work: (id) => environmentRepository.getWork(id) ?? undefined,
+    works: () => environmentRepository.listWorks(),
     plan: (workId) => taskPlans.getPlan(workId),
     requirements: (workId) => requirementStore.list(workId),
     planMode: (entry) => stepMode("plan", liveProfilePolicies(profileStore, entry)?.autonomy),

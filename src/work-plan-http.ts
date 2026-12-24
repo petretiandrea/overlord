@@ -29,6 +29,8 @@ export interface PlanViewOptions {
   /** Publishing (push, PR, GitHub credentials) is decided once per Work. */
   publishMode?: (work: Work) => AutonomyMode;
   publishDecision?: (workId: string) => ApprovalEvent | undefined;
+  /** Every Work, for the Board; absent when the Board is not served. */
+  works?: () => readonly Work[];
   /** The owner's change to a requirement (edit, waive, reopen, mark done); returns the Work's requirements. */
   /** The owner's retry of a failed Task or one in conflict. */
   retryTask?: (workId: string, taskId: string) => void;
@@ -75,8 +77,50 @@ export function awaitingSteps(options: PlanViewOptions, work: Work): AwaitingSte
   ];
 }
 
+export type BoardStage = "requirements" | "plan" | "running" | "pull_request" | "done";
+
+/**
+ * The Board column a Work belongs to: no plan yet means its requirements are being written, a plan nobody
+ * started (or one waiting for the owner) is "plan", started Tasks mean "running", and once every Task is done
+ * and a pull request is open the Work waits for its review.
+ */
+export function boardStage(
+  work: Work,
+  view: { plan: TaskPlan; awaitingDecision: boolean },
+): BoardStage {
+  if (work.status === "completed" || work.status === "canceled") return "done";
+  const tasks = view.plan.tasks;
+  if (!tasks.length) return "requirements";
+  if (view.awaitingDecision) return "plan";
+  if (!tasks.some((task) => ["running", "done", "failed", "conflict"].includes(task.status)))
+    return "plan";
+  const finished = tasks.every((task) => task.status === "done" || task.status === "skipped");
+  return finished && (work.pullRequests?.length ?? 0) > 0 ? "pull_request" : "running";
+}
+
+/** One Work as the Board shows it: its column, what waits for the owner and how far its Tasks got. */
+export function boardEntry(options: PlanViewOptions, work: Work) {
+  const view = describePlan(options, work);
+  const tasks = view.plan.tasks;
+  return {
+    workId: work.id,
+    stage: boardStage(work, view),
+    awaiting: awaitingSteps(options, work).map((entry) => entry.step),
+    progress: {
+      total: tasks.length,
+      done: tasks.filter((task) => task.status === "done" || task.status === "skipped").length,
+      failed: tasks.filter((task) => task.status === "failed" || task.status === "conflict").length,
+    },
+    pullRequests: work.pullRequests ?? [],
+  };
+}
+
 export function workPlanHttp(options: PlanViewOptions) {
   const router = express.Router();
+  router.get("/board", (_request, response) => {
+    if (!options.works) throw new EnvironmentError("not_found", "The Board is not available");
+    response.json(options.works().map((work) => boardEntry(options, work)));
+  });
   router.get("/work/:id/plan", (request, response) => {
     const work = options.work(String(request.params.id));
     if (!work) throw new EnvironmentError("not_found", "Work not found");

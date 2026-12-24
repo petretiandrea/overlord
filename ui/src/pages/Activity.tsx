@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import type { Work, OrchestrationConfig } from "@overlord/core/domain";
 import { api, stream, type BackendInfo } from "../api";
-import { Badge, Empty, Notice, PageHeader, Panel } from "../components";
+import { Notice, PageHeader, Panel } from "../components";
+import type { BoardEntry } from "../board";
+import { Board } from "./Board";
 import { WorkDetailView, type WorkDetail } from "./WorkDetail";
 import { GettingStarted } from "./GettingStarted";
 
@@ -10,7 +12,7 @@ const fromUrl = () => new URLSearchParams(location.search).get("work") ?? "";
 const matchesBackend = (backends: BackendInfo[], provider: string | undefined, backend: string) =>
   (provider ?? "directory") ===
   (backends.find((entry) => entry.key === backend)?.workspaceProvider ?? backend);
-export function ActivityPage() {
+export function ActivityPage({ board }: { board: readonly BoardEntry[] }) {
   const [rows, setRows] = useState<Row[]>([]),
     [catalog, setCatalog] = useState<OrchestrationConfig>(),
     [backends, setBackends] = useState<BackendInfo[]>([]);
@@ -21,9 +23,10 @@ export function ActivityPage() {
     [workspaceId, setWorkspace] = useState(""),
     [profileId, setProfile] = useState("");
   const [prompt, setPrompt] = useState(""),
-    [hints, setHints] = useState(""),
-    [search, setSearch] = useState("");
-  const [enabled, setEnabled] = useState(false),
+    [hints, setHints] = useState("");
+  const [composing, setComposing] = useState(false),
+    [loaded, setLoaded] = useState(false),
+    [enabled, setEnabled] = useState(false),
     [busy, setBusy] = useState(false),
     [error, setError] = useState("");
   const creationKey = useRef(crypto.randomUUID());
@@ -38,6 +41,7 @@ export function ActivityPage() {
     ]);
     setBackends(registered);
     setRows(works);
+    setLoaded(true);
     setCatalog(envelope.configuration);
     setEnabled(status.enabled);
     setAgent(
@@ -61,6 +65,7 @@ export function ActivityPage() {
     history.pushState(null, "", url.pathname + url.search);
     setDetail(undefined);
     setSelected(id);
+    setComposing(false);
     setError("");
   }
   useEffect(() => {
@@ -141,17 +146,22 @@ export function ActivityPage() {
       (item) => environment && matchesBackend(backends, item.provider, environment.backend),
     ) ?? [];
   const chosenWorkspace = workspaces.find((item) => item.id === workspaceId) ?? workspaces[0];
-  const visible = rows.filter((row) =>
-    (row.title + " " + (row.resource.display ?? "") + " " + row.route.agent.name)
-      .toLowerCase()
-      .includes(search.toLowerCase()),
-  );
+  const showForm = !selected && (composing || (loaded && rows.length === 0));
   const title = selected
     ? (rows.find((row) => row.id === selected)?.title ??
       detail?.work.resource.title ??
       detail?.work.resource.display ??
       "Work")
-    : "New Work";
+    : showForm
+      ? "New Work"
+      : "Board";
+  const cards = rows.map((row) => ({
+    id: row.id,
+    title: row.title,
+    source: row.resource.provider === "manual" ? "Manual" : "Linear",
+    team:
+      catalog?.profiles.find((profile) => profile.id === row.route.profileId)?.name ?? "No team",
+  }));
   return (
     <>
       <PageHeader
@@ -160,12 +170,18 @@ export function ActivityPage() {
         description={
           selected
             ? "Conversation, plan and results of the same assignment."
-            : "Describe what the agent should do: it gathers context, works in an isolated environment and returns the result to you."
+            : showForm
+              ? "Describe what the agent should do: it gathers context, works in an isolated environment and returns the result to you."
+              : "Every Work in the column of how far it got. An amber notch marks what waits for you."
         }
         action={
           selected ? (
             <button className="button" onClick={() => select("")}>
-              New Work
+              Back to the Board
+            </button>
+          ) : !showForm ? (
+            <button className="button button-primary" onClick={() => setComposing(true)}>
+              + New Work
             </button>
           ) : undefined
         }
@@ -178,262 +194,220 @@ export function ActivityPage() {
           configuration.
         </Notice>
       )}
-      <div className="work-layout">
-        <aside className="work-navigation" aria-label="Works list">
-          <Panel title="Works">
-            <button className="button button-primary work-new" onClick={() => select("")}>
-              + New Work
-            </button>
-            <label className="work-search">
-              Search Works
-              <input
-                type="search"
-                value={search}
-                onChange={(event) => setSearch(event.target.value)}
-                placeholder="Title or issue"
-              />
-            </label>
-            <div className="work-list">
-              {visible.length ? (
-                visible.map((row) => (
-                  <a
-                    key={row.id}
-                    className={`task-row ${selected === row.id ? "selected" : ""}`}
-                    href={`/app/dashboard?work=${encodeURIComponent(row.id)}`}
-                    aria-current={selected === row.id ? "page" : undefined}
-                    onClick={(event) => {
-                      event.preventDefault();
-                      select(row.id);
-                    }}
-                  >
-                    <strong>{row.title}</strong>
-                    <span className="work-row-meta">
-                      <Badge
-                        value={
-                          ["open", "waiting"].includes(row.status) && row.pendingInputs > 0
-                            ? "queued"
-                            : row.status === "waiting"
-                              ? "ready_to_continue"
-                              : row.status
-                        }
-                      />
-                      <small>{row.resource.provider === "manual" ? "Manual" : "Linear"}</small>
-                    </span>
-                  </a>
-                ))
-              ) : (
-                <Empty
-                  title={search ? "No results" : "No Works"}
-                  description={
-                    search
-                      ? "Try a different title or identifier."
-                      : "Start from a request or a Linear issue."
-                  }
-                />
-              )}
-            </div>
-          </Panel>
-        </aside>
+      <div>
         <section className="work-content" aria-label="Selected Work">
           {!selected ? (
-            <Panel title="What do you want to achieve?">
-              <details className="work-setup">
-                <summary>How a Work runs</summary>
-                <ol className="helper">
-                  <li>
-                    The agent turns your request into requirements: what must be true at the end.
-                  </li>
-                  <li>
-                    It proposes a plan of Tasks. By default you approve the plan before anything
-                    runs.
-                  </li>
-                  <li>
-                    Tasks run in their own folders, in parallel where they do not depend on each
-                    other.
-                  </li>
-                  <li>
-                    Each Task is checked, then its work is merged and published as a pull request.
-                  </li>
-                  <li>Review comments on the pull request come back as correction Tasks.</li>
-                </ol>
-                <p className="helper">
-                  Open a Work to see its requirements, plan and Tasks and to approve, edit or retry
-                  each step. Which steps wait for you is set per Profile, under Profiles.
-                </p>
-              </details>
-              <form
-                className="stack"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  void run(async () => {
-                    const work = await api<Work>("/work", {
-                      method: "POST",
-                      body: JSON.stringify({
-                        prompt,
-                        agentId,
-                        environmentId,
-                        ...(profileId ? { profileId } : {}),
-                        ...(chosenWorkspace ? { workspaceId: chosenWorkspace.id } : {}),
-                        repositoryHints: hints
-                          .split(",")
-                          .map((item) => item.trim())
-                          .filter(Boolean),
-                        idempotencyKey: creationKey.current,
-                      }),
-                    });
-                    creationKey.current = crypto.randomUUID();
-                    setPrompt("");
-                    select(work.id);
-                  });
-                }}
-              >
-                <label htmlFor="work-request">
-                  Request
-                  <textarea
-                    id="work-request"
-                    required
-                    rows={6}
-                    maxLength={100000}
-                    value={prompt}
-                    onChange={(event) => {
-                      setPrompt(event.target.value);
-                      creationKey.current = crypto.randomUUID();
-                    }}
-                    placeholder="Example: analyze vulnerable dependencies and propose updates. Open separate PRs per service and link the results to Linear."
-                  />
-                </label>
-                <p className="helper">
-                  Describe the goal and the success criteria. You can ask for analysis, changes, PRs
-                  or Linear updates in the same conversation.
-                </p>
-                <div className="form-grid">
-                  <label>
-                    Profile
-                    <select
-                      value={profileId}
-                      onChange={(event) => {
-                        const next = catalog?.profiles.find(
-                          (entry) => entry.id === event.target.value,
-                        );
-                        setProfile(event.target.value);
-                        if (next) {
-                          setAgent(next.coordinator);
-                          setEnvironment(next.defaultEnvironment);
-                          setWorkspace("");
-                        }
-                        creationKey.current = crypto.randomUUID();
-                      }}
-                    >
-                      <option value="">None: one agent, default approvals</option>
-                      {catalog?.profiles.map((profile) => (
-                        <option key={profile.id} value={profile.id}>
-                          {profile.name}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <label>
-                    Agent
-                    <select
-                      required
-                      value={agentId}
-                      onChange={(event) => {
-                        setAgent(event.target.value);
-                        creationKey.current = crypto.randomUUID();
-                      }}
-                    >
-                      <option value="">Select…</option>
-                      {catalog?.agents.map((agent) => (
-                        <option key={agent.id} value={agent.id} disabled={agent.enabled === false}>
-                          {agent.name ?? agent.id}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <label>
-                    Environment
-                    <select
-                      required
-                      value={environmentId}
-                      onChange={(event) => {
-                        setEnvironment(event.target.value);
-                        setWorkspace("");
-                        creationKey.current = crypto.randomUUID();
-                      }}
-                    >
-                      <option value="">Select…</option>
-                      {catalog?.environments.map((environment) => (
-                        <option key={environment.id} value={environment.id}>
-                          {environment.id} · {environment.backend}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                </div>
-                <p className="helper">
-                  A Profile sets how the Work is run (approvals, parallel Tasks, budget) and
-                  preselects the agent and environment below. Create Profiles under{" "}
-                  <a href="/app/teams">Teams</a>.
-                </p>
+            !showForm ? (
+              <Board cards={cards} board={board} onOpen={select} />
+            ) : (
+              <Panel title="What do you want to achieve?">
                 <details className="work-setup">
-                  <summary>Repositories and file space · optional</summary>
-                  <div className="stack compact">
+                  <summary>How a Work runs</summary>
+                  <ol className="helper">
+                    <li>
+                      The agent turns your request into requirements: what must be true at the end.
+                    </li>
+                    <li>
+                      It proposes a plan of Tasks. By default you approve the plan before anything
+                      runs.
+                    </li>
+                    <li>
+                      Tasks run in their own folders, in parallel where they do not depend on each
+                      other.
+                    </li>
+                    <li>
+                      Each Task is checked, then its work is merged and published as a pull request.
+                    </li>
+                    <li>Review comments on the pull request come back as correction Tasks.</li>
+                  </ol>
+                  <p className="helper">
+                    Open a Work to see its requirements, plan and Tasks and to approve, edit or
+                    retry each step. Which steps wait for you is set per Profile, under Profiles.
+                  </p>
+                </details>
+                <form
+                  className="stack"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    void run(async () => {
+                      const work = await api<Work>("/work", {
+                        method: "POST",
+                        body: JSON.stringify({
+                          prompt,
+                          agentId,
+                          environmentId,
+                          ...(profileId ? { profileId } : {}),
+                          ...(chosenWorkspace ? { workspaceId: chosenWorkspace.id } : {}),
+                          repositoryHints: hints
+                            .split(",")
+                            .map((item) => item.trim())
+                            .filter(Boolean),
+                          idempotencyKey: creationKey.current,
+                        }),
+                      });
+                      creationKey.current = crypto.randomUUID();
+                      setPrompt("");
+                      select(work.id);
+                    });
+                  }}
+                >
+                  <label htmlFor="work-request">
+                    Request
+                    <textarea
+                      id="work-request"
+                      required
+                      rows={6}
+                      maxLength={100000}
+                      value={prompt}
+                      onChange={(event) => {
+                        setPrompt(event.target.value);
+                        creationKey.current = crypto.randomUUID();
+                      }}
+                      placeholder="Example: analyze vulnerable dependencies and propose updates. Open separate PRs per service and link the results to Linear."
+                    />
+                  </label>
+                  <p className="helper">
+                    Describe the goal and the success criteria. You can ask for analysis, changes,
+                    PRs or Linear updates in the same conversation.
+                  </p>
+                  <div className="form-grid">
                     <label>
-                      Reference repositories
-                      <input
-                        value={hints}
+                      Profile
+                      <select
+                        value={profileId}
                         onChange={(event) => {
-                          setHints(event.target.value);
+                          const next = catalog?.profiles.find(
+                            (entry) => entry.id === event.target.value,
+                          );
+                          setProfile(event.target.value);
+                          if (next) {
+                            setAgent(next.coordinator);
+                            setEnvironment(next.defaultEnvironment);
+                            setWorkspace("");
+                          }
                           creationKey.current = crypto.randomUUID();
                         }}
-                        placeholder="owner/backend, owner/frontend"
-                      />
+                      >
+                        <option value="">None: one agent, default approvals</option>
+                        {catalog?.profiles.map((profile) => (
+                          <option key={profile.id} value={profile.id}>
+                            {profile.name}
+                          </option>
+                        ))}
+                      </select>
                     </label>
-                    <p className="helper">
-                      Hints separated by commas. The agent can search for and add zero, one or more
-                      repositories during the Work.
-                    </p>
-                    {workspaces.length > 1 && (
+                    <label>
+                      Agent
+                      <select
+                        required
+                        value={agentId}
+                        onChange={(event) => {
+                          setAgent(event.target.value);
+                          creationKey.current = crypto.randomUUID();
+                        }}
+                      >
+                        <option value="">Select…</option>
+                        {catalog?.agents.map((agent) => (
+                          <option
+                            key={agent.id}
+                            value={agent.id}
+                            disabled={agent.enabled === false}
+                          >
+                            {agent.name ?? agent.id}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label>
+                      Environment
+                      <select
+                        required
+                        value={environmentId}
+                        onChange={(event) => {
+                          setEnvironment(event.target.value);
+                          setWorkspace("");
+                          creationKey.current = crypto.randomUUID();
+                        }}
+                      >
+                        <option value="">Select…</option>
+                        {catalog?.environments.map((environment) => (
+                          <option key={environment.id} value={environment.id}>
+                            {environment.id} · {environment.backend}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
+                  <p className="helper">
+                    A Profile sets how the Work is run (approvals, parallel Tasks, budget) and
+                    preselects the agent and environment below. Create Profiles under{" "}
+                    <a href="/app/teams">Teams</a>.
+                  </p>
+                  <details className="work-setup">
+                    <summary>Repositories and file space · optional</summary>
+                    <div className="stack compact">
                       <label>
-                        File space
-                        <select
-                          value={chosenWorkspace?.id ?? ""}
+                        Reference repositories
+                        <input
+                          value={hints}
                           onChange={(event) => {
-                            setWorkspace(event.target.value);
+                            setHints(event.target.value);
                             creationKey.current = crypto.randomUUID();
                           }}
-                        >
-                          {workspaces.map((workspace) => (
-                            <option key={workspace.id} value={workspace.id}>
-                              {workspace.id}
-                            </option>
-                          ))}
-                        </select>
+                          placeholder="owner/backend, owner/frontend"
+                        />
                       </label>
+                      <p className="helper">
+                        Hints separated by commas. The agent can search for and add zero, one or
+                        more repositories during the Work.
+                      </p>
+                      {workspaces.length > 1 && (
+                        <label>
+                          File space
+                          <select
+                            value={chosenWorkspace?.id ?? ""}
+                            onChange={(event) => {
+                              setWorkspace(event.target.value);
+                              creationKey.current = crypto.randomUUID();
+                            }}
+                          >
+                            {workspaces.map((workspace) => (
+                              <option key={workspace.id} value={workspace.id}>
+                                {workspace.id}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      )}
+                      <p className="helper">
+                        {chosenWorkspace
+                          ? `Folder: ${chosenWorkspace.id}. An isolated folder is created automatically for this work.`
+                          : "No file space compatible with the environment. Configure one under Work Files."}{" "}
+                        Files and repositories remain available between turns.
+                      </p>
+                    </div>
+                  </details>
+                  <div className="actions-row">
+                    <button
+                      className="button button-primary"
+                      disabled={busy || !catalog || !chosenWorkspace || !agentId || !environmentId}
+                    >
+                      {busy ? "Creating…" : "Start Work"}
+                    </button>
+                    {rows.length > 0 && (
+                      <button type="button" className="button" onClick={() => setComposing(false)}>
+                        Cancel
+                      </button>
                     )}
-                    <p className="helper">
-                      {chosenWorkspace
-                        ? `Folder: ${chosenWorkspace.id}. An isolated folder is created automatically for this work.`
-                        : "No file space compatible with the environment. Configure one under Work Files."}{" "}
-                      Files and repositories remain available between turns.
-                    </p>
+                    {!enabled && (
+                      <small className="helper">
+                        The request will stay queued while the engine is paused.
+                      </small>
+                    )}
                   </div>
-                </details>
-                <div className="actions-row">
-                  <button
-                    className="button button-primary"
-                    disabled={busy || !catalog || !chosenWorkspace || !agentId || !environmentId}
-                  >
-                    {busy ? "Creating…" : "Start Work"}
-                  </button>
-                  {!enabled && (
-                    <small className="helper">
-                      The request will stay queued while the engine is paused.
-                    </small>
-                  )}
-                </div>
-              </form>
-            </Panel>
+                </form>
+              </Panel>
+            )
           ) : !detail ? (
             <Notice>Loading Work…</Notice>
           ) : (
