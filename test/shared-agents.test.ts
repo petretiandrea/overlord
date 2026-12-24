@@ -49,6 +49,26 @@ async function fixture() {
     },
   };
 }
+test("the skills of an agent are part of its version: giving it one makes a new version that lists it", async () => {
+  const f = await fixture();
+  try {
+    const before = f.catalog.definitions().find((agent) => agent.id === "developer")!;
+    assert.equal(before.skills, undefined);
+    const agent = f.store.getAgent("developer")!;
+    f.store.saveAgent({ ...agent, skills: ["tdd", "grilling"] });
+    const after = f.catalog.definitions().find((entry) => entry.id === "developer")!;
+    assert.equal(after.version, before.version + 1);
+    assert.deepEqual(after.skills, ["tdd", "grilling"]);
+    assert.equal(
+      f.catalog.definitions().find((entry) => entry.id === "developer")!.version,
+      after.version,
+      "an unchanged agent keeps its version",
+    );
+  } finally {
+    await f.close();
+  }
+});
+
 test("canonical agent edits create immutable future versions; existing work retains instructions and model", async () => {
   const f = await fixture();
   try {
@@ -134,6 +154,23 @@ test("Agenti API and routing use same IDs and names without another registry", a
       (await f.configuration.load()).agents.find((entry) => entry.id === agent.id)?.name,
       "Analisi",
     );
+    const withSkills = await fetch(base + "/agents/" + agent.id, {
+      method: "PUT",
+      headers,
+      body: JSON.stringify({ name: "Analisi", instructions: "Analyze", skills: ["tdd"] }),
+    });
+    assert.deepEqual(((await withSkills.json()) as { skills: string[] }).skills, ["tdd"]);
+    assert.deepEqual(
+      (await f.configuration.load()).agents.find((entry) => entry.id === agent.id)?.skills,
+      ["tdd"],
+      "the routed definition carries the skills",
+    );
+    const badSkill = await fetch(base + "/agents/" + agent.id, {
+      method: "PUT",
+      headers,
+      body: JSON.stringify({ name: "Analisi", skills: ["../evil"] }),
+    });
+    assert.equal(badSkill.status, 422);
     assert.equal(
       (await fetch(base + "/agents/" + agent.id, { method: "DELETE", headers })).status,
       200,

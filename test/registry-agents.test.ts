@@ -110,6 +110,43 @@ test("registry instructions are the agent's text; its skills arrive as on-demand
   );
 });
 
+test("an agent that is not in the registry gets the newest active version of the skills it lists", async () => {
+  const version = (n: number, state: RegistrySkill["state"], body: string): RegistrySkill => ({
+    ...skill,
+    version: n,
+    state,
+    body,
+  });
+  const instructions = new RegistryInstructions(
+    { load: async () => "", skills: async () => [{ id: "style", description: "x", body: "base" }] },
+    {
+      get: () => undefined,
+      list: (kind) =>
+        kind === "skill"
+          ? [version(1, "active", "old"), version(2, "active", "new"), version(3, "draft", "draft")]
+          : [],
+    },
+  );
+  const work = (skills?: string[]) =>
+    ({
+      route: {
+        agent: { id: "default", instructionsRef: "shared:default:1", ...(skills && { skills }) },
+      },
+    }) as unknown as Work;
+  const signal = new AbortController().signal;
+  const given = await instructions.skills(work(["style", "gone"]), signal);
+  assert.deepEqual(
+    given.map((s) => [s.id, s.body, s.assigned]),
+    [["style", "new", true]],
+    "the newest active version wins, a skill that is not active is left out, and an assigned skill replaces a playbook",
+  );
+  assert.deepEqual(
+    (await instructions.skills(work(), signal)).map((s) => s.body),
+    ["base"],
+    "without skills the base's are all there is",
+  );
+});
+
 test("playbooks are the newest active skills that have a match", () => {
   const playbook = (id: string, version: number, state: RegistrySkill["state"], match?: string) =>
     ({

@@ -5,6 +5,8 @@ export interface AgentProfile {
   name: string;
   instructions: string;
   enabled: boolean;
+  /** Registry skill ids this agent follows; the newest active version of each is used when a Task starts. */
+  skills?: string[];
   agentSelection: { provider: "codex" | "claude"; model?: string; effort?: string } | null;
   createdAt: string;
   updatedAt: string;

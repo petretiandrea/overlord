@@ -104,8 +104,8 @@ export class RegistryInstructions implements AgentInstructions {
     signal.throwIfAborted();
     const base = (await this.base.skills?.(work, signal)) ?? [];
     const resolved = this.resolved(work);
-    if (!resolved) return base;
-    const assigned: AgentSkill[] = resolved.skills.map((skill) => ({
+    const skills = resolved ? resolved.skills : this.newestActive(work.route.agent.skills ?? []);
+    const assigned: AgentSkill[] = skills.map((skill) => ({
       id: skill.id,
       description: skill.description,
       body: skill.body,
@@ -114,6 +114,20 @@ export class RegistryInstructions implements AgentInstructions {
     }));
     const taken = new Set(assigned.map((skill) => skill.id));
     return [...assigned, ...base.filter((skill) => !taken.has(skill.id))];
+  }
+  /** The newest active version of each id; one that is no longer active is left out. */
+  private newestActive(ids: readonly string[]): RegistrySkill[] {
+    if (!ids.length) return [];
+    const newest = new Map<string, RegistrySkill>();
+    for (const entity of this.registry.list("skill"))
+      if (
+        entity.kind === "skill" &&
+        entity.state === "active" &&
+        ids.includes(entity.id) &&
+        (newest.get(entity.id)?.version ?? 0) < entity.version
+      )
+        newest.set(entity.id, entity);
+    return ids.flatMap((id) => newest.get(id) ?? []);
   }
 }
 

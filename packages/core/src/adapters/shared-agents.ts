@@ -45,6 +45,7 @@ export class SharedAgentCatalog implements AgentInstructions {
             runtime: agent.agentSelection?.provider ?? "codex",
             capabilities: ["terminal", "filesystem", "git"],
             settings,
+            ...(agent.skills?.length && { skills: agent.skills }),
           };
           const fingerprint = createHash("sha256")
             .update(JSON.stringify({ ...content, instructions: agent.instructions }))

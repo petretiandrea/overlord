@@ -16,6 +16,8 @@ export function AgentsPage() {
   const [effort, setEffort] = useState("");
   const [provider, setProvider] = useState<"codex" | "claude">("codex");
   const [enabled, setEnabled] = useState(true);
+  const [skills, setSkills] = useState<string[]>([]);
+  const [available, setAvailable] = useState<{ id: string; name: string }[]>([]);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -37,6 +39,17 @@ export function AgentsPage() {
 
   useEffect(() => {
     void refresh();
+    // The skills an agent can be given are the active ones; the newest version of each is what runs.
+    void api<{ entities: { id: string; name: string; version: number }[] }>(
+      "/registry/skills?state=active",
+    )
+      .then((data) => {
+        const newest = new Map<string, { id: string; name: string; version: number }>();
+        for (const skill of data.entities)
+          if ((newest.get(skill.id)?.version ?? 0) < skill.version) newest.set(skill.id, skill);
+        setAvailable([...newest.values()]);
+      })
+      .catch(() => setAvailable([]));
   }, []);
 
   useEffect(() => {
@@ -47,6 +60,7 @@ export function AgentsPage() {
     setEffort(agent?.agentSelection?.effort ?? "");
     setProvider(agent?.agentSelection?.provider === "claude" ? "claude" : "codex");
     setEnabled(agent?.enabled ?? true);
+    setSkills(agent?.skills ?? []);
   }, [selected, agents]);
 
   async function saveAgent(event: React.FormEvent) {
@@ -60,6 +74,7 @@ export function AgentsPage() {
           name,
           instructions,
           enabled,
+          skills,
           agentSelection:
             provider === "claude"
               ? { provider: "claude", ...(model ? { model } : {}) }
@@ -226,6 +241,36 @@ export function AgentsPage() {
                   </select>
                 </label>
               )}
+              <fieldset>
+                <legend>Skills</legend>
+                <small className="helper">
+                  The skills this agent follows when it works, each with its reference files. Only
+                  active skills are listed; the newest active version is used. Import and activate
+                  them in the Skills tab.
+                </small>
+                {available.length ? (
+                  <div className="skill-choice">
+                    {available.map((skill) => (
+                      <label key={skill.id}>
+                        <input
+                          type="checkbox"
+                          checked={skills.includes(skill.id)}
+                          onChange={(event) =>
+                            setSkills((current) =>
+                              event.target.checked
+                                ? [...current, skill.id]
+                                : current.filter((id) => id !== skill.id),
+                            )
+                          }
+                        />
+                        {skill.name}
+                      </label>
+                    ))}
+                  </div>
+                ) : (
+                  <small className="helper">No active skills yet.</small>
+                )}
+              </fieldset>
               {selected !== "default" && (
                 <label className="checkbox-row">
                   <input

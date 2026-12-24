@@ -34,6 +34,8 @@ export interface AgentDefinition {
   instructionsRef: string;
   capabilities: readonly string[];
   settings?: Readonly<Record<string, string>>;
+  /** Registry skill ids given to an agent that is not itself a registry agent (the newest active version each). */
+  skills?: readonly string[];
 }
 
 export interface WorkspaceDefinition {
