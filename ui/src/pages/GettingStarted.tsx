@@ -50,6 +50,14 @@ export function GettingStarted() {
           href: "/app/environments",
           action: "Open Environments",
         },
+        {
+          done: (config?.configuration.profiles.length ?? 0) > 0,
+          title: "Create a Profile",
+          detail:
+            "It ties an agent to an environment and sets how much the agent may do alone (approvals, parallel Tasks, budget). New Works and intake rules use it.",
+          href: "/app/profiles",
+          action: "Open Profiles",
+        },
       ]),
     );
   }, [dismissed]);
@@ -70,8 +78,8 @@ export function GettingStarted() {
       }
     >
       <p className="panel-description">
-        A few things are still missing before you can run your first Work. The Guided Setup fixes
-        them in four steps and ends with a test Work.{" "}
+        A few things are still missing before you can run your first Work. The Guided Setup does all
+        of it in four steps (engine, agent, environment, Profile) and ends with a test Work.{" "}
         <a className="button button-primary" href="/app/setup">
           Start the Guided Setup
         </a>
