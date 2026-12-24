@@ -1,4 +1,4 @@
-import type { AgentInstructions } from "@overlord/core/application";
+import type { AgentInstructions, AgentSkill } from "@overlord/core/application";
 import {
   agentAllowed,
   ExecutionFailure,
@@ -74,30 +74,46 @@ export class RegistryInstructions implements AgentInstructions {
     private readonly base: AgentInstructions,
     private readonly registry: Registry,
   ) {}
-  async load(work: Work, signal: AbortSignal): Promise<string> {
+  /** The pinned registry agent of a Work with its references resolved, or undefined for any other agent. */
+  private resolved(work: Work) {
     const reference = work.route.agent.instructionsRef;
-    if (!reference.startsWith(PREFIX)) return this.base.load(work, signal);
-    signal.throwIfAborted();
+    if (!reference.startsWith(PREFIX)) return undefined;
     const agent = this.registry.get("agent", work.route.agent.id, work.route.agent.version);
     if (!agent || referenceOf(agent) !== reference)
       throw new ExecutionFailure("policy_denied", "Pinned registry agent unavailable");
-    const resolved = resolveAgent(
+    return resolveAgent(
       agent,
       this.registry
         .list("skill")
         .filter((entity): entity is RegistrySkill => entity.kind === "skill"),
       this.registry.list("tool").filter((entity): entity is RegistryTool => entity.kind === "tool"),
     );
-    const text = [
-      agent.instructions,
-      ...resolved.skills.map((skill) => `## Skill: ${skill.name}\n${skill.body}`),
-    ].join("\n\n");
-    if (text.length > MAX_INSTRUCTIONS)
-      throw new ExecutionFailure("policy_denied", "Instructions exceed budget");
-    return text;
   }
-  async skills(work: Work, signal: AbortSignal) {
-    return this.base.skills ? this.base.skills(work, signal) : [];
+  async load(work: Work, signal: AbortSignal): Promise<string> {
+    if (!work.route.agent.instructionsRef.startsWith(PREFIX)) return this.base.load(work, signal);
+    signal.throwIfAborted();
+    // Resolving fails the Task when a referenced skill is a draft or missing; the skills themselves are not
+    // pasted here (a skill is long and has files next to it): they reach the agent as on-demand skills.
+    const { agent } = this.resolved(work)!;
+    if (agent.instructions.length > MAX_INSTRUCTIONS)
+      throw new ExecutionFailure("policy_denied", "Instructions exceed budget");
+    return agent.instructions;
+  }
+  /** The skills assigned to the agent, as on-demand skills with the files next to them, then the base's. */
+  async skills(work: Work, signal: AbortSignal): Promise<AgentSkill[]> {
+    signal.throwIfAborted();
+    const base = (await this.base.skills?.(work, signal)) ?? [];
+    const resolved = this.resolved(work);
+    if (!resolved) return base;
+    const assigned: AgentSkill[] = resolved.skills.map((skill) => ({
+      id: skill.id,
+      description: skill.description,
+      body: skill.body,
+      assigned: true,
+      ...(skill.files?.length && { files: skill.files }),
+    }));
+    const taken = new Set(assigned.map((skill) => skill.id));
+    return [...assigned, ...base.filter((skill) => !taken.has(skill.id))];
   }
 }
 
@@ -117,5 +133,6 @@ export function registryPlaybooks(registry: Pick<Registry, "list">): Playbook[] 
     match: skill.match!,
     description: skill.description,
     instructions: skill.body,
+    ...(skill.files?.length && { files: skill.files }),
   }));
 }

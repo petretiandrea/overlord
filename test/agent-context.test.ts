@@ -73,6 +73,27 @@ test("skills become validated SKILL.md files and a prompt index for runtimes wit
   );
   assert.throws(() => skillFiles([{ id: "a/b", description: "x", body: "x" }]), /Invalid skill id/);
 
+  const withCompanions = skillFiles([
+    {
+      id: "prototype",
+      description: "d",
+      body: "See [LOGIC.md](LOGIC.md)",
+      assigned: true,
+      files: [{ path: "refs/UI.md", content: "ui" }],
+    },
+  ]);
+  assert.deepEqual(
+    withCompanions.map((file) => file.path),
+    ["prototype/SKILL.md", "prototype/refs/UI.md"],
+  );
+  assert.match(withCompanions[0].content, /description: "ASSIGNED TO THIS AGENT\. d"/);
+  for (const path of ["../x.md", "/etc/x", "SKILL.md", "a/../b.md"])
+    assert.throws(
+      () => skillFiles([{ id: "s", description: "d", body: "b", files: [{ path, content: "c" }] }]),
+      /Invalid skill file path/,
+      path,
+    );
+
   const index = skillIndex(
     [{ id: "bugfix", description: "Fix bugs", body: "b", relevant: true }],
     "/h/skills",

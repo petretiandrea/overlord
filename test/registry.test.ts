@@ -94,6 +94,40 @@ test("skills and tools validate; MCP servers need exactly one launcher and no se
   );
 });
 
+test("a skill keeps its provenance and text files next to it, and rejects unsafe ones", () => {
+  const skill = {
+    kind: "skill",
+    id: "prototype",
+    name: "Prototype",
+    description: "d",
+    body: "b",
+    source: { repo: "mattpocock/skills", ref: "main", commit: "a".repeat(40), path: "skills/p" },
+    files: [{ path: "LOGIC.md", content: "logic" }],
+  };
+  const parsed = validateEntity(skill) as RegistrySkill;
+  assert.equal(parsed.source?.repo, "mattpocock/skills");
+  assert.deepEqual(parsed.files, [{ path: "LOGIC.md", content: "logic" }]);
+  const bad = (patch: object) => () => validateEntity({ ...skill, ...patch });
+  for (const path of ["../x.md", "/x.md", "SKILL.md", "skill.md", "a.sh", "a/b/c/d.md"])
+    assert.throws(bad({ files: [{ path, content: "c" }] }), /Invalid file path/, path);
+  assert.throws(
+    bad({
+      files: [
+        { path: "a.md", content: "c" },
+        { path: "a.md", content: "c" },
+      ],
+    }),
+    /Invalid file path/,
+  );
+  assert.throws(
+    bad({ files: [{ path: "a.md", content: "x".repeat(100_001) }] }),
+    /Invalid content/,
+  );
+  assert.throws(bad({ source: { ...skill.source, commit: "main" } }), /Invalid source/);
+  assert.throws(bad({ source: { ...skill.source, repo: "not a repo" } }), /Invalid source/);
+  assert.throws(bad({ source: { ...skill.source, extra: 1 } }), /Unknown field source\.extra/);
+});
+
 test("states move draft to active to retired and never back", () => {
   assert.equal(transitionState("draft", "active"), "active");
   assert.equal(transitionState("active", "retired"), "retired");

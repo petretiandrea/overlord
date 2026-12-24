@@ -73,15 +73,28 @@ test("a Task without an agent keeps the Work's; a draft, missing or disallowed o
   assert.throws(() => resolve(agent("active"), []), /cannot be used/);
 });
 
-test("registry instructions are the agent's text and skills; other references go to the base", async () => {
+test("registry instructions are the agent's text; its skills arrive as on-demand skills with their files", async () => {
   const base = { load: async () => "from base" };
   const instructions = new RegistryInstructions(base, registry(agent("active")));
   const viaRegistry = {
     route: { agent: registryAgentDefinition(agent("active")) },
   } as unknown as Work;
   const text = await instructions.load(viaRegistry, new AbortController().signal);
-  assert.match(text, /Review the diff\./);
-  assert.match(text, /## Skill: Style\nPrefer small functions\./);
+  assert.equal(text, "Review the diff.", "a skill is not pasted into the instructions");
+  const withFiles: RegistrySkill = { ...skill, files: [{ path: "LOGIC.md", content: "logic" }] };
+  const skills = await new RegistryInstructions(
+    { load: async () => "", skills: async () => [{ id: "style", description: "x", body: "old" }] },
+    { get: () => agent("active"), list: (kind) => (kind === "skill" ? [withFiles] : []) },
+  ).skills(viaRegistry, new AbortController().signal);
+  assert.deepEqual(skills, [
+    {
+      id: "style",
+      description: "d",
+      body: "Prefer small functions.",
+      assigned: true,
+      files: [{ path: "LOGIC.md", content: "logic" }],
+    },
+  ]);
   const plain = {
     route: { agent: { ...registryAgentDefinition(agent("active")), instructionsRef: "x.md" } },
   } as unknown as Work;
