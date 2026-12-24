@@ -42,7 +42,7 @@ No AI call starts without a job.
 Configure the agent in Agents, connections in Connections, storage in Job files.
 Repositories shows the GitHub App catalog: no mandatory registration.
 Each job can add multiple checkouts in its own workspace during execution.
-After the Linear OAuth installation, the organization entry point appears in Linear Rules.
+After the Linear OAuth installation, the organization entry point appears under Intake rules.
 Create an explicit rule before delegating issues or mentioning the bot.
 
 The repository tools endpoint is resolved automatically on the private Compose network.

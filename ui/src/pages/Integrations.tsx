@@ -527,7 +527,7 @@ export function IntegrationsPage() {
           </div>
           <p className="helper">
             Model and reasoning are chosen under <a href="/app/agents">Agents</a>. Events and
-            assignments are configured only under <a href="/app/orchestration">Linear Rules</a>.
+            assignments are configured only under <a href="/app/orchestration">Intake rules</a>.
           </p>
         </Panel>
       </div>
