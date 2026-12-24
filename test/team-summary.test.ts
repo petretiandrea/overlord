@@ -35,3 +35,14 @@ test("the summary follows what the owner turns on and off", () => {
     "an unfinished Team still reads",
   );
 });
+
+test("one parallel Task reads as singular", () => {
+  const text = teamSummary({
+    coordinator: "Codex",
+    specialists: [],
+    environment: "node-22",
+    autonomy: {},
+    maxParallelTasks: 1,
+  });
+  assert.match(text, /up to 1 Task at once/);
+});
