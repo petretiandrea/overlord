@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { AgentDefinition, Profile } from "@overlord/core/domain";
 import { api } from "../api";
-import { Empty, Notice, Panel } from "../components";
+import { Empty, Notice, Panel, Timeline } from "../components";
 import { DEFAULT_MODES, TEAM_STEPS, teamStepReady, teamSummary, type TeamMode } from "../team";
 
 const MODES = ["auto", "approve", "off"] as const;
@@ -192,27 +192,7 @@ export function TeamsPage({
         </button>
       }
     >
-      <ol className="timeline" aria-label="Steps to create a Team">
-        {STAGES.map((label, index) => (
-          <li
-            key={label}
-            className={index < stage ? "done" : index === stage ? "current" : ""}
-            aria-current={index === stage ? "step" : undefined}
-          >
-            <button
-              type="button"
-              disabled={!reachable(index)}
-              onClick={() => setStage(index)}
-              aria-label={`Step ${index + 1}: ${label}`}
-            >
-              <span className="steps-mark" aria-hidden="true">
-                {index < stage ? "✓" : index + 1}
-              </span>
-              {label}
-            </button>
-          </li>
-        ))}
-      </ol>
+      <Timeline labels={STAGES} current={stage} canSelect={reachable} onSelect={setStage} />
       {error && <Notice tone="error">{error}</Notice>}
       <form
         className="wizard"
