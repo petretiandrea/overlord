@@ -233,6 +233,35 @@ test("Linear app settings expose connection state without secrets or model label
       }),
     });
     assert.equal(configured.status, 200);
+    const pasted = await fetch(base + "/linear/config", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        publicUrl: "Overlord.Example.com/app/integrations?tab=linear",
+        clientId: "client",
+        clientSecret: "private-client-secret",
+        webhookSecret: "private-webhook-secret",
+      }),
+    });
+    assert.equal(pasted.status, 200);
+    assert.equal(
+      ((await (await fetch(base + "/linear/config", { headers })).json()) as { publicUrl: string })
+        .publicUrl,
+      "https://overlord.example.com",
+      "a pasted address is stored as its origin",
+    );
+    const plain = await fetch(base + "/linear/config", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        publicUrl: "http://overlord.example.com",
+        clientId: "client",
+        clientSecret: "private-client-secret",
+        webhookSecret: "private-webhook-secret",
+      }),
+    });
+    assert.equal(plain.status, 422);
+    assert.match(await plain.text(), /must start with https:\/\//);
     const result = await (await fetch(base + "/linear/config", { headers })).json();
     assert.equal(result.configured, true);
     assert.equal(result.hasClientSecret, true);
