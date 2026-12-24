@@ -2105,6 +2105,16 @@ legend {
   gap: 0.5rem;
   align-items: center;
 }
+input[type="checkbox"] {
+  width: 1rem;
+  min-height: 0;
+  padding: 0;
+  flex: none;
+  accent-color: #0f6b5c;
+}
+.skill-row .helper {
+  margin: 0;
+}
 .button-small {
   min-height: 30px;
   padding: 0.2rem 0.65rem;
