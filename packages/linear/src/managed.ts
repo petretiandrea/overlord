@@ -4,10 +4,17 @@ import { join } from "node:path";
 import express, { type RequestHandler } from "express";
 import { z } from "zod";
 import { createLinearIntegration } from "./http.js";
-import { linearAppManifestUrl } from "./manifest.js";
+import { linearAppManifestUrl, normalizePublicUrl } from "./manifest.js";
 import type { LinearIntake } from "./adapter.js";
 const schema = z.object({
-  publicUrl: z.url().refine((value) => new URL(value).protocol === "https:", "HTTPS required"),
+  publicUrl: z.string().transform((value, context) => {
+    try {
+      return normalizePublicUrl(value);
+    } catch (error) {
+      context.addIssue({ code: "custom", message: (error as Error).message });
+      return z.NEVER;
+    }
+  }),
   clientId: z.string().trim().min(1),
   clientSecret: z.string().min(1),
   webhookSecret: z.string().min(1),

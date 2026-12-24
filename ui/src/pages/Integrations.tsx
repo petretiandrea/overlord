@@ -634,7 +634,8 @@ export function IntegrationsPage() {
                 <h2>Public address</h2>
                 <p>
                   Linear must reach Overlord to send events. Enter the public HTTPS address of this
-                  server.
+                  server, the one you open the console at. Only the address is used: a path after it
+                  is ignored, and https:// is added if you leave it out.
                 </p>
                 <label>
                   Public HTTPS URL
