@@ -25,6 +25,10 @@ const profileSchema = z.strictObject({
   name: z.string().trim().min(1).max(100),
   instructions: z.string().max(20000).default(""),
   enabled: z.boolean().default(true),
+  skills: z
+    .array(z.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/))
+    .max(50)
+    .default([]),
   agentSelection: z
     .strictObject({
       provider: z.enum(["codex", "claude"]),

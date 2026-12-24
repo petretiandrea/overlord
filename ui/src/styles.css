@@ -2105,3 +2105,47 @@ legend {
   gap: 0.5rem;
   align-items: center;
 }
+.button-small {
+  min-height: 30px;
+  padding: 0.2rem 0.65rem;
+  font-size: 0.78rem;
+}
+.registry-tools {
+  display: flex;
+  gap: 0.75rem;
+  align-items: center;
+  padding-bottom: 0.75rem;
+}
+.registry-tools input {
+  max-width: 22rem;
+}
+.registry-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.15rem 1rem;
+  align-items: center;
+  padding: 0.6rem 0;
+  border-top: 1px solid var(--border, #e2e3e4);
+  overflow-wrap: anywhere;
+}
+.registry-main {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+.registry-main code {
+  color: #4a4e52;
+  font-size: 0.78rem;
+}
+.registry-actions {
+  display: flex;
+  gap: 0.4rem;
+}
+.registry-meta {
+  color: #7b8ba0;
+  font-size: 0.78rem;
+}
+.registry-line {
+  grid-column: 1 / -1;
+}
