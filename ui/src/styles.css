@@ -1880,3 +1880,72 @@ a.button {
   border-color: #17191b;
   color: #fff;
 }
+.flow {
+  list-style: none;
+  margin: 0 0 2rem;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 0.75rem;
+}
+.flow-stage {
+  display: grid;
+  align-content: start;
+  gap: 0.5rem;
+  background: #fff;
+  border: 1px solid #e2e3e4;
+  border-radius: 12px;
+  padding: 1rem;
+  font-size: 0.8125rem;
+}
+.flow-stage.lit {
+  background: #e6f0ee;
+  border: 2px solid #0f6b5c;
+  padding: calc(1rem - 1px);
+}
+.flow-why {
+  color: #0a5547;
+  font-weight: 600;
+}
+.concepts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+}
+.concept {
+  display: grid;
+  align-content: start;
+  gap: 0.5rem;
+  text-align: left;
+  background: #fff;
+  color: #17191b;
+  border: 1px solid #e2e3e4;
+  border-radius: 12px;
+  padding: 1rem;
+  font-size: 0.8125rem;
+  transition: border-color 0.15s;
+}
+.concept:hover {
+  border-color: #9a9fa4;
+}
+.concept[aria-pressed="true"] {
+  background: #17191b;
+  border-color: #17191b;
+  color: #fff;
+}
+.concept-detail {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem 2rem;
+  margin-bottom: 1rem;
+}
+.concept-detail > div {
+  flex: 1 1 380px;
+}
+.concept-detail p {
+  margin: 0;
+  line-height: 1.6;
+}

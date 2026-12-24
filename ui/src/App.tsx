@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Bot, KeyRound, LayoutGrid, Settings2, Users } from "lucide-react";
+import { Bot, CircleHelp, KeyRound, LayoutGrid, Settings2, Users } from "lucide-react";
 import { api, ApiError } from "./api";
 import { useBoard, waitingCount } from "./board";
 import { BrandMark } from "./components";
@@ -9,8 +9,10 @@ import { AgentsHub } from "./pages/AgentsHub";
 import { OrchestrationPage } from "./pages/Orchestration";
 import { SettingsPage } from "./pages/Settings";
 import { SetupPage } from "./pages/Setup";
+import { HowItWorksPage } from "./pages/HowItWorks";
 
-type Page = "dashboard" | "setup" | "agents" | "integrations" | "teams" | "settings";
+type Page =
+  "dashboard" | "setup" | "agents" | "integrations" | "teams" | "settings" | "how-it-works";
 
 /** `dashboard` keeps its path: links already sent to Linear point at /app/dashboard?work=<id>. */
 const navigation = [
@@ -19,6 +21,7 @@ const navigation = [
   { id: "agents", label: "Agents", icon: Bot, group: "Set up" },
   { id: "teams", label: "Teams", icon: Users, group: "Set up" },
   { id: "settings", label: "Settings", icon: Settings2, group: "Set up" },
+  { id: "how-it-works", label: "How it works", icon: CircleHelp, group: "Help" },
 ] as const;
 
 function pageFromPath(): Page {
@@ -165,6 +168,7 @@ export function App() {
           {page === "teams" && <OrchestrationPage view="profiles" />}
           {page === "settings" && <SettingsPage />}
           {page === "setup" && <SetupPage />}
+          {page === "how-it-works" && <HowItWorksPage />}
         </main>
       </div>
     </div>
