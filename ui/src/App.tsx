@@ -5,7 +5,6 @@ import {
   FolderGit2,
   KeyRound,
   Settings2,
-  ShieldCheck,
   Bot,
   Coins,
   Workflow,
@@ -16,6 +15,7 @@ import {
   SlidersHorizontal,
 } from "lucide-react";
 import { api, ApiError } from "./api";
+import { BrandMark } from "./components";
 import { ActivityPage } from "./pages/Activity";
 import { WorkspacesPage } from "./pages/Workspaces";
 import { ProjectsPage } from "./pages/Projects";
@@ -111,11 +111,10 @@ export function App() {
     return (
       <main className="login-page">
         <div className="login-brand">
-          <ShieldCheck size={36} strokeWidth={1.7} />
-          <span>OVERLORD</span>
+          <BrandMark size={28} />
+          <span>Overlord</span>
         </div>
         <form className="login-card" onSubmit={connect}>
-          <p className="eyebrow">LOCAL ACCESS</p>
           <h1>Sign in to Overlord</h1>
           <p>Enter the admin token shown when Overlord starts.</p>
           <label htmlFor="token">Admin token</label>
@@ -148,11 +147,9 @@ export function App() {
       <aside className="sidebar">
         <div className="brand">
           <span className="brand-mark">
-            <ShieldCheck size={21} />
+            <BrandMark size={20} />
           </span>
-          <span>
-            OVERLORD<small>DEVELOPMENT AGENTS</small>
-          </span>
+          <span>Overlord</span>
         </div>
         <nav aria-label="Main navigation">
           {navigation.map(({ id, label, icon: Icon, group }, index) => (
