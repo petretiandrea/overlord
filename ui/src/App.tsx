@@ -1,69 +1,32 @@
 import { useEffect, useState } from "react";
-import {
-  Activity,
-  Boxes,
-  FolderGit2,
-  KeyRound,
-  Settings2,
-  Bot,
-  Coins,
-  Workflow,
-  Server,
-  Rocket,
-  StickyNote,
-  Library,
-  SlidersHorizontal,
-} from "lucide-react";
+import { Bot, KeyRound, LayoutGrid, Settings2, Users } from "lucide-react";
 import { api, ApiError } from "./api";
 import { BrandMark } from "./components";
 import { ActivityPage } from "./pages/Activity";
-import { WorkspacesPage } from "./pages/Workspaces";
-import { ProjectsPage } from "./pages/Projects";
 import { IntegrationsPage } from "./pages/Integrations";
-import { AgentsPage } from "./pages/Agents";
+import { AgentsHub } from "./pages/AgentsHub";
 import { OrchestrationPage } from "./pages/Orchestration";
-import { UsagePage } from "./pages/Usage";
-import { AutomationPage } from "./pages/Automation";
+import { SettingsPage } from "./pages/Settings";
 import { SetupPage } from "./pages/Setup";
-import { NotesPage } from "./pages/Notes";
-import { RegistryPage } from "./pages/Registry";
 
-type Page =
-  | "dashboard"
-  | "workspaces"
-  | "projects"
-  | "setup"
-  | "agents"
-  | "notes"
-  | "registry"
-  | "environments"
-  | "integrations"
-  | "automation"
-  | "orchestration"
-  | "profiles"
-  | "usage";
+type Page = "dashboard" | "setup" | "agents" | "integrations" | "teams" | "settings";
 
+/** `dashboard` keeps its path: links already sent to Linear point at /app/dashboard?work=<id>. */
 const navigation = [
-  { id: "dashboard", label: "Works", icon: Activity, group: "WORK" },
-  { id: "usage", label: "Costs", icon: Coins, group: "WORK" },
-  { id: "setup", label: "Guided Setup", icon: Rocket, group: "SET UP" },
-  { id: "integrations", label: "Connections", icon: KeyRound, group: "SET UP" },
-  { id: "agents", label: "Agents", icon: Bot, group: "SET UP" },
-  { id: "environments", label: "Environments", icon: Server, group: "SET UP" },
-  { id: "profiles", label: "Profiles", icon: SlidersHorizontal, group: "SET UP" },
-  { id: "registry", label: "Skills and tools", icon: Library, group: "SET UP" },
-  { id: "notes", label: "Notes", icon: StickyNote, group: "SET UP" },
-  { id: "workspaces", label: "Work Files", icon: Boxes, group: "ADVANCED" },
-  { id: "projects", label: "Repository", icon: FolderGit2, group: "ADVANCED" },
-  { id: "orchestration", label: "Intake rules", icon: Settings2, group: "AUTO-START" },
-  { id: "automation", label: "Automations", icon: Workflow, group: "AUTO-START" },
+  { id: "dashboard", label: "Board", icon: LayoutGrid, group: "Work" },
+  { id: "integrations", label: "Integrations", icon: KeyRound, group: "Set up" },
+  { id: "agents", label: "Agents", icon: Bot, group: "Set up" },
+  { id: "teams", label: "Teams", icon: Users, group: "Set up" },
+  { id: "settings", label: "Settings", icon: Settings2, group: "Set up" },
 ] as const;
 
 function pageFromPath(): Page {
   const path = location.pathname.startsWith("/app/")
     ? location.pathname.slice(5)
     : location.pathname.slice(1);
-  return navigation.some((item) => item.id === path) ? (path as Page) : "dashboard";
+  return navigation.some((item) => item.id === path) || path === "setup"
+    ? (path as Page)
+    : "dashboard";
 }
 
 export function App() {
@@ -184,23 +147,16 @@ export function App() {
         <div className="topbar">
           <span>Console</span>
           <span className="topbar-separator">/</span>
-          <strong>{navigation.find((item) => item.id === page)?.label}</strong>
+          <strong>{navigation.find((item) => item.id === page)?.label ?? "Guided setup"}</strong>
           <span className="topbar-right">Overlord</span>
         </div>
         <main id="main" className="main-content" key={page}>
           {page === "dashboard" && <ActivityPage />}
-          {page === "orchestration" && <OrchestrationPage view="rules" />}
-          {page === "profiles" && <OrchestrationPage view="profiles" />}
-          {page === "environments" && <OrchestrationPage view="environments" />}
-          {page === "workspaces" && <WorkspacesPage />}
-          {page === "agents" && <AgentsPage />}
-          {page === "registry" && <RegistryPage collections={["skills", "tools"]} />}
-          {page === "notes" && <NotesPage />}
-          {page === "setup" && <SetupPage />}
-          {page === "usage" && <UsagePage />}
-          {page === "automation" && <AutomationPage />}
-          {page === "projects" && <ProjectsPage />}
           {page === "integrations" && <IntegrationsPage />}
+          {page === "agents" && <AgentsHub />}
+          {page === "teams" && <OrchestrationPage view="profiles" />}
+          {page === "settings" && <SettingsPage />}
+          {page === "setup" && <SetupPage />}
         </main>
       </div>
     </div>

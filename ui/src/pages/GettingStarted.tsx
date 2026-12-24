@@ -47,7 +47,7 @@ export function GettingStarted() {
           title: "Check the environment",
           detail:
             "This is the isolated machine the agent works in. A default one exists: check that it has your project's tools.",
-          href: "/app/environments",
+          href: "/app/settings?tab=environments",
           action: "Open Environments",
         },
         {
@@ -55,8 +55,8 @@ export function GettingStarted() {
           title: "Create a Profile",
           detail:
             "It ties an agent to an environment and sets how much the agent may do alone (approvals, parallel Tasks, budget). New Works and intake rules use it.",
-          href: "/app/profiles",
-          action: "Open Profiles",
+          href: "/app/teams",
+          action: "Open Teams",
         },
       ]),
     );

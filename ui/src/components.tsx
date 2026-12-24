@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { createContext, useContext, type ReactNode } from "react";
 
 export function Badge({ value }: { value: string }) {
   const label =
@@ -85,6 +85,41 @@ export function BrandMark({ size = 20 }: { size?: number }) {
   );
 }
 
+const NestedPage = createContext(false);
+
+/** Pages shown inside another page (a tab of Settings) keep their title as a second level heading. */
+export function NestedPages({ children }: { children: ReactNode }) {
+  return <NestedPage.Provider value={true}>{children}</NestedPage.Provider>;
+}
+
+export function Tabs<T extends string>({
+  label,
+  tabs,
+  value,
+  onChange,
+}: {
+  label: string;
+  tabs: readonly (readonly [T, string])[];
+  value: T;
+  onChange: (next: T) => void;
+}) {
+  return (
+    <div className="tabs" role="tablist" aria-label={label}>
+      {tabs.map(([id, text]) => (
+        <button
+          key={id}
+          role="tab"
+          className="tab"
+          aria-selected={value === id}
+          onClick={() => onChange(id)}
+        >
+          {text}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 export function PageHeader({
   title,
   description,
@@ -96,10 +131,11 @@ export function PageHeader({
   description: string;
   action?: ReactNode;
 }) {
+  const nested = useContext(NestedPage);
   return (
-    <header className="page-header">
+    <header className={nested ? "page-header page-header-nested" : "page-header"}>
       <div>
-        <h1>{title}</h1>
+        {nested ? <h2>{title}</h2> : <h1>{title}</h1>}
         <p>{description}</p>
       </div>
       {action}

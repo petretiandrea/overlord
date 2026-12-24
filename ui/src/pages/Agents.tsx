@@ -258,10 +258,7 @@ export function AgentsPage() {
               Intake rules decide when a ticket starts a Work and with which Profile (the Profile
               names this agent as coordinator). For webhooks and schedules, use Automations.
             </p>
-            <a
-              className="button"
-              href={`/app/orchestration?agent=${encodeURIComponent(selected ?? "")}`}
-            >
+            <a className="button" href="/app/settings?tab=triggers">
               Open the intake rules
             </a>
           </Panel>
