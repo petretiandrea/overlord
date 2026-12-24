@@ -66,13 +66,32 @@ export function Panel({
   );
 }
 
+/** The Overlord mark: a square with an amber notch, the same notch that marks what waits for you. */
+export function BrandMark({ size = 20 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 20 20" aria-hidden="true">
+      <rect
+        x="2"
+        y="2"
+        width="16"
+        height="16"
+        rx="4"
+        fill="none"
+        stroke="#17191b"
+        strokeWidth="1.5"
+      />
+      <rect x="2" y="6" width="3" height="8" fill="#d98a0b" />
+    </svg>
+  );
+}
+
 export function PageHeader({
-  eyebrow,
   title,
   description,
   action,
 }: {
-  eyebrow: string;
+  /** Kept so callers compile; the navigation already says where you are. */
+  eyebrow?: string;
   title: string;
   description: string;
   action?: ReactNode;
@@ -80,7 +99,6 @@ export function PageHeader({
   return (
     <header className="page-header">
       <div>
-        <p className="eyebrow">{eyebrow}</p>
         <h1>{title}</h1>
         <p>{description}</p>
       </div>
