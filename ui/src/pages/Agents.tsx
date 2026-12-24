@@ -102,7 +102,7 @@ export function AgentsPage() {
       <PageHeader
         eyebrow="SET UP"
         title="Agents"
-        description="The agent that runs a Work is the coordinator: it reads the request, writes the requirements and the plan and does the work. Create it here (engine Codex or Claude Code, plus instructions). A Profile then picks it. Further down you can add specialist agents (for example a reviewer) that the coordinator may give single Tasks to."
+        description="The agent that runs a Work is the coordinator: it reads the request, writes the requirements and the plan and does the work. Create it here (engine Codex or Claude Code, plus instructions). A Team then picks it. Further down you can add specialist agents (for example a reviewer) that the coordinator may give single Tasks to."
       />
       {error && <Notice tone="error">{error}</Notice>}
       <div className="activity-grid">
@@ -136,7 +136,7 @@ export function AgentsPage() {
                 <small>
                   {entry.id === "default" ? "Default" : "Custom"} ·{" "}
                   {entry.orchestrationProfileCount ?? 0}{" "}
-                  {entry.orchestrationProfileCount === 1 ? "profile" : "profiles"}
+                  {entry.orchestrationProfileCount === 1 ? "team" : "teams"}
                 </small>
               </button>
             ))}
@@ -255,8 +255,8 @@ export function AgentsPage() {
           </Panel>
           <Panel title="Auto-start">
             <p>
-              Intake rules decide when a ticket starts a Work and with which Profile (the Profile
-              names this agent as coordinator). For webhooks and schedules, use Automations.
+              Intake rules decide when a ticket starts a Work and with which Team (the Team names
+              this agent as coordinator). For webhooks and schedules, use Automations.
             </p>
             <a className="button" href="/app/settings?tab=triggers">
               Open the intake rules
@@ -267,7 +267,7 @@ export function AgentsPage() {
       <h2>Specialist agents for Tasks (optional)</h2>
       <p className="helper">
         Without specialists every Task runs with the coordinator. A specialist has a role and a
-        version; a Profile says which ones a Work may use.
+        version; a Team says which ones a Work may use.
       </p>
       <RegistryPage collections={["agents"]} embedded />
     </>

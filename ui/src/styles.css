@@ -1817,3 +1817,66 @@ a.button {
   border-radius: 0 4px 4px 0;
   background: #d98a0b;
 }
+.team-summary {
+  background: #f8f8f7;
+  border: 1px solid #e2e3e4;
+  border-radius: 12px;
+  padding: 1.5rem;
+  margin-bottom: 1.5rem;
+}
+.team-summary small {
+  color: #5f6368;
+}
+.team-summary p {
+  margin: 0.5rem 0 0;
+  font-size: 1.25rem;
+  font-weight: 500;
+  line-height: 1.5;
+}
+.team-steps {
+  display: grid;
+  gap: 0;
+}
+.team-step {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  border-top: 1px solid #ecedee;
+  padding: 0.75rem 0 0.75rem 1rem;
+}
+.team-step small {
+  display: block;
+  color: #4a4e52;
+}
+.team-step.needs::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0.75rem;
+  bottom: 0.75rem;
+  width: 4px;
+  border-radius: 0 4px 4px 0;
+  background: #d98a0b;
+}
+.segmented {
+  display: flex;
+  gap: 4px;
+}
+.segment {
+  min-height: 40px;
+  padding: 0 0.75rem;
+  border-radius: 8px;
+  border: 1px solid #cdd0d2;
+  background: #fff;
+  color: #17191b;
+  font-weight: 500;
+  font-size: 0.8125rem;
+}
+.segment[aria-pressed="true"] {
+  background: #17191b;
+  border-color: #17191b;
+  color: #fff;
+}

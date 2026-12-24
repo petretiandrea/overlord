@@ -2,11 +2,11 @@ import { useEffect, useState } from "react";
 import type { AgentDefinition, IntakeRule, Profile } from "@overlord/core/domain";
 import { api } from "../api";
 import { Notice, Panel } from "../components";
+import { DEFAULT_MODES, TEAM_STEPS, teamSummary, type TeamMode } from "../team";
 
-// Kept in step with AUTONOMY_STEPS in the domain; the UI does not import runtime code from the core.
-const STEPS = ["requirements", "plan", "execution", "publish", "pr", "feedback", "merge"] as const;
 const MODES = ["auto", "approve", "off"] as const;
-type Mode = (typeof MODES)[number];
+type Mode = TeamMode;
+const MODE_LABEL: Record<Mode, string> = { auto: "Automatic", approve: "You approve", off: "Skip" };
 
 const blankProfile = (): Profile => ({
   id: "",
@@ -28,7 +28,7 @@ const blankRule = (): IntakeRule => ({
 });
 const number = (value: string) => (value.trim() === "" ? undefined : Number(value));
 
-/** Edits Profiles and Intake rules through the admin API; every save creates the next version (ADR 0017). */
+/** Edits Teams and Intake rules through the admin API; every save creates the next version (ADR 0017). */
 export function ProfileEditor({
   profiles,
   rules,
@@ -92,16 +92,30 @@ export function ProfileEditor({
     else delete next[step];
     setProfile({ ...profile, autonomy: next });
   };
+  const summary = teamSummary({
+    coordinator: agents.find((agent) => agent.id === profile.coordinator)?.name,
+    specialists: specialists
+      .filter((agent) => profile.allowedAgents.includes(agent.id))
+      .map((agent) => agent.name),
+    environment: profile.defaultEnvironment || undefined,
+    autonomy: profile.autonomy,
+    maxParallelTasks: profile.maxParallelTasks,
+    budget,
+  });
   return (
     <>
       {error && <Notice tone="error">{error}</Notice>}
       {section === "profiles" && (
-        <Panel title="Create or edit a Profile">
+        <Panel title="Create or edit a Team">
           <p>
-            A Profile says how a Work is run: which agent coordinates, where it runs, how much it
-            may do alone and how much it may spend. A save creates the next version; Works already
+            A Team says how a Work is run: which agent coordinates, where it runs, how much it may
+            do alone and how much it may spend. A save creates the next version; Works already
             running follow the latest one.
           </p>
+          <div className="team-summary">
+            <small>In plain words</small>
+            <p>{summary}</p>
+          </div>
           <div className="actions-row">
             {profiles.map((entry) => (
               <button className="button" key={entry.id} onClick={() => setProfile(entry)}>
@@ -109,7 +123,7 @@ export function ProfileEditor({
               </button>
             ))}
             <button className="button" onClick={() => setProfile(blankProfile())}>
-              New Profile
+              New Team
             </button>
           </div>
           <form
@@ -186,24 +200,35 @@ export function ProfileEditor({
                 </label>
               ))}
             </fieldset>
-            <fieldset>
-              <legend>Autonomy per step (empty: the default of the step)</legend>
-              {STEPS.map((step) => (
-                <label key={step}>
-                  {step}
-                  <select
-                    value={(profile.autonomy as Record<string, string>)[step] ?? ""}
-                    onChange={(event) => setMode(step, event.target.value as Mode | "")}
-                  >
-                    <option value="">default</option>
-                    {MODES.map((mode) => (
-                      <option key={mode} value={mode}>
-                        {mode}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              ))}
+            <fieldset className="team-steps">
+              <legend>What waits for you</legend>
+              {TEAM_STEPS.map(([step, name, help]) => {
+                const chosen = (profile.autonomy as Record<string, Mode>)[step];
+                const effective = chosen ?? DEFAULT_MODES[step];
+                return (
+                  <div key={step} className={`team-step ${effective === "approve" ? "needs" : ""}`}>
+                    <div>
+                      <strong>{name}</strong>
+                      <small>{help}</small>
+                    </div>
+                    <div className="segmented" role="group" aria-label={`${name}: who decides`}>
+                      {MODES.filter((mode) => !(step === "merge" && mode === "auto")).map(
+                        (mode) => (
+                          <button
+                            type="button"
+                            key={mode}
+                            className="segment"
+                            aria-pressed={effective === mode}
+                            onClick={() => setMode(step, mode === DEFAULT_MODES[step] ? "" : mode)}
+                          >
+                            {MODE_LABEL[mode]}
+                          </button>
+                        ),
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
             </fieldset>
             <label>
               Who may approve from Linear (user ids, separated by commas)
@@ -291,7 +316,7 @@ export function ProfileEditor({
               </label>
             </fieldset>
             <button className="button" disabled={busy}>
-              Save Profile
+              Save Team
             </button>
           </form>
         </Panel>
@@ -299,7 +324,7 @@ export function ProfileEditor({
       {section === "rules" && (
         <Panel title="Create or edit an intake rule">
           <p>
-            A rule decides which events start a Work and which Profile runs it. With equal scope the
+            A rule decides which events start a Work and which Team runs it. With equal scope the
             higher priority wins; equal priority is ambiguous and the request waits.
           </p>
           <div className="actions-row">
@@ -373,13 +398,13 @@ export function ProfileEditor({
               />
             </label>
             <label>
-              Profile
+              Team
               <select
                 required
                 value={rule.profileId}
                 onChange={(event) => setRule({ ...rule, profileId: event.target.value })}
               >
-                <option value="">Choose a Profile</option>
+                <option value="">Choose a Team</option>
                 {profiles.map((entry) => (
                   <option key={entry.id} value={entry.id}>
                     {entry.name}

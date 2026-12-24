@@ -29,7 +29,7 @@ export function UsagePage() {
       <PageHeader
         eyebrow="WORK"
         title="Costs and usage"
-        description="Tokens, time and cost per execution, aggregated by agent and by Work. Spending limits are set in each Profile (budget)."
+        description="Tokens, time and cost per execution, aggregated by agent and by Work. Spending limits are set in each Team (budget)."
       />
       <Panel title="Total">
         <p>

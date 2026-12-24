@@ -222,7 +222,7 @@ export function ActivityPage({ board }: { board: readonly BoardEntry[] }) {
                   </ol>
                   <p className="helper">
                     Open a Work to see its requirements, plan and Tasks and to approve, edit or
-                    retry each step. Which steps wait for you is set per Profile, under Profiles.
+                    retry each step. Which steps wait for you is set per Team, under Teams.
                   </p>
                 </details>
                 <form
@@ -272,7 +272,7 @@ export function ActivityPage({ board }: { board: readonly BoardEntry[] }) {
                   </p>
                   <div className="form-grid">
                     <label>
-                      Profile
+                      Team
                       <select
                         value={profileId}
                         onChange={(event) => {
@@ -339,8 +339,8 @@ export function ActivityPage({ board }: { board: readonly BoardEntry[] }) {
                     </label>
                   </div>
                   <p className="helper">
-                    A Profile sets how the Work is run (approvals, parallel Tasks, budget) and
-                    preselects the agent and environment below. Create Profiles under{" "}
+                    A Team sets how the Work is run (approvals, parallel Tasks, budget) and
+                    preselects the agent and environment below. Create Teams under{" "}
                     <a href="/app/teams">Teams</a>.
                   </p>
                   <details className="work-setup">
