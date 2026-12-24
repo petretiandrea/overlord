@@ -677,76 +677,90 @@ export class EnvironmentService {
 
   private async reconcileAll(signal: AbortSignal): Promise<ReconciliationReport> {
     const report: ReconciliationReport = { terminated: [], orphans: [], errors: [] };
-    for (const record of this.repository.listEnvironments()) {
-      if (
-        record.instance.state === "terminated" &&
-        !this.repository
-          .allocationsForEnvironment(record.instance.id)
-          .some((allocation) => ["active", "allocating"].includes(allocation.status))
-      )
-        continue;
-      try {
-        await this.locked(
-          record.workId,
-          signal,
-          async (lease, operationSignal) => {
-            const current = this.repository.getEnvironment(record.instance.id)!;
-            if (current.instance.state === "terminated") {
-              this.failAllocations(current, lease);
-              return;
-            }
-            const observed = await this.backend(current.instance.backend).inspect(
-              current.instance,
-              operationSignal,
-            );
-            const decision = this.cleanup.decide(
+    for (const record of this.repository.listEnvironments())
+      await this.reconcileEnvironment(record, report, signal);
+    await this.destroyOrphans(report, signal);
+    return report;
+  }
+
+  /** Brings one environment in line with what the provider reports: terminates it if gone, unhealthy or expired. */
+  private async reconcileEnvironment(
+    record: EnvironmentRecord,
+    report: ReconciliationReport,
+    signal: AbortSignal,
+  ): Promise<void> {
+    if (
+      record.instance.state === "terminated" &&
+      !this.repository
+        .allocationsForEnvironment(record.instance.id)
+        .some((allocation) => ["active", "allocating"].includes(allocation.status))
+    )
+      return;
+    try {
+      await this.locked(
+        record.workId,
+        signal,
+        async (lease, operationSignal) => {
+          const current = this.repository.getEnvironment(record.instance.id)!;
+          if (current.instance.state === "terminated") {
+            this.failAllocations(current, lease);
+            return;
+          }
+          const observed = await this.backend(current.instance.backend).inspect(
+            current.instance,
+            operationSignal,
+          );
+          const decision = this.cleanup.decide(
+            current,
+            this.repository.getWork(current.workId),
+            this.clock(),
+          );
+          const releasedExecution =
+            (current.instance.scope.kind === "execution" || current.instance.state === "busy") &&
+            !this.repository
+              .allocationsForEnvironment(current.instance.id)
+              .some((allocation) => ["active", "allocating"].includes(allocation.status));
+          if (
+            observed.state === "terminated" ||
+            decision.terminate ||
+            observed.state !== "ready" ||
+            releasedExecution
+          ) {
+            await this.terminate(
               current,
-              this.repository.getWork(current.workId),
-              this.clock(),
+              lease,
+              operationSignal,
+              observed.state === "terminated"
+                ? "Provider resource absent"
+                : decision.terminate
+                  ? decision.reason
+                  : releasedExecution
+                    ? "Execution already released"
+                    : "Provider resource unhealthy",
             );
-            const releasedExecution =
-              (current.instance.scope.kind === "execution" || current.instance.state === "busy") &&
-              !this.repository
-                .allocationsForEnvironment(current.instance.id)
-                .some((allocation) => ["active", "allocating"].includes(allocation.status));
-            if (
-              observed.state === "terminated" ||
-              decision.terminate ||
-              observed.state !== "ready" ||
-              releasedExecution
-            ) {
-              await this.terminate(
-                current,
-                lease,
-                operationSignal,
-                observed.state === "terminated"
-                  ? "Provider resource absent"
-                  : decision.terminate
-                    ? decision.reason
-                    : releasedExecution
-                      ? "Execution already released"
-                      : "Provider resource unhealthy",
-              );
-              report.terminated.push(current.instance.id);
-            }
-          },
-          record.taskId,
-        );
-      } catch (error) {
-        if (!(error instanceof EnvironmentError && error.code === "conflict")) {
-          const reason = "Environment reconciliation failed; retry required";
-          this.audit(record, "reconcile.failed", reason);
-          report.errors.push({
-            instanceId: record.instance.id,
-            reason,
-            cause: (error instanceof Error
-              ? `${error.name}: ${error.message}`
-              : String(error)
-            ).slice(0, 300),
-          });
-        }
+            report.terminated.push(current.instance.id);
+          }
+        },
+        record.taskId,
+      );
+    } catch (error) {
+      if (!(error instanceof EnvironmentError && error.code === "conflict")) {
+        const reason = "Environment reconciliation failed; retry required";
+        this.audit(record, "reconcile.failed", reason);
+        report.errors.push({
+          instanceId: record.instance.id,
+          reason,
+          cause: (error instanceof Error ? `${error.name}: ${error.message}` : String(error)).slice(
+            0,
+            300,
+          ),
+        });
       }
     }
+  }
+
+  /** Destroys resources a backend owns that have no live durable record. */
+  private async destroyOrphans(report: ReconciliationReport, signal: AbortSignal): Promise<void> {
     for (const [key, backend] of this.backends) {
       try {
         for (const instance of await backend.listManaged(signal)) {
@@ -764,7 +778,7 @@ export class EnvironmentService {
             report.orphans.push(instance.id);
           }
         }
-      } catch {
+      } catch (error) {
         const reason = "Managed resource inventory/cleanup failed; retry required";
         this.repository.auditEnvironment(
           "",
@@ -773,10 +787,16 @@ export class EnvironmentService {
           reason,
           new Date(this.clock()).toISOString(),
         );
-        report.errors.push({ instanceId: key, reason });
+        report.errors.push({
+          instanceId: key,
+          reason,
+          cause: (error instanceof Error ? `${error.name}: ${error.message}` : String(error)).slice(
+            0,
+            300,
+          ),
+        });
       }
     }
-    return report;
   }
 
   private async terminate(

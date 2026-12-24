@@ -142,7 +142,7 @@ Goal: an agent that receives tasks from Linear/UI/GitHub, works in a prepared sa
 
 - [x] `scheduler.ts` 1007 → ~800 lines: outbox delivery extracted to `outbox.ts`
 - [x] `environments.ts`: ports/types extracted to `environment-ports.ts`; `main.ts`: image preparation in `images.ts`
-- [ ] `ExecutionScheduler.execute` (~360 lines) and the reconciliation logic of `EnvironmentService` remain to be split
+- [x] `ExecutionScheduler.execute` and the reconciliation logic of `EnvironmentService` are split into the steps they are made of
 - Verification: same suite (no behavior change)
 
 ### T17 Isolation and security
