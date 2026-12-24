@@ -237,6 +237,30 @@ export function ActivityPage() {
         <section className="work-content" aria-label="Selected Work">
           {!selected ? (
             <Panel title="What do you want to achieve?">
+              <details className="work-setup">
+                <summary>How a Work runs</summary>
+                <ol className="helper">
+                  <li>
+                    The agent turns your request into requirements: what must be true at the end.
+                  </li>
+                  <li>
+                    It proposes a plan of Tasks. By default you approve the plan before anything
+                    runs.
+                  </li>
+                  <li>
+                    Tasks run in their own folders, in parallel where they do not depend on each
+                    other.
+                  </li>
+                  <li>
+                    Each Task is checked, then its work is merged and published as a pull request.
+                  </li>
+                  <li>Review comments on the pull request come back as correction Tasks.</li>
+                </ol>
+                <p className="helper">
+                  Open a Work to see its requirements, plan and Tasks and to approve, edit or retry
+                  each step. Which steps wait for you is set per Profile, under Profiles.
+                </p>
+              </details>
               <form
                 className="stack"
                 onSubmit={(event) => {
