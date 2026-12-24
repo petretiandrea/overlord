@@ -81,14 +81,12 @@ export function OrchestrationPage({ view }: { view: "profiles" | "rules" | "envi
     <>
       <PageHeader
         eyebrow={view === "rules" ? "AUTO-START" : "SET UP"}
-        title={
-          view === "rules" ? "Intake rules" : view === "profiles" ? "Profiles" : "Environments"
-        }
+        title={view === "rules" ? "Intake rules" : view === "profiles" ? "Teams" : "Environments"}
         description={
           view === "rules"
-            ? "An intake rule decides which incoming events (for example a Linear ticket assigned to the agent) start a Work, and which Profile runs it. Without a matching rule the ticket stays waiting. Works you start by hand from the Works page choose their Profile directly and do not use rules."
+            ? "An intake rule decides which incoming events (for example a Linear ticket assigned to the agent) start a Work, and which Team runs it. Without a matching rule the ticket stays waiting. Works you start by hand from the Works page choose their Team directly and do not use rules."
             : view === "profiles"
-              ? "A Profile is how a Work is run: which agent coordinates, where it runs, how much it may do alone (autonomy per step), how many Tasks run in parallel and how much it may spend. Create one first, then use it from the Works page or from an intake rule."
+              ? "A Team is how a Work is run: which agent coordinates, where it runs, how much it may do alone (autonomy per step), how many Tasks run in parallel and how much it may spend. Create one first, then use it from the Works page or from an intake rule."
               : "An environment is the isolated machine the agent works in. Here you define which tools it starts with (image, installation, tests) and see the ones active right now."
         }
         action={
@@ -138,8 +136,8 @@ export function OrchestrationPage({ view }: { view: "profiles" | "rules" | "envi
             <>
               <Panel title="Active intake rules">
                 <Notice>
-                  A rule only decides when an event starts a Work and which Profile applies. Create
-                  the Profile first, under Profiles. A rule applies to new Works.
+                  A rule only decides when an event starts a Work and which Team applies. Create the
+                  Team first, under Teams. A rule applies to new Works.
                 </Notice>
                 {catalog.configuration.intakeRules
                   .filter(
@@ -168,7 +166,7 @@ export function OrchestrationPage({ view }: { view: "profiles" | "rules" | "envi
                         </span>
                       </div>
                       <p>
-                        Profile <strong>{rule.profileId}</strong>
+                        Team <strong>{rule.profileId}</strong>
                       </p>
                     </div>
                   ))}
@@ -191,7 +189,7 @@ export function OrchestrationPage({ view }: { view: "profiles" | "rules" | "envi
           )}
           {view === "profiles" && (
             <>
-              <Panel title="Your Profiles">
+              <Panel title="Your Teams">
                 {catalog.configuration.profiles.map((profile) => (
                   <div className="orchestration-card" key={profile.id}>
                     <div className="actions-row">
@@ -207,16 +205,16 @@ export function OrchestrationPage({ view }: { view: "profiles" | "rules" | "envi
                     {catalog.configuration.agents.find((agent) => agent.id === profile.coordinator)
                       ?.enabled === false && (
                       <p className="helper">
-                        Coordinator disabled: this Profile does not start new Works until you
-                        re-enable it under Agents.
+                        Coordinator disabled: this Team does not start new Works until you re-enable
+                        it under Agents.
                       </p>
                     )}
                   </div>
                 ))}
                 {!catalog.configuration.profiles.length && (
                   <Empty
-                    title="No Profiles"
-                    description="Create one below. A Profile is needed by intake rules."
+                    title="No Teams"
+                    description="Create one below. A Team is needed by intake rules."
                   />
                 )}
               </Panel>

@@ -196,7 +196,7 @@ export function AutomationPage() {
       <PageHeader
         eyebrow="AUTO-START"
         title="Automations"
-        description="What starts a Work on its own and where the reply goes: webhooks, schedules and channels. Each one runs under a Profile. Rules for Linear tickets are under Intake rules. Changes take effect immediately, with no restart."
+        description="What starts a Work on its own and where the reply goes: webhooks, schedules and channels. Each one runs under a Team. Rules for Linear tickets are under Intake rules. Changes take effect immediately, with no restart."
       />
       <div className="actions-row" role="tablist">
         {(
@@ -328,7 +328,7 @@ function Pickers({
   return (
     <>
       <label>
-        Profile
+        Team
         <select
           value={profileId ?? ""}
           onChange={(e) => {

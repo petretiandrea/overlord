@@ -52,7 +52,7 @@ export function GettingStarted() {
         },
         {
           done: (config?.configuration.profiles.length ?? 0) > 0,
-          title: "Create a Profile",
+          title: "Create a Team",
           detail:
             "It ties an agent to an environment and sets how much the agent may do alone (approvals, parallel Tasks, budget). New Works and intake rules use it.",
           href: "/app/teams",
@@ -79,7 +79,7 @@ export function GettingStarted() {
     >
       <p className="panel-description">
         A few things are still missing before you can run your first Work. The Guided Setup does all
-        of it in four steps (engine, agent, environment, Profile) and ends with a test Work.{" "}
+        of it in four steps (engine, agent, environment, Team) and ends with a test Work.{" "}
         <a className="button button-primary" href="/app/setup">
           Start the Guided Setup
         </a>

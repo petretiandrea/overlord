@@ -173,7 +173,7 @@ export function SetupPage() {
           defaultEnvironment: environmentLabel,
         }),
       });
-      done.push(`Profile “${profileId}” created.`);
+      done.push(`Team “${profileId}” created.`);
       setLog([...done]);
       if (runTest) {
         const work = await api<Work>("/work", {
@@ -207,7 +207,7 @@ export function SetupPage() {
       <PageHeader
         eyebrow="SET UP"
         title="Guided Setup"
-        description="In four steps you get everything a Work needs: the engine, an agent, its environment and a Profile that ties them together (how much the agent may do alone). It ends with a test Work that changes nothing."
+        description="In four steps you get everything a Work needs: the engine, an agent, its environment and a Team that ties them together (how much the agent may do alone). It ends with a test Work that changes nothing."
       />
       {error && <Notice tone="error">{error}</Notice>}
       <ol className="progress-steps" aria-label="Steps">
@@ -453,8 +453,8 @@ export function SetupPage() {
                 , in the environment <strong>{envId}</strong>
               </>
             )}
-            , plus a Profile named <strong>{slug(agentName) || "default"}</strong> that uses them.
-            You can tune its approvals and budget later under Profiles.
+            , plus a Team named <strong>{slug(agentName) || "default"}</strong> that uses them. You
+            can tune its approvals and budget later under Teams.
           </p>
           <label>
             <input
@@ -474,7 +474,7 @@ export function SetupPage() {
       )}
       {step === 4 && (
         <Panel title="Done">
-          <p>{log.join(" ")} The agent and its Profile are ready.</p>
+          <p>{log.join(" ")} The agent and its Team are ready.</p>
           <p>
             <a className="button button-primary" href="/app/dashboard">
               Start a Work
