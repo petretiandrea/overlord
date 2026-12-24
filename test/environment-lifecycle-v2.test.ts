@@ -289,3 +289,22 @@ test("a failing inspect is reported with its cause for the controller log, and t
   );
   await service.close();
 });
+
+test("a failing inventory is reported with the cause and the backend it concerns", async () => {
+  const { service, backend, repository } = fixture();
+  backend.listManaged = async () => {
+    throw new Error("Cannot connect to the Docker daemon at unix:///var/run/docker.sock");
+  };
+  const report = await service.reconcile(signal());
+  assert.equal(report.errors.length, 1);
+  assert.equal(
+    report.errors[0].reason,
+    "Managed resource inventory/cleanup failed; retry required",
+  );
+  assert.match(report.errors[0].cause!, /^Error: Cannot connect to the Docker daemon/);
+  assert.ok(
+    repository.audits.every((audit) => !/Docker daemon/.test(JSON.stringify(audit))),
+    "the cause stays out of the audit trail",
+  );
+  await service.close();
+});
