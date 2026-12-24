@@ -41,6 +41,8 @@ npm run lint
 npm run typecheck
 ```
 
+Requires Node ≥ 22 (see [AGENTS.md](AGENTS.md)).
+
 Simulated providers in the regular tests.
 Compose fixture: `OVERLORD_V4_COMPOSE_TEST=1 node --import tsx --test test/compose-runtime-v4.test.ts`.
 No AI calls or Linear/GitHub publishing during these tests.
