@@ -1254,10 +1254,7 @@ pre {
 .form-grid .form-actions {
   grid-column: 1/-1;
 }
-.form-grid .form-inline-action {
-  align-self: end;
-}
-.form-grid > .actions-row {
+.form-grid .form-grid > .actions-row {
   grid-column: 1/-1;
 }
 .form-actions {
@@ -1302,15 +1299,6 @@ textarea::placeholder {
   color: #a1adbb;
   font-weight: 500;
 }
-.integration-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 1.15rem;
-  align-items: start;
-}
-.integration-grid .panel:last-child {
-  grid-column: 1/-1;
-}
 .connected-line,
 .status-row {
   display: flex;
@@ -1322,20 +1310,6 @@ textarea::placeholder {
 .status-row {
   color: #4a4e52;
   margin: 0.5rem 0;
-}
-.connection-detail {
-  border: 1px solid #d9e5f4;
-  background: #f8f8f7;
-  padding: 0.9rem;
-  border-radius: 9px;
-  display: grid;
-  gap: 0.6rem;
-  font-size: 0.82rem;
-}
-.connection-detail a {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.3rem;
 }
 .device-code {
   display: flex;
@@ -1442,14 +1416,8 @@ textarea::placeholder {
   margin: 1.5rem 0 0;
 }
 @media (max-width: 1050px) {
-  .integration-grid {
-    grid-template-columns: 1fr;
-  }
   .activity-grid {
     grid-template-columns: 1fr;
-  }
-  .integration-grid .panel:last-child {
-    grid-column: auto;
   }
 }
 @media (max-width: 700px) {
@@ -1949,26 +1917,6 @@ a.button {
   margin: 0;
   line-height: 1.6;
 }
-.steps {
-  list-style: none;
-  margin: 0 0 1rem;
-  padding: 0;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem 1rem;
-}
-.steps li {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  font-size: 0.8125rem;
-  font-weight: 500;
-  color: #4a4e52;
-}
-.steps li.current,
-.steps li.done {
-  color: #17191b;
-}
 .steps-mark {
   display: inline-grid;
   place-items: center;
@@ -1978,15 +1926,6 @@ a.button {
   background: #e8e9ea;
   color: #4a4e52;
   font-size: 0.75rem;
-}
-.steps li.current .steps-mark {
-  background: #fff;
-  border: 2px solid #0f6b5c;
-  color: #0f6b5c;
-}
-.steps li.done .steps-mark {
-  background: #0f6b5c;
-  color: #fff;
 }
 fieldset {
   align-self: start;
@@ -2107,4 +2046,36 @@ legend {
 .team-row small.mono {
   display: block;
   color: #4a4e52;
+}
+.integration-row {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  align-items: center;
+  gap: 1rem;
+  padding: 1rem 0;
+  border-top: 1px solid #e2e3e4;
+}
+.integration-row > div {
+  display: grid;
+  gap: 0.25rem;
+}
+.integration-row small {
+  color: #4a4e52;
+}
+.flow-body {
+  display: grid;
+  gap: 1rem;
+  max-width: 640px;
+}
+.flow-body h2 {
+  margin: 0;
+}
+.flow-body p {
+  margin: 0;
+}
+.plain-steps {
+  margin: 0;
+  padding-left: 1.25rem;
+  display: grid;
+  gap: 0.5rem;
 }

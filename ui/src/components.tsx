@@ -46,20 +46,37 @@ export function Badge({ value }: { value: string }) {
   );
 }
 
-/** Numbered steps of a flow: the ones before `current` are done, `current` is the one to do next. */
-export function Steps({ labels, current }: { labels: readonly string[]; current: number }) {
+/** A row of numbered steps. Steps before `current` are done; the ones `canSelect` allows can be opened. */
+export function Timeline({
+  labels,
+  current,
+  canSelect,
+  onSelect,
+}: {
+  labels: readonly string[];
+  current: number;
+  canSelect: (index: number) => boolean;
+  onSelect: (index: number) => void;
+}) {
   return (
-    <ol className="steps">
+    <ol className="timeline" aria-label="Steps">
       {labels.map((label, index) => (
         <li
           key={label}
           className={index < current ? "done" : index === current ? "current" : ""}
           aria-current={index === current ? "step" : undefined}
         >
-          <span className="steps-mark" aria-hidden="true">
-            {index < current ? "✓" : index + 1}
-          </span>
-          {label}
+          <button
+            type="button"
+            disabled={!canSelect(index)}
+            onClick={() => onSelect(index)}
+            aria-label={`Step ${index + 1}: ${label}`}
+          >
+            <span className="steps-mark" aria-hidden="true">
+              {index < current ? "✓" : index + 1}
+            </span>
+            {label}
+          </button>
         </li>
       ))}
     </ol>
