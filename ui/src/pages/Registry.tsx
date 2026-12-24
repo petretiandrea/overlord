@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
-import type { RegistryEntity } from "@overlord/core/domain";
+import type { RegistryAgent, RegistryEntity, RegistrySkill } from "@overlord/core/domain";
 import { api } from "../api";
 import { Badge, Empty, Notice, PageHeader, Panel } from "../components";
+import { SkillImportPanel } from "./SkillImport";
 
 const ALL = ["agents", "skills", "tools"] as const;
 type Collection = (typeof ALL)[number];
@@ -42,6 +43,10 @@ export function RegistryPage({
   const [exported, setExported] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [assigning, setAssigning] = useState("");
+  const [choices, setChoices] = useState<RegistrySkill[]>([]);
+  const [chosen, setChosen] = useState<Set<string>>(new Set());
+  const [saved, setSaved] = useState("");
   const load = async (next: Collection = collection) =>
     setEntities((await api<{ entities: RegistryEntity[] }>(`/registry/${next}`)).entities);
   useEffect(() => {
@@ -66,6 +71,36 @@ export function RegistryPage({
         body: JSON.stringify({ state }),
       }),
     );
+  /** The skills an agent can be given: the newest active version of each id. */
+  async function openAssign(agent: RegistryAgent) {
+    const all = (await api<{ entities: RegistrySkill[] }>("/registry/skills?state=active"))
+      .entities;
+    const newest = new Map<string, RegistrySkill>();
+    for (const skill of all)
+      if ((newest.get(skill.id)?.version ?? 0) < skill.version) newest.set(skill.id, skill);
+    setChoices([...newest.values()]);
+    setChosen(new Set(agent.skills.map((ref) => ref.id)));
+    setAssigning(`${agent.id}@${agent.version}`);
+    setSaved("");
+  }
+  /** Versions are immutable: changing an agent's skills saves a new draft version of it. */
+  const saveAssign = (agent: RegistryAgent) =>
+    run(async () => {
+      const file: Record<string, unknown> = { ...agent };
+      delete file.version;
+      delete file.state;
+      const kept = new Map(agent.skills.map((ref) => [ref.id, ref]));
+      file.skills = [...chosen].map((id) => kept.get(id) ?? { id });
+      // JSON is YAML, so the import endpoint takes it as it is.
+      const done = await api<{ created: { id: string; version: number }[] }>("/registry/import", {
+        method: "POST",
+        body: JSON.stringify({ yaml: JSON.stringify(file) }),
+      });
+      setAssigning("");
+      setSaved(
+        `${agent.name} now has a draft version ${done.created[0]?.version} with these skills. Activate it to use it.`,
+      );
+    });
   async function exportEntity(entity: RegistryEntity) {
     const token = sessionStorage.getItem("overlord-token") ?? "";
     const response = await fetch(
@@ -84,6 +119,7 @@ export function RegistryPage({
         />
       )}
       {error && <Notice tone="error">{error}</Notice>}
+      {saved && <Notice tone="success">{saved}</Notice>}
       <div className="actions-row">
         {collections.length > 1 &&
           collections.map((name) => (
@@ -121,7 +157,61 @@ export function RegistryPage({
                   {entity.model ? ` · ${entity.model}` : ""}
                 </small>
               )}
+              {entity.kind === "skill" && entity.source && (
+                <small className="helper">
+                  from {entity.source.repo}@{entity.source.commit.slice(0, 8)}
+                  {entity.files?.length ? ` · ${entity.files.length} reference files` : ""}
+                </small>
+              )}
             </div>
+            {entity.kind === "agent" && (
+              <div className="actions-row">
+                <small className="helper">
+                  Skills:{" "}
+                  {entity.skills.length ? entity.skills.map((ref) => ref.id).join(", ") : "none"}
+                </small>
+              </div>
+            )}
+            {entity.kind === "agent" && assigning === `${entity.id}@${entity.version}` && (
+              <div>
+                {!choices.length && (
+                  <small className="helper">
+                    No active skills yet. Import some below and activate them first.
+                  </small>
+                )}
+                <div className="skill-choice">
+                  {choices.map((skill) => (
+                    <label key={skill.id}>
+                      <input
+                        type="checkbox"
+                        checked={chosen.has(skill.id)}
+                        onChange={(event) =>
+                          setChosen((current) => {
+                            const next = new Set(current);
+                            if (event.target.checked) next.add(skill.id);
+                            else next.delete(skill.id);
+                            return next;
+                          })
+                        }
+                      />
+                      {skill.name}
+                    </label>
+                  ))}
+                </div>
+                <div className="actions-row">
+                  <button
+                    className="button"
+                    disabled={busy}
+                    onClick={() => void saveAssign(entity)}
+                  >
+                    Save as a new draft version
+                  </button>
+                  <button className="button" onClick={() => setAssigning("")}>
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            )}
             <div className="actions-row">
               {entity.state === "draft" && (
                 <button
@@ -141,6 +231,15 @@ export function RegistryPage({
                   Retire
                 </button>
               )}
+              {entity.kind === "agent" && (
+                <button
+                  className="button"
+                  disabled={busy}
+                  onClick={() => void run(() => openAssign(entity))}
+                >
+                  Choose skills
+                </button>
+              )}
               <button className="button" disabled={busy} onClick={() => void exportEntity(entity)}>
                 Show YAML
               </button>
@@ -149,6 +248,12 @@ export function RegistryPage({
         ))}
         {exported && <pre>{exported}</pre>}
       </Panel>
+      {collection === "skills" && (
+        <SkillImportPanel
+          installed={entities.filter((entity): entity is RegistrySkill => entity.kind === "skill")}
+          onInstalled={() => load()}
+        />
+      )}
       <Panel
         title={`Add ${collection === "agents" ? "a specialist agent" : collection === "skills" ? "a skill" : "a tool"}`}
       >

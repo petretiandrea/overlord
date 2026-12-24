@@ -2079,3 +2079,29 @@ legend {
   display: grid;
   gap: 0.5rem;
 }
+.skill-row {
+  display: flex;
+  gap: 0.75rem;
+  align-items: flex-start;
+  padding: 0.5rem 0;
+  border-top: 1px solid var(--border, #e2e3e4);
+  cursor: pointer;
+}
+.skill-row > span {
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+}
+.skill-row input {
+  margin-top: 0.3rem;
+}
+.skill-choice {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+}
+.skill-choice label {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+}

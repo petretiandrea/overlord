@@ -291,7 +291,10 @@ test("the admin API saves sources, shows the catalog and installs drafts", async
       source: "mattpocock/skills",
       paths: ["nowhere"],
     });
-    assert.equal(failed.status, 422);
+    assert.equal(failed.status, 200);
+    assert.deepEqual((await failed.json()).failed, [
+      { path: "nowhere", reason: "Not a skill of this repository" },
+    ]);
 
     assert.equal(
       (await send("DELETE", "/registry/sources", { source: "mattpocock/skills" })).status,
