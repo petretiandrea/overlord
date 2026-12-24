@@ -94,6 +94,10 @@ export interface AgentSkill {
   body: string;
   /** The first request matched this skill's pattern. */
   relevant?: boolean;
+  /** The registry assigned it to the agent running this Task. */
+  assigned?: boolean;
+  /** Text files written next to SKILL.md: the references its body links to. */
+  files?: { path: string; content: string }[];
 }
 
 export interface AgentRunRequest {

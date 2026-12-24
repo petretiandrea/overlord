@@ -129,7 +129,13 @@ export class KnowledgeInstructions implements AgentInstructions {
   async skills(work: Work, signal: AbortSignal): Promise<AgentSkill[]> {
     signal.throwIfAborted();
     const first = this.repository.listInputs(work.id)[0]?.input ?? "";
-    return playbookSkills(work, first, this.playbooks());
+    // The agent's own skills come first: a playbook with the same id never replaces an assigned skill.
+    const own = (await this.base.skills?.(work, signal)) ?? [];
+    const taken = new Set(own.map((skill) => skill.id));
+    return [
+      ...own,
+      ...playbookSkills(work, first, this.playbooks()).filter((skill) => !taken.has(skill.id)),
+    ];
   }
   async load(work: Work, signal: AbortSignal): Promise<string> {
     const instructions = await this.base.load(work, signal);
@@ -174,6 +180,7 @@ export function playbookSkills(
     id: playbook.id,
     description: playbook.description ?? "Use when the request matches: " + playbook.match,
     body: playbook.instructions,
+    ...(playbook.files && { files: playbook.files }),
     relevant: relevant.has(playbook.id),
   }));
 }

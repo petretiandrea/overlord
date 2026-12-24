@@ -2,16 +2,25 @@ import type { AgentRunRequest, AgentSkill } from "./execution-ports.js";
 
 const skillId = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 /** SKILL.md files for the skills (validated: ids become directory names). */
+const companionPath = /^(?!.*\.\.)[A-Za-z0-9][A-Za-z0-9._-]*(\/[A-Za-z0-9][A-Za-z0-9._-]*){0,2}$/;
 export function skillFiles(skills: readonly AgentSkill[] = []) {
-  return skills.map((skill) => {
+  return skills.flatMap((skill) => {
     if (!skillId.test(skill.id)) throw new Error("Invalid skill id");
     const description =
+      (skill.assigned ? "ASSIGNED TO THIS AGENT. " : "") +
       (skill.relevant ? "RELEVANT TO THIS REQUEST. " : "") +
       skill.description.replace(/\s+/g, " ").trim().slice(0, 300);
-    return {
-      path: skill.id + "/SKILL.md",
-      content: `---\nname: ${skill.id}\ndescription: ${JSON.stringify(description)}\n---\n${skill.body}\n`,
-    };
+    return [
+      {
+        path: skill.id + "/SKILL.md",
+        content: `---\nname: ${skill.id}\ndescription: ${JSON.stringify(description)}\n---\n${skill.body}\n`,
+      },
+      ...(skill.files ?? []).map((file) => {
+        if (!companionPath.test(file.path) || file.path.toLowerCase() === "skill.md")
+          throw new Error("Invalid skill file path");
+        return { path: skill.id + "/" + file.path, content: file.content };
+      }),
+    ];
   });
 }
 /** Writes `skillFiles` under `dir`; input is {dir, files}. Runs inside the environment. */
@@ -29,7 +38,7 @@ export function skillIndex(skills: readonly AgentSkill[] = [], dir: string): str
     skills
       .map(
         (s) =>
-          `- ${s.id}${s.relevant ? " [relevant to this request: read first]" : ""}: ${s.description} (${dir}/${s.id}/SKILL.md)`,
+          `- ${s.id}${s.assigned ? " [assigned to you]" : ""}${s.relevant ? " [relevant to this request: read first]" : ""}: ${s.description} (${dir}/${s.id}/SKILL.md)`,
       )
       .join("\n") +
     "\n\n"

@@ -43,6 +43,24 @@ export interface RegistrySkill extends Versioned {
    * playbook: offered on demand to every agent, and flagged as relevant when the request matches.
    */
   match?: string;
+  /** Where an imported skill came from. Set by the importer; it only records provenance. */
+  source?: RegistrySkillSource;
+  /** Text files that sit next to SKILL.md, the references its body links to (for example LOGIC.md). */
+  files?: RegistrySkillFile[];
+}
+
+export interface RegistrySkillSource {
+  repo: string;
+  ref: string;
+  /** The commit the files were read at, so an import is reproducible. */
+  commit: string;
+  /** The skill's directory in the repository. */
+  path: string;
+}
+
+export interface RegistrySkillFile {
+  path: string;
+  content: string;
 }
 
 export interface RegistryTool extends Versioned {
@@ -104,6 +122,48 @@ function refs(value: unknown, name: string): RegistryRef[] {
     throw new RegistryError("invalid", `Invalid ${name}`);
   return value.map((item) => ref(item, name));
 }
+const FILE_PATH =
+  /^(?!.*\.\.)[A-Za-z0-9][A-Za-z0-9._-]*(\/[A-Za-z0-9][A-Za-z0-9._-]*){0,2}\.(md|txt)$/;
+const REPO = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
+export const SKILL_FILE_LIMITS = { files: 30, fileChars: 100_000, totalChars: 300_000 } as const;
+
+function skillAttachments(value: unknown): RegistrySkillFile[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || value.length > SKILL_FILE_LIMITS.files)
+    throw new RegistryError("invalid", "Invalid files");
+  const seen = new Set<string>();
+  let total = 0;
+  return value.map((item) => {
+    const o = obj(item, "file");
+    for (const key of Object.keys(o))
+      if (key !== "path" && key !== "content")
+        throw new RegistryError("invalid", `Unknown field files.${key}`);
+    const path = str(o.path, "files.path", 200);
+    if (!FILE_PATH.test(path) || path.toLowerCase() === "skill.md" || seen.has(path))
+      throw new RegistryError("invalid", `Invalid file path ${path}`);
+    seen.add(path);
+    if (typeof o.content !== "string" || o.content.length > SKILL_FILE_LIMITS.fileChars)
+      throw new RegistryError("invalid", `Invalid content for ${path}`);
+    total += o.content.length;
+    if (total > SKILL_FILE_LIMITS.totalChars)
+      throw new RegistryError("invalid", "Skill files are too large");
+    return { path, content: o.content };
+  });
+}
+
+function skillSource(value: unknown): RegistrySkillSource {
+  const o = obj(value, "source");
+  for (const key of Object.keys(o))
+    if (!["repo", "ref", "commit", "path"].includes(key))
+      throw new RegistryError("invalid", `Unknown field source.${key}`);
+  const repo = str(o.repo, "source.repo", 200);
+  const commit = str(o.commit, "source.commit", 40);
+  const path = str(o.path, "source.path", 300, false);
+  if (!REPO.test(repo) || !/^[0-9a-f]{40}$/.test(commit) || path.includes(".."))
+    throw new RegistryError("invalid", "Invalid source");
+  return { repo, ref: str(o.ref, "source.ref", 200), commit, path };
+}
+
 function head(o: Record<string, unknown>, what: string) {
   const id = str(o.id, "id", 64);
   if (!ID.test(id)) throw new RegistryError("invalid", `Invalid ${what} id`);
@@ -154,7 +214,18 @@ export function validateEntity(input: unknown): RegistryEntity {
     };
   }
   if (o.kind === "skill") {
-    allowed(["kind", "id", "name", "description", "body", "match", "version", "state"]);
+    allowed([
+      "kind",
+      "id",
+      "name",
+      "description",
+      "body",
+      "match",
+      "source",
+      "files",
+      "version",
+      "state",
+    ]);
     const match = o.match === undefined ? undefined : str(o.match, "match", 300);
     if (match !== undefined)
       try {
@@ -168,6 +239,8 @@ export function validateEntity(input: unknown): RegistryEntity {
       description: str(o.description, "description", 1000),
       body: str(o.body, "body", 100_000),
       ...(match !== undefined && { match }),
+      ...(o.source !== undefined && { source: skillSource(o.source) }),
+      ...(o.files !== undefined && { files: skillAttachments(o.files) }),
     };
   }
   if (o.kind === "tool") {

@@ -105,6 +105,8 @@ export interface Playbook {
   /** When to use it (shown to the agent); defaults to the pattern. */
   description?: string;
   instructions: string;
+  /** Text files that sit next to the instructions (references they link to). */
+  files?: { path: string; content: string }[];
 }
 /** Where a Work started from an external channel runs. Empty allowedUsers denies everyone. */
 export interface ChannelConfig {
