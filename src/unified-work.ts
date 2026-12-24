@@ -12,6 +12,7 @@ import {
   diagnoseRecovery,
   sumUsage,
   EnvironmentError,
+  type InboundEventRecord,
   type IntakeRule,
   type Profile,
   type TriggerEvent,
@@ -298,17 +299,22 @@ export function unifiedWorkHttp(
   reconciler?: WorkReconciler,
 ) {
   const router = express.Router();
-  router.get("/routing/unassigned", (_request, response) =>
-    response.json(
-      service.repository
-        .listEvents()
-        .filter(
-          (record) =>
-            record.status === "unroutable" &&
-            !service.repository.findWork(record.event.integrationId, record.event.resource),
-        ),
-    ),
-  );
+  // Reprocessing a request that still has no rule records it again, so the same ticket can appear many times:
+  // the list shows the newest record of each resource.
+  router.get("/routing/unassigned", (_request, response) => {
+    const newest = new Map<string, InboundEventRecord>();
+    for (const record of service.repository.listEvents()) {
+      if (
+        record.status !== "unroutable" ||
+        service.repository.findWork(record.event.integrationId, record.event.resource)
+      )
+        continue;
+      const key = JSON.stringify([record.event.integrationId, record.event.resource]);
+      const seen = newest.get(key);
+      if (!seen || seen.event.receivedAt <= record.event.receivedAt) newest.set(key, record);
+    }
+    response.json([...newest.values()]);
+  });
   router.post("/routing/events/:id/retry", async (request, response) => {
     const record = service.repository
       .listEvents()

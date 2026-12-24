@@ -113,7 +113,7 @@ export function OrchestrationPage({ view }: { view: "profiles" | "rules" | "envi
                   <strong>{record.event.resource.display ?? record.event.resource.id}</strong>
                   <p>
                     {record.reason === "No intake rule matches the event"
-                      ? "No active rule matches this request."
+                      ? "No active rule matches this request. Check the rule's Integration (linear covers every Linear workspace), its Linear project and team (their ids, not their names) and that the rule is enabled."
                       : record.reason === "Ambiguous intake rules at equal specificity and priority"
                         ? "Several rules have the same scope and priority: make the choice unambiguous."
                         : record.reason}
@@ -180,6 +180,10 @@ export function OrchestrationPage({ view }: { view: "profiles" | "rules" | "envi
                 section="rules"
                 profiles={catalog.configuration.profiles}
                 rules={catalog.configuration.intakeRules}
+                integrations={[
+                  "linear",
+                  ...catalog.configuration.integrations.map((entry) => entry.id),
+                ]}
                 onSaved={refresh}
               />
             </>

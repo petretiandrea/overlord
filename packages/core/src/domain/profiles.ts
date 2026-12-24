@@ -261,6 +261,13 @@ export type IntakeDecision =
   | { outcome: "routed"; rule: IntakeRule; profile: Profile; reason: string }
   | { outcome: "unroutable"; reason: string };
 
+/**
+ * A rule names an integration exactly (`linear:<workspace id>`) or a whole provider (`linear`, every workspace
+ * of it). Events carry the exact one, so a provider name without the workspace must still match.
+ */
+const integrationMatches = (ruleIntegration: string, eventIntegration: string) =>
+  ruleIntegration === eventIntegration || eventIntegration.startsWith(ruleIntegration + ":");
+
 const specificity = (rule: IntakeRule) => (rule.match.project ? 2 : rule.match.team ? 1 : 0);
 
 /**
@@ -277,7 +284,7 @@ export function resolveIntake(
     .filter(
       (rule) =>
         rule.enabled &&
-        rule.integrationId === event.integrationId &&
+        integrationMatches(rule.integrationId, event.integrationId) &&
         (rule.match.project === undefined || rule.match.project === event.context.project) &&
         (rule.match.team === undefined || rule.match.team === event.context.team) &&
         Object.entries(rule.match.attributes ?? {}).every(

@@ -17,11 +17,13 @@ const blankRule = (): IntakeRule => ({
 export function ProfileEditor({
   profiles,
   rules,
+  integrations,
   onSaved,
   section,
 }: {
   profiles: readonly Profile[];
   rules: readonly IntakeRule[];
+  integrations: readonly string[];
   onSaved: () => Promise<void>;
   section: "rules";
 }) {
@@ -82,9 +84,18 @@ export function ProfileEditor({
               Integration
               <input
                 required
+                list="rule-integrations"
                 value={rule.integrationId}
                 onChange={(event) => setRule({ ...rule, integrationId: event.target.value })}
               />
+              <datalist id="rule-integrations">
+                {integrations.map((id) => (
+                  <option key={id} value={id} />
+                ))}
+              </datalist>
+              <small className="helper">
+                `linear` covers every Linear workspace; `linear:&lt;workspace id&gt;` only one.
+              </small>
             </label>
             <label>
               Linear project (empty: any)
