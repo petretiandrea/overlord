@@ -20,7 +20,7 @@ interface Envelope {
   editable: boolean;
 }
 const path = (value: string) => encodeURIComponent(value);
-export function OrchestrationPage({ view }: { view: "rules" | "environments" }) {
+export function OrchestrationPage({ view }: { view: "profiles" | "rules" | "environments" }) {
   const [catalog, setCatalog] = useState<Envelope>();
   const [works, setWorks] = useState<Work[]>([]);
   const [environments, setEnvironments] = useState<EnvironmentRecord[]>([]);
@@ -81,11 +81,15 @@ export function OrchestrationPage({ view }: { view: "rules" | "environments" }) 
     <>
       <PageHeader
         eyebrow={view === "rules" ? "AUTO-START" : "CONFIGURATION"}
-        title={view === "rules" ? "Linear Rules" : "Environments"}
+        title={
+          view === "rules" ? "Intake rules" : view === "profiles" ? "Profiles" : "Environments"
+        }
         description={
           view === "rules"
-            ? "When a Linear ticket is assigned to the agent or mentions it, a rule decides which agent works, with which files and in which environment. Without a matching rule the ticket stays waiting. Works started manually from the Works page do not go through here."
-            : "An environment is the isolated machine the agent works in. Here you define which tools it starts with (image, installation, tests) and see the ones active right now."
+            ? "An intake rule decides which incoming events (for example a Linear ticket assigned to the agent) start a Work, and which Profile runs it. Without a matching rule the ticket stays waiting. Works you start by hand from the Works page choose their Profile directly and do not use rules."
+            : view === "profiles"
+              ? "A Profile is how a Work is run: which agent coordinates, where it runs, how much it may do alone (autonomy per step), how many Tasks run in parallel and how much it may spend. Create one first, then use it from the Works page or from an intake rule."
+              : "An environment is the isolated machine the agent works in. Here you define which tools it starts with (image, installation, tests) and see the ones active right now."
         }
         action={
           <button className="button" disabled={busy || loading} onClick={() => void run(refresh)}>
@@ -132,11 +136,10 @@ export function OrchestrationPage({ view }: { view: "rules" | "environments" }) 
           )}
           {view === "rules" && (
             <>
-              <Panel title="Intake rules">
+              <Panel title="Active intake rules">
                 <Notice>
-                  A rule only decides when an event starts a Work and which Profile applies. Edit
-                  rules and Profiles below. A rule applies to new Works; a new Profile version also
-                  applies to Works already running.
+                  A rule only decides when an event starts a Work and which Profile applies. Create
+                  the Profile first, under Profiles. A rule applies to new Works.
                 </Notice>
                 {catalog.configuration.intakeRules
                   .filter(
@@ -176,7 +179,19 @@ export function OrchestrationPage({ view }: { view: "rules" | "environments" }) 
                   />
                 )}
               </Panel>
-              <Panel title="Profiles">
+              <ProfileEditor
+                section="rules"
+                profiles={catalog.configuration.profiles}
+                rules={catalog.configuration.intakeRules}
+                agents={catalog.configuration.agents}
+                environments={catalog.configuration.environments.map((env) => env.id)}
+                onSaved={refresh}
+              />
+            </>
+          )}
+          {view === "profiles" && (
+            <>
+              <Panel title="Your Profiles">
                 {catalog.configuration.profiles.map((profile) => (
                   <div className="orchestration-card" key={profile.id}>
                     <div className="actions-row">
@@ -199,10 +214,14 @@ export function OrchestrationPage({ view }: { view: "rules" | "environments" }) 
                   </div>
                 ))}
                 {!catalog.configuration.profiles.length && (
-                  <Empty title="No Profiles" description="Create a Profile below." />
+                  <Empty
+                    title="No Profiles"
+                    description="Create one below. A Profile is needed by intake rules."
+                  />
                 )}
               </Panel>
               <ProfileEditor
+                section="profiles"
                 profiles={catalog.configuration.profiles}
                 rules={catalog.configuration.intakeRules}
                 agents={catalog.configuration.agents}

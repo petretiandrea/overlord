@@ -18,7 +18,8 @@ export function ActivityPage() {
     [detail, setDetail] = useState<WorkDetail>();
   const [agentId, setAgent] = useState(""),
     [environmentId, setEnvironment] = useState(""),
-    [workspaceId, setWorkspace] = useState("");
+    [workspaceId, setWorkspace] = useState(""),
+    [profileId, setProfile] = useState("");
   const [prompt, setPrompt] = useState(""),
     [hints, setHints] = useState(""),
     [search, setSearch] = useState("");
@@ -247,6 +248,7 @@ export function ActivityPage() {
                         prompt,
                         agentId,
                         environmentId,
+                        ...(profileId ? { profileId } : {}),
                         ...(chosenWorkspace ? { workspaceId: chosenWorkspace.id } : {}),
                         repositoryHints: hints
                           .split(",")
@@ -281,6 +283,31 @@ export function ActivityPage() {
                   or Linear updates in the same conversation.
                 </p>
                 <div className="form-grid">
+                  <label>
+                    Profile
+                    <select
+                      value={profileId}
+                      onChange={(event) => {
+                        const next = catalog?.profiles.find(
+                          (entry) => entry.id === event.target.value,
+                        );
+                        setProfile(event.target.value);
+                        if (next) {
+                          setAgent(next.coordinator);
+                          setEnvironment(next.defaultEnvironment);
+                          setWorkspace("");
+                        }
+                        creationKey.current = crypto.randomUUID();
+                      }}
+                    >
+                      <option value="">None: one agent, default approvals</option>
+                      {catalog?.profiles.map((profile) => (
+                        <option key={profile.id} value={profile.id}>
+                          {profile.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
                   <label>
                     Agent
                     <select
@@ -320,8 +347,9 @@ export function ActivityPage() {
                   </label>
                 </div>
                 <p className="helper">
-                  The agent defines instructions and model; the environment provides the execution
-                  tools. Configure profiles under <a href="/app/agents">Agents</a>.
+                  A Profile sets how the Work is run (approvals, parallel Tasks, budget) and
+                  preselects the agent and environment below. Create Profiles under{" "}
+                  <a href="/app/profiles">Profiles</a>.
                 </p>
                 <details className="work-setup">
                   <summary>Repositories and file space · optional</summary>

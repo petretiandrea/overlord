@@ -13,6 +13,7 @@ import {
   Rocket,
   StickyNote,
   Library,
+  SlidersHorizontal,
 } from "lucide-react";
 import { api, ApiError } from "./api";
 import { ActivityPage } from "./pages/Activity";
@@ -39,21 +40,23 @@ type Page =
   | "integrations"
   | "automation"
   | "orchestration"
+  | "profiles"
   | "usage";
 
 const navigation = [
   { id: "dashboard", label: "Works", icon: Activity, group: "WORK" },
   { id: "usage", label: "Costs", icon: Coins, group: "WORK" },
-  { id: "setup", label: "Guided Setup", icon: Rocket, group: "CONFIGURATION" },
-  { id: "agents", label: "Agents", icon: Bot, group: "CONFIGURATION" },
-  { id: "registry", label: "Registry", icon: Library, group: "CONFIGURATION" },
-  { id: "notes", label: "Notes", icon: StickyNote, group: "CONFIGURATION" },
-  { id: "environments", label: "Environments", icon: Server, group: "CONFIGURATION" },
-  { id: "workspaces", label: "Work Files", icon: Boxes, group: "CONFIGURATION" },
-  { id: "projects", label: "Repository", icon: FolderGit2, group: "CONFIGURATION" },
-  { id: "integrations", label: "Connections", icon: KeyRound, group: "CONNECTIONS" },
+  { id: "setup", label: "Guided Setup", icon: Rocket, group: "SET UP" },
+  { id: "integrations", label: "Connections", icon: KeyRound, group: "SET UP" },
+  { id: "agents", label: "Agents", icon: Bot, group: "SET UP" },
+  { id: "environments", label: "Environments", icon: Server, group: "SET UP" },
+  { id: "profiles", label: "Profiles", icon: SlidersHorizontal, group: "SET UP" },
+  { id: "registry", label: "Skills and tools", icon: Library, group: "SET UP" },
+  { id: "notes", label: "Notes", icon: StickyNote, group: "SET UP" },
+  { id: "workspaces", label: "Work Files", icon: Boxes, group: "ADVANCED" },
+  { id: "projects", label: "Repository", icon: FolderGit2, group: "ADVANCED" },
+  { id: "orchestration", label: "Intake rules", icon: Settings2, group: "AUTO-START" },
   { id: "automation", label: "Automations", icon: Workflow, group: "AUTO-START" },
-  { id: "orchestration", label: "Linear Rules", icon: Settings2, group: "AUTO-START" },
 ] as const;
 
 function pageFromPath(): Page {
@@ -190,6 +193,7 @@ export function App() {
         <main id="main" className="main-content" key={page}>
           {page === "dashboard" && <ActivityPage />}
           {page === "orchestration" && <OrchestrationPage view="rules" />}
+          {page === "profiles" && <OrchestrationPage view="profiles" />}
           {page === "environments" && <OrchestrationPage view="environments" />}
           {page === "workspaces" && <WorkspacesPage />}
           {page === "agents" && <AgentsPage />}

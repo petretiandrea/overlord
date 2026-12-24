@@ -100,8 +100,8 @@ export function AgentsPage() {
     <>
       <PageHeader
         eyebrow="AGENTS"
-        title="Agenti"
-        description="For a first complete agent, use the Guided Setup. An agent is a role with its own instructions and an engine (Codex or Claude Code). You choose it when you start a Work from the Works page; for Linear tickets, a rule under Linear Rules assigns it."
+        title="Agents"
+        description="For a first complete agent, use the Guided Setup. An agent is a role with its own instructions and an engine (Codex or Claude Code). A Profile picks it as the coordinator of a Work (and the agents its Tasks may use), so create the agent first and then the Profile."
       />
       {error && <Notice tone="error">{error}</Notice>}
       <div className="activity-grid">
@@ -254,14 +254,14 @@ export function AgentsPage() {
           </Panel>
           <Panel title="Auto-start">
             <p>
-              Linear Rules decide when this agent starts from a ticket, and with which files and
-              environment. For webhooks, schedules and Slack, use Automations.
+              Intake rules decide when a ticket starts a Work and with which Profile (the Profile
+              names this agent as coordinator). For webhooks and schedules, use Automations.
             </p>
             <a
               className="button"
               href={`/app/orchestration?agent=${encodeURIComponent(selected ?? "")}`}
             >
-              Open this agent’s Linear Rules
+              Open the intake rules
             </a>
           </Panel>
         </div>
