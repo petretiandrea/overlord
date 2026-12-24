@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Bot, KeyRound, LayoutGrid, Settings2, Users } from "lucide-react";
 import { api, ApiError } from "./api";
+import { useBoard, waitingCount } from "./board";
 import { BrandMark } from "./components";
 import { ActivityPage } from "./pages/Activity";
 import { IntegrationsPage } from "./pages/Integrations";
@@ -35,6 +36,8 @@ export function App() {
   const [draft, setDraft] = useState(token);
   const [connected, setConnected] = useState(false);
   const [error, setError] = useState("");
+  const board = useBoard(connected);
+  const waiting = waitingCount(board);
 
   useEffect(() => {
     const onPop = () => setPage(pageFromPath());
@@ -125,6 +128,11 @@ export function App() {
               >
                 <Icon size={19} strokeWidth={1.8} aria-hidden="true" />
                 {label}
+                {id === "dashboard" && waiting > 0 && (
+                  <span className="nav-need" aria-label={`${waiting} waiting for you`}>
+                    {waiting}
+                  </span>
+                )}
               </button>
             </div>
           ))}
@@ -151,7 +159,7 @@ export function App() {
           <span className="topbar-right">Overlord</span>
         </div>
         <main id="main" className="main-content" key={page}>
-          {page === "dashboard" && <ActivityPage />}
+          {page === "dashboard" && <ActivityPage board={board} />}
           {page === "integrations" && <IntegrationsPage />}
           {page === "agents" && <AgentsHub />}
           {page === "teams" && <OrchestrationPage view="profiles" />}

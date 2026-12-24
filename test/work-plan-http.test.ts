@@ -12,7 +12,7 @@ import {
   type Work,
 } from "@overlord/core/domain";
 import { createOverlordServer } from "../src/server.js";
-import { awaitingSteps, describePlan, workPlanHttp } from "../src/work-plan-http.js";
+import { awaitingSteps, boardStage, describePlan, workPlanHttp } from "../src/work-plan-http.js";
 import { fixture } from "./fixtures/engine.js";
 
 test("the plan of a Work says whether its current revision still waits for the owner", async () => {
@@ -315,6 +315,125 @@ test("retrying a Task goes through the scheduler and its refusals become 404 and
     assert.equal((await post(`/work/${work.id}/tasks/nope/retry`)).status, 404);
     assert.equal((await post(`/work/missing/tasks/a/retry`)).status, 404);
     assert.deepEqual(calls, [`${work.id}:a`, `${work.id}:done`, `${work.id}:nope`]);
+  } finally {
+    await server.close();
+    await f.close();
+  }
+});
+
+test("the Board puts each Work in the column that matches how far its plan got", () => {
+  const task = (id: string, status: TaskPlan["tasks"][number]["status"]) => ({
+    id,
+    workId: "w",
+    title: id,
+    status,
+    dependsOn: [],
+    notes: "",
+    requirementIds: [],
+    kind: "plan" as const,
+    attempts: 0,
+    flags: [],
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const work = (status: Work["status"], withPr = false) =>
+    ({
+      id: "w",
+      status,
+      ...(withPr && { pullRequests: [{ url: "https://x/pull/1", repository: "o/r", number: 1 }] }),
+    }) as Work;
+  const view = (tasks: TaskPlan["tasks"], awaitingDecision = false) => ({
+    plan: { workId: "w", revision: 1, tasks },
+    awaitingDecision,
+  });
+  assert.equal(boardStage(work("open"), view([])), "requirements");
+  assert.equal(boardStage(work("open"), view([task("a", "pending")], true)), "plan");
+  assert.equal(
+    boardStage(work("open"), view([task("a", "pending")])),
+    "plan",
+    "a plan nobody started is still the plan",
+  );
+  assert.equal(
+    boardStage(work("in_progress"), view([task("a", "done"), task("b", "running")])),
+    "running",
+  );
+  assert.equal(
+    boardStage(work("in_progress"), view([task("a", "done")])),
+    "running",
+    "finished Tasks without a pull request are not waiting for review",
+  );
+  assert.equal(
+    boardStage(work("waiting", true), view([task("a", "done"), task("b", "skipped")])),
+    "pull_request",
+  );
+  assert.equal(boardStage(work("completed", true), view([task("a", "done")])), "done");
+  assert.equal(boardStage(work("canceled"), view([])), "done");
+});
+
+test("GET /board lists every Work with what waits for the owner", async () => {
+  const f = await fixture();
+  const approvals = new SqliteApprovalRepository(
+    join(mkdtempSync(join(tmpdir(), "overlord-board-")), "a.db"),
+  );
+  const plan: TaskPlan = {
+    workId: "",
+    revision: 1,
+    tasks: [
+      {
+        id: "a",
+        workId: "",
+        title: "Do it",
+        status: "pending",
+        dependsOn: [],
+        notes: "",
+        requirementIds: [],
+        kind: "plan",
+        attempts: 0,
+        flags: [],
+        createdAt: "2026-01-01T00:00:00.000Z",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+      },
+    ],
+  };
+  const server = createOverlordServer(f.store, { apiToken: "t" }, [
+    {
+      protectedRouter: workPlanHttp({
+        work: (id) => f.repository.getWork(id) ?? undefined,
+        works: () => f.repository.listWorks(),
+        plan: (workId) => ({ ...plan, workId }),
+        requirements: () => [],
+        planMode: () => "approve",
+        planDecision: (workId, revision) => approvals.find(workId, "plan", undefined, revision),
+      }),
+      close: async () => {},
+    },
+  ]);
+  await new Promise<void>((resolve) => server.server.listen(0, "127.0.0.1", resolve));
+  const address = server.server.address();
+  assert.ok(address && typeof address !== "string");
+  try {
+    const work = await f.service.create({
+      prompt: "Board me",
+      agentId: "developer",
+      workspaceId: "empty",
+      environmentId: "docker",
+      idempotencyKey: "board-1",
+    });
+    const rows = (await (
+      await fetch(`http://127.0.0.1:${address.port}/board`, {
+        headers: { Authorization: "Bearer t" },
+      })
+    ).json()) as {
+      workId: string;
+      stage: string;
+      awaiting: string[];
+      progress: { total: number };
+    }[];
+    const row = rows.find((entry) => entry.workId === work.id);
+    assert.ok(row);
+    assert.equal(row.stage, "plan");
+    assert.deepEqual(row.awaiting, ["plan"]);
+    assert.equal(row.progress.total, 1);
   } finally {
     await server.close();
     await f.close();
