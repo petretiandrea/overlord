@@ -33,7 +33,12 @@ export function profilesHttp(profiles: SqliteProfileRepository) {
     else response.json(profile);
   });
   router.put("/profiles/:id", (request, response) => {
-    const body = { ...(request.body ?? {}), id: String(request.params.id) };
+    // The repository assigns the version; a client-sent one is ignored.
+    const body: Record<string, unknown> = {
+      ...(request.body ?? {}),
+      id: String(request.params.id),
+    };
+    delete body.version;
     response.json(profiles.saveProfile(body));
   });
   router.get("/intake-rules", (_request, response) =>

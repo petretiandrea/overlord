@@ -47,8 +47,15 @@ test("profiles and intake rules are managed over HTTP and every PUT is a new ver
       1,
     );
     assert.equal((await send("GET", "/profiles/careful?version=x")).status, 404);
+    // The console sends version 0 for a new Team; the repository assigns the real one.
+    const fresh = (await (
+      await send("PUT", "/profiles/fresh", { ...profile, version: 0 })
+    ).json()) as {
+      version: number;
+    };
+    assert.equal(fresh.version, 1);
     const list = (await (await send("GET", "/profiles")).json()) as { profiles: unknown[] };
-    assert.equal(list.profiles.length, 1);
+    assert.equal(list.profiles.length, 2);
     const bad = await send("PUT", "/profiles/bold", { ...profile, autonomy: { merge: "auto" } });
     assert.equal(bad.status, 422);
     assert.match(((await bad.json()) as { error: string }).error, /merge cannot be auto/);

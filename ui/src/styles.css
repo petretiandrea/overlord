@@ -1988,3 +1988,17 @@ a.button {
   background: #0f6b5c;
   color: #fff;
 }
+fieldset {
+  align-self: start;
+  margin: 0;
+  min-width: 0;
+  border: 1px solid #e2e3e4;
+  border-radius: 12px;
+  padding: 0.75rem 1rem 1rem;
+}
+legend {
+  padding: 0 0.5rem;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: #17191b;
+}

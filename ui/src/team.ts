@@ -48,7 +48,11 @@ export function teamSummary(team: {
     : "No environment is chosen yet";
   sentences.push(
     team.maxParallelTasks
-      ? where + ", up to " + team.maxParallelTasks + " Tasks at once."
+      ? where +
+          ", up to " +
+          team.maxParallelTasks +
+          (team.maxParallelTasks === 1 ? " Task" : " Tasks") +
+          " at once."
       : where + ".",
   );
   const limits = [

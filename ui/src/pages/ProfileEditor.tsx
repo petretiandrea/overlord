@@ -130,7 +130,10 @@ export function ProfileEditor({
             className="form-grid"
             onSubmit={(event) => {
               event.preventDefault();
-              void save(`/profiles/${encodeURIComponent(profile.id)}`, profile);
+              // The server assigns the version, so a new Team must not send version 0.
+              const body: Partial<Profile> = { ...profile };
+              delete body.version;
+              void save(`/profiles/${encodeURIComponent(profile.id)}`, body);
             }}
           >
             <label>
