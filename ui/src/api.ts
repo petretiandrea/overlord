@@ -4,6 +4,7 @@ export interface AgentDefinition {
   instructions: string;
   agentSelection: { provider: string; model?: string; effort?: string } | null;
   enabled: boolean;
+  skills?: string[];
   orchestrationProfileCount?: number;
   orchestrationWorkCount?: number;
   createdAt: string;
