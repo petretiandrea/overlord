@@ -160,6 +160,21 @@ export function SetupPage() {
         done.push(`Environment “${newEnvId}” created.`);
         setLog([...done]);
       }
+      const profileId = slug(agentName) || "default";
+      await api(`/profiles/${encodeURIComponent(profileId)}`, {
+        method: "PUT",
+        body: JSON.stringify({
+          id: profileId,
+          version: 0,
+          name: agentName.trim(),
+          autonomy: {},
+          allowedAgents: [agent.id],
+          coordinator: agent.id,
+          defaultEnvironment: environmentLabel,
+        }),
+      });
+      done.push(`Profile “${profileId}” created.`);
+      setLog([...done]);
       if (runTest) {
         const work = await api<Work>("/work", {
           method: "POST",
@@ -168,6 +183,7 @@ export function SetupPage() {
               "Introduce yourself in two lines, then check the environment: show the versions of git, node and the project's main tools and write a short summary. Do not change anything.",
             agentId: agent.id,
             environmentId: environmentLabel,
+            profileId,
             idempotencyKey: crypto.randomUUID(),
           }),
         });
@@ -191,7 +207,7 @@ export function SetupPage() {
       <PageHeader
         eyebrow="CONFIGURATION"
         title="Guided Setup"
-        description="In four steps you get a ready agent: choose the engine, describe the agent, prepare its environment and try it right away with a Work that changes nothing."
+        description="In four steps you get everything a Work needs: the engine, an agent, its environment and a Profile that ties them together (how much the agent may do alone). It ends with a test Work that changes nothing."
       />
       {error && <Notice tone="error">{error}</Notice>}
       <ol className="progress-steps" aria-label="Steps">
@@ -437,7 +453,8 @@ export function SetupPage() {
                 , in the environment <strong>{envId}</strong>
               </>
             )}
-            .
+            , plus a Profile named <strong>{slug(agentName) || "default"}</strong> that uses them.
+            You can tune its approvals and budget later under Profiles.
           </p>
           <label>
             <input
@@ -457,7 +474,7 @@ export function SetupPage() {
       )}
       {step === 4 && (
         <Panel title="Done">
-          <p>{log.join(" ")} The agent is ready.</p>
+          <p>{log.join(" ")} The agent and its Profile are ready.</p>
           <p>
             <a className="button button-primary" href="/app/dashboard">
               Start a Work
