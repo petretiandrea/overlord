@@ -24,7 +24,7 @@ More: [package boundaries](docs/package-boundaries.md), [implemented design](doc
 [API](docs/api.md), [ADRs](docs/adr/README.md), [roadmap](docs/roadmap-tasks.md),
 [Kubernetes guide](docs/guida/kubernetes.md), [releasing](docs/releasing.md),
 [how Kubernetes support was planned](docs/plans/kubernetes-backend.md).
-`HANDOFF.md` is an older operational log (Nov 2026); where it disagrees with this file, this file wins.
+`HANDOFF.md` holds operational constraints and lessons, no dated state; where it disagrees with this file, this file wins.
 
 ## Rules that are easy to break
 

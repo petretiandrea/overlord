@@ -156,7 +156,7 @@ Goal: an agent that receives tasks from Linear/UI/GitHub, works in a prepared sa
 - [x] `HANDOFF.md` points to roadmap/design/API/ADR as sources of state; references to the working tree removed
 - [x] Renamed to `overlord-design-v2.md` (links updated)
 - [x] Short ADRs in `docs/adr/` (single engine, outbox, runtime, secrets, publication controls)
-- [ ] `HANDOFF.md` still contains dated history that should be pruned
+- [x] `HANDOFF.md` keeps only preferences, constraints and lessons; the dated state and the recovery history were removed
 
 ### T19 Tests on real providers
 

@@ -1,7 +1,7 @@
 # Handoff for the incoming agent
 
-Updated: November 17, 2026. Repository: `E:\Projects\overlord`.
-Operational document for continuing work on the project; it is not a user guide.
+Repository: `E:\Projects\overlord`.
+Operational constraints and lessons for continuing work; it is not a user guide and holds no dated state. For the current state read the roadmap, the code and the provider.
 
 ## Read before acting
 
@@ -18,7 +18,7 @@ Operational document for continuing work on the project; it is not a user guide.
 - Replies in Italian, very concise. Action and evidence before explanations.
 - Proceed autonomously on authorized activities; avoid repeated requests for confirmation.
 - The application must always be usable via Docker Compose.
-- Single engine for manual jobs and Linear. Do not reintroduce routing, agent catalogs or deliveries in parallel.
+- Single engine for manual jobs and Linear. Do not reintroduce routing or deliveries in parallel; Bindings were replaced by Profiles and Intake rules (ADR 0017).
 - New project: no migrations or backward-compatibility layers with the old engine.
 - Agent and workspace are not tied to a repository. Each Work can use zero, one or more repositories.
 - The agent must be able to complete requested actions through tools, without replying "wait for Overlord/outbox".
@@ -28,31 +28,12 @@ Operational document for continuing work on the project; it is not a user guide.
 
 Global workflow requested by the user: `development-orchestrator` for routing, handoff and Linear operations; specialized skills for already-defined phases. Global skills live under the user's Codex directory. Do not start subagents without an applicable instruction authorizing delegation.
 
-## State and checks: tell the dates apart
-
-**Last verified release: November 14, 2026.**
-
-- Most recent feature: `Open Overlord` link in Linear Agent Sessions.
-- Compose was recreated only after the BEAES-1 turn finished; the container was healthy.
-- Health HTTP 200; public Work page HTTP 200.
-- Link verified through the Linear API, with no duplicates.
-- Suite: 119 tests in total, 114 passed, 5 integrations skipped. Build/typecheck and lint passed.
-- Local evidence: `.tmp-linear-session-links-tests.log`, `.tmp-linear-session-links-lint.log`, `.tmp-linear-session-links-build.log`. These are session logs, not canonical documentation.
-
-**Check of November 17, 2026:** Docker not reachable. Error:
-
-```text
-failed to connect to the docker API at npipe:////./pipe/dockerDesktopLinuxEngine; check if the path is correct and if the daemon is running: open //./pipe/dockerDesktopLinuxEngine: The system cannot find the file specified.
-```
-
-The live state of services, Works, PRs and CI was not updated on this date. Do not declare the service currently healthy based only on the previous release. Docker Desktop was not started to prepare this document.
-
 ## Current architecture
 
 ```text
 UI / manual API / Linear webhook
   → TriggerEvent normalization and durable inbox
-  → Binding routing and stable Work
+  → Intake rule + Profile routing and stable Work
   → scheduler, lease, inputs serialized per Work
   → durable workspace + Docker/SSH compute
   → Codex runtime + GitHub/Linear tools
@@ -64,7 +45,6 @@ UI / manual API / Linear webhook
 - The workspace keeps files; the environment is temporary/reusable compute. Modes `per_execution`, `per_work`, `persistent`.
 - A Codex handle is reused only when valid and compatible with the environment; otherwise the context is rebuilt from inputs and results.
 - A lease lost after an invocation with an uncertain outcome does not authorize a blind rerun of the model.
-- Single agent catalog; the "Default delivery" selector was removed. Goal and actions depend on the request.
 
 ### Persistence and configuration
 
@@ -144,22 +124,6 @@ Native `gh` writes and Linear MCP writes go straight to the provider: do not ass
 
 Relevant tests: `single-engine.test.ts`, `execution-runtime-v3.test.ts`, `execution-scheduler-v3.test.ts`, `execution-outbox-v3.test.ts`, `repository-tools.test.ts`, `git-checkouts.test.ts`, `github-access.test.ts`, `linear-work-tools.test.ts`, `linear-http.test.ts` under `test/`.
 
-## Real cases and recoveries performed
-
-The following states are historical; verify the provider before new actions.
-
-| Issue | Work ID | Observed outcome |
-| --- | --- | --- |
-| BEAES-1 | `efdb080a-2433-473d-8883-c13ba7e82ed0` | Open Overlord link verified on 11/14. Active turn left to finish before release. |
-| BEAES-6 | `9fdc5e39-d74b-4cd3-ade5-17e21b2e2f13` | Commits `61efd4f` and `1c31a2e` recovered onto a new branch; result recorded in Work and Linear. |
-| BEAES-14 | `d5acd170-e5e1-4634-87ac-434fd399dc6e` | An issue-creation request had revealed the limit of the old Linear tools; fixed with the official MCP. |
-| BEAES-16 | `3eb8a469-50f2-4466-b19e-7e116124b685` | Commit `8ecb161` recovered; draft PR #168 opened and linked to Linear. |
-
-- BEAES-6: [published branch](https://github.com/beaesthetic/beaesthetic-backend/tree/overlord/beaes-6-dependabot-go-tidy-1c31a2e), verified SHA `1c31a2e4e681253281ceeaa5b808c1681752afe1`. In that recovery the user had asked for a branch only: **no PR opened**. PR #116 is a historical reference, not a new PR from the recovery.
-- BEAES-16: [PR #168](https://github.com/beaesthetic/beaesthetic-backend/pull/168), verified SHA `8ecb161cfdcc94cd02b0073ad90a07a3011e02a1`. It changes 16 Dependabot prefixes from `chore(scope)` to `fix(scope)` for Release Please. Current PR/CI state not verified on 11/17.
-- BEAES-16 had a manual clone in `/workspace/beaesthetic-backend` after the managed checkout failed. Do not assume all changes are exclusively under `repos/`.
-- The administrative recoveries updated the plan and deliveries with real evidence; no fictitious test reports were created and no agents were restarted to simulate success.
-
 ## Operational restart
 
 Host environment: Windows, PowerShell, Node >=22. The current image runtime uses Node 24 and Codex CLI `0.164.0` in the Dockerfile. For details follow [Compose](docs/compose.md).
@@ -203,7 +167,7 @@ During a previous session, a build redirected to a log sometimes reported exit 1
 
 ## Checklist for the next agent
 
-1. Do not use historical summaries as a current diagnosis: read the latest error and the provider state.
+1. Do not use this document or old summaries as a current diagnosis: read the latest error and the provider state.
 2. If a push is blocked: check the actual checkout, changes, commit identity, base, remote divergence, grants and permissions. Do not confuse a 403 from the Overlord broker with a GitHub rejection.
 3. Before retrying writes, check whether the branch/PR/issue already exists. Never create duplicates or rewrite history to get around an error.
 4. Respect the last instruction in the issue's specification: "publish branch, I'll open the PR" takes precedence over an earlier PR request.
