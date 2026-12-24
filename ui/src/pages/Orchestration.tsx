@@ -10,6 +10,7 @@ import { api, ApiError } from "../api";
 import { Badge, Empty, Notice, PageHeader, Panel } from "../components";
 import { EnvironmentDefinitions } from "./EnvironmentDefinitions";
 import { ProfileEditor } from "./ProfileEditor";
+import { TeamsPage } from "./TeamWizard";
 
 interface Configuration extends OrchestrationConfig {
   revision: number;
@@ -75,8 +76,6 @@ export function OrchestrationPage({ view }: { view: "profiles" | "rules" | "envi
   }
   const post = (url: string, body: unknown = {}) =>
     api(url, { method: "POST", body: JSON.stringify(body) });
-  const agentLabel = (id: string) =>
-    catalog?.configuration.agents.find((agent) => agent.id === id)?.name ?? id;
   return (
     <>
       <PageHeader
@@ -181,47 +180,14 @@ export function OrchestrationPage({ view }: { view: "profiles" | "rules" | "envi
                 section="rules"
                 profiles={catalog.configuration.profiles}
                 rules={catalog.configuration.intakeRules}
-                agents={catalog.configuration.agents}
-                environments={catalog.configuration.environments.map((env) => env.id)}
                 onSaved={refresh}
               />
             </>
           )}
           {view === "profiles" && (
             <>
-              <Panel title="Your Teams">
-                {catalog.configuration.profiles.map((profile) => (
-                  <div className="orchestration-card" key={profile.id}>
-                    <div className="actions-row">
-                      <strong>{profile.name}</strong>
-                      <span>
-                        {profile.id} · version {profile.version}
-                      </span>
-                    </div>
-                    <p>
-                      Coordinator <strong>{agentLabel(profile.coordinator)}</strong> · environment{" "}
-                      <strong>{profile.defaultEnvironment}</strong>
-                    </p>
-                    {catalog.configuration.agents.find((agent) => agent.id === profile.coordinator)
-                      ?.enabled === false && (
-                      <p className="helper">
-                        Coordinator disabled: this Team does not start new Works until you re-enable
-                        it under Agents.
-                      </p>
-                    )}
-                  </div>
-                ))}
-                {!catalog.configuration.profiles.length && (
-                  <Empty
-                    title="No Teams"
-                    description="Create one below. A Team is needed by intake rules."
-                  />
-                )}
-              </Panel>
-              <ProfileEditor
-                section="profiles"
+              <TeamsPage
                 profiles={catalog.configuration.profiles}
-                rules={catalog.configuration.intakeRules}
                 agents={catalog.configuration.agents}
                 environments={catalog.configuration.environments.map((env) => env.id)}
                 onSaved={refresh}
