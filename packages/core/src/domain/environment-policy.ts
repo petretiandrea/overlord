@@ -40,6 +40,8 @@ export interface AllocationRequest {
   fingerprint: string;
   workspaceId: string;
   now: number;
+  /** The environment may serve several executions at once, so one that is busy can still be joined. */
+  joint?: boolean;
 }
 export interface PersistentScope {
   key: string;
@@ -158,7 +160,11 @@ export class SameWorkEnvironmentReuse implements EnvironmentReusePolicy {
           instance.fingerprint === request.fingerprint,
         "Effective configuration mismatch",
       ],
-      [["ready", "idle"].includes(instance.state), "Environment is not available"],
+      [
+        ["ready", "idle"].includes(instance.state) ||
+          (request.joint === true && instance.state === "busy"),
+        "Environment is not available",
+      ],
       [
         Number.isFinite(Date.parse(instance.expiresAt)) &&
           request.now < Date.parse(instance.expiresAt),

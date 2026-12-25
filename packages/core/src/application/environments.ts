@@ -96,18 +96,32 @@ export class EnvironmentService {
     }
   }
 
-  /** The Work's own environments (not a Task's) that no allocation is using. */
-  private freeWorkEnvironments(workId: string): EnvironmentRecord[] {
+  /** The Work's own environments (not a Task's); with `free`, only those no allocation is using. */
+  private workEnvironments(workId: string, free: boolean): EnvironmentRecord[] {
     return this.repository
       .listEnvironments(workId)
       .filter(
         (record) =>
-          !record.taskId &&
-          record.instance.state !== "terminated" &&
-          !this.repository
-            .allocationsForEnvironment(record.instance.id)
-            .some((allocation) => ["active", "allocating"].includes(allocation.status)),
+          !record.taskId && record.instance.state !== "terminated" && !(free && this.inUse(record)),
       );
+  }
+  private inUse(record: EnvironmentRecord): boolean {
+    return this.repository
+      .allocationsForEnvironment(record.instance.id)
+      .some((allocation) => ["active", "allocating"].includes(allocation.status));
+  }
+  /**
+   * The Work's one environment serves several executions at once: its backend runs commands side by side, the
+   * workspace is not shared across environments, and the environment lives as long as the Work.
+   */
+  private joint(work: Work): boolean {
+    if (this.sharesWorkspace(work)) return false;
+    if (work.route.policies.environmentLifecycle.mode !== "per_work") return false;
+    return this.backend(work.route.environment.backend).capabilities().concurrentExec === true;
+  }
+  /** Whether Tasks of this Work may run at the same time: on a shared workspace, or inside its one environment. */
+  runsTasksInParallel(work: Work): boolean {
+    return this.sharesWorkspace(work) || this.joint(work);
   }
   /** Serializes checkout changes with lifecycle operations; files remain in same workspace. */
   /** Whether Tasks of this Work may run in parallel on its workspace (provider capability). */
@@ -258,12 +272,19 @@ export class EnvironmentService {
             (record) =>
               (record.taskId ?? "") === (taskId ?? "") && record.instance.state !== "terminated",
           );
+        // One execution at a time per Task (and per Work); a Task never blocks the Work's own execution.
         if (
-          records.some((record) =>
-            this.repository
-              .allocationsForEnvironment(record.instance.id)
-              .some((allocation) => ["active", "allocating"].includes(allocation.status)),
-          )
+          this.repository
+            .listEnvironments(workId)
+            .some((record) =>
+              this.repository
+                .allocationsForEnvironment(record.instance.id)
+                .some(
+                  (allocation) =>
+                    ["active", "allocating"].includes(allocation.status) &&
+                    (allocation.taskId ?? "") === (taskId ?? ""),
+                ),
+            )
         )
           throw new EnvironmentError("conflict", "Work already has an active allocation");
         // The Work has one workspace; a Task allocation prepares it under the Work's own lease (ADR 0022).
@@ -321,7 +342,9 @@ export class EnvironmentService {
         }
         // Tasks that cannot run in parallel on the Work's workspace take turns in the Work's own environment when
         // it is free, instead of each starting compute of its own. Its owner (the Work) keeps managing it.
-        const lent = taskId && !this.sharesWorkspace(work) ? this.freeWorkEnvironments(workId) : [];
+        const joint = this.joint(work);
+        const lent =
+          taskId && !this.sharesWorkspace(work) ? this.workEnvironments(workId, !joint) : [];
         for (const record of lent) {
           const inspected = await this.backend(record.instance.backend).inspect(
             record.instance,
@@ -330,13 +353,15 @@ export class EnvironmentService {
           if (inspected.state === "ready") candidates.push(record);
         }
         const decision = this.lifecycle.decide(
-          { work, executionId, fingerprint, workspaceId: workspace.id, now: this.clock() },
+          { work, executionId, fingerprint, workspaceId: workspace.id, now: this.clock(), joint },
           candidates,
         );
         for (const record of records) {
+          // An environment another execution is running in is never retired from under it.
           if (
             record.instance.state !== "terminated" &&
-            !(decision.action === "reuse" && record.instance.id === decision.instanceId)
+            !(decision.action === "reuse" && record.instance.id === decision.instanceId) &&
+            !this.inUse(record)
           )
             await this.terminate(
               record,
@@ -384,12 +409,7 @@ export class EnvironmentService {
         };
         this.repository.transaction(() => {
           // Another operation holds a different lease, so a lent environment is checked again where it is taken.
-          if (
-            lent.includes(record) &&
-            this.repository
-              .allocationsForEnvironment(record.instance.id)
-              .some((entry) => ["active", "allocating"].includes(entry.status))
-          )
+          if (lent.includes(record) && !joint && this.inUse(record))
             throw new EnvironmentError("conflict", "Work environment is in use");
           this.save(record, lease);
           this.repository.saveAllocation(allocation, lease, this.clock());
@@ -479,6 +499,19 @@ export class EnvironmentService {
           });
           await this.terminate(record, lease, operationSignal, "Execution released");
         } else {
+          // Another execution may still be running in the same environment; it goes idle with the last one.
+          const stillUsed = this.repository
+            .allocationsForEnvironment(record.instance.id)
+            .some(
+              (entry) =>
+                entry.executionId !== executionId &&
+                ["active", "allocating"].includes(entry.status),
+            );
+          if (stillUsed) {
+            this.repository.saveAllocation(current, lease, this.clock());
+            this.audit(record, "release", "Execution released; the environment is still in use");
+            return;
+          }
           record.instance.state = "idle";
           record.idleSince = new Date(this.clock()).toISOString();
           this.repository.transaction(() => {
@@ -510,6 +543,22 @@ export class EnvironmentService {
       signal,
       async (lease, operationSignal) => {
         const record = this.repository.getEnvironment(allocation.environmentId);
+        // Stopping the compute would stop the executions that share it; only this one is let go.
+        const shared =
+          record &&
+          this.repository
+            .allocationsForEnvironment(record.instance.id)
+            .some(
+              (entry) =>
+                entry.executionId !== executionId &&
+                ["active", "allocating"].includes(entry.status),
+            );
+        if (shared) {
+          const current = this.repository.getAllocation(executionId)!;
+          current.status = "released";
+          this.repository.saveAllocation(current, lease, this.clock());
+          return;
+        }
         if (record && record.instance.state !== "terminated")
           await this.terminate(
             record,

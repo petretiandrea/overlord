@@ -6,6 +6,8 @@ export interface BackendCapabilities {
   blueprint: "required" | "unsupported";
   persistentVolume: boolean;
   cancellation: boolean;
+  /** Several executions can run side by side in one environment (commands do not share state with each other). */
+  concurrentExec?: boolean;
 }
 
 /** One verified precondition for starting an agent, reported in plain words (ADR 0007, punto 5). */

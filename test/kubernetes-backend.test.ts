@@ -323,6 +323,7 @@ test("capabilities, configurationKey and validateDefinition", () => {
     blueprint: "required",
     persistentVolume: true,
     cancellation: true,
+    concurrentExec: true,
     browser: true,
   });
   const definition = { ...spec().definition, network: "egress" as const };

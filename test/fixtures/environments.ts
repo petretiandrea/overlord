@@ -29,6 +29,8 @@ export class FakeBackend implements ExecutionBackend {
   unavailable = false;
   failDestroy = false;
   provisionGate?: (signal: AbortSignal) => Promise<void>;
+  /** Whether executions can run side by side in one environment. */
+  concurrentExec = false;
   constructor(private readonly key = "compute-x") {}
   capabilities() {
     return {
@@ -36,6 +38,7 @@ export class FakeBackend implements ExecutionBackend {
       blueprint: "unsupported" as const,
       persistentVolume: true,
       cancellation: true,
+      concurrentExec: this.concurrentExec,
     };
   }
   /** Fake accepts no configuration keys at all. */
