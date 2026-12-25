@@ -19,7 +19,9 @@ security risk the project avoids. Kubernetes cannot share a volume between Pods 
    (`overlord/task-<hex>-<hex>-<taskkey>` branch, never pushed), cut from the Work branch HEAD when the
    Task starts.
 3. **One environment per Task execution** (lease, allocation and session stay keyed by Task) that mounts the
-   Work's workspace. The agent of a Task works only in its worktree.
+   Work's workspace. The agent of a Task works only in its worktree. Where the workspace cannot be shared
+   (point 5) Tasks take turns, so a Task takes the Work's own environment when no allocation is using it, instead
+   of starting compute beside the idle one; when the Work's environment is busy it gets compute of its own.
 4. **Integration runs inside an environment**, as all git does: the controller runs an integration command in
    the Work's environment, which sees the Work branch and every Task branch. One Task at a time per Work.
 5. **The workspace is shared only where the backend can share it** (a local directory mounted by several

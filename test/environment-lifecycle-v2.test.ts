@@ -82,6 +82,37 @@ test("per_work reuses only same healthy compatible Work and rejects parallel/sta
   await service.close();
 });
 
+test("a Task takes the Work's free environment when the workspace is not shared, and compute of its own otherwise", async () => {
+  // Kubernetes and SSH cannot share a workspace: Tasks take turns, so one Pod serves the Work and its Tasks.
+  const serial = fixture();
+  serial.workspaces.shares = false;
+  const own = await serial.service.allocate(serial.work.id, "work-exec", signal());
+  await serial.service.release("work-exec", signal());
+  const task = await serial.service.allocate(serial.work.id, "task-exec", signal(), "verify");
+  assert.equal(task.environment.id, own.environment.id);
+  assert.equal(serial.backend.provisions, 1);
+  assert.equal(serial.repository.getAllocation("task-exec")?.taskId, "verify");
+  // While the Task holds it, a Work execution cannot take it too.
+  await assert.rejects(serial.service.allocate(serial.work.id, "work-exec-2", signal()), /active/);
+  await serial.service.release("task-exec", signal());
+  assert.equal(serial.repository.getEnvironment(own.environment.id)?.instance.state, "idle");
+  // A Task that arrives while the Work's environment is busy gets compute of its own, as before.
+  const busy = await serial.service.allocate(serial.work.id, "work-exec-3", signal());
+  const aside = await serial.service.allocate(serial.work.id, "task-exec-2", signal(), "docs");
+  assert.notEqual(aside.environment.id, busy.environment.id);
+  assert.equal(serial.backend.provisions, 2);
+  await serial.service.close();
+
+  // A provider that shares the workspace keeps one environment per Task, so Tasks can run in parallel.
+  const parallel = fixture();
+  parallel.workspaces.shares = true;
+  const base = await parallel.service.allocate(parallel.work.id, "work-exec", signal());
+  await parallel.service.release("work-exec", signal());
+  const other = await parallel.service.allocate(parallel.work.id, "task-exec", signal(), "verify");
+  assert.notEqual(other.environment.id, base.environment.id);
+  await parallel.service.close();
+});
+
 test("per_execution always provisions fresh compute while retaining workspace and Work", async () => {
   const { service, work, workspaces, backend, repository } = fixture("per_execution");
   const first = await service.allocate(work.id, "exec-1", signal());

@@ -96,6 +96,19 @@ export class EnvironmentService {
     }
   }
 
+  /** The Work's own environments (not a Task's) that no allocation is using. */
+  private freeWorkEnvironments(workId: string): EnvironmentRecord[] {
+    return this.repository
+      .listEnvironments(workId)
+      .filter(
+        (record) =>
+          !record.taskId &&
+          record.instance.state !== "terminated" &&
+          !this.repository
+            .allocationsForEnvironment(record.instance.id)
+            .some((allocation) => ["active", "allocating"].includes(allocation.status)),
+      );
+  }
   /** Serializes checkout changes with lifecycle operations; files remain in same workspace. */
   /** Whether Tasks of this Work may run in parallel on its workspace (provider capability). */
   sharesWorkspace(work: Work): boolean {
@@ -306,6 +319,16 @@ export class EnvironmentService {
             this.save(record, lease);
           }
         }
+        // Tasks that cannot run in parallel on the Work's workspace take turns in the Work's own environment when
+        // it is free, instead of each starting compute of its own. Its owner (the Work) keeps managing it.
+        const lent = taskId && !this.sharesWorkspace(work) ? this.freeWorkEnvironments(workId) : [];
+        for (const record of lent) {
+          const inspected = await this.backend(record.instance.backend).inspect(
+            record.instance,
+            operationSignal,
+          );
+          if (inspected.state === "ready") candidates.push(record);
+        }
         const decision = this.lifecycle.decide(
           { work, executionId, fingerprint, workspaceId: workspace.id, now: this.clock() },
           candidates,
@@ -360,6 +383,14 @@ export class EnvironmentService {
           status: "allocating",
         };
         this.repository.transaction(() => {
+          // Another operation holds a different lease, so a lent environment is checked again where it is taken.
+          if (
+            lent.includes(record) &&
+            this.repository
+              .allocationsForEnvironment(record.instance.id)
+              .some((entry) => ["active", "allocating"].includes(entry.status))
+          )
+            throw new EnvironmentError("conflict", "Work environment is in use");
           this.save(record, lease);
           this.repository.saveAllocation(allocation, lease, this.clock());
           this.audit(record, decision.action, decision.reason);
