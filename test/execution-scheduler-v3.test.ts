@@ -452,8 +452,13 @@ test("explicit Profile migration preserves Work/input history, invalidates nativ
     const updated = config();
     updated.environments[0].version = 2;
     updated.profiles[0].version = 2;
+    updated.integrations[0].answerInPlace = true;
     f.scheduler.migrateWork(f.work.id, "alpha", updated);
     assert.equal(f.repository.getWork(f.work.id)?.id, original.id);
+    // The migrated route keeps answering where the request was made.
+    assert.deepEqual(f.repository.getWork(f.work.id)?.route.policies.postExecution, {
+      comment: true,
+    });
     assert.equal(f.repository.getExecutionSession(f.work.id).consumedThrough, 1);
     assert.equal(f.repository.getExecutionSession(f.work.id).handle, null);
     assert.equal(f.scheduler.migrations(f.work.id)[0].from.environment.version, 1);

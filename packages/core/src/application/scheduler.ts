@@ -272,7 +272,14 @@ export class ExecutionScheduler {
           );
         const profile = config.profiles.find((item) => item.id === profileId);
         if (!profile) throw new EnvironmentError("not_found", "Profile not found");
-        const decision = snapshotProfile(profile, config, "Explicit authenticated Work migration");
+        const decision = snapshotProfile(
+          profile,
+          config,
+          "Explicit authenticated Work migration",
+          undefined,
+          config.integrations.find((integration) => integration.id === work.integrationId)
+            ?.answerInPlace,
+        );
         if (decision.outcome !== "routed")
           throw new EnvironmentError("policy_denied", decision.reason);
         if (
