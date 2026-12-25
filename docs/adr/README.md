@@ -24,3 +24,4 @@ One short page per decision: context, decision, consequences. New decisions: a n
 - [0020 Three context layers; memory is untrusted hints](0020-contesto-e-memoria.md)
 - [0021 Feedback signals are events; only trusted senders start work](0021-segnali-di-feedback.md)
 - [0022 One workspace per Work; each Task works in a git worktree of it](0022-worktree-per-task-nello-stesso-workspace.md)
+- [0023 The controller's settings live in the database; the file only seeds the first start](0023-impostazioni-nel-database.md)

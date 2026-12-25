@@ -9,7 +9,7 @@ import { SharedAgentCatalog } from "@overlord/core/adapters/shared-agents";
 import { SqliteExecutionRepository } from "@overlord/core/adapters/sqlite-executions";
 import { IngestEvent } from "@overlord/core/application";
 import { snapshotProfile } from "@overlord/core/domain";
-import { FileConfigurationStore } from "../src/orchestration-config-store.js";
+import { DatabaseConfigurationStore } from "../src/orchestration-config-store.js";
 import { orchestrationConfigSchema } from "../src/orchestration-config.js";
 import { createOverlordServer } from "../src/server.js";
 import { config, event } from "./fixtures/orchestration.js";
@@ -30,7 +30,9 @@ async function fixture() {
   catalog.profiles = () => [{ coordinator: "developer", allowedAgents: [] }];
   const settings = orchestrationConfigSchema.parse({ ...config(), agents: catalog.definitions() });
   await writeFile(path, JSON.stringify({ ...settings, agents: [] }));
-  const configuration = new FileConfigurationStore(path, settings, () => catalog.definitions());
+  const configuration = DatabaseConfigurationStore.open(database, settings, () =>
+    catalog.definitions(),
+  );
   const repository = new SqliteExecutionRepository(database);
   return {
     directory,
@@ -43,6 +45,7 @@ async function fixture() {
     repository,
     async close() {
       repository.close();
+      configuration.close();
       catalog.close();
       store.close();
       await rm(directory, { recursive: true, force: true });

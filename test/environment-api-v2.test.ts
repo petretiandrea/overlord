@@ -8,7 +8,7 @@ import { AgentStore } from "@overlord/core";
 import { IngestEvent, EnvironmentService } from "@overlord/core/application";
 import { SqliteEnvironmentRepository } from "@overlord/core/adapters/sqlite-environments";
 import { createOrchestrationIntegration } from "../src/orchestration.js";
-import { FileConfigurationStore } from "../src/orchestration-config-store.js";
+import { DatabaseConfigurationStore } from "../src/orchestration-config-store.js";
 import { orchestrationConfigSchema } from "../src/orchestration-config.js";
 import { createOverlordServer } from "../src/server.js";
 import { config, event } from "./fixtures/orchestration.js";
@@ -33,13 +33,14 @@ test("phase 2 API authenticates allocations/releases, exposes durable resources,
   });
   const configPath = join(directory, "orchestration.json");
   await writeFile(configPath, JSON.stringify(settings));
+  const configuration = DatabaseConfigurationStore.open(join(directory, "settings.db"), settings);
   const extension = createOrchestrationIntegration(
     database,
     settings,
     resources,
     undefined,
     undefined,
-    new FileConfigurationStore(configPath, settings),
+    configuration,
   );
   const app = createOverlordServer(store, { apiToken: "admin" }, [extension]);
   try {
@@ -152,6 +153,7 @@ test("phase 2 API authenticates allocations/releases, exposes durable resources,
     );
   } finally {
     await app.close();
+    configuration.close();
     repository.close();
     store.close();
     await rm(directory, { recursive: true, force: true });

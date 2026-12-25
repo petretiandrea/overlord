@@ -31,7 +31,8 @@ Status verified by reading `packages/docker/src/execution-backend.ts` and the co
   **minimum permissions** required, **never shared** between executions and **revoked** (`DELETE
 /installation/token`) at the end of the execution. Internal operations (clone, verification) use a
   read-only token (`contents: read`); PR creation uses `pull_requests: write` + `contents: read`.
-- The agent's permissions are configured in `execution.github`:
+- The agent's permissions are configured in `execution.github`, from the console (Settings → Security) or the
+  `/settings` API, and every change is recorded in the History tab. A change applies to the next execution:
 
 ```json
 "github": {

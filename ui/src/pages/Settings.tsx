@@ -6,6 +6,7 @@ import { WorkspacesPage } from "./Workspaces";
 import { ProjectsPage } from "./Projects";
 import { UsagePage } from "./Usage";
 import { NotesPage } from "./Notes";
+import { LimitsSettings, SecuritySettings, SettingsHistory } from "./ControllerSettings";
 
 const TABS = [
   ["environments", "Environments"],
@@ -13,6 +14,9 @@ const TABS = [
   ["repositories", "Repositories"],
   ["usage", "Usage and limits"],
   ["notes", "Notes"],
+  ["security", "Security"],
+  ["limits", "Limits and backends"],
+  ["history", "History"],
 ] as const;
 
 /** Where Works run, what starts them, which repositories they use, what they may spend and what agents remember. */
@@ -41,6 +45,9 @@ export function SettingsPage() {
         )}
         {tab === "usage" && <UsagePage />}
         {tab === "notes" && <NotesPage />}
+        {tab === "security" && <SecuritySettings />}
+        {tab === "limits" && <LimitsSettings />}
+        {tab === "history" && <SettingsHistory />}
       </NestedPages>
     </>
   );
