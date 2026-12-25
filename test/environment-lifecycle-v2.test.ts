@@ -92,15 +92,17 @@ test("a Task takes the Work's free environment when the workspace is not shared,
   assert.equal(task.environment.id, own.environment.id);
   assert.equal(serial.backend.provisions, 1);
   assert.equal(serial.repository.getAllocation("task-exec")?.taskId, "verify");
-  // While the Task holds it, a Work execution cannot take it too.
-  await assert.rejects(serial.service.allocate(serial.work.id, "work-exec-2", signal()), /active/);
+  // A Work execution that arrives while the Task holds it gets compute of its own; the Task's is left alone.
+  const alongside = await serial.service.allocate(serial.work.id, "work-exec-2", signal());
+  assert.notEqual(alongside.environment.id, own.environment.id);
+  assert.equal(serial.repository.getEnvironment(own.environment.id)?.instance.state, "busy");
+  await serial.service.release("work-exec-2", signal());
   await serial.service.release("task-exec", signal());
   assert.equal(serial.repository.getEnvironment(own.environment.id)?.instance.state, "idle");
   // A Task that arrives while the Work's environment is busy gets compute of its own, as before.
   const busy = await serial.service.allocate(serial.work.id, "work-exec-3", signal());
   const aside = await serial.service.allocate(serial.work.id, "task-exec-2", signal(), "docs");
   assert.notEqual(aside.environment.id, busy.environment.id);
-  assert.equal(serial.backend.provisions, 2);
   await serial.service.close();
 
   // A provider that shares the workspace keeps one environment per Task, so Tasks can run in parallel.
@@ -111,6 +113,37 @@ test("a Task takes the Work's free environment when the workspace is not shared,
   const other = await parallel.service.allocate(parallel.work.id, "task-exec", signal(), "verify");
   assert.notEqual(other.environment.id, base.environment.id);
   await parallel.service.close();
+});
+
+test("where the backend runs executions side by side, Tasks and the Work share one environment that goes idle with the last", async () => {
+  const { service, work, backend, workspaces, repository } = fixture();
+  workspaces.shares = false;
+  backend.concurrentExec = true;
+  assert.equal(service.runsTasksInParallel(work), true);
+  const base = await service.allocate(work.id, "work-exec", signal());
+  const verify = await service.allocate(work.id, "verify-exec", signal(), "verify");
+  const docs = await service.allocate(work.id, "docs-exec", signal(), "docs");
+  assert.equal(verify.environment.id, base.environment.id);
+  assert.equal(docs.environment.id, base.environment.id);
+  assert.equal(backend.provisions, 1);
+  // One execution at a time per Task, even though the compute is shared.
+  await assert.rejects(service.allocate(work.id, "verify-exec-2", signal(), "verify"), /active/);
+  // Releasing or aborting one execution leaves the others running in the same environment.
+  await service.release("work-exec", signal());
+  assert.equal(repository.getEnvironment(base.environment.id)?.instance.state, "busy");
+  await service.abortAllocation("docs-exec", signal());
+  assert.equal(repository.getEnvironment(base.environment.id)?.instance.state, "busy");
+  assert.equal(repository.getAllocation("docs-exec")?.status, "released");
+  await service.release("verify-exec", signal());
+  assert.equal(repository.getEnvironment(base.environment.id)?.instance.state, "idle");
+  assert.equal(backend.resources.size, 1);
+  // A fresh-compute lifecycle cannot share: one execution per environment.
+  const fresh = fixture("per_execution");
+  fresh.workspaces.shares = false;
+  fresh.backend.concurrentExec = true;
+  assert.equal(fresh.service.runsTasksInParallel(fresh.work), false);
+  await fresh.service.close();
+  await service.close();
 });
 
 test("per_execution always provisions fresh compute while retaining workspace and Work", async () => {

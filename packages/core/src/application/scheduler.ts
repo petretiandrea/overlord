@@ -518,7 +518,7 @@ export class ExecutionScheduler {
           globalRunning: active.length,
           globalCap: this.config.maxConcurrent,
           workRunning: taken.size,
-          maxParallelTasks: this.resources.sharesWorkspace(work)
+          maxParallelTasks: this.resources.runsTasksInParallel(work)
             ? (this.tasks?.maxParallel?.(work) ?? this.config.maxParallelTasks ?? 1)
             : 1,
           codexLeaseHeld: active.some((entry) => this.leaseFor(entry)?.runtime === "codex"),

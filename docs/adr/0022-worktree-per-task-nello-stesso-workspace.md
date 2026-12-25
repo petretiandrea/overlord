@@ -37,3 +37,12 @@ security risk the project avoids. Kubernetes cannot share a volume between Pods 
 - The per-Task workspace directories, `task_id` on workspace rows and `workspace(workId, taskId)` are removed;
   keys by Task remain for lease, allocation, session and execution.
 - Parallel Tasks on Kubernetes and SSH stay unavailable until a provider can share a workspace.
+
+## Update: parallel Tasks inside one environment
+
+A backend whose commands run side by side (capability `concurrentExec`, today Kubernetes) lets the Work's one
+environment serve several executions at once, when the Work's lifecycle is `per_work`. The workspace is already
+there (the Pod mounts it), and each Task keeps its own worktree, so Tasks run in parallel without a second Pod.
+The environment goes idle with the last execution; cancelling one execution never stops the compute the others
+use. The CPU and memory of the Pod are shared by all of them, so `agents.resources` should be sized for the
+parallelism wanted (`maxParallelTasks`). Other backends keep one environment per Task, or take turns.

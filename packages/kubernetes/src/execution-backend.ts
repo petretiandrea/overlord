@@ -117,6 +117,7 @@ export class KubernetesExecutionBackend implements ExecutionBackend {
       blueprint: "required" as const,
       persistentVolume: true,
       cancellation: true,
+      concurrentExec: true,
       browser: true,
     };
   }
