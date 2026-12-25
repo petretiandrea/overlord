@@ -161,3 +161,25 @@ test("main registers the image port and the variants of the kubernetes backend",
   assert.match(main, /backendToolchainVariants\.set\(kubernetes\.key, /);
   assert.match(main, /backendEntry\(key, backend,/);
 });
+
+test("kubernetes.json: a fraction of a CPU is accepted, as 0.5 or 500m", () => {
+  for (const cpus of ["0.5", "0.25", "500m", "1.5"]) {
+    const config = parseKubernetesConfig({
+      namespace: "agents",
+      serviceAccount: "sa",
+      resources: { cpus, memory: "4g" },
+    });
+    assert.equal(config.resources.cpus, cpus);
+  }
+  for (const cpus of ["0", "0m", "half", "1Gi"]) {
+    assert.throws(
+      () =>
+        parseKubernetesConfig({
+          namespace: "agents",
+          serviceAccount: "sa",
+          resources: { cpus, memory: "4g" },
+        }),
+      /resources.cpus/,
+    );
+  }
+});

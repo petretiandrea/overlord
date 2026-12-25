@@ -63,6 +63,7 @@ function text(value: unknown, path: string, pattern: RegExp, hint: string): stri
 
 const dnsLabel = /^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/;
 const quantity = /^[1-9]\d*(\.\d+)?([KMGTPE]i|[kMGTPE]|m)?$/;
+const cpuQuantity = /^(0?\.\d+|[1-9]\d*(\.\d+)?)m?$/;
 const memory = /^[1-9]\d*([mg]|[KMGTPE]i|[kMGTPE])?$/i;
 
 /** Validates `kubernetes.json` and applies the defaults; unknown keys are errors (typos). */
@@ -138,7 +139,12 @@ export function parseKubernetesConfig(raw: unknown): KubernetesConfig {
       fsGroup: pvc.fsGroup as number | undefined,
     },
     resources: {
-      cpus: text(resources.cpus, "resources.cpus", quantity, "a CPU quantity such as 2"),
+      cpus: text(
+        resources.cpus,
+        "resources.cpus",
+        cpuQuantity,
+        "a CPU quantity such as 2, 0.5 or 500m",
+      ),
       memory: text(resources.memory, "resources.memory", memory, "a memory size such as 4g"),
       tmpSizeLimit: size("tmpSizeLimit"),
       cacheSizeLimit: size("cacheSizeLimit"),
