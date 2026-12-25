@@ -98,8 +98,8 @@ secrets:
   # (the chart fails with a message when the two differ).
   existingSecret: ""
 
-# First-run settings: the chart seeds orchestration.json once into the data volume (the UI owns it
-# afterwards). Only the `kubernetes` environment backend is registered; there is no DinD.
+# First-run settings: the chart seeds orchestration.json once into the data volume and the controller
+# imports it once into its database (ADR 0023); the UI owns the settings afterwards. Only the `kubernetes` environment backend is registered; there is no DinD.
 orchestration:
   # Network mode of the seeded environment: isolated needs networkPolicy.enabled (otherwise egress).
   network: ""

@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { randomUUID } from "node:crypto";
-import { mkdtemp, rm, writeFile, open } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { EnvironmentService, IngestEvent } from "@overlord/core/application";
 import { ArchiveClosedWorkspaces, validateProfile, type Work } from "@overlord/core/domain";
 import { SqliteEnvironmentRepository } from "@overlord/core/adapters/sqlite-environments";
-import { FileConfigurationStore } from "../src/orchestration-config-store.js";
+import { DatabaseConfigurationStore } from "../src/orchestration-config-store.js";
 import {
   orchestrationConfigSchema,
   type OrchestrationSettings,
@@ -207,11 +207,10 @@ test("retention requires terminal closure time and no live compute; the Profile 
 
 test("configuration store CAS, concurrent writers and pinned Work snapshots", async () => {
   const directory = await mkdtemp(join(tmpdir(), "overlord-config-store-"));
-  const path = join(directory, "orchestration.json");
+  const path = join(directory, "settings.db");
   const settings = orchestrationConfigSchema.parse(config());
-  await writeFile(path, JSON.stringify(settings));
-  const store = new FileConfigurationStore(path, settings);
-  const other = new FileConfigurationStore(path, settings);
+  const store = DatabaseConfigurationStore.open(path, settings);
+  const other = DatabaseConfigurationStore.open(path, settings);
   const repository = new MemoryIngestionRepository();
   const ingest = new IngestEvent(repository, settings, randomUUID);
   ingest.execute(event());
@@ -230,21 +229,24 @@ test("configuration store CAS, concurrent writers and pinned Work snapshots", as
     ingest.execute(event({ id: "next", providerEventId: "next" }));
     assert.equal(repository.works.length, 1);
     assert.equal(repository.works[0].route.profileVersion, 1);
-    const lock = await open(`${path}.lock`, "wx");
-    try {
-      await assert.rejects(store.updateRouting(change, 2), /writer lock/);
-    } finally {
-      await lock.close();
-      await rm(`${path}.lock`);
-    }
     const next = await store.updateRouting(change, 2);
     assert.equal(next.revision, 3);
-    await writeFile(
-      path,
-      JSON.stringify({ ...next, execution: { ...next.execution, allowNetworkEgress: true } }),
+    // A routing change cannot reach the security perimeter; the settings API can, with a trace.
+    await assert.rejects(
+      store.updateRouting((draft) => {
+        draft.execution.allowNetworkEgress = true;
+      }, 3),
+      /cannot change/,
     );
-    await assert.rejects(store.load(), /Restart required/);
+    const changed = await store.updateSettings((draft) => {
+      draft.execution.allowNetworkEgress = true;
+    }, 3);
+    assert.equal(changed.revision, 4);
+    assert.deepEqual(store.pendingRestart(), ["execution.allowNetworkEgress"]);
+    assert.equal(store.audit(1)[0].section, "execution");
   } finally {
+    store.close();
+    other.close();
     await rm(directory, { recursive: true, force: true });
   }
 });

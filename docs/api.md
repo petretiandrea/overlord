@@ -97,3 +97,15 @@ Configuration in `execution.channels`; an empty `allowedUsers` denies everyone.
   5-minute window are verified. Overlord replies only with "Request received"; the final
   result is **not** yet published to Slack.
 - Every event has an idempotency key: redeliveries do not duplicate Works.
+
+## Controller settings (admin token)
+
+The settings live in the database (ADR 0023); `orchestration.json` only seeds the first start.
+
+- `GET /settings` → `{ revision, sections, liveExecutionKeys, pendingRestart }` with the editable sections
+  `execution`, `environmentManagement`, `workspaceRetention`, `sshBackends`, `outboundIntegrations`.
+- `PUT /settings/:section` with `{ "expectedRevision": n, "value": … }`. For `execution`, `value` holds only the keys to
+  change; for the others it replaces the section. A stale revision answers 409; an invalid value, 400.
+- `GET /settings/audit?limit=50` → the changes, newest first (section, version, revision, before, after, time).
+- `POST /settings/restart` → 202 and the controller exits so its supervisor restarts it; 409 while any execution runs.
+- Environments, workspaces and integrations keep their own endpoints; agents, Profiles and intake rules are refused here.

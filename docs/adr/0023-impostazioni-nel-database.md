@@ -1,0 +1,43 @@
+# 0023 The controller's settings live in the database; the file only seeds the first start
+
+Status: accepted. Finishes what [0017](0017-profilo-e-regola-di-ingresso.md) and
+[0019](0019-registry-agenti.md) started: Profiles, intake rules and agents already left the file.
+
+## Context
+
+`orchestration.json` held environments, workspaces, integrations, execution limits, the security perimeter
+(`allowedCredentials`, `allowedActions`, the GitHub permissions) and the remote backends. Profiles, intake rules and
+agents already moved to versioned stores; the file kept the rest. That left two problems:
+
+- A security change (for example granting a repository the `workflows` permission) meant editing the file inside the
+  Pod and restarting the controller. The console had no page for it, nothing recorded who changed what, and a reset of
+  the volume lost the edit.
+- The seed written by the chart and the edits made in the console lived in the same file, so a reader could not tell
+  which one was in force.
+
+## Decision
+
+1. **The database owns the settings.** One versioned row per section in `settings_sections` (`execution`,
+   `integrations`, `workspaces`, `environments`, `environmentManagement`, `workspaceRetention`, `sshBackends`,
+   `outboundIntegrations`), validated by the existing schema. Agents, Profiles and intake rules keep their stores.
+2. **The file is a seed.** On the first start, when no section is saved, the controller imports `orchestration.json`
+   once with its revision. Later starts ignore the file; the chart still writes it only when it is missing. Secrets stay
+   environment variables: the settings hold only their names.
+3. **Every change is traced.** A write checks the revision the writer read, in one transaction, and adds a line to
+   `settings_audit` (section, version, revision, before, after, time). The console shows it as the History tab.
+4. **Live or at restart, per key.** `allowedCredentials`, `allowedActions`, `github`, `maxFollowUps`, `feedbackOwners`,
+   `budget` and the automations are read each time they are used, so the next execution sees a change at once; running
+   executions keep the token they hold. Objects built at start (backends, `execution.enabled`, `maxConcurrent`,
+   `allowNetworkEgress`, timeouts, retention, remote machines) are saved at once and applied after a restart; the console
+   lists them as pending and offers a restart that is refused while any execution runs.
+5. **Two doors.** The routing pages (environments, workspaces, integrations, automations) can change only their own
+   sections, as before. `/settings` can change the security perimeter and the limits, with the admin token, and nothing
+   else; agents, Profiles and intake rules are refused there.
+
+## Consequences
+
+- Granting `workflows: write` to a repository is a console action with a record, not a file edit.
+- There is no second place to edit: the old "copy the file out, edit, copy it back" procedure no longer has an effect
+  after the first start.
+- A section that is built at start can differ from what is saved; `pendingRestart` makes the difference visible.
+- The admin token is still the only authority. The audit log records what changed, not who.

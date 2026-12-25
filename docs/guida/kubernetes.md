@@ -90,8 +90,8 @@ change:
 chart from these values and re-read at every controller start. The controller rejects unknown keys
 (typos): do not write it by hand, change the values.
 
-The `orchestration.json` seed is copied **only once** into the data volume on first start: afterwards the
-configuration is managed by the UI and changing `orchestration.*` or `maxConcurrent` in an upgrade no longer
+The `orchestration.json` seed is copied **only once** into the data volume on first start and imported once into
+the database (ADR 0023): afterwards the configuration is managed by the UI and changing `orchestration.*` or `maxConcurrent` in an upgrade no longer
 modifies it. The seed registers a single environment (`codex-default`, backend `kubernetes`), an `empty`
 workspace per Work and the workspace retention (archiving after 48 hours).
 

@@ -30,7 +30,8 @@ Use a public HTTPS hostname for Linear/GitHub callbacks.
 
 ## Initial configuration
 
-The seed is copied only on first start to /overlord/data/orchestration.json.
+The seed is copied only on first start to /overlord/data/orchestration.json and imported once into the database
+(ADR 0023). After that the file is ignored: change settings in the console (Settings → Security, Limits and backends).
 The Agents catalog lives in execution.db; the JSON configuration contains agents: [].
 The only initial profile: General agent. The only initial source: empty folder.
 No demo repository, rule or profile is imported.
@@ -51,15 +52,9 @@ with the controller's HTTPS URL reachable from the compute. The endpoint uses te
 distinct from the admin API token. Git author and committer use the GitHub App bot;
 managed push rejects new commits with a different identity.
 
-UI changes persist without a restart. Permissions and backend registrations require a restart.
-To pause, set execution.enabled: false in the active configuration.
-
-```sh
-docker compose cp overlord:/overlord/data/orchestration.json ./orchestration.active.json
-# Edit the copy, preserving the current revision and catalogs.
-docker compose cp ./orchestration.active.json overlord:/overlord/data/orchestration.json
-docker compose restart overlord
-```
+Console changes persist in the database. Permissions, limits and automations apply to the next execution; backend
+registrations, retention and the concurrency limits are saved and applied after a restart (the console offers it,
+and refuses while a Work runs). To pause, turn off "Run Works" in Settings → Limits and backends.
 
 Optional secrets of configured adapters can be defined in .env.orchestration,
 a file ignored by Git. After changing variables, recreate the controller.

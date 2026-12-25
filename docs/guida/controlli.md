@@ -1,7 +1,7 @@
 # Controls and advanced agents
 
-Configuration under `execution` in `orchestration.json` (or from the console). Changing a value
-applies to subsequent Works; permissions and backend require a restart.
+Configuration under `execution`, kept in the database and edited from the console (Settings). Changing a value
+applies to subsequent Works; limits built at start (`maxConcurrent`, timeouts, `enabled`) apply after a restart.
 
 ## Setup and verification
 

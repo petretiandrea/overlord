@@ -39,11 +39,11 @@ import { spawnCheckHttp } from "./spawn-check.js";
 import { githubToolchainDetector } from "./toolchain.js";
 import { routingHttp } from "./routing-http.js";
 import { automationHttp } from "./automation-http.js";
-import { automationKeys } from "./orchestration-config.js";
 import { WorkspaceRegistry } from "@overlord/core/adapters/workspace-registry";
 import { SshTransport, SshWorkspaces } from "@overlord/ssh";
 import { createKubernetes, parseKubernetesConfig } from "@overlord/kubernetes";
-import { FileConfigurationStore } from "./orchestration-config-store.js";
+import { DatabaseConfigurationStore, liveExecutionKeys } from "./orchestration-config-store.js";
+import { settingsHttp } from "./settings-http.js";
 import { SqliteExecutionRepository } from "@overlord/core/adapters/sqlite-executions";
 import { SqliteTaskRepository } from "@overlord/core/adapters/sqlite-tasks";
 import { SqliteRequirementRepository } from "@overlord/core/adapters/sqlite-requirements";
@@ -105,7 +105,7 @@ let registryStore!: SqliteRegistryRepository;
 let sharedAgents: SharedAgentCatalog | undefined;
 let resources!: EnvironmentService;
 let scheduler!: ExecutionScheduler;
-let configuration!: FileConfigurationStore;
+let configuration!: DatabaseConfigurationStore;
 let tools!: ReturnType<typeof repositoryTools>;
 const publishers = new Map<string, ExternalActionPublisher>();
 const linearStore = new LinearStore(join(dataDir, "state.db"));
@@ -115,22 +115,28 @@ let linearProvider!: LinearProvider;
 let providerHost!: ProviderHost;
 {
   const orchestrationPath = join(dataDir, "orchestration.json");
-  await readFile(orchestrationPath, "utf8");
   sharedAgents = new SharedAgentCatalog(databasePath, store, orchestrationPath);
-  const settings = orchestrationConfigSchema.parse({
-    ...JSON.parse(await readFile(orchestrationPath, "utf8")),
-    agents: sharedAgents.definitions(),
-  });
-  activeSettings = settings;
   profileStore = new SqliteProfileRepository(databasePath);
-  ensureGeneralTeam(profileStore, settings.environments);
-  sharedAgents.profiles = () => profileStore.listProfiles();
-  configuration = new FileConfigurationStore(
-    orchestrationPath,
-    settings,
+  // The file only seeds the first start (ADR 0023): afterwards the saved settings are the truth.
+  const seedFile = await readFile(orchestrationPath, "utf8").then(
+    (text) => text,
+    () => undefined,
+  );
+  configuration = DatabaseConfigurationStore.open(
+    databasePath,
+    seedFile === undefined
+      ? undefined
+      : orchestrationConfigSchema.parse({
+          ...JSON.parse(seedFile),
+          agents: sharedAgents.definitions(),
+        }),
     () => sharedAgents!.definitions(),
     () => ({ profiles: profileStore.listProfiles(), intakeRules: profileStore.listRules() }),
   );
+  const settings = configuration.startup();
+  activeSettings = settings;
+  ensureGeneralTeam(profileStore, settings.environments);
+  sharedAgents.profiles = () => profileStore.listProfiles();
   {
     const executions = new SqliteExecutionRepository(databasePath);
     taskPlans = new SqliteTaskRepository(databasePath);
@@ -150,7 +156,7 @@ let providerHost!: ProviderHost;
       .register(scheduleProvider());
     // Who may start Work and from where changes live: the same objects the components hold.
     configuration.onChange = (next) => {
-      for (const key of automationKeys)
+      for (const key of liveExecutionKeys)
         (settings.execution as Record<string, unknown>)[key] = next.execution[key];
     };
     providerHost = {
@@ -634,6 +640,14 @@ const { server, executionServer, close } = createOverlordServer(
     {
       ...automationHttp(configuration, () => providers.statuses(providerHost)),
     },
+    settingsHttp(configuration, {
+      busy: () =>
+        scheduler.activeJobs() +
+        environmentRepository
+          .listExecutions()
+          .filter((entry) => ["queued", "provisioning", "running"].includes(entry.status)).length,
+      restart: () => process.exit(0),
+    }),
     ...providerRoutes,
   ],
 );

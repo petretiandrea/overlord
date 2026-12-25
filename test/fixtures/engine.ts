@@ -12,7 +12,7 @@ import { SqliteExecutionRepository } from "@overlord/core/adapters/sqlite-execut
 import { DirectoryWorkspaces } from "@overlord/core/adapters/directory-workspaces";
 import { DockerExecutionBackend } from "@overlord/docker";
 import { LinearStore } from "@overlord/linear";
-import { FileConfigurationStore } from "../../src/orchestration-config-store.js";
+import { DatabaseConfigurationStore } from "../../src/orchestration-config-store.js";
 import { orchestrationConfigSchema } from "../../src/orchestration-config.js";
 import { BackendCatalog } from "../../src/backend-catalog.js";
 import { UnifiedWorkService } from "../../src/unified-work.js";
@@ -58,7 +58,7 @@ export async function fixture(executionOverrides: Record<string, unknown> = {}) 
     },
   });
   await writeFile(path, JSON.stringify(settings));
-  const configuration = new FileConfigurationStore(path, settings);
+  const configuration = DatabaseConfigurationStore.open(database, settings);
   const repository = new SqliteExecutionRepository(database);
   const store = new AgentStore(database);
   const linearStore = new LinearStore(database);
@@ -120,6 +120,7 @@ export async function fixture(executionOverrides: Record<string, unknown> = {}) 
     async close() {
       await scheduler.close();
       linearStore.close();
+      configuration.close();
       repository.close();
       store.close();
       await rm(directory, { recursive: true, force: true });

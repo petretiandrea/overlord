@@ -2,7 +2,7 @@ import express from "express";
 import { EnvironmentError } from "@overlord/core/domain";
 import type { SqliteExecutionRepository } from "@overlord/core/adapters/sqlite-executions";
 import type { BackendCatalog } from "./backend-catalog.js";
-import type { FileConfigurationStore } from "./orchestration-config-store.js";
+import type { DatabaseConfigurationStore } from "./orchestration-config-store.js";
 
 export interface EngineControl {
   setDraining(value: boolean): void;
@@ -10,7 +10,7 @@ export interface EngineControl {
   activeJobs(): number;
 }
 export function routingHttp(
-  configuration: FileConfigurationStore,
+  configuration: DatabaseConfigurationStore,
   repository: SqliteExecutionRepository,
   control?: EngineControl,
   backends?: BackendCatalog,

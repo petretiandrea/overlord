@@ -44,6 +44,10 @@
       "types": "./dist/adapters/sqlite-profiles.d.ts",
       "default": "./dist/adapters/sqlite-profiles.js"
     },
+    "./adapters/sqlite-settings": {
+      "types": "./dist/adapters/sqlite-settings.d.ts",
+      "default": "./dist/adapters/sqlite-settings.js"
+    },
     "./adapters/sqlite-registry": {
       "types": "./dist/adapters/sqlite-registry.d.ts",
       "default": "./dist/adapters/sqlite-registry.js"
