@@ -51,6 +51,7 @@ import { SqliteApprovalRepository } from "@overlord/core/adapters/sqlite-approva
 import { stepDecisionsHttp } from "./step-decisions.js";
 import { SqliteProfileRepository } from "@overlord/core/adapters/sqlite-profiles";
 import { profilesHttp } from "./profiles-http.js";
+import { ensureGeneralTeam } from "./default-team.js";
 import { SqliteRegistryRepository } from "@overlord/core/adapters/sqlite-registry";
 import { registryHttp } from "./registry-http.js";
 import { SharedAgentCatalog } from "@overlord/core/adapters/shared-agents";
@@ -122,6 +123,7 @@ let providerHost!: ProviderHost;
   });
   activeSettings = settings;
   profileStore = new SqliteProfileRepository(databasePath);
+  ensureGeneralTeam(profileStore, settings.environments);
   sharedAgents.profiles = () => profileStore.listProfiles();
   configuration = new FileConfigurationStore(
     orchestrationPath,
