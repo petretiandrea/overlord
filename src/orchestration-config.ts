@@ -110,6 +110,7 @@ const permissionSet = z.strictObject({
   checks: z.enum(["read", "write"]).optional(),
   statuses: z.enum(["read", "write"]).optional(),
   actions: z.enum(["read", "write"]).optional(),
+  workflows: z.enum(["read", "write"]).optional(),
 });
 const blueprintSchema = z.strictObject({
   base: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._/:@-]*$/),

@@ -40,9 +40,15 @@ Status verified by reading `packages/docker/src/execution-backend.ts` and the co
 }
 ```
 
-Allowed keys: `contents`, `pull_requests`, `issues`, `checks`, `statuses`, `actions` (`read` or
+Allowed keys: `contents`, `pull_requests`, `issues`, `checks`, `statuses`, `actions`, `workflows` (`read` or
 `write`). The permission must also be granted to the App on GitHub, otherwise the token is not
 issued. `gh issue comment` (GitHub channel, T15) requires `issues: write`.
+
+**Creating or changing a workflow (`.github/workflows/*`).** GitHub refuses a push that touches a workflow file unless
+the token has `workflows: write`. Grant it only to the repository that needs it, in `execution.github.repositories`
+(for example `"acme/api": { "contents": "write", "workflows": "write" }`), and enable _Workflows: Read and write_ on
+the App (_Settings → Developer settings → GitHub Apps →_ your App _→ Permissions_), then accept the change on the
+installation. Apps created from the console do not request it, so the default token cannot edit CI.
 
 **Reading a PR's CI.** For the agent to see check results (`gh pr checks`, run logs)
 it needs `checks`, `statuses` and `actions` set to `read`. Apps created from the console already request them; an App
