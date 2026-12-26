@@ -21,6 +21,7 @@ import {
   type SessionContinuityPolicy,
 } from "../domain/execution-policy.js";
 import { AgentLoginLease } from "./login-lease.js";
+import { createFailureLogger, type FailureIds, type FailureLogger } from "./failure-log.js";
 import { CapacityUnavailable, EnvironmentError } from "../domain/environment-policy.js";
 import { SessionUnavailable, budgetExceeded, type WorkBudget } from "../domain/execution-policy.js";
 import type { WorkMigrationRecord } from "../domain/execution-policy.js";
@@ -179,6 +180,7 @@ export class ExecutionScheduler {
     },
     private readonly loginLeases: readonly AgentLoginLease[] = [],
     private readonly tasks?: TaskExecution,
+    private readonly failures: FailureLogger = createFailureLogger(),
   ) {
     this.config = structuredClone(config);
     this.outboxDelivery = new OutboxDelivery({
@@ -217,11 +219,60 @@ export class ExecutionScheduler {
   private markLeaseWaits(): void {
     for (const execution of this.repository.listExecutions()) {
       if (execution.status !== "queued") continue;
-      const lease = this.leaseFor(execution);
-      const reason = lease && !lease.available() ? lease.waitingReason : null;
-      if (reason ? execution.decision !== reason : execution.decision === lease?.waitingReason) {
-        execution.decision = reason;
-        this.repository.saveExecution(execution);
+      const ids = { workId: execution.workId, executionId: execution.id };
+      this.isolated("mark login wait", ids, () => {
+        const lease = this.leaseFor(execution);
+        const reason = lease && !lease.available() ? lease.waitingReason : null;
+        if (reason ? execution.decision !== reason : execution.decision === lease?.waitingReason) {
+          execution.decision = reason;
+          this.repository.saveExecution(execution);
+        }
+      });
+    }
+  }
+  /** Records the cause of a failure of the tick; the status only says that one happened. */
+  private tickFailed(operation: string, ids: FailureIds, error: unknown): void {
+    this.lastError = "Scheduler persistence/claim failed; retry required";
+    this.failures.failure(operation, ids, error);
+  }
+  /** Runs one record's share of a tick, so that its failure does not stop the other records. */
+  private isolated(operation: string, ids: FailureIds, run: () => void): void {
+    try {
+      run();
+    } catch (error) {
+      this.tickFailed(operation, ids, error);
+    }
+  }
+  /**
+   * Claims the next execution. A Work whose claim throws is left out for the rest of the tick, or it would stay
+   * first in the queue and keep every other execution from being claimed.
+   */
+  private claim(
+    owner: string,
+    expired: boolean,
+    skipped: Set<string>,
+    eligible: (execution: ScheduledExecution) => boolean,
+  ): ScheduledExecution | null {
+    for (;;) {
+      let candidate: ScheduledExecution | undefined;
+      try {
+        return this.repository.claimExecution(
+          owner,
+          this.clock(),
+          this.clock() + this.config.leaseMs,
+          this.config.maxConcurrent,
+          expired,
+          (execution) => {
+            if (skipped.has(execution.workId)) return false;
+            candidate = execution;
+            return eligible(execution);
+          },
+        );
+      } catch (error) {
+        if (!candidate) throw error;
+        skipped.add(candidate.workId);
+        const ids = { workId: candidate.workId, executionId: candidate.id };
+        this.tickFailed("claim execution", ids, error);
       }
     }
   }
@@ -392,50 +443,55 @@ export class ExecutionScheduler {
       this.enqueueInputs();
       this.reconcileTasks();
       this.startTasks();
-      this.outboxDelivery.recover();
+      this.outboxDelivery.recover((record, error) => {
+        const ids = { workId: record.action.workId, actionId: record.action.id };
+        this.tickFailed("recover delivery", ids, error);
+      });
+      const skipped = new Set<string>();
       while (this.jobs.size < this.config.maxConcurrent) {
         const owner = this.newId();
         const expired = this.draining
           ? null
-          : this.repository.claimExecution(
+          : // Taking over a dead execution needs the login lease like a fresh start does.
+            this.claim(
               owner,
-              this.clock(),
-              this.clock() + this.config.leaseMs,
-              this.config.maxConcurrent,
               true,
-              // Taking over a dead execution needs the login lease like a fresh start does.
+              skipped,
               (candidate) => this.leaseFor(candidate)?.availableTo(candidate.id) ?? true,
             );
         if (expired) {
           if (this.leaseFor(expired)?.acquire(expired.id) === false) continue;
-          this.launch(this.execute(expired, owner, true));
+          this.launch(this.execute(expired, owner, true), { executionId: expired.id });
           continue;
         }
         if (!this.policies.concurrency.capacity(this.config, this.jobs.size)) break;
         const execution = this.draining
           ? null
-          : this.repository.claimExecution(
+          : this.claim(
               owner,
-              this.clock(),
-              this.clock() + this.config.leaseMs,
-              this.config.maxConcurrent,
               false,
+              skipped,
               (candidate) => this.leaseFor(candidate)?.available() ?? true,
             );
         if (execution) {
           // Eligibility was checked in the same tick: a refusal is only defensive. The claim then
           // lapses with its lease and the execution is taken over again once the login is free.
           if (this.leaseFor(execution)?.acquire(execution.id) === false) continue;
-          this.launch(this.execute(execution, owner, false));
+          this.launch(this.execute(execution, owner, false), { executionId: execution.id });
           continue;
         }
-        const action = this.repository.claimOutbox(
-          owner,
-          this.clock(),
-          this.clock() + this.config.leaseMs,
-        );
+        let action: OutboxRecord | null = null;
+        try {
+          action = this.repository.claimOutbox(
+            owner,
+            this.clock(),
+            this.clock() + this.config.leaseMs,
+          );
+        } catch (error) {
+          this.tickFailed("claim delivery", {}, error);
+        }
         if (action) {
-          this.launch(this.outboxDelivery.deliver(action, owner));
+          this.launch(this.outboxDelivery.deliver(action, owner), { actionId: action.action.id });
           continue;
         }
         break;
@@ -444,20 +500,22 @@ export class ExecutionScheduler {
       // Failed archival/finalization must not starve runnable executions or deliveries.
       for (const work of this.repository.listWorks()) {
         if (this.jobs.size >= this.config.maxConcurrent) break;
-        if (
-          ["completed", "canceled"].includes(work.status) &&
-          this.repository.getExecutionSession(work.id).status !== "closed" &&
-          !this.finalizing.has(work.id) &&
-          !this.repository
-            .listExecutions(work.id)
-            .some((execution) => activeStates.includes(execution.status))
-        ) {
-          this.finalizing.add(work.id);
-          this.launch(this.finalizeClosedWork(work.id));
-        }
+        this.isolated("finalize closed Work", { workId: work.id }, () => {
+          if (
+            ["completed", "canceled"].includes(work.status) &&
+            this.repository.getExecutionSession(work.id).status !== "closed" &&
+            !this.finalizing.has(work.id) &&
+            !this.repository
+              .listExecutions(work.id)
+              .some((execution) => activeStates.includes(execution.status))
+          ) {
+            this.finalizing.add(work.id);
+            this.launch(this.finalizeClosedWork(work.id), { workId: work.id });
+          }
+        });
       }
-    } catch {
-      this.lastError = "Scheduler persistence/claim failed; retry required";
+    } catch (error) {
+      this.tickFailed("scheduler tick", {}, error);
     } finally {
       this.pumping = false;
     }
@@ -472,34 +530,34 @@ export class ExecutionScheduler {
   }
 
   private enqueueInputs(): void {
-    this.repository.transaction(() => {
-      for (const work of this.repository.listWorks()) {
-        if (!openStates.includes(work.status)) continue;
-        const history = this.repository.listExecutions(work.id);
-        if (
-          history.some((execution) => !execution.taskId && activeStates.includes(execution.status))
-        )
-          continue;
-        const session = this.repository.getExecutionSession(work.id);
-        const pending = this.repository
-          .listInputs(work.id)
-          .filter((input) => input.sequence > session.consumedThrough);
-        const input = session.batchPendingOnRetry ? pending.at(-1) : pending[0];
-        if (!input) continue;
-        session.batchPendingOnRetry = false;
-        this.repository.saveExecutionSession(session);
-        const attempt =
-          Math.max(
-            0,
-            ...history
-              .filter((execution) => execution.inputWatermark === input.sequence)
-              .map((execution) => execution.attempt),
-          ) + 1;
-        this.repository.insertExecution(
-          this.queued(work.id, session.id, input.sequence, attempt, this.clock()),
-        );
-      }
-    });
+    for (const { id } of this.repository.listWorks())
+      this.isolated("enqueue input", { workId: id }, () =>
+        this.repository.transaction(() => this.enqueueInput(this.repository.getWork(id)!)),
+      );
+  }
+  private enqueueInput(work: Work): void {
+    if (!openStates.includes(work.status)) return;
+    const history = this.repository.listExecutions(work.id);
+    if (history.some((execution) => !execution.taskId && activeStates.includes(execution.status)))
+      return;
+    const session = this.repository.getExecutionSession(work.id);
+    const pending = this.repository
+      .listInputs(work.id)
+      .filter((input) => input.sequence > session.consumedThrough);
+    const input = session.batchPendingOnRetry ? pending.at(-1) : pending[0];
+    if (!input) return;
+    session.batchPendingOnRetry = false;
+    this.repository.saveExecutionSession(session);
+    const attempt =
+      Math.max(
+        0,
+        ...history
+          .filter((execution) => execution.inputWatermark === input.sequence)
+          .map((execution) => execution.attempt),
+      ) + 1;
+    this.repository.insertExecution(
+      this.queued(work.id, session.id, input.sequence, attempt, this.clock()),
+    );
   }
   /**
    * A Task is moved after its execution is committed, in a separate write. When that write is lost (controller
@@ -508,25 +566,27 @@ export class ExecutionScheduler {
   private reconcileTasks(): void {
     const plans = this.tasks?.plans;
     if (!plans) return;
-    for (const work of this.repository.listWorks()) {
-      for (const task of plans.getPlan(work.id).tasks) {
-        if (task.status !== "running") continue;
-        const history = this.repository
-          .listExecutions(work.id)
-          .filter((execution) => execution.taskId === task.id);
-        const last = history.at(-1);
-        if (!last || history.some((execution) => activeStates.includes(execution.status))) continue;
-        if (last.status === "canceled") this.releaseTask(last);
-        else if (last.status !== "succeeded") this.settleTask(last, "failed");
-        else {
-          // Without the recorded result nothing proves the commits were merged.
-          const unknown = !last.taskOutcome && Boolean(this.tasks?.integrate);
-          if (unknown) {
-            last.error ??= "Integration result not recorded; retry the Task";
-            this.repository.saveExecution(last);
-          }
-          this.settleTask(last, "done", unknown ? "failed" : last.taskOutcome);
+    for (const work of this.repository.listWorks())
+      this.isolated("reconcile Tasks", { workId: work.id }, () => this.reconcileWork(work, plans));
+  }
+  private reconcileWork(work: Work, plans: TaskPlanStore): void {
+    for (const task of plans.getPlan(work.id).tasks) {
+      if (task.status !== "running") continue;
+      const history = this.repository
+        .listExecutions(work.id)
+        .filter((execution) => execution.taskId === task.id);
+      const last = history.at(-1);
+      if (!last || history.some((execution) => activeStates.includes(execution.status))) continue;
+      if (last.status === "canceled") this.releaseTask(last);
+      else if (last.status !== "succeeded") this.settleTask(last, "failed");
+      else {
+        // Without the recorded result nothing proves the commits were merged.
+        const unknown = !last.taskOutcome && Boolean(this.tasks?.integrate);
+        if (unknown) {
+          last.error ??= "Integration result not recorded; retry the Task";
+          this.repository.saveExecution(last);
         }
+        this.settleTask(last, "done", unknown ? "failed" : last.taskOutcome);
       }
     }
   }
@@ -542,51 +602,65 @@ export class ExecutionScheduler {
     const active = this.repository
       .listExecutions()
       .filter((execution) => activeStates.includes(execution.status));
-    for (const work of this.repository.listWorks()) {
-      if (!openStates.includes(work.status)) continue;
-      const plan = plans.getPlan(work.id);
-      if (plan.tasks.length === 0) continue;
-      if (this.tasks?.mayStart && !this.tasks.mayStart(work, plan)) continue;
-      const taken = new Set(
-        active
-          .filter((execution) => execution.workId === work.id && execution.taskId)
-          .map((execution) => execution.taskId),
+    for (const work of this.repository.listWorks())
+      this.isolated("start Tasks", { workId: work.id }, () =>
+        this.startWorkTasks(work, plans, active, now),
       );
-      const exceeded = budgetExceeded(this.budgetOf(work), this.repository.listExecutions(work.id));
-      const decision = selectTasksToStart(
-        { ...plan, tasks: plan.tasks.filter((task) => !taken.has(task.id)) },
-        {
-          globalRunning: active.length,
-          globalCap: this.config.maxConcurrent,
-          workRunning: taken.size,
-          maxParallelTasks: this.resources.runsTasksInParallel(work)
-            ? (this.tasks?.maxParallel?.(work) ?? this.config.maxParallelTasks ?? 1)
-            : 1,
-          codexLeaseHeld: active.some((entry) => this.leaseFor(entry)?.runtime === "codex"),
-          runtimeOf: (task) => this.agentOf(work, task.id, true).runtime,
-          budgetExceeded: exceeded,
-        },
-      );
-      // A spent budget starts nothing; once the running Tasks are done the Work waits for the owner.
-      if (decision.needsAttention && taken.size === 0 && work.status !== "needs_attention") {
-        work.status = "needs_attention";
-        this.repository.saveWorkState(work);
-      }
-      const sequence = this.repository.listInputs(work.id).at(-1)?.sequence ?? 0;
-      for (const task of decision.start) {
-        const session = this.repository.getTaskSession(work.id, task.id);
-        const execution = this.queued(
-          work.id,
-          session.id,
-          sequence,
-          task.attempts + 1,
-          this.clock(),
-        );
-        execution.taskId = task.id;
-        this.repository.insertExecution(execution);
-        active.push(execution);
-        plans.moveTask(work.id, task.id, "running", now);
-      }
+  }
+  /** False when the execution's Work cannot be read: the claim still serialises the login. */
+  private holdsCodexLogin(execution: ScheduledExecution): boolean {
+    try {
+      return this.leaseFor(execution)?.runtime === "codex";
+    } catch (error) {
+      const ids = { workId: execution.workId, executionId: execution.id };
+      this.tickFailed("read login holder", ids, error);
+      return false;
+    }
+  }
+  /** The active list is shared by all Works, so the global limit counts what this tick already queued. */
+  private startWorkTasks(
+    work: Work,
+    plans: TaskPlanStore,
+    active: ScheduledExecution[],
+    now: string,
+  ): void {
+    if (!openStates.includes(work.status)) return;
+    const plan = plans.getPlan(work.id);
+    if (plan.tasks.length === 0) return;
+    if (this.tasks?.mayStart && !this.tasks.mayStart(work, plan)) return;
+    const taken = new Set(
+      active
+        .filter((execution) => execution.workId === work.id && execution.taskId)
+        .map((execution) => execution.taskId),
+    );
+    const exceeded = budgetExceeded(this.budgetOf(work), this.repository.listExecutions(work.id));
+    const decision = selectTasksToStart(
+      { ...plan, tasks: plan.tasks.filter((task) => !taken.has(task.id)) },
+      {
+        globalRunning: active.length,
+        globalCap: this.config.maxConcurrent,
+        workRunning: taken.size,
+        maxParallelTasks: this.resources.runsTasksInParallel(work)
+          ? (this.tasks?.maxParallel?.(work) ?? this.config.maxParallelTasks ?? 1)
+          : 1,
+        codexLeaseHeld: active.some((entry) => this.holdsCodexLogin(entry)),
+        runtimeOf: (task) => this.agentOf(work, task.id, true).runtime,
+        budgetExceeded: exceeded,
+      },
+    );
+    // A spent budget starts nothing; once the running Tasks are done the Work waits for the owner.
+    if (decision.needsAttention && taken.size === 0 && work.status !== "needs_attention") {
+      work.status = "needs_attention";
+      this.repository.saveWorkState(work);
+    }
+    const sequence = this.repository.listInputs(work.id).at(-1)?.sequence ?? 0;
+    for (const task of decision.start) {
+      const session = this.repository.getTaskSession(work.id, task.id);
+      const execution = this.queued(work.id, session.id, sequence, task.attempts + 1, this.clock());
+      execution.taskId = task.id;
+      this.repository.insertExecution(execution);
+      active.push(execution);
+      plans.moveTask(work.id, task.id, "running", now);
     }
   }
   /** A Task's context is its own prompt; any other execution gets the Work's input history. */
@@ -670,7 +744,9 @@ export class ExecutionScheduler {
         work.status = "waiting";
         this.repository.saveWorkState(work);
       }
-    } catch {
+    } catch (error) {
+      const ids = { workId: execution.workId, executionId: execution.id };
+      this.failures.failure("settle Task", ids, error);
       this.lastError = "Task status update requires reconciliation";
     }
   }
@@ -970,6 +1046,11 @@ export class ExecutionScheduler {
       run.cleanupFailed = true;
       this.lastError = "Execution compute cleanup requires reconciliation";
     }
+    // A typed error keeps its message on the execution; any other is replaced below, so record it here.
+    if (!(error instanceof ExecutionFailure || error instanceof EnvironmentError)) {
+      const ids = { workId: execution.workId, executionId: execution.id };
+      this.failures.failure("execution failed", ids, error);
+    }
     const failure =
       error instanceof ExecutionFailure
         ? error
@@ -1260,10 +1341,11 @@ export class ExecutionScheduler {
     }
   }
 
-  private launch(job: Promise<void>): void {
+  private launch(job: Promise<void>, ids: FailureIds = {}): void {
     this.jobs.add(job);
     void job
-      .catch(() => {
+      .catch((error) => {
+        this.failures.failure("background job", ids, error);
         this.lastError = "Execution persistence failed; lease recovery required";
       })
       .finally(() => this.jobs.delete(job));

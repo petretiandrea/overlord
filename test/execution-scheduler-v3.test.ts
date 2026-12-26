@@ -4,6 +4,8 @@ import { randomUUID } from "node:crypto";
 import {
   EnvironmentService,
   ExecutionScheduler,
+  createFailureLogger,
+  redactSecrets,
   IngestEvent,
   type TaskExecution,
   type TaskPlanStore,
@@ -35,6 +37,7 @@ function fixture(
   mode: "per_work" | "per_execution" = "per_work",
   overrides: Partial<ExecutionConfig> = {},
 ) {
+  const logged: string[] = [];
   let now = Date.now();
   const source = new MemoryIngestionRepository();
   const settings = config();
@@ -82,6 +85,10 @@ function fixture(
     randomUUID,
     executionConfig,
     () => now,
+    undefined,
+    undefined,
+    undefined,
+    createFailureLogger(["s3cr3t-value"], (line) => logged.push(line)),
   );
   const add = (text: string) =>
     repository.inputs.push({
@@ -101,6 +108,7 @@ function fixture(
     resources,
     scheduler,
     executionConfig,
+    logged,
     add,
     clock: () => now,
     advance: (milliseconds: number) => {
@@ -1262,4 +1270,100 @@ test("a succeeded Task with no recorded integration result is not done when Task
     await f.scheduler.close();
     await f.resources.close();
   }
+});
+
+/** A copy of the fixture's Work, queued behind it, with its own session and input. */
+function addWork(f: ReturnType<typeof fixture>, id: string) {
+  f.repository.works.set(id, { ...structuredClone(f.work), id });
+  f.repository.sessions.set(id, {
+    ...f.repository.getExecutionSession(f.work.id),
+    id: id + "-session",
+    workId: id,
+  });
+  const [input] = f.repository.listInputs(f.work.id);
+  f.repository.inputs.push({ ...input, id: randomUUID(), workId: id });
+}
+
+// The first fails while the input is queued, the second while the execution is claimed.
+for (const broken of ["getExecutionSession", "saveWorkState"] as const) {
+  test(`a Work whose ${broken} always throws does not stop the others; its cause is logged`, async () => {
+    const f = fixture();
+    try {
+      addWork(f, "healthy");
+      const original = f.repository[broken].bind(f.repository) as (value: unknown) => unknown;
+      Object.assign(f.repository, {
+        [broken]: (value: string | { id: string }) => {
+          if ((typeof value === "string" ? value : value.id) === f.work.id)
+            throw new Error("corrupt record token=s3cr3t-value");
+          return original(value);
+        },
+      });
+      await step(f.scheduler);
+      await step(f.scheduler);
+      assert.deepEqual(
+        f.repository.listExecutions("healthy").map((execution) => execution.status),
+        ["succeeded"],
+      );
+      assert.match(f.logged.join("\n"), new RegExp(`workId=${f.work.id}.*Error: corrupt record`));
+      assert.doesNotMatch(f.logged.join("\n"), /s3cr3t-value/);
+      assert.ok(f.scheduler.status().lastError);
+    } finally {
+      await f.scheduler.close();
+      await f.resources.close();
+    }
+  });
+}
+
+test("an untyped execution error is logged with its cause and without secrets", async () => {
+  const f = fixture();
+  try {
+    f.runtime.run = async () => {
+      throw new Error("backend exploded", { cause: new Error("socket s3cr3t-value closed") });
+    };
+    await step(f.scheduler);
+    const [execution] = f.repository.listExecutions();
+    assert.equal(execution.error, "Execution failed; review required");
+    const log = f.logged.join("\n");
+    assert.match(log, new RegExp(`executionId=${execution.id}: Error: backend exploded`));
+    assert.match(log, /Caused by: Error: socket \[REDACTED\] closed/);
+    assert.doesNotMatch(log, /s3cr3t-value/);
+  } finally {
+    await f.scheduler.close();
+    await f.resources.close();
+  }
+});
+
+test("redaction removes credential shapes the controller does not know by value", () => {
+  const jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJl";
+  for (const [text, secret] of [
+    ["push failed: ghs_abcdefghijklmnop", "ghs_abcdefghijklmnop"],
+    ["key sk-ant-oat01-abcdefghijkl rejected", "sk-ant-oat01-abcdefghijkl"],
+    ["Authorization: Bearer abcdefgh12345678", "abcdefgh12345678"],
+    ["clone https://x-access-token:hunter2hunter2@github.com/o/r", "hunter2hunter2"],
+    ['{"client_secret": "opaquevalue"}', "opaquevalue"],
+    [`refresh ${jwt} expired`, jwt],
+    [`Unexpected token 'o', "opaque-file-body" is not valid JSON`, "opaque-file-body"],
+  ]) {
+    const redacted = redactSecrets(text);
+    assert.ok(!redacted.includes(secret), redacted);
+    assert.ok(redacted.includes("[REDACTED]"), redacted);
+  }
+});
+
+test("an identical failure is written again only after five minutes", () => {
+  let now = 0;
+  const lines: string[] = [];
+  const logger = createFailureLogger(
+    [],
+    (line) => lines.push(line),
+    () => now,
+  );
+  const error = new Error("still broken");
+  const record = () => logger.failure("start Tasks", { workId: "w" }, error);
+  record();
+  record();
+  assert.equal(lines.length, 1);
+  now = 5 * 60_000;
+  record();
+  assert.equal(lines.length, 2);
 });

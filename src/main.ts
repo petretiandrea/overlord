@@ -4,6 +4,7 @@ import { createHash, randomUUID } from "node:crypto";
 import {
   EnvironmentService,
   ExecutionScheduler,
+  createFailureLogger,
   WorkRepositories,
   WorkReconciler,
   type AgentRunRequest,
@@ -516,6 +517,14 @@ let providerHost!: ProviderHost;
           requirementsDecision: (workId, revision) =>
             approvalStore.find(workId, "requirements", undefined, revision),
         }),
+        // Controller secrets taken from the environment are removed from the logged causes by value.
+        createFailureLogger(
+          Object.entries(process.env).flatMap(([name, value]) =>
+            /TOKEN|SECRET|PASSWORD|API_KEY|PRIVATE_KEY/.test(name) && value && value.length >= 8
+              ? [value]
+              : [],
+          ),
+        ),
       );
     }
   }

@@ -191,7 +191,8 @@ export class OutboxDelivery {
       execution.decision = `${execution.decision}; post-execution policy requires review`;
     }
   }
-  recover(): void {
+  /** A record that cannot be recovered is reported and does not stop the others. */
+  recover(failed: (record: OutboxRecord, error: unknown) => void): void {
     this.repository.transaction(() => {
       for (const record of this.repository.listOutbox()) {
         if (
@@ -200,14 +201,18 @@ export class OutboxDelivery {
           Date.parse(record.lease.expiresAt) > this.clock()
         )
           continue;
-        const safe =
-          this.publishers.get(record.action.integrationId)?.deliveryGuarantee === "idempotent";
-        record.status = safe ? "pending" : "needs_attention";
-        record.lease = null;
-        record.error = safe
-          ? "Interrupted idempotent delivery; retry pending"
-          : "Delivery outcome uncertain; automatic resend denied";
-        this.repository.saveOutbox(record);
+        try {
+          const safe =
+            this.publishers.get(record.action.integrationId)?.deliveryGuarantee === "idempotent";
+          record.status = safe ? "pending" : "needs_attention";
+          record.lease = null;
+          record.error = safe
+            ? "Interrupted idempotent delivery; retry pending"
+            : "Delivery outcome uncertain; automatic resend denied";
+          this.repository.saveOutbox(record);
+        } catch (error) {
+          failed(record, error);
+        }
       }
     });
   }
