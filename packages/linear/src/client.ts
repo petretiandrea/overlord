@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { LinearClient as SdkLinearClient } from "@linear/sdk";
+import { AgentActivitySignal, LinearClient as SdkLinearClient } from "@linear/sdk";
 import { issueContextQuery, parseIssueContext, renderIssueContext } from "./context.js";
 
 export interface LinearAgentEvent {
@@ -82,6 +82,18 @@ export function parseProjectCommentMention(payload: unknown): LinearProjectComme
 }
 
 export type LinearActivityType = "thought" | "action" | "elicitation" | "response" | "error";
+export interface LinearActivityOptions {
+  /** The tool an `action` names (for example "npm test"). */
+  action?: string;
+  /** Shown until the next activity replaces it; only `thought` and `action` can be. */
+  ephemeral?: boolean;
+  /** Choices Linear shows as buttons under an `elicitation`; picking one arrives as a normal prompt. */
+  select?: readonly { label: string; value: string }[];
+}
+export interface LinearPlanStep {
+  content: string;
+  status: "pending" | "inProgress" | "completed" | "canceled";
+}
 export interface LinearExternalUrl {
   label: string;
   url: string;
@@ -119,12 +131,66 @@ export class LinearClient {
     return this.sdk().client.request(query, variables);
   }
 
-  async createActivity(sessionId: string, type: LinearActivityType, body: string): Promise<void> {
+  /**
+   * One activity of the agent session. Linear derives the session's state from the last one: a `thought` or
+   * `action` keeps it working, an `elicitation` makes it wait for the person, a `response` completes it.
+   * An `action` names the tool (`options.action`) and puts what it works on in `body`.
+   */
+  async createActivity(
+    sessionId: string,
+    type: LinearActivityType,
+    body: string,
+    options: LinearActivityOptions = {},
+  ): Promise<void> {
     const result = await this.sdk().createAgentActivity({
       agentSessionId: sessionId,
-      content: type === "action" ? { type, action: "Agente", parameter: body } : { type, body },
+      content:
+        type === "action"
+          ? { type, action: options.action ?? "Working", parameter: body }
+          : { type, body },
+      ...(options.ephemeral && (type === "thought" || type === "action") && { ephemeral: true }),
+      ...(options.select && {
+        signal: AgentActivitySignal.Select,
+        signalMetadata: { options: options.select },
+      }),
     });
     if (!result.success) throw new Error("Linear agentActivityCreate failed");
+  }
+
+  /** The agent's plan as Linear shows it on the session; each call replaces the whole plan. */
+  async setSessionPlan(sessionId: string, steps: readonly LinearPlanStep[]): Promise<void> {
+    const result = await this.sdk().updateAgentSession(sessionId, {
+      plan: steps.map((step) => ({ content: step.content, status: step.status })),
+    });
+    if (!result.success) throw new Error("Linear agentSessionUpdate failed");
+  }
+
+  /**
+   * What Linear asks of an agent that starts on an issue: the issue moves to the team's first started state
+   * unless it is already started or finished, and the agent becomes its delegate when nobody is. Idempotent.
+   */
+  async startWork(issueId: string): Promise<{ moved: boolean; delegated: boolean }> {
+    const sdk = this.sdk();
+    const issue = await sdk.issue(issueId);
+    const state = await issue.state;
+    const delegate = await issue.delegate;
+    const update: { stateId?: string; delegateId?: string } = {};
+    if (!state || !["started", "completed", "canceled"].includes(state.type)) {
+      const started = await sdk.workflowStates({
+        filter: { team: { id: { eq: issue.teamId } }, type: { eq: "started" } },
+        first: 50,
+      });
+      const first = [...started.nodes].sort((a, b) => a.position - b.position)[0];
+      if (first) update.stateId = first.id;
+    }
+    if (!delegate) {
+      const viewer = await sdk.viewer;
+      if (viewer?.id) update.delegateId = viewer.id;
+    }
+    if (!update.stateId && !update.delegateId) return { moved: false, delegated: false };
+    const result = await sdk.updateIssue(issueId, update);
+    if (!result.success) throw new Error("Linear issueUpdate failed");
+    return { moved: !!update.stateId, delegated: !!update.delegateId };
   }
 
   async addSessionExternalUrl(sessionId: string, external: LinearExternalUrl): Promise<void> {

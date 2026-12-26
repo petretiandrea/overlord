@@ -18,11 +18,20 @@ export class LinearExecutionPublisher implements ExternalActionPublisher {
         | "createProjectComment"
         | "updateWorkIssue"
         | "attachIssueUrl"
+        | "addSessionExternalUrl"
+        | "setSessionPlan"
       >
     >,
   ) {}
   supports(kind: string) {
-    return ["resource.comment", "resource.link", "resource.update"].includes(kind);
+    return [
+      "resource.comment",
+      "resource.link",
+      "resource.update",
+      "session.plan",
+      "session.ask",
+      "session.status",
+    ].includes(kind);
   }
   async publish(action: ExternalAction, signal: AbortSignal) {
     signal.throwIfAborted();
@@ -54,11 +63,16 @@ export class LinearExecutionPublisher implements ExternalActionPublisher {
         "policy_denied",
         "Linear reply outcome uncertain; inspect provider before retry",
       );
-    if (action.kind === "resource.link") {
+    if (action.kind.startsWith("session.")) {
+      await this.publishSession(action, client);
+    } else if (action.kind === "resource.link") {
       const { url, title } = action.attributes;
       if (!url || new URL(url).protocol !== "https:" || !title)
         throw new ExecutionFailure("policy_denied", "HTTPS link and title required");
       await client.attachIssueUrl(action.target.id, title, url);
+      // Linear shows a pull request linked to the session as the work's result.
+      const sessionId = this.store.latestExecutionSession(this.organizationId, action.target.id);
+      if (sessionId) await client.addSessionExternalUrl(sessionId, { label: title, url });
     } else if (action.kind === "resource.update") {
       const { title, description, stateId } = action.attributes;
       if (title === undefined && description === undefined && stateId === undefined)
@@ -91,4 +105,47 @@ export class LinearExecutionPublisher implements ExternalActionPublisher {
     this.store.completeExecutionReply(action.id);
     return { externalId: action.id };
   }
+
+  /**
+   * What the platform tells the person on the session itself: the plan as Linear shows it, a question that makes
+   * the session wait for them, and what the agent is doing right now. Without a session (the Work started from a
+   * comment) a question is a comment, and the rest has nowhere to go.
+   */
+  private async publishSession(
+    action: ExternalAction,
+    client: Awaited<ReturnType<LinearExecutionPublisher["client"]>>,
+  ) {
+    const sessionId = this.store.latestExecutionSession(this.organizationId, action.target.id);
+    const { body = "", steps, options, tool } = action.attributes;
+    if (action.kind === "session.plan") {
+      if (sessionId) await client.setSessionPlan(sessionId, parseList(steps, "steps"));
+    } else if (action.kind === "session.ask") {
+      if (sessionId)
+        await client.createActivity(sessionId, "elicitation", body, {
+          select: parseList(options, "options"),
+        });
+      else await client.createIssueCommentWithId(uuidOf(action.id), action.target.id, body);
+    } else if (sessionId) {
+      await client.createActivity(sessionId, tool ? "action" : "thought", body, {
+        ephemeral: true,
+        ...(tool && { action: tool }),
+      });
+    }
+  }
+}
+
+/** A comment id has to be a UUID; a platform message keyed by text gets the same one every time. */
+function uuidOf(key: string): string {
+  const hex = createHash("sha256").update(key).digest("hex");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+}
+
+function parseList<T = never>(text: string | undefined, name: string): T[] {
+  try {
+    const value: unknown = JSON.parse(text ?? "[]");
+    if (Array.isArray(value)) return value as T[];
+  } catch {
+    // reported below
+  }
+  throw new ExecutionFailure("policy_denied", `Invalid Linear session ${name}`);
 }

@@ -65,6 +65,7 @@ import { approvalCommandHandler } from "./approval-commands.js";
 import { planAgentProblem } from "./task-agents.js";
 import { RegistryInstructions, registryPlaybooks, taskAgent } from "./registry-agents.js";
 import { ApprovalReminders } from "./approval-reminders.js";
+import { WorkStatusSync } from "./work-status-sync.js";
 import { AgentStore, run } from "@overlord/core";
 import { createOverlordServer } from "./server.js";
 import { DockerExecutionBackend } from "@overlord/docker";
@@ -733,8 +734,24 @@ const reminders = new ApprovalReminders({
 const reminderTimer = setInterval(() => void reminders.tick().catch(() => {}), 10 * 60 * 1000);
 reminderTimer.unref();
 
+// What a tracker shows on the Work's conversation: the plan, the question when a step needs the owner, a sign of life.
+const statusSync = new WorkStatusSync({
+  openWorks: () =>
+    environmentRepository
+      .listWorks()
+      .filter((entry) => ["open", "in_progress", "waiting"].includes(entry.status)),
+  plan: (workId) => taskPlans.getPlan(workId),
+  awaiting: (entry) => awaitingSteps(planView(), entry),
+  executions: (workId) => environmentRepository.listExecutions(workId),
+  publisher: (integrationId) => publishers.get(integrationId),
+  enabled: () => activeSettings.execution.allowedCredentials.includes("linear.write"),
+});
+const statusTimer = setInterval(() => void statusSync.tick().catch(() => {}), 15 * 1000);
+statusTimer.unref();
+
 async function shutdown() {
   clearInterval(reminderTimer);
+  clearInterval(statusTimer);
   stopProviders();
   await close();
   environmentRepository.close();
