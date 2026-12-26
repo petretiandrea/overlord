@@ -1,4 +1,6 @@
 import Database from "better-sqlite3";
+import { migrate } from "./sqlite-migrations.js";
+import { EXECUTION_MIGRATIONS } from "./sqlite-schema.js";
 import type { IngestionRepository } from "../application/ingest.js";
 import type {
   ExternalResourceRef,
@@ -17,43 +19,7 @@ export class SqliteIngestionRepository implements IngestionRepository {
     this.db.pragma("journal_mode = WAL");
     this.db.pragma("foreign_keys = ON");
     this.db.pragma("busy_timeout = 5000");
-    this.db.exec(`
-      CREATE TABLE IF NOT EXISTS orchestration_payloads (
-        reference TEXT PRIMARY KEY,
-        payload TEXT NOT NULL
-      );
-      CREATE TABLE IF NOT EXISTS orchestration_works (
-        id TEXT PRIMARY KEY,
-        integration_id TEXT NOT NULL,
-        provider TEXT NOT NULL,
-        resource_type TEXT NOT NULL,
-        resource_id TEXT NOT NULL,
-        snapshot TEXT NOT NULL,
-        UNIQUE(integration_id, provider, resource_type, resource_id)
-      );
-      CREATE TABLE IF NOT EXISTS orchestration_inbox (
-        id TEXT PRIMARY KEY,
-        integration_id TEXT NOT NULL,
-        provider TEXT NOT NULL,
-        provider_event_id TEXT NOT NULL,
-        work_id TEXT REFERENCES orchestration_works(id),
-        record TEXT NOT NULL,
-        UNIQUE(integration_id, provider, provider_event_id)
-      );
-      CREATE TABLE IF NOT EXISTS orchestration_sessions (
-        id TEXT PRIMARY KEY,
-        work_id TEXT NOT NULL UNIQUE REFERENCES orchestration_works(id),
-        record TEXT NOT NULL
-      );
-      CREATE TABLE IF NOT EXISTS orchestration_inputs (
-        id TEXT PRIMARY KEY,
-        work_id TEXT NOT NULL REFERENCES orchestration_works(id),
-        event_id TEXT NOT NULL UNIQUE REFERENCES orchestration_inbox(id),
-        sequence INTEGER NOT NULL,
-        record TEXT NOT NULL,
-        UNIQUE(work_id, sequence)
-      );
-    `);
+    migrate(this.db, EXECUTION_MIGRATIONS);
   }
 
   transaction<T>(operation: () => T): T {

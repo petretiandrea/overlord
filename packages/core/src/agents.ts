@@ -1,4 +1,6 @@
 import Database from "better-sqlite3";
+import { migrate } from "./adapters/sqlite-migrations.js";
+import { EXECUTION_MIGRATIONS } from "./adapters/sqlite-schema.js";
 import { randomUUID } from "node:crypto";
 export interface AgentProfile {
   id: string;
@@ -18,9 +20,7 @@ export class AgentStore {
     this.db = new Database(path);
     this.db.pragma("journal_mode = WAL");
     this.db.pragma("busy_timeout = 5000");
-    this.db.exec(
-      "CREATE TABLE IF NOT EXISTS agent_profiles (id TEXT PRIMARY KEY, record TEXT NOT NULL)",
-    );
+    migrate(this.db, EXECUTION_MIGRATIONS);
     if (!this.getAgent("default"))
       this.saveAgent({
         id: "default",

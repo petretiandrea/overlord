@@ -1,4 +1,6 @@
 import Database from "better-sqlite3";
+import { migrate } from "./sqlite-migrations.js";
+import { EXECUTION_MIGRATIONS } from "./sqlite-schema.js";
 import { isDeepStrictEqual } from "node:util";
 import { EnvironmentError } from "../domain/environment-policy.js";
 
@@ -26,16 +28,7 @@ export class SqliteSettingsRepository {
     this.db = new Database(path);
     this.db.pragma("journal_mode = WAL");
     this.db.pragma("busy_timeout = 5000");
-    this.db.exec(`
-      CREATE TABLE IF NOT EXISTS settings_sections (
-        section TEXT PRIMARY KEY, version INTEGER NOT NULL, value TEXT NOT NULL, updated_at TEXT NOT NULL
-      );
-      CREATE TABLE IF NOT EXISTS settings_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS settings_audit (
-        id INTEGER PRIMARY KEY AUTOINCREMENT, section TEXT NOT NULL, version INTEGER NOT NULL,
-        revision INTEGER NOT NULL, before TEXT, after TEXT NOT NULL, at TEXT NOT NULL
-      );
-    `);
+    migrate(this.db, EXECUTION_MIGRATIONS);
   }
 
   isEmpty(): boolean {

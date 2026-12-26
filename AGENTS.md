@@ -40,7 +40,9 @@ More: [package boundaries](docs/package-boundaries.md), [implemented design](doc
   the controller while executions are active.
 - Do not run Prettier on Go templates under `charts/`.
 - Tests never call real AI or publish to Linear/GitHub. Do not weaken or skip tests to get green.
-- A new project: no migration or back-compat layers with the old engine.
+- No migration or back-compat layers with the old engine. Upgrades between releases of this engine must keep
+  existing data (ADR 0026): change a database only with a new step at the end of its migration list
+  (`EXECUTION_MIGRATIONS`, `STATE_MIGRATIONS`), never by editing a released step.
 
 ## Commands
 

@@ -19,7 +19,7 @@ Operational constraints and lessons for continuing work; it is not a user guide 
 - Proceed autonomously on authorized activities; avoid repeated requests for confirmation.
 - The application must always be usable via Docker Compose.
 - Single engine for manual jobs and Linear. Do not reintroduce routing or deliveries in parallel; Bindings were replaced by Profiles and Intake rules (ADR 0017).
-- New project: no migrations or backward-compatibility layers with the old engine.
+- No migrations or backward-compatibility layers with the old engine; upgrades of this engine migrate (ADR 0026).
 - Agent and workspace are not tied to a repository. Each Work can use zero, one or more repositories.
 - The agent must be able to complete requested actions through tools, without replying "wait for Overlord/outbox".
 - Git identity of new commits: the GitHub App, not a human user or a generic identity.

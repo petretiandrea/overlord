@@ -22,7 +22,7 @@ import { FakeRuntime } from "./executions.js";
 
 export async function fixture(executionOverrides: Record<string, unknown> = {}) {
   const directory = await mkdtemp(join(tmpdir(), "overlord-single-"));
-  const database = join(directory, "state.db");
+  const database = join(directory, "execution.db");
   const path = join(directory, "orchestration.json");
   const raw = config();
   raw.agents[0].runtime = "runtime-x";
@@ -61,7 +61,7 @@ export async function fixture(executionOverrides: Record<string, unknown> = {}) 
   const configuration = DatabaseConfigurationStore.open(database, settings);
   const repository = new SqliteExecutionRepository(database);
   const store = new AgentStore(database);
-  const linearStore = new LinearStore(database);
+  const linearStore = new LinearStore(join(directory, "state.db"));
   const files = new DirectoryWorkspaces(join(directory, "files"), join(directory, "archives"));
   const resources = new EnvironmentService(
     repository,

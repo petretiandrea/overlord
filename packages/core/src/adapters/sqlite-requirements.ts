@@ -1,4 +1,6 @@
 import Database from "better-sqlite3";
+import { migrate } from "./sqlite-migrations.js";
+import { EXECUTION_MIGRATIONS } from "./sqlite-schema.js";
 import {
   proposeRequirements,
   updateRequirement,
@@ -19,12 +21,7 @@ export class SqliteRequirementRepository {
     this.db = new Database(path);
     this.db.pragma("journal_mode = WAL");
     this.db.pragma("busy_timeout = 5000");
-    this.db.exec(`
-      CREATE TABLE IF NOT EXISTS orchestration_requirements (
-        work_id TEXT NOT NULL, id TEXT NOT NULL, position INTEGER NOT NULL, record TEXT NOT NULL,
-        PRIMARY KEY (work_id, id)
-      );
-    `);
+    migrate(this.db, EXECUTION_MIGRATIONS);
   }
 
   list(workId: string): Requirement[] {

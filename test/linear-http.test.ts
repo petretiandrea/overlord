@@ -85,7 +85,7 @@ test("official MCP authenticates as installed App, refreshes token and restricts
 test("Linear accepts signed fresh payload durably, deduplicates and exposes no mapping API", async () => {
   const directory = await mkdtemp(join(tmpdir(), "overlord-linear-http-"));
   const db = join(directory, "state.db");
-  const agents = new AgentStore(db);
+  const agents = new AgentStore(join(directory, "execution.db"));
   const ledger = new LinearStore(db);
   let calls = 0;
   const intake: LinearIntake = {
