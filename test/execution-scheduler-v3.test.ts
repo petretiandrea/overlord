@@ -193,6 +193,24 @@ test("without native resume and after fresh compute, rehydration preserves origi
   }
 });
 
+test("a Work over the context limit rehydrates, runs and records what was left out", async () => {
+  const f = fixture("per_work", { contextMaxChars: 4000 });
+  try {
+    f.runtime.run = async () => ({ output: "r".repeat(64000), handle: null });
+    await step(f.scheduler);
+    f.add("second input");
+    await step(f.scheduler);
+    const second = f.repository.listExecutions()[1];
+    assert.equal(second.status, "succeeded");
+    assert.match(f.runtime.calls[1].request.context, /second input/);
+    assert.match(f.runtime.calls[1].request.context, /RESULT 1 \(shortened\)/);
+    assert.match(second.decision!, /history: shortened RESULT 1$/);
+  } finally {
+    await f.scheduler.close();
+    await f.resources.close();
+  }
+});
+
 test("new input during running turn remains queued for next execution", async () => {
   const f = fixture();
   let complete!: () => void;
@@ -369,14 +387,14 @@ test("expired execution lease stops old compute and parks uncertain work rather 
   }
 });
 
-test("context policy rejects overflow without silently dropping original requirements", async () => {
+test("a request over the context limit runs with its original requirements complete", async () => {
   const f = fixture();
   f.repository.inputs[0].input = "x".repeat(70000);
   try {
     await step(f.scheduler);
-    assert.equal(f.runtime.calls.length, 0);
-    assert.match(f.repository.listExecutions()[0].error!, /context exceeds/);
-    assert.equal(f.repository.getExecutionSession(f.work.id).consumedThrough, 0);
+    assert.ok(f.runtime.calls[0].request.context.includes("x".repeat(70000)));
+    assert.equal(f.repository.listExecutions()[0].status, "succeeded");
+    assert.equal(f.repository.getExecutionSession(f.work.id).consumedThrough, 1);
   } finally {
     await f.scheduler.close();
     await f.resources.close();
@@ -444,6 +462,31 @@ test("native handle rejected before invocation falls back to full rehydration in
     assert.equal(f.repository.listExecutions()[1].continuity, "rehydrate");
     assert.match(f.runtime.calls[1].request.context, /Fix bug/);
     assert.match(f.runtime.calls[1].request.context, /new requirements/);
+    assert.doesNotMatch(f.repository.listExecutions()[1].decision!, /history:/);
+  } finally {
+    await f.scheduler.close();
+    await f.resources.close();
+  }
+});
+
+test("a rejected native handle records what the rehydrated history left out", async () => {
+  const f = fixture("per_work", { contextMaxChars: 4000 });
+  try {
+    f.runtime.run = async () => ({
+      output: "r".repeat(64000),
+      handle: { namespace: "runtime-x", value: "session-1" },
+    });
+    await step(f.scheduler);
+    f.add("new requirements");
+    f.runtime.resume = async () => {
+      throw new SessionUnavailable();
+    };
+    f.runtime.run = undefined;
+    await step(f.scheduler);
+    assert.match(
+      f.repository.listExecutions()[1].decision!,
+      /^Native handle rejected.*history: shortened RESULT 1$/,
+    );
   } finally {
     await f.scheduler.close();
     await f.resources.close();

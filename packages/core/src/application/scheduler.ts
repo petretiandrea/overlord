@@ -1,3 +1,4 @@
+import type { BuiltContext } from "../domain/context-window.js";
 import {
   ConfiguredPostExecution,
   DurableContext,
@@ -137,6 +138,8 @@ export interface TaskPlanStore {
 }
 const activeStates = ["queued", "provisioning", "running"];
 const openStates = ["open", "in_progress", "waiting"];
+/** Appended to an execution's decision when its prompt does not carry the whole history. */
+const historyNote = ({ omitted }: BuiltContext) => (omitted ? `; history: ${omitted}` : "");
 
 /** Durable FIFO scheduling. Technology-specific invocation and delivery remain adapters. */
 /** What one execution call shares with the pieces `execute` is split into. */
@@ -670,12 +673,12 @@ export class ExecutionScheduler {
     resuming: boolean,
     consumedThrough: number,
     worktrees: readonly TaskWorktree[] = [],
-  ): string {
+  ): BuiltContext {
     const plans = this.tasks?.plans;
     if (execution.taskId && this.tasks && plans) {
       const plan = plans.getPlan(work.id);
       const task = plan.tasks.find((candidate) => candidate.id === execution.taskId);
-      if (task) return this.tasks.context(work, task, plan, worktrees);
+      if (task) return { text: this.tasks.context(work, task, plan, worktrees), omitted: null };
     }
     return this.policies.context.build(
       this.repository.listInputs(work.id),
@@ -952,7 +955,8 @@ export class ExecutionScheduler {
         handle: null,
         handleEnvironmentId: null,
       } as ExecutionSession;
-      request.context = this.contextOf(work, execution, false, session.consumedThrough, worktrees);
+      const rebuilt = this.contextOf(work, execution, false, session.consumedThrough, worktrees);
+      request.context = rebuilt.text;
       signal.throwIfAborted();
       if (
         !this.repository.withExecutionClaim(execution.id, owner, this.clock(), () => {
@@ -963,7 +967,7 @@ export class ExecutionScheduler {
           )
             throw new ExecutionFailure("policy_denied", "Execution canceled before rehydration");
           current.continuity = "rehydrate";
-          current.decision = `Native handle rejected; rehydrate inputs through ${execution.inputWatermark}`;
+          current.decision = `Native handle rejected; rehydrate inputs through ${execution.inputWatermark}${historyNote(rebuilt)}`;
           this.repository.saveExecution(current);
         })
       )
@@ -1228,13 +1232,14 @@ export class ExecutionScheduler {
         prepared.environment.id,
         valid,
       );
-      request.context = this.contextOf(
+      const context = this.contextOf(
         work,
         execution,
         continuity === "resume",
         session.consumedThrough,
         worktrees,
       );
+      request.context = context.text;
       if (
         !this.repository.withExecutionClaim(execution.id, owner, this.clock(), () => {
           const current = this.repository.getExecution(execution.id)!;
@@ -1249,7 +1254,7 @@ export class ExecutionScheduler {
           current.status = "running";
           current.environmentInstanceId = prepared.environment.id;
           current.continuity = continuity;
-          current.decision = `${continuity}; input=${execution.inputWatermark}; context_chars=${request.context.length}`;
+          current.decision = `${continuity}; input=${execution.inputWatermark}; context_chars=${context.text.length}${historyNote(context)}`;
           this.repository.saveExecution(current);
         })
       )
