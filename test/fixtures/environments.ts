@@ -235,6 +235,10 @@ export class MemoryEnvironmentRepository implements EnvironmentRepository {
     this.guard(lease, now);
     this.workspaces.set(workspace.workId, structuredClone(workspace));
   }
+  deleteWorkspaceInstance(workspace: WorkspaceInstance, lease: EnvironmentLease, now: number) {
+    this.guard(lease, now);
+    this.workspaces.delete(workspace.workId);
+  }
   listEnvironments(workId?: string) {
     return structuredClone(
       [...this.environments.values()].filter(

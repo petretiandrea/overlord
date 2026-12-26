@@ -22,6 +22,8 @@ export interface EnvironmentRepository {
   getWorkspaceInstance(workId: string, taskId?: string): WorkspaceInstance | null;
   saveWorkspaceInstance(workspace: WorkspaceInstance, lease: EnvironmentLease, now: number): void;
   updateWorkspaceInstance(workspace: WorkspaceInstance, lease: EnvironmentLease, now: number): void;
+  /** Forgets a released workspace, so that reopening the Work materializes a new one. */
+  deleteWorkspaceInstance(workspace: WorkspaceInstance, lease: EnvironmentLease, now: number): void;
   claimPersistentScope(scope: PersistentScope): boolean;
   listPersistentScopes(): PersistentScope[];
   deletePersistentScope(scope: PersistentScope, lease: EnvironmentLease, now: number): void;

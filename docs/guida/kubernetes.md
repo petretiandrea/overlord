@@ -239,10 +239,11 @@ interrupted. `helm upgrade` avoids this limit.
 
 ## Cleaning up archived PVCs
 
-Every Work has a PVC. When the workspace is archived (by retention or from the UI) the PVC is only
-labeled `overlord.io/archived=true`: **there is no automatic cleanup**, the controller does not have
-permission to list or delete them. Archived PVCs count towards the
-`agents.quota.persistentvolumeclaims` quota and take up storage. They must be removed by hand:
+Every Work has a PVC. With `workspaceRetention.enabled` (console: Settings → Workspaces) a closed Work's workspace is
+archived after `archiveAfterMs` (the PVC is labeled `overlord.io/archived=true`) and **deleted after
+`releaseAfterMs`** (default 7 days after the Work closed; ADR 0025). The controller can delete a PVC but not list them,
+and only deletes one that is archived. Until retention is on, or for a PVC that was archived by hand, the PVC counts
+towards the `agents.quota.persistentvolumeclaims` and `agents.quota.storage` quotas and can be removed by hand:
 
 ```sh
 kubectl -n overlord-agents get pvc -l overlord.io/archived=true

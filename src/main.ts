@@ -309,7 +309,10 @@ let providerHost!: ProviderHost;
       undefined,
       undefined,
       undefined,
-      new ArchiveClosedWorkspaces(settings.workspaceRetention.archiveAfterMs),
+      new ArchiveClosedWorkspaces(
+        settings.workspaceRetention.archiveAfterMs,
+        settings.workspaceRetention.releaseAfterMs,
+      ),
     );
     const checkouts = new GitCheckouts(
       (executionId, command, signal) => {

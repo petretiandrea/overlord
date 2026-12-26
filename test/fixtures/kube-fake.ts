@@ -128,6 +128,10 @@ export class FakeKube implements KubeApi {
       if (value === null) delete pvc.metadata.labels[key];
       else pvc.metadata.labels[key] = value;
   }
+  async deletePvc(name: string) {
+    this.calls.push("deletePvc");
+    this.pvcs.delete(name);
+  }
   async listResourceQuotas() {
     return this.quotas;
   }

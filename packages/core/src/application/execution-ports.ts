@@ -155,6 +155,12 @@ export interface WorkspaceManager {
     workspace: WorkspaceInstance,
     signal: AbortSignal,
   ): Promise<WorkspaceInstance>;
+  /**
+   * Frees the storage of an archived workspace for good (ADR 0024). Absent means the provider keeps archived
+   * workspaces until an operator removes them. An absent workspace is not an error; one that is not archived
+   * is never touched.
+   */
+  release?(work: Work, workspace: WorkspaceInstance, signal: AbortSignal): Promise<void>;
 }
 
 export type DeliveryVerification =

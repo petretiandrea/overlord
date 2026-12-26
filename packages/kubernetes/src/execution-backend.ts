@@ -65,8 +65,11 @@ export const requiredAccess: AccessAttributes[] = [
   ...["create", "get", "list", "delete"].map((verb) => ({ verb, resource: "pods" })),
   ...["create", "get"].map((verb) => ({ verb, resource: "pods", subresource: "exec" })),
   ...["create", "get", "list", "patch", "delete"].map((verb) => ({ verb, resource: "secrets" })),
-  // Workspace PVCs: created and relabelled, never listed or deleted (ADR 0012).
-  ...["create", "get", "patch"].map((verb) => ({ verb, resource: "persistentvolumeclaims" })),
+  // Workspace PVCs: created, relabelled and, once archived, deleted; never listed (ADR 0012, 0024).
+  ...["create", "get", "patch", "delete"].map((verb) => ({
+    verb,
+    resource: "persistentvolumeclaims",
+  })),
   // Read-only: tells a Pod that never fits the quota from one that has to wait.
   ...["get", "list"].map((verb) => ({ verb, resource: "resourcequotas" })),
 ];

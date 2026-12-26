@@ -283,9 +283,31 @@ export interface WorkspaceRetentionPolicy {
     hasLiveCompute: boolean,
     now: number,
   ): { archive: boolean; reason: string };
+  release(
+    work: Work,
+    workspace: WorkspaceInstance,
+    hasLiveCompute: boolean,
+    now: number,
+  ): { release: boolean; reason: string };
 }
 export class ArchiveClosedWorkspaces implements WorkspaceRetentionPolicy {
-  constructor(private readonly archiveAfterMs = 48 * 60 * 60000) {}
+  constructor(
+    private readonly archiveAfterMs = 48 * 60 * 60000,
+    private readonly releaseAfterMs = 7 * 24 * 60 * 60000,
+  ) {}
+  /** An archived workspace of a closed Work is freed once the Work has been closed for long enough. */
+  release(work: Work, workspace: WorkspaceInstance, hasLiveCompute: boolean, now: number) {
+    if (!workspace.artifactRef && workspace.state !== "archived")
+      return { release: false, reason: "Workspace not archived" };
+    if (!["completed", "canceled"].includes(work.status) || !work.closedAt)
+      return { release: false, reason: "Work open or closure time unavailable" };
+    if (hasLiveCompute)
+      return { release: false, reason: "Live compute still references workspace" };
+    const closed = Date.parse(work.closedAt);
+    return Number.isFinite(closed) && now - closed >= this.releaseAfterMs
+      ? { release: true, reason: "Closed Work exceeded configured workspace release time" }
+      : { release: false, reason: "Within release period" };
+  }
   decide(work: Work, workspace: WorkspaceInstance, hasLiveCompute: boolean, now: number) {
     if (workspace.artifactRef || workspace.state === "archived")
       return { archive: false, reason: "Workspace already archived" };
