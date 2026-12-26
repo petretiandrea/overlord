@@ -124,7 +124,7 @@ export class WorkTools {
     private readonly linear: (work: Work) => Promise<IssueClient>,
     private readonly checks?: EnvironmentChecks,
     /** Why publishing (push, PR, GitHub credentials) may not happen for this Work now (`publish` step), or null. */
-    private readonly publishBlocked?: (work: Work) => string | null,
+    private readonly publishBlocked?: (work: Work, repository?: string) => string | null,
     private readonly knowledge?: KnowledgeStore,
     private readonly publication?: (
       executionId: string,
@@ -136,7 +136,7 @@ export class WorkTools {
     /** Why an edit may not assign these agents to Tasks (registry and Profile), or null. */
     private readonly agentProblem?: (operations: PlanOperation[], work: Work) => string | null,
     /** Why the `pr` step may not run for this Work now (ADR 0016), or null. */
-    private readonly prBlocked?: (work: Work) => string | null,
+    private readonly prBlocked?: (work: Work, repository?: string) => string | null,
   ) {}
   list(_work: Work): ExecutionTool[] {
     return [
@@ -327,7 +327,8 @@ export class WorkTools {
         ?.repositories?.find((item) => item.id === checkoutId);
       if (!found || found.status !== "ready") throw new Error("Checkout not ready");
       let checkout: RepositoryCheckout = found;
-      const blocked = this.publishBlocked?.(work) ?? this.prBlocked?.(work);
+      const blocked =
+        this.publishBlocked?.(work, found.fullName) ?? this.prBlocked?.(work, found.fullName);
       if (blocked) throw new Error(blocked);
       // The agent pushes natively; Overlord only confirms the remote branch equals HEAD
       // and that every new commit is authored and committed by the App bot.

@@ -27,9 +27,13 @@ including manual starts that never pass through a Linear rule.
 3. **Agent per Task, not per route.** The route no longer fixes an agent. A Task uses the agent the plan
    proposes (ADR 0019), restricted to the Profile's allowed agents; with none proposed it uses the
    coordinator.
-4. **Environment follows the repository.** A Task uses the environment (Blueprint) of the repository it
-   touches; the Profile supplies the default. For a Task that touches several repositories, the first
-   checkout's environment applies unless the plan names another.
+4. **Environment follows the repository.** A Work has one environment, chosen when it is routed: the
+   environment override of its reference repositories, else the Profile default.
+   - Overrides that disagree make the event unroutable. A repository without an override accepts any.
+   - A manual start that names an environment other than the one a reference repository requires is
+     refused.
+   - A repository attached during the Work that requires another environment is refused: the owner starts
+     a new Work with it as a reference repository.
 5. **Workspace is not chosen.** Workspaces are an execution detail (ADR 0015); the Profile does not
    name one.
 6. **Snapshot versus live.** At start the Work records the Profile id and version it uses. Autonomy and

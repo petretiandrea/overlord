@@ -279,6 +279,10 @@ export class ExecutionScheduler {
           undefined,
           config.integrations.find((integration) => integration.id === work.integrationId)
             ?.answerInPlace,
+          [
+            ...(work.route.repositoryHints ?? []),
+            ...(this.resources.workspace(workId)?.repositories ?? []).map((item) => item.fullName),
+          ],
         );
         if (decision.outcome !== "routed")
           throw new EnvironmentError("policy_denied", decision.reason);
@@ -291,7 +295,7 @@ export class ExecutionScheduler {
             "Existing checkout requires separate workspace migration",
           );
         const previous = structuredClone(work.route);
-        work.route = decision.route;
+        work.route = { ...decision.route, repositoryHints: previous.repositoryHints };
         if (["failed", "needs_attention"].includes(work.status)) work.status = "waiting";
         const session = this.repository.getExecutionSession(workId);
         session.runtime = work.route.agent.runtime;

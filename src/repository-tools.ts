@@ -21,7 +21,7 @@ export function repositoryTools(
     ): Promise<{ token: string; expiresAt: number; revoke?: () => Promise<void> } | null>;
   },
   checks?: EnvironmentChecks,
-  publishBlocked?: (work: Work) => string | null,
+  publishBlocked?: (work: Work, repository?: string) => string | null,
 ) {
   const tokens = new Map<
     string,
@@ -118,7 +118,7 @@ export function repositoryTools(
         repository
           .getWorkspaceInstance(work.id)
           ?.repositories?.find((item) => item.fullName.toLowerCase() === selection.toLowerCase());
-      const blocked = work ? publishBlocked?.(work) : null;
+      const blocked = publishBlocked?.(work, checkout ? checkout.fullName : undefined);
       if (blocked) {
         res.status(403).json({ error: blocked });
         return;

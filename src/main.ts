@@ -20,7 +20,6 @@ import {
   PROFILE_DEFAULTS,
   resolveMode,
   ScopedCredentials,
-  type Work,
 } from "@overlord/core/domain";
 import { DirectoryWorkspaces } from "@overlord/core/adapters/directory-workspaces";
 import { UnifiedWorkService, unifiedWorkHttp } from "./unified-work.js";
@@ -59,7 +58,8 @@ import { GitCheckouts } from "@overlord/core/adapters/git-checkouts";
 import { repositoryTools } from "./repository-tools.js";
 import { WorkTools } from "./work-tools.js";
 import { EnvironmentChecks } from "./checks.js";
-import { stepBlocked, stepMode } from "./approval.js";
+import { stepMode } from "./approval.js";
+import { repositoryPolicy } from "./repository-policy.js";
 import { awaitingSteps, workPlanHttp, type PlanViewOptions } from "./work-plan-http.js";
 import { approvalCommandHandler } from "./approval-commands.js";
 import { planAgentProblem } from "./task-agents.js";
@@ -326,25 +326,20 @@ let providerHost!: ProviderHost;
         return githubAuth.lease(repository, { permissions: { contents: "read" } });
       },
     );
+    const policy = repositoryPolicy({ profiles: profileStore, approvals: approvalStore });
     const repositories = new WorkRepositories(
       executions,
       resources,
       { list: () => githubAuth.listRepositories() },
       checkouts,
       (value) => createHash("sha256").update(value).digest("hex"),
+      (work, repository) => policy.checkoutRefused(work, repository),
     );
     const checks = new EnvironmentChecks(
       executions,
       resources,
       (work) => liveProfilePolicies(profileStore, work)?.requireVerification ?? false,
     );
-    // Publishing (push, PR, GitHub credentials) follows the `publish` step of the Work's Profile (ADR 0016).
-    const publishBlocked = (entry: Work) =>
-      stepBlocked(
-        "publish",
-        stepMode("publish", liveProfilePolicies(profileStore, entry)?.autonomy),
-        approvalStore.find(entry.id, "publish"),
-      );
     tools = repositoryTools(
       executions,
       repositories,
@@ -370,7 +365,7 @@ let providerHost!: ProviderHost;
           );
         },
         checks,
-        publishBlocked,
+        policy.publishBlocked,
         knowledge,
         (executionId, checkoutId, signal) =>
           repositories.confirmPublished(executionId, checkoutId, signal),
@@ -380,12 +375,7 @@ let providerHost!: ProviderHost;
           planAgentProblem(operations, work, registryStore, (entry) =>
             profileStore.getProfile(entry.route.profileId),
           ),
-        (entry) =>
-          stepBlocked(
-            "pr",
-            stepMode("pr", liveProfilePolicies(profileStore, entry)?.autonomy),
-            approvalStore.find(entry.id, "pr"),
-          ),
+        policy.prBlocked,
       ),
       {
         available: (work) =>
@@ -426,7 +416,7 @@ let providerHost!: ProviderHost;
         },
       },
       checks,
-      publishBlocked,
+      policy.publishBlocked,
     );
     if (executions) {
       if (
@@ -686,7 +676,11 @@ function planView(): PlanViewOptions {
       stepMode("requirements", liveProfilePolicies(profileStore, entry)?.autonomy),
     requirementsDecision: (workId, revision) =>
       approvalStore.find(workId, "requirements", undefined, revision),
-    publishMode: (entry) => stepMode("publish", liveProfilePolicies(profileStore, entry)?.autonomy),
+    publishMode: (entry) =>
+      repositoryPolicy({ profiles: profileStore, approvals: approvalStore }).publishMode(
+        entry,
+        (resources?.workspace(entry.id)?.repositories ?? []).map((item) => item.fullName),
+      ),
     publishDecision: (workId) => approvalStore.find(workId, "publish"),
     retryTask: (workId, taskId) => scheduler.retryTask(workId, taskId),
     updateRequirement: (workId, id, update) => {

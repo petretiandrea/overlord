@@ -1,6 +1,7 @@
 import type { EnvironmentService } from "./environments.js";
 import type { ExecutionRepository } from "./scheduler.js";
 import type { RepositorySource, RepositoryCheckout } from "../domain/execution.js";
+import type { Work } from "../domain/orchestration.js";
 import { EnvironmentError } from "../domain/environment-policy.js";
 
 export interface RepositoryAccess {
@@ -40,6 +41,8 @@ export class WorkRepositories {
     private readonly access: RepositoryAccess,
     private readonly operations: CheckoutOperations,
     private readonly hash: (value: string) => string,
+    /** Why the Work may not attach a repository, or null. */
+    private readonly refused?: (work: Work, fullName: string) => string | null,
   ) {}
   async available(query = "") {
     const rows = await this.access.list();
@@ -88,6 +91,8 @@ export class WorkRepositories {
           : "Repository not accessible: choose from list_repositories",
       );
     const source = matches[0];
+    const refusal = this.refused?.(work, source.fullName);
+    if (refusal) throw new EnvironmentError("policy_denied", refusal);
     const base = ref ?? source.defaultBranch;
     if (!base || base.startsWith("-") || /[\r\n\0]/.test(base))
       throw new EnvironmentError("policy_denied", "Invalid branch");
