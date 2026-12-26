@@ -21,7 +21,7 @@ import {
   type SessionContinuityPolicy,
 } from "../domain/execution-policy.js";
 import { AgentLoginLease } from "./login-lease.js";
-import { EnvironmentError } from "../domain/environment-policy.js";
+import { CapacityUnavailable, EnvironmentError } from "../domain/environment-policy.js";
 import { SessionUnavailable, budgetExceeded, type WorkBudget } from "../domain/execution-policy.js";
 import type { WorkMigrationRecord } from "../domain/execution-policy.js";
 import type { OrchestrationConfig } from "../domain/orchestration.js";
@@ -946,6 +946,7 @@ export class ExecutionScheduler {
                   : "policy_denied",
               error.message,
               !run.invoked && ["infrastructure", "conflict"].includes(error.code),
+              error instanceof CapacityUnavailable,
             )
           : new ExecutionFailure(
               run.invoked ? "runtime" : "infrastructure",

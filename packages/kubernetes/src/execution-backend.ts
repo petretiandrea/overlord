@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { posix } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import {
+  CapacityUnavailable,
   EnvironmentError,
   type EnvironmentBlueprint,
   type EnvironmentDefinition,
@@ -691,7 +692,7 @@ export class KubernetesExecutionBackend implements ExecutionBackend {
     if (error instanceof KubeError) {
       // Full right now, not forbidden forever: the core retries with backoff (ADR 0012, punto 4).
       if (error.status === 403 && /exceeded quota/i.test(error.message))
-        return new EnvironmentError("infrastructure", `Kubernetes quota is full: ${error.message}`);
+        return new CapacityUnavailable(`Kubernetes quota is full: ${error.message}`);
       if (error.status === 403 || error.status === 422)
         return new EnvironmentError(
           "policy_denied",

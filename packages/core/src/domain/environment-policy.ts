@@ -12,6 +12,17 @@ export class EnvironmentError extends Error {
   }
 }
 
+/**
+ * The compute backend has no room for this execution right now and will have later (a full quota, a full node).
+ * It is an `infrastructure` error that the scheduler waits out instead of counting against the retry limit.
+ */
+export class CapacityUnavailable extends EnvironmentError {
+  constructor(message: string) {
+    super("infrastructure", message);
+    this.name = "CapacityUnavailable";
+  }
+}
+
 export interface EnvironmentRecord {
   instance: EnvironmentInstance;
   definition: EnvironmentDefinition;
