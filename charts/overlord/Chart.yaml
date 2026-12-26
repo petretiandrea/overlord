@@ -2,8 +2,8 @@ apiVersion: v2
 name: overlord
 description: Overlord controller and the namespace its agents run in (ADR 0014)
 type: application
-version: 1.43.1
-appVersion: "1.43.1"
+version: 1.43.2
+appVersion: "1.43.2"
 kubeVersion: ">=1.30.0-0"
 dependencies:
   # Vendored: charts/overlord/charts/application-*.tgz and Chart.lock are committed (ADR 0014), so
