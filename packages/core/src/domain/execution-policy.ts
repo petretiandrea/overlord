@@ -18,6 +18,8 @@ export class ExecutionFailure extends Error {
     readonly failureClass: FailureClass,
     message: string,
     readonly safeToRetry = false,
+    /** The backend is full for now: wait and try again, without using up the attempts. */
+    readonly waitsForCapacity = false,
   ) {
     super(message);
     this.name = "ExecutionFailure";
@@ -224,8 +226,12 @@ export class GlobalCapacityConcurrency implements ConcurrencyPolicy {
 export interface RetryPolicy {
   delay(failure: ExecutionFailure, attempt: number, config: ExecutionConfig): number | null;
 }
+/** How long an execution waits before it asks a full backend again. */
+export const CAPACITY_RETRY_MS = 30_000;
 export class SafeInfrastructureRetry implements RetryPolicy {
   delay(failure: ExecutionFailure, attempt: number, config: ExecutionConfig) {
+    // A full backend is a queue, not an error: keep waiting (the owner can still cancel the Work).
+    if (failure.waitsForCapacity && failure.safeToRetry) return CAPACITY_RETRY_MS;
     return failure.failureClass === "infrastructure" &&
       failure.safeToRetry &&
       attempt < config.maxAttempts

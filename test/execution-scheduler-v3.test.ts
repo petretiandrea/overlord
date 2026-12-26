@@ -9,6 +9,8 @@ import {
   type TaskPlanStore,
 } from "@overlord/core/application";
 import {
+  CAPACITY_RETRY_MS,
+  CapacityUnavailable,
   defaultExecutionConfig,
   defaultPolicySet,
   ExecutionFailure,
@@ -250,6 +252,32 @@ test("bounded infrastructure retries before invocation; task failures require ex
     f.scheduler.retryWork(f.work.id);
     await step(f.scheduler);
     assert.equal(f.repository.getExecutionSession(f.work.id).consumedThrough, 2);
+  } finally {
+    await f.scheduler.close();
+    await f.resources.close();
+  }
+});
+
+test("a full backend makes the execution wait, past the attempt limit, and never fails the Work", async () => {
+  const f = fixture();
+  const provision = f.backend.provision.bind(f.backend);
+  let full = 5;
+  f.backend.provision = async (spec, signal) => {
+    if (full-- > 0) throw new CapacityUnavailable("Kubernetes quota is full: used 8Gi of 8Gi");
+    return provision(spec, signal);
+  };
+  try {
+    for (let round = 0; round < 5; round++) {
+      await step(f.scheduler);
+      const work = f.repository.getWork(f.work.id);
+      assert.notEqual(work?.status, "failed", "a full backend must not fail the Work");
+      assert.equal(f.runtime.calls.length, 0);
+      f.advance(CAPACITY_RETRY_MS);
+    }
+    // Five refusals is more than maxAttempts (3): it still runs once there is room.
+    await step(f.scheduler);
+    assert.equal(f.runtime.calls.length, 1);
+    assert.equal(f.repository.listExecutions().at(-1)?.status, "succeeded");
   } finally {
     await f.scheduler.close();
     await f.resources.close();

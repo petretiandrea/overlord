@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { randomUUID } from "node:crypto";
-import { EnvironmentError } from "@overlord/core/domain";
+import { CapacityUnavailable, EnvironmentError } from "@overlord/core/domain";
 import type { EnvironmentSpec } from "@overlord/core/application";
 import { KubernetesExecutionBackend, podName, streamScript } from "@overlord/kubernetes";
 import { FakeKube } from "./fixtures/kube-fake.js";
@@ -372,7 +372,7 @@ test("provision: a quota that is full right now is a retryable infrastructure er
   };
   await assert.rejects(
     backend.provision(spec(), signal()),
-    rejects("infrastructure", /exceeded quota/),
+    (error) => error instanceof CapacityUnavailable && /exceeded quota/.test(error.message),
   );
 });
 
