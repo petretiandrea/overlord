@@ -65,6 +65,7 @@ test("Linear SDK tools read context, validate team states and attach PR once wit
   const updates: unknown[] = [],
     comments: unknown[] = [];
   const activities: { content: { type: string; body: string } }[] = [];
+  const sessionUpdates: unknown[] = [];
   let attachmentWrites = 0;
   const issue = {
     id: "issue",
@@ -117,6 +118,13 @@ test("Linear SDK tools read context, validate team states and attach PR once wit
     },
     async createAgentActivity(input: { content: { type: string; body: string } }) {
       activities.push(input);
+      return { success: true };
+    },
+    async agentSession() {
+      return { externalUrls: [] };
+    },
+    async updateAgentSession(id: string, input: unknown) {
+      sessionUpdates.push({ id, input });
       return { success: true };
     },
   };
@@ -178,6 +186,12 @@ test("Linear SDK tools read context, validate team states and attach PR once wit
       AbortSignal.timeout(1000),
     );
     assert.equal(attachmentWrites, 1);
+    assert.deepEqual(sessionUpdates[0], {
+      id: "active-session",
+      input: {
+        addedExternalUrls: [{ label: "PR", url: "https://github.com/acme/backend/pull/1" }],
+      },
+    });
   } finally {
     store.close();
     await rm(directory, { recursive: true, force: true });

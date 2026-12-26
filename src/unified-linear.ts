@@ -155,7 +155,8 @@ export function createLinearIntake(
             await (
               await adapter.executionClient(organizationId)
             )
-              .createActivity(agentEvent.sessionId, "response", answer.message)
+              // A thought, not a response: the Work goes on after a decision, and a response would end the session.
+              .createActivity(agentEvent.sessionId, "thought", answer.message)
               .catch(() => {});
           return;
         }
@@ -236,6 +237,15 @@ export function createLinearIntake(
           organizationId,
           result.record.workId,
         );
+        // What Linear asks of an agent that starts: the issue is in progress and the agent is its delegate.
+        // Best effort and repeatable; a session that only continues an existing Work changes nothing.
+        const startedIssue = adapter.knownIssue(agentEvent.sessionId, organizationId);
+        if (agentEvent.action === "created" && !result.duplicate && startedIssue)
+          try {
+            await (await adapter.executionClient(organizationId)).startWork(startedIssue);
+          } catch (error) {
+            console.error("Linear issue start skipped:", String(error));
+          }
       }
     },
   };
