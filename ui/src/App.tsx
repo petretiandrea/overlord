@@ -33,12 +33,20 @@ function pageFromPath(): Page {
     : "dashboard";
 }
 
+/** Set by the server when an SSO sign-in does not end in a session. */
+function loginError(): string {
+  const reason = new URLSearchParams(location.search).get("login_error");
+  if (reason === "denied") return "This account is not allowed to use Overlord.";
+  return reason ? "Single sign-on failed. Try again or check the controller log." : "";
+}
+
 export function App() {
   const [page, setPage] = useState<Page>(pageFromPath);
   const [token, setToken] = useState(sessionStorage.getItem("overlord-token") ?? "");
   const [draft, setDraft] = useState(token);
   const [connected, setConnected] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState(loginError);
+  const [sso, setSso] = useState(false);
   const board = useBoard(connected);
   const waiting = waitingCount(board);
 
@@ -49,7 +57,13 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    if (!token) return;
+    void api<{ oidc: boolean }>("/auth/config")
+      .then(({ oidc }) => setSso(oidc))
+      .catch(() => setSso(false));
+  }, []);
+
+  useEffect(() => {
+    if (!token && !sso) return;
     void api("/engine/status")
       .then(() => {
         setConnected(true);
@@ -57,13 +71,15 @@ export function App() {
       })
       .catch((reason: unknown) => {
         setConnected(false);
+        // Without a token this only checked for an SSO session: no session is not an error.
+        if (!token && reason instanceof ApiError && reason.status === 401) return;
         setError(
           reason instanceof ApiError && reason.status === 401
             ? "Invalid admin token."
             : String(reason),
         );
       });
-  }, [token]);
+  }, [token, sso]);
 
   function navigate(next: Page) {
     history.pushState(null, "", `/app/${next}`);
@@ -85,7 +101,19 @@ export function App() {
         </div>
         <form className="login-card" onSubmit={connect}>
           <h1>Sign in to Overlord</h1>
-          <p>Enter the admin token shown when Overlord starts.</p>
+          {sso ? (
+            <>
+              <p>Use your single sign-on account, or the admin token.</p>
+              <a
+                className="button button-primary"
+                href={`/auth/login?returnTo=${encodeURIComponent(location.pathname + location.search)}`}
+              >
+                Sign in with SSO
+              </a>
+            </>
+          ) : (
+            <p>Enter the admin token shown when Overlord starts.</p>
+          )}
           <label htmlFor="token">Admin token</label>
           <input
             id="token"
@@ -104,7 +132,7 @@ export function App() {
             Open Overlord
           </button>
         </form>
-        <p className="login-footnote">Credentials stay in this browser tab.</p>
+        <p className="login-footnote">The admin token stays in this browser tab.</p>
       </main>
     );
 
@@ -143,7 +171,9 @@ export function App() {
         <div className="sidebar-bottom">
           <span className="online-dot" /> System operational{" "}
           <button
-            onClick={() => {
+            onClick={async () => {
+              // End the session first, or the next status check could still find it.
+              if (sso) await api("/auth/logout", { method: "POST" }).catch(() => {});
               sessionStorage.removeItem("overlord-token");
               setToken("");
               setDraft("");

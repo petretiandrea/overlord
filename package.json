@@ -32,6 +32,7 @@
     "@overlord/ssh": "0.1.0",
     "express": "^5.3.0",
     "lucide-react": "^1.61.0",
+    "openid-client": "^6.9.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "zod": "^4.6.7"

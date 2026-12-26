@@ -30,12 +30,17 @@ export class ApiError extends Error {
   }
 }
 
+/** The admin token, when this tab has one. Without it the OIDC session cookie authenticates. */
+export function authHeaders(): Record<string, string> {
+  const token = sessionStorage.getItem("overlord-token");
+  return token ? { Authorization: `Bearer ${token}` } : {};
+}
+
 export async function api<T>(path: string, options: RequestInit = {}): Promise<T> {
-  const token = sessionStorage.getItem("overlord-token") ?? "";
   const response = await fetch(path, {
     ...options,
     headers: {
-      Authorization: `Bearer ${token}`,
+      ...authHeaders(),
       ...(options.body ? { "Content-Type": "application/json" } : {}),
       ...options.headers,
     },
@@ -52,10 +57,9 @@ export function date(value: string): string {
   return new Date(value).toLocaleString("en-US", { dateStyle: "short", timeStyle: "short" });
 }
 
-/** Streams server-sent events with the admin token (EventSource cannot send headers). */
+/** Streams server-sent events with fetch: EventSource cannot send the admin token header. */
 export async function stream<T>(path: string, onValue: (value: T) => void, signal: AbortSignal) {
-  const token = sessionStorage.getItem("overlord-token") ?? "";
-  const response = await fetch(path, { headers: { Authorization: `Bearer ${token}` }, signal });
+  const response = await fetch(path, { headers: authHeaders(), signal });
   if (!response.ok || !response.body)
     throw new ApiError(`HTTP ${response.status}`, response.status);
   const reader = response.body.getReader();
