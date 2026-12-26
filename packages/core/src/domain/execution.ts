@@ -88,6 +88,11 @@ export interface Execution {
   /** The Task this execution works on (ADR 0015); absent for a Work with no plan. */
   taskId?: string;
   attempt: number;
+  /**
+   * What a succeeded Task execution means for its Task, after integration (ADR 0018). Stored with the outcome, so a
+   * Task whose status was never moved can still be settled.
+   */
+  taskOutcome?: "done" | "failed" | "conflict";
   inputWatermark: number;
   environmentInstanceId: string | null;
   status: "queued" | "provisioning" | "running" | "succeeded" | "failed" | "canceled" | "timed_out";

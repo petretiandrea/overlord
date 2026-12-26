@@ -1158,3 +1158,108 @@ test("a Task whose Work is canceled mid-run goes back to ready instead of stayin
     await f.resources.close();
   }
 });
+
+/** Loses the write that moves the Task out of `running`, as a controller stopped between the two writes would. */
+function interruptSettling(f: ReturnType<typeof withPlan>) {
+  const move = f.plan.store.moveTask;
+  f.plan.store.moveTask = (workId, taskId, to, now) => {
+    if (to !== "running") throw new Error("controller stopped");
+    return move(workId, taskId, to, now);
+  };
+  return () => {
+    f.plan.store.moveTask = move;
+  };
+}
+
+for (const [name, integrate, expected, workStatus] of [
+  ["merged", async () => ({ outcome: "merged" as const }), "done", "waiting"],
+  [
+    "in conflict",
+    async () => ({ outcome: "conflict" as const, message: "src/x.ts" }),
+    "conflict",
+    "needs_attention",
+  ],
+  [
+    "not integrated",
+    async () => {
+      throw new Error("git exploded");
+    },
+    "failed",
+    "needs_attention",
+  ],
+] as const) {
+  test(`a Task left running after its execution succeeded, ${name}, recovers as ${expected}`, async () => {
+    const f = withPlan([task("a", "ready")], {}, integrate);
+    try {
+      const restore = interruptSettling(f);
+      await step(f.scheduler);
+      assert.equal(taskExecutions(f)[0].status, "succeeded");
+      assert.equal(f.plan.current().tasks[0].status, "running");
+      restore();
+      await step(f.scheduler);
+      assert.equal(f.plan.current().tasks[0].status, expected);
+      assert.equal(f.repository.getWork(f.work.id)?.status, workStatus);
+      assert.equal(f.runtime.calls.length, 1);
+    } finally {
+      await f.scheduler.close();
+      await f.resources.close();
+    }
+  });
+}
+
+test("a Task left running after its execution failed recovers as failed", async () => {
+  const f = withPlan([task("a", "ready")]);
+  f.runtime.run = async () => {
+    throw new ExecutionFailure("task", "CI failed");
+  };
+  try {
+    const restore = interruptSettling(f);
+    await step(f.scheduler);
+    assert.equal(f.plan.current().tasks[0].status, "running");
+    restore();
+    await step(f.scheduler);
+    assert.equal(f.plan.current().tasks[0].status, "failed");
+    assert.equal(f.repository.getWork(f.work.id)?.status, "needs_attention");
+  } finally {
+    await f.scheduler.close();
+    await f.resources.close();
+  }
+});
+
+test("a Task left running after its execution was canceled goes back to ready", async () => {
+  const f = withPlan([task("a", "ready")]);
+  f.runtime.run = async () => {
+    f.scheduler.cancelWork(f.work.id);
+    return { output: "late", handle: null };
+  };
+  try {
+    const restore = interruptSettling(f);
+    await step(f.scheduler);
+    assert.equal(taskExecutions(f)[0].status, "canceled");
+    assert.equal(f.plan.current().tasks[0].status, "running");
+    restore();
+    await step(f.scheduler);
+    assert.equal(f.plan.current().tasks[0].status, "ready");
+  } finally {
+    await f.scheduler.close();
+    await f.resources.close();
+  }
+});
+
+test("a succeeded Task with no recorded integration result is not done when Tasks are integrated", async () => {
+  const f = withPlan([task("a", "ready")], {}, async () => ({ outcome: "merged" }));
+  try {
+    const restore = interruptSettling(f);
+    await step(f.scheduler);
+    const execution = taskExecutions(f)[0];
+    delete execution.taskOutcome;
+    f.repository.saveExecution(execution);
+    restore();
+    await step(f.scheduler);
+    assert.equal(f.plan.current().tasks[0].status, "failed");
+    assert.match(taskExecutions(f)[0].error ?? "", /Integration result not recorded/);
+  } finally {
+    await f.scheduler.close();
+    await f.resources.close();
+  }
+});

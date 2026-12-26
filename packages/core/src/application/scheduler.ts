@@ -386,6 +386,7 @@ export class ExecutionScheduler {
     this.pumping = true;
     try {
       this.enqueueInputs();
+      this.reconcileTasks();
       this.startTasks();
       this.outboxDelivery.recover();
       while (this.jobs.size < this.config.maxConcurrent) {
@@ -497,6 +498,35 @@ export class ExecutionScheduler {
     });
   }
   /**
+   * A Task is moved after its execution is committed, in a separate write. When that write is lost (controller
+   * stopped, plan store failed) the Task stays `running` with nothing to run it: settle it from its last execution.
+   */
+  private reconcileTasks(): void {
+    const plans = this.tasks?.plans;
+    if (!plans) return;
+    for (const work of this.repository.listWorks()) {
+      for (const task of plans.getPlan(work.id).tasks) {
+        if (task.status !== "running") continue;
+        const history = this.repository
+          .listExecutions(work.id)
+          .filter((execution) => execution.taskId === task.id);
+        const last = history.at(-1);
+        if (!last || history.some((execution) => activeStates.includes(execution.status))) continue;
+        if (last.status === "canceled") this.releaseTask(last);
+        else if (last.status !== "succeeded") this.settleTask(last, "failed");
+        else {
+          // Without the recorded result nothing proves the commits were merged.
+          const unknown = !last.taskOutcome && Boolean(this.tasks?.integrate);
+          if (unknown) {
+            last.error ??= "Integration result not recorded; retry the Task";
+            this.repository.saveExecution(last);
+          }
+          this.settleTask(last, "done", unknown ? "failed" : last.taskOutcome);
+        }
+      }
+    }
+  }
+  /**
    * Creates one queued execution for each ready Task the limits allow (design v3 section 7). Without a plan store
    * nothing happens. Idempotent: a Task that already has an active execution is skipped, so a failure between the
    * insert and the status move heals on the next tick.
@@ -592,10 +622,6 @@ export class ExecutionScheduler {
       // Already settled or removed: nothing to release.
     }
   }
-  /**
-   * A finished Task execution settles its Task. A failed Task keeps the Work waiting while other Tasks can still
-   * run, and needs attention only when nothing is left to start or run. Runs outside the execution claim.
-   */
   /** The agent a Task runs with. With `lenient`, an agent that cannot be resolved falls back to the Work's. */
   private agentOf(work: Work, taskId: string | undefined, lenient = false): AgentDefinition {
     const resolve = this.tasks?.agent;
@@ -611,11 +637,15 @@ export class ExecutionScheduler {
   private budgetOf(work: Work): WorkBudget | undefined {
     return this.tasks?.budget?.(work) ?? this.config.budget;
   }
-  private async settleTask(
+  /**
+   * A finished Task execution settles its Task. A failed Task keeps the Work waiting while other Tasks can still
+   * run, and needs attention only when nothing is left to start or run. Runs outside the execution claim.
+   */
+  private settleTask(
     execution: ScheduledExecution,
     outcome: "done" | "failed",
     integrated?: "done" | "failed" | "conflict",
-  ): Promise<void> {
+  ): void {
     const plans = this.tasks?.plans;
     if (!plans || !execution.taskId) return;
     try {
@@ -871,6 +901,7 @@ export class ExecutionScheduler {
     workspace: WorkspaceInstance | null;
     result: AgentRunResult;
     runStartedAt: number;
+    integrated?: "done" | "failed" | "conflict";
     run: ExecutionRun;
   }): void {
     const { execution, owner, work, result, run } = done;
@@ -887,6 +918,7 @@ export class ExecutionScheduler {
         session.handleEnvironmentId = null;
       } else {
         current.status = "succeeded";
+        current.taskOutcome = done.integrated;
         current.output = result.output;
         current.usage = {
           inputTokens: result.usage?.inputTokens ?? 0,
@@ -1168,13 +1200,14 @@ export class ExecutionScheduler {
         workspace: prepared.workspace,
         result,
         runStartedAt,
+        integrated,
         run,
       });
-      if (run.settle) await this.settleTask(execution, run.settle, integrated);
+      if (run.settle) this.settleTask(execution, run.settle, integrated);
       else if (run.stopped) this.releaseTask(execution);
     } catch (error) {
       await this.recordFailure({ execution, owner, error, recovering, timeout, signal, run });
-      if (run.settle) await this.settleTask(execution, run.settle);
+      if (run.settle) this.settleTask(execution, run.settle);
       else if (run.stopped) this.releaseTask(execution);
     } finally {
       clearInterval(heartbeat);
