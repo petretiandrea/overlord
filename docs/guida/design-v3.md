@@ -93,14 +93,19 @@ rejects.
 ### Modes and the Profile
 
 The mode of a step is read live from the Work's Profile (section 4), with the repository override applied
-when the step concerns one repository (`publish`, `pr`). The defaults of ADR 0016 apply when the Profile
-omits a step. `merge` rejects `auto` at validation time.
+when the step concerns one repository (`publish`, `pr`), the only steps an override may set. Each repository
+of a Work is gated by its own mode; one approval per step covers the Work, and publishing is asked for when
+any attached repository needs it. The defaults of ADR 0016 apply when the Profile omits a step. `merge`
+rejects `auto` at validation time.
 
 ## 4. Intake, Profile, Intake rule
 
 - The Binding is replaced by a **Profile** (autonomy per step, budget, allowed agents, default coordinator,
   default environment) and an **Intake rule** (when it triggers and which Profile applies).
 - A manual start picks a Profile directly. Per-repository overrides attach to the Profile.
+- A Work has one environment: the override of its reference repositories, else the Profile default.
+  Disagreeing overrides do not route, and a repository that requires another environment cannot be attached
+  later (ADR 0017).
 
 ### Schemas
 
@@ -126,7 +131,7 @@ Profiles and rules are versioned like other admin config; a new version is creat
 
 ### Snapshot and live reads
 
-Fixed at start: allowed agents, coordinator and default environment. Read live from the current Profile
+Fixed at start: allowed agents, coordinator and environment. Read live from the current Profile
 version: autonomy per step, budget, reminder delay and the feedback cap. A Profile change applies to
 running Works at their next decision, never mid-execution.
 

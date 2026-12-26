@@ -81,14 +81,15 @@ export function createTaskExecution(options: {
 /**
  * The policies of the Profile a Work started under, read at their latest version so the owner can change a step's
  * mode or the parallelism of a running Work (ADR 0017). A Work whose Profile is not stored (a manual start under
- * the plain Profile) gets the defaults.
+ * the plain Profile) gets the defaults. Name a repository to apply its override (`publish`, `pr`).
  */
 export function liveProfilePolicies(
   profiles: { getProfile(id: string): Profile | undefined },
   work: Work,
+  repository?: string,
 ) {
   const profile = profiles.getProfile(work.route.profileId);
-  return profile ? effectiveProfile(profile) : undefined;
+  return profile ? effectiveProfile(profile, repository) : undefined;
 }
 
 /** False while the requirements of the Work wait for the owner (or were rejected); true when none, or decided, or skipped. */

@@ -25,6 +25,13 @@ step, how much to trust the agents, and to approve from wherever they are (conso
    becomes the precondition of `pr`); `feedback` is `auto`.
 4. **Where the mode lives.** In the Profile (ADR 0017), with per-repository overrides. More autonomy is
    granted per Profile or repository, never globally. The two global flags are removed.
+   - An override may set only `publish` and `pr`, the steps that concern one repository; a Profile that
+     overrides another step is rejected.
+   - Each repository of a Work is gated by its own mode (its override, else the Profile, else the default).
+     `publish: off` denies that repository its GitHub credentials, and with them push, and its PR; the other
+     repositories of the Work are unaffected.
+   - There is one `publish` and one `pr` approval per Work. The owner is asked to approve publishing when
+     any attached repository resolves to `approve`; an approval never lifts `off`.
 5. **One approval event.** Approving or rejecting is one event, `approval.granted` or
    `approval.rejected`, naming the Work, the step and, for requirements and plan, the revision approved.
    Console, Linear and chat are adapters that emit it; there is no per-channel approval logic.

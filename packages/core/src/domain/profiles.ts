@@ -186,8 +186,15 @@ export function validateProfile(input: unknown): Profile {
       const name = key.toLowerCase();
       if (!REPOSITORY.test(name)) throw new ProfileError(`Invalid repository ${key}`);
       const o = (raw ?? {}) as Record<string, unknown>;
+      const autonomy = o.autonomy === undefined ? undefined : validateAutonomy(o.autonomy);
+      // Every other step concerns the whole Work: accepting it here would store a setting that does nothing.
+      const workWide = Object.keys(autonomy ?? {}).find(
+        (step) => step !== "publish" && step !== "pr",
+      );
+      if (workWide)
+        throw new ProfileError(`Only publish and pr can be set per repository, not ${workWide}`);
       repositories[name] = {
-        ...(o.autonomy !== undefined && { autonomy: validateAutonomy(o.autonomy) }),
+        ...(autonomy !== undefined && { autonomy }),
         ...(o.environment !== undefined && { environment: text(o.environment, "environment") }),
       };
     }
@@ -239,6 +246,37 @@ export function validateProfile(input: unknown): Profile {
     profile.requireVerification = p.requireVerification;
   }
   return profile;
+}
+
+/** `owner/name`, lower-cased, of a repository named as such or by its GitHub URL. */
+export function repositoryName(reference: string): string {
+  return reference
+    .trim()
+    .replace(/^(https?:\/\/|ssh:\/\/git@|git@)github\.com[/:]/i, "")
+    .replace(/\/$/, "")
+    .replace(/\.git$/i, "")
+    .toLowerCase();
+}
+
+/**
+ * The one environment of a Work that references these repositories: the override of any of them, else the
+ * Profile default. A Work has a single environment, so overrides that disagree are a conflict; a repository
+ * without an override accepts any.
+ */
+export function environmentFor(
+  profile: Profile,
+  repositories: readonly string[],
+): { environment: string } | { conflict: string } {
+  const required = new Set(
+    repositories.flatMap(
+      (repository) => profile.repositories?.[repositoryName(repository)]?.environment ?? [],
+    ),
+  );
+  if (required.size > 1)
+    return {
+      conflict: `Repositories require different environments: ${[...required].sort().join(", ")}`,
+    };
+  return { environment: [...required][0] ?? profile.defaultEnvironment };
 }
 
 /** The effective policies of a Profile with defaults filled in, for one repository when named. */
@@ -354,11 +392,13 @@ export function snapshotProfile(
   rule?: IntakeRule,
   /** The integration answers requests in place: the Work comments back unless the Team's runtime says otherwise. */
   answerInPlace?: boolean,
+  /** The repositories known when the Work is routed; their overrides choose the environment. */
+  repositories: readonly string[] = rule?.repositoryHints ?? [],
 ): RouteDecision {
   const agent = definitions.agents.find((item) => item.id === profile.coordinator);
-  const environment = definitions.environments.find(
-    (item) => item.id === profile.defaultEnvironment,
-  );
+  const chosen = environmentFor(profile, repositories);
+  if ("conflict" in chosen) return { outcome: "unroutable", reason: chosen.conflict };
+  const environment = definitions.environments.find((item) => item.id === chosen.environment);
   const workspace =
     definitions.workspaces.find((item) => item.provider === environment?.backend) ??
     definitions.workspaces[0];

@@ -12,6 +12,7 @@ import {
   diagnoseRecovery,
   sumUsage,
   EnvironmentError,
+  repositoryName,
   type InboundEventRecord,
   type IntakeRule,
   type Profile,
@@ -169,6 +170,15 @@ export class UnifiedWorkService {
         ))
     )
       throw new EnvironmentError("policy_denied", "Invalid reference repositories");
+    // The owner chose the environment: a repository that requires another one is refused, not switched silently.
+    for (const hint of input.repositoryHints ?? []) {
+      const required = preset?.repositories?.[repositoryName(hint)]?.environment;
+      if (required && required !== environment.id)
+        throw new EnvironmentError(
+          "policy_denied",
+          `Repository ${repositoryName(hint)} requires the ${required} environment in this Profile`,
+        );
+    }
     const resourceId = input.idempotencyKey ?? randomUUID();
     if (!/^[A-Za-z0-9_-]{1,128}$/.test(resourceId))
       throw new EnvironmentError("policy_denied", "Invalid idempotency key");
