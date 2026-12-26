@@ -112,6 +112,20 @@ export class SqliteEnvironmentRepository
         .run(JSON.stringify(workspace), lease.workId, workspace.id);
     });
   }
+  deleteWorkspaceInstance(
+    workspace: WorkspaceInstance,
+    lease: EnvironmentLease,
+    now: number,
+  ): void {
+    this.transaction(() => {
+      this.assertLease(lease, now);
+      if (workspace.workId !== lease.workId)
+        throw new EnvironmentError("policy_denied", "Workspace ownership mismatch");
+      this.db
+        .prepare("DELETE FROM orchestration_workspace_instances WHERE work_id=? AND id=?")
+        .run(lease.workId, workspace.id);
+    });
+  }
   claimPersistentScope(scope: PersistentScope): boolean {
     return this.transaction(() => {
       this.db

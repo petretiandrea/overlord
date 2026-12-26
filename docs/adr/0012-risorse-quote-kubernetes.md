@@ -36,7 +36,7 @@ is not touched.
    never lives beyond `expiresAt`. The core does not change.
 7. **Workspace PVC**: size and StorageClass only from the values (default 10Gi), no override per
    `WorkspaceDefinition`; growing = manual expansion (`allowVolumeExpansion`).
-8. **No automatic cleanup of archived PVCs**, as today for folders: `kubectl delete pvc -l overlord.io/archived=true`
+8. ~~**No automatic cleanup of archived PVCs**~~ (replaced by [0025](0025-rilascio-del-workspace.md)), as today for folders: `kubectl delete pvc -l overlord.io/archived=true`
    is documented. Archived ones count toward the PVC quota.
 9. **Parallelism**: `maxConcurrent` stays global (chart values); no scheduler aware of cluster
    capacity. A full cluster produces retryable errors (point 4); the NOTES suggest capacity ÷

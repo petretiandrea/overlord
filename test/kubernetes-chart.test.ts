@@ -51,7 +51,7 @@ test("chart: the Role grants exactly what the backend uses", { skip: !hasHelm },
   // Workspaces live on PVCs the controller creates and labels, but never lists or deletes (ADR 0012).
   assert.match(
     role,
-    /resources: \["persistentvolumeclaims"\]\s+verbs: \["create", "get", "patch"\]/,
+    /resources: \["persistentvolumeclaims"\]\s+verbs: \["create", "get", "patch", "delete"\]/,
   );
   assert.match(role, /resources: \["resourcequotas"\]\s+verbs: \["get", "list"\]/);
   assert.ok(!/"\*"/.test(role), "no wildcards");

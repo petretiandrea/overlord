@@ -727,15 +727,67 @@ export class EnvironmentService {
       return archived;
     });
   }
+  /** Frees the storage of an archived workspace and forgets it; a reopened Work gets a new one. */
+  releaseWorkspace(workId: string, signal: AbortSignal, manual = false): Promise<void> {
+    return this.locked(workId, signal, async (lease, operationSignal) => {
+      const work = this.repository.getWork(workId);
+      const workspace = this.repository.getWorkspaceInstance(workId);
+      if (!work || !workspace) throw new EnvironmentError("not_found", "Workspace not found");
+      const live = this.list(workId).some((record) => record.instance.state !== "terminated");
+      if (!["completed", "canceled"].includes(work.status) || live)
+        throw new EnvironmentError(
+          "conflict",
+          "Close Work and terminate compute before releasing workspace",
+        );
+      if (!workspace.artifactRef && workspace.state !== "archived")
+        throw new EnvironmentError("conflict", "Archive the workspace before releasing it");
+      const decision = this.retention.release(work, workspace, live, this.clock());
+      if (!manual && !decision.release)
+        throw new EnvironmentError("policy_denied", decision.reason);
+      if (!this.workspaces.release)
+        throw new EnvironmentError(
+          "unsupported_capability",
+          "Workspace provider cannot release storage",
+        );
+      await this.workspaces.release(work, workspace, operationSignal);
+      this.repository.deleteWorkspaceInstance(workspace, lease, this.clock());
+      this.repository.auditEnvironment(
+        workId,
+        null,
+        "workspace.release",
+        manual ? "Explicit workspace release" : decision.reason,
+        new Date(this.clock()).toISOString(),
+      );
+    });
+  }
   async retainClosedWorkspaces(
     signal: AbortSignal,
-  ): Promise<{ archived: string[]; errors: string[] }> {
-    const result = { archived: [] as string[], errors: [] as string[] };
+  ): Promise<{ archived: string[]; released: string[]; errors: string[] }> {
+    const result = {
+      archived: [] as string[],
+      released: [] as string[],
+      errors: [] as string[],
+    };
     for (const item of this.workspaceInventory())
       if (item.retention.archive) {
         try {
           await this.archiveWorkspace(item.workId, signal);
           result.archived.push(item.workId);
+        } catch {
+          result.errors.push(item.workId);
+        }
+      }
+    if (this.workspaces.release)
+      for (const item of this.workspaceInventory()) {
+        const work = this.repository.getWork(item.workId);
+        if (!work) continue;
+        const live = this.list(item.workId).some(
+          (record) => record.instance.state !== "terminated",
+        );
+        if (!this.retention.release(work, item.workspace, live, this.clock()).release) continue;
+        try {
+          await this.releaseWorkspace(item.workId, signal);
+          result.released.push(item.workId);
         } catch {
           result.errors.push(item.workId);
         }

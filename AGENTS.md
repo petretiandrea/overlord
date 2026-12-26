@@ -35,7 +35,7 @@ More: [package boundaries](docs/package-boundaries.md), [implemented design](doc
 - **Secrets:** per-execution variables go over exec stdin, never argv, env of the Pod spec or logs
   (ADR 0004, 0010). Claude uses only `CLAUDE_CODE_OAUTH_TOKEN`; Codex runs are serialised by the login lease (ADR 0009).
 - **Kubernetes:** Pod Security `restricted`, namespace-scoped RBAC only, no RWX, no in-cluster image builds
-  (ADR 0008, 0012, 0014). Overlord never deletes archived PVCs.
+  (ADR 0008, 0012, 0014). Overlord deletes a PVC only after archiving it and the retention time (ADR 0025).
 - **Compose/DinD must keep working** unchanged. Do not `docker compose down -v` on existing data and do not restart
   the controller while executions are active.
 - Do not run Prettier on Go templates under `charts/`.

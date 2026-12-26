@@ -202,6 +202,16 @@ export class HttpKubeApi implements KubeApi {
       "application/merge-patch+json",
     );
   }
+  async deletePvc(name: string, signal: AbortSignal) {
+    await this.call(
+      "DELETE",
+      this.path("persistentvolumeclaims", name),
+      signal,
+      undefined,
+      undefined,
+      [404],
+    );
+  }
   async listResourceQuotas(signal: AbortSignal) {
     const result = await this.call("GET", this.path("resourcequotas"), signal);
     return (result.body.items ?? []) as ResourceQuotaManifest[];

@@ -25,7 +25,7 @@ interface SettingsView {
   sections: {
     execution: ExecutionSettings;
     environmentManagement: { enabled: boolean };
-    workspaceRetention: { enabled: boolean; archiveAfterMs: number };
+    workspaceRetention: { enabled: boolean; archiveAfterMs: number; releaseAfterMs: number };
     sshBackends: unknown[];
     outboundIntegrations: unknown[];
   };
@@ -332,7 +332,11 @@ export function LimitsSettings() {
   const settings = useSettings();
   const { view, busy, save } = settings;
   const [limits, setLimits] = useState<ExecutionSettings>();
-  const [retention, setRetention] = useState({ enabled: false, archiveAfterMs: 172800000 });
+  const [retention, setRetention] = useState({
+    enabled: false,
+    archiveAfterMs: 172800000,
+    releaseAfterMs: 604800000,
+  });
   const [management, setManagement] = useState(false);
   const [ssh, setSsh] = useState("[]");
   const [outbound, setOutbound] = useState("[]");
@@ -479,16 +483,27 @@ export function LimitsSettings() {
             checked={retention.enabled}
             onChange={(event) => setRetention({ ...retention, enabled: event.target.checked })}
           />
-          <span>Archive the folder of a finished Work</span>
+          <span>Archive, then delete, the workspace of a finished Work</span>
         </label>
         <label>
-          <span>Hours after the Work ends</span>
+          <span>Archive it this many hours after the Work ends</span>
           <input
             type="number"
             min={0}
             value={Math.round(retention.archiveAfterMs / 3600000)}
             onChange={(event) =>
               setRetention({ ...retention, archiveAfterMs: Number(event.target.value) * 3600000 })
+            }
+          />
+        </label>
+        <label>
+          <span>Delete it, and free the disk, this many hours after the Work ends</span>
+          <input
+            type="number"
+            min={0}
+            value={Math.round(retention.releaseAfterMs / 3600000)}
+            onChange={(event) =>
+              setRetention({ ...retention, releaseAfterMs: Number(event.target.value) * 3600000 })
             }
           />
         </label>

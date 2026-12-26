@@ -15,10 +15,10 @@ rules:
   - apiGroups: [""]
     resources: ["secrets"]
     verbs: ["create", "get", "list", "patch", "delete"]
-  # Workspace of a Work: created and labelled (archived), never listed or deleted by the controller.
+  # Workspace of a Work: created, labelled (archived) and deleted once archived; never listed.
   - apiGroups: [""]
     resources: ["persistentvolumeclaims"]
-    verbs: ["create", "get", "patch"]
+    verbs: ["create", "get", "patch", "delete"]
   # Read-only: the backend compares a Pod's requests with the quota to tell "never" from "now".
   - apiGroups: [""]
     resources: ["resourcequotas"]

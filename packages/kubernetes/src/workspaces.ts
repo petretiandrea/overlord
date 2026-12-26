@@ -28,7 +28,8 @@ export const claimName = (workId: string) => `overlord-ws-${workKey(workId).slic
 /**
  * Workspace of a Work on a PVC mounted at /workspace by the Pod, never by the controller.
  * The claim is only created, found and labelled here: ownership of the files is `fsGroup`'s job
- * and archiving marks the claim without exporting or deleting it (ADR 0012, punti 7 e 8).
+ * and archiving marks the claim without exporting or deleting it; releasing deletes an archived claim (ADR 0012
+ * punto 7, ADR 0024).
  */
 export class KubernetesWorkspaces implements WorkspaceManager {
   constructor(
@@ -108,7 +109,7 @@ export class KubernetesWorkspaces implements WorkspaceManager {
     return this.instance(work.id, definition.id, pvc.metadata.name, false);
   }
 
-  /** Marks the claim as archived; the data stays where it is until an operator deletes it. */
+  /** Marks the claim as archived; the data stays until it is released. */
   async archive(work: Work, workspace: WorkspaceInstance, signal: AbortSignal) {
     const definition = work.route.workspace;
     const pvc = await this.existing(work, workspace, definition, signal);
@@ -117,7 +118,22 @@ export class KubernetesWorkspaces implements WorkspaceManager {
     return this.instance(work.id, definition.id, pvc.metadata.name, true);
   }
 
-  /** Nothing to release: the claim outlives the Work until archived and removed by hand. */
+  /**
+   * Deletes the claim of a Work whose workspace was archived. A claim that is not archived is never touched:
+   * archiving is the step that says nobody needs the files any more.
+   */
+  async release(work: Work, workspace: WorkspaceInstance, signal: AbortSignal) {
+    const pvc = await this.api.getPvc(claimName(work.id), signal);
+    if (!pvc) return;
+    this.verify(pvc, work.id, work.route.workspace);
+    if (workspace.workId !== work.id || workspace.location !== pvc.metadata.name)
+      throw new EnvironmentError("policy_denied", "Workspace does not belong to this Work");
+    if (pvc.metadata.labels[archivedLabel] !== "true")
+      throw new EnvironmentError("conflict", "Workspace claim is not archived");
+    await this.api.deletePvc(pvc.metadata.name, signal);
+  }
+
+  /** Nothing to release here: the claim outlives the Work until it is archived and then released. */
   async finalize(work: Work, signal: AbortSignal) {
     await this.existing(work, undefined, work.route.workspace, signal);
   }

@@ -95,6 +95,8 @@ export interface KubeApi {
     labels: Record<string, string | null>,
     signal: AbortSignal,
   ): Promise<void>;
+  /** Deletes the claim and its data; an absent claim is not an error. Only for an archived workspace. */
+  deletePvc(name: string, signal: AbortSignal): Promise<void>;
   /** Needs `get`/`list` on resourcequotas (ADR 0012). */
   listResourceQuotas(signal: AbortSignal): Promise<ResourceQuotaManifest[]>;
   exec(request: ExecRequest): Promise<ExecOutcome>;

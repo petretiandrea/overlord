@@ -194,8 +194,9 @@ export const orchestrationConfigSchema = z
       .strictObject({
         enabled: z.boolean().default(false),
         archiveAfterMs: z.number().int().nonnegative().max(31536000000).default(172800000),
+        releaseAfterMs: z.number().int().nonnegative().max(31536000000).default(604800000),
       })
-      .default({ enabled: false, archiveAfterMs: 172800000 }),
+      .default({ enabled: false, archiveAfterMs: 172800000, releaseAfterMs: 604800000 }),
     sshBackends: z
       .array(
         z.strictObject({

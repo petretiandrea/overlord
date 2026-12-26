@@ -67,7 +67,7 @@ test("a change is traced, refused when stale, and tells what waits for a restart
       };
     }, 1);
     await store.updateSettings((draft) => {
-      draft.workspaceRetention = { enabled: true, archiveAfterMs: 1000 };
+      draft.workspaceRetention = { enabled: true, archiveAfterMs: 1000, releaseAfterMs: 5000 };
     }, 2);
     assert.deepEqual(seen, [2, 3]);
     await assert.rejects(
