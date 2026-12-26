@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { RegistryAgent, RegistryEntity, RegistrySkill } from "@overlord/core/domain";
-import { api } from "../api";
+import { api, authHeaders } from "../api";
 import { Badge, Empty, Notice, PageHeader, Panel } from "../components";
 import { SkillImportPanel } from "./SkillImport";
 
@@ -149,10 +149,9 @@ export function RegistryPage({
       );
     });
   async function exportEntity(entity: RegistryEntity) {
-    const token = sessionStorage.getItem("overlord-token") ?? "";
     const response = await fetch(
       `/registry/${collection}/${encodeURIComponent(entity.id)}/export?version=${entity.version}`,
-      { headers: { Authorization: `Bearer ${token}` } },
+      { headers: authHeaders() },
     );
     setExported(response.ok ? await response.text() : `HTTP ${response.status}`);
   }

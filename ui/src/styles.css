@@ -1405,6 +1405,10 @@ textarea::placeholder {
 .login-card .button {
   width: 100%;
 }
+.login-card a.button {
+  text-decoration: none;
+  margin-bottom: 1.5rem;
+}
 .form-error {
   color: #ac3246;
   font-size: 0.82rem;

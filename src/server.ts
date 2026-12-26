@@ -5,8 +5,11 @@ import express, { type ErrorRequestHandler, type Router } from "express";
 import { AgentStore } from "@overlord/core";
 import { EnvironmentError } from "@overlord/core/domain";
 import { z } from "zod";
+import { createOidcAuth, type OidcOptions } from "./oidc.js";
 export interface ServerConfig {
   apiToken: string;
+  /** When set, browsers can also sign in with OpenID Connect. */
+  oidc?: OidcOptions;
   /** When set, execution routes live on a second listener (ADR 0010); the caller listens on it. */
   executionPort?: number;
 }
@@ -65,6 +68,9 @@ export function createOverlordServer(
       res.status(503).json({ ok: false });
     }
   });
+  const oidc = config.oidc && createOidcAuth(config.oidc);
+  app.get("/auth/config", (_req, res) => res.json({ oidc: Boolean(oidc) }));
+  if (oidc) app.use(oidc.router);
   for (const extension of extensions) if (extension.publicRouter) app.use(extension.publicRouter);
   const executionApp = config.executionPort === undefined ? undefined : express();
   for (const extension of extensions)
@@ -83,8 +89,16 @@ export function createOverlordServer(
   app.use((req, res, next) => {
     const provided = Buffer.from(req.headers.authorization?.replace(/^Bearer /i, "") ?? "");
     const expected = Buffer.from(config.apiToken);
-    if (provided.length !== expected.length || !timingSafeEqual(provided, expected)) {
+    if (provided.length === expected.length && timingSafeEqual(provided, expected)) {
+      next();
+      return;
+    }
+    if (!oidc?.hasSession(req)) {
       res.status(401).json({ error: "Unauthorized" });
+      return;
+    }
+    if (!oidc.sameOrigin(req)) {
+      res.status(403).json({ error: "Forbidden" });
       return;
     }
     next();

@@ -1,6 +1,7 @@
 # Public API and entry channels
 
-All protected routes require `Authorization: Bearer $OVERLORD_API_TOKEN`. Errors have the
+All protected routes require `Authorization: Bearer $OVERLORD_API_TOKEN` or, from the console, an
+[OIDC session](auth-setup.md#console-sign-in-with-openid-connect). Errors have the
 form `{ "error": "..." }` (404 not found, 409 conflict, 422 invalid request).
 
 ## Works

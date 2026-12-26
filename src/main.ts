@@ -66,6 +66,7 @@ import { planAgentProblem } from "./task-agents.js";
 import { RegistryInstructions, registryPlaybooks, taskAgent } from "./registry-agents.js";
 import { ApprovalReminders } from "./approval-reminders.js";
 import { AgentStore, run } from "@overlord/core";
+import { oidcFromEnv } from "./oidc.js";
 import { createOverlordServer } from "./server.js";
 import { DockerExecutionBackend } from "@overlord/docker";
 import { ClaudeCodeRuntime } from "@overlord/claude";
@@ -565,10 +566,12 @@ if (
   (!Number.isInteger(executionPort) || executionPort < 1 || executionPort > 65535)
 )
   throw new Error("Invalid OVERLORD_EXECUTION_PORT");
+const oidc = oidcFromEnv(process.env);
 const { server, executionServer, close } = createOverlordServer(
   store,
   {
     apiToken: process.env.OVERLORD_API_TOKEN ?? "",
+    ...(oidc ? { oidc } : {}),
     ...(executionPort === undefined ? {} : { executionPort }),
   },
   [
