@@ -32,4 +32,13 @@ export class WorkspaceRegistry implements WorkspaceManager {
       throw new EnvironmentError("unsupported_capability", "Workspace provider cannot archive");
     return provider.archive(work, workspace, signal);
   }
+  release(work: Work, workspace: WorkspaceInstance, signal: AbortSignal) {
+    const provider = this.get(work);
+    if (!provider.release)
+      throw new EnvironmentError(
+        "unsupported_capability",
+        "Workspace provider cannot release storage",
+      );
+    return provider.release(work, workspace, signal);
+  }
 }
