@@ -1,3 +1,4 @@
+import { memoryStores } from "./fixtures/memory.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { randomUUID } from "node:crypto";
@@ -44,7 +45,7 @@ test("SSH transport pins host/key, disables forwarding and quotes arbitrary argv
   );
   const manager = new SshWorkspaces(transport, "/srv/overlord", "installation");
   const repository = new MemoryIngestionRepository();
-  new IngestEvent(repository, config(), randomUUID).execute(event());
+  new IngestEvent(memoryStores(repository), config(), randomUUID).execute(event());
   const work = repository.works[0];
   await assert.rejects(
     manager.materialize(work, work.route.workspace, AbortSignal.timeout(1000)),
@@ -120,7 +121,7 @@ test(
       const settings = config();
       settings.workspaces[0].provider = "ssh-test";
       const repository = new MemoryIngestionRepository();
-      new IngestEvent(repository, settings, randomUUID).execute(event());
+      new IngestEvent(memoryStores(repository), settings, randomUUID).execute(event());
       const work = repository.works[0];
       const workspaces = new SshWorkspaces(transport, mount, "installation");
       const workspace = await workspaces.materialize(work, work.route.workspace, signal);

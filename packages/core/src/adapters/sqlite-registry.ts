@@ -1,6 +1,4 @@
-import Database from "better-sqlite3";
-import { migrate } from "./sqlite-migrations.js";
-import { EXECUTION_MIGRATIONS } from "./sqlite-schema.js";
+import type { SqliteDatabase } from "./sqlite-database.js";
 import {
   RegistryError,
   findAgents,
@@ -22,40 +20,35 @@ import {
  * state change touches only the state. An agent can be activated only when its references resolve.
  */
 export class SqliteRegistryRepository {
-  private readonly db: Database.Database;
-
-  constructor(path: string) {
-    this.db = new Database(path);
-    this.db.pragma("journal_mode = WAL");
-    this.db.pragma("busy_timeout = 5000");
-    migrate(this.db, EXECUTION_MIGRATIONS);
-  }
+  constructor(private readonly database: SqliteDatabase) {}
 
   /** Repositories the administrator saved to browse for skills ("owner/repo" or "owner/repo@ref"). */
   listSources(): string[] {
     return (
-      this.db.prepare("SELECT source FROM registry_sources ORDER BY added_at, source").all() as {
+      this.database.connection
+        .prepare("SELECT source FROM registry_sources ORDER BY added_at, source")
+        .all() as {
         source: string;
       }[]
     ).map((row) => row.source);
   }
 
   addSource(source: string): void {
-    this.db
+    this.database.connection
       .prepare("INSERT OR IGNORE INTO registry_sources(source, added_at) VALUES (?, ?)")
       .run(source, new Date().toISOString());
   }
 
   removeSource(source: string): void {
-    this.db.prepare("DELETE FROM registry_sources WHERE source = ?").run(source);
+    this.database.connection.prepare("DELETE FROM registry_sources WHERE source = ?").run(source);
   }
 
   /** Validates the definition and stores it as the next draft version of its id. */
   create(input: unknown): RegistryEntity {
     const parsed = validateEntity(input);
-    return this.db
+    return this.database.connection
       .transaction(() => {
-        const row = this.db
+        const row = this.database.connection
           .prepare("SELECT MAX(version) AS v FROM registry_entities WHERE kind=? AND id=?")
           .get(parsed.kind, parsed.id) as { v: number | null };
         const entity: RegistryEntity = { ...parsed, version: (row.v ?? 0) + 1, state: "draft" };
@@ -68,12 +61,12 @@ export class SqliteRegistryRepository {
   get<K extends RegistryKind>(kind: K, id: string, version?: number): Entity<K> | undefined {
     const row = (
       version === undefined
-        ? this.db
+        ? this.database.connection
             .prepare(
               "SELECT record FROM registry_entities WHERE kind=? AND id=? ORDER BY version DESC LIMIT 1",
             )
             .get(kind, id)
-        : this.db
+        : this.database.connection
             .prepare("SELECT record FROM registry_entities WHERE kind=? AND id=? AND version=?")
             .get(kind, id, version)
     ) as { record: string } | undefined;
@@ -84,10 +77,10 @@ export class SqliteRegistryRepository {
   list<K extends RegistryKind>(kind: K, state?: RegistryState): Entity<K>[] {
     const rows = (
       state === undefined
-        ? this.db
+        ? this.database.connection
             .prepare("SELECT record FROM registry_entities WHERE kind=? ORDER BY id, version")
             .all(kind)
-        : this.db
+        : this.database.connection
             .prepare(
               "SELECT record FROM registry_entities WHERE kind=? AND state=? ORDER BY id, version",
             )
@@ -98,7 +91,7 @@ export class SqliteRegistryRepository {
 
   /** draft → active → retired. Activating an agent needs every reference to resolve to a non-draft version. */
   setState(kind: RegistryKind, id: string, version: number, to: RegistryState): RegistryEntity {
-    return this.db
+    return this.database.connection
       .transaction(() => {
         const entity = this.get(kind, id, version);
         if (!entity) throw new RegistryError("invalid", `Unknown ${kind} ${id} version ${version}`);
@@ -130,16 +123,12 @@ export class SqliteRegistryRepository {
   }
 
   private write(entity: RegistryEntity): void {
-    this.db
+    this.database.connection
       .prepare(
         `INSERT INTO registry_entities(kind,id,version,state,record) VALUES (?,?,?,?,?)
          ON CONFLICT(kind,id,version) DO UPDATE SET state=excluded.state, record=excluded.record`,
       )
       .run(entity.kind, entity.id, entity.version, entity.state, JSON.stringify(entity));
-  }
-
-  close(): void {
-    this.db.close();
   }
 }
 

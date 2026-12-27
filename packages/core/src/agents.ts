@@ -1,6 +1,4 @@
-import Database from "better-sqlite3";
-import { migrate } from "./adapters/sqlite-migrations.js";
-import { EXECUTION_MIGRATIONS } from "./adapters/sqlite-schema.js";
+import type { SqliteDatabase } from "./adapters/sqlite-database.js";
 import { randomUUID } from "node:crypto";
 export interface AgentProfile {
   id: string;
@@ -15,12 +13,7 @@ export interface AgentProfile {
 }
 /** Canonical agent catalog. No task, conversation, repository or migration schema. */
 export class AgentStore {
-  private readonly db: Database.Database;
-  constructor(path: string) {
-    this.db = new Database(path);
-    this.db.pragma("journal_mode = WAL");
-    this.db.pragma("busy_timeout = 5000");
-    migrate(this.db, EXECUTION_MIGRATIONS);
+  constructor(private readonly database: SqliteDatabase) {
     if (!this.getAgent("default"))
       this.saveAgent({
         id: "default",
@@ -32,12 +25,15 @@ export class AgentStore {
   }
   listAgents(): AgentProfile[] {
     return (
-      this.db.prepare("SELECT record FROM agent_profiles ORDER BY id").all() as { record: string }[]
+      this.database.connection.prepare("SELECT record FROM agent_profiles ORDER BY id").all() as {
+        record: string;
+      }[]
     ).map((row) => JSON.parse(row.record) as AgentProfile);
   }
   getAgent(id: string): AgentProfile | null {
-    const row = this.db.prepare("SELECT record FROM agent_profiles WHERE id=?").get(id) as
-      { record: string } | undefined;
+    const row = this.database.connection
+      .prepare("SELECT record FROM agent_profiles WHERE id=?")
+      .get(id) as { record: string } | undefined;
     return row ? (JSON.parse(row.record) as AgentProfile) : null;
   }
   saveAgent(
@@ -56,7 +52,7 @@ export class AgentStore {
       createdAt: old?.createdAt ?? now,
       updatedAt: now,
     };
-    this.db
+    this.database.connection
       .prepare(
         "INSERT INTO agent_profiles VALUES (?,?) ON CONFLICT(id) DO UPDATE SET record=excluded.record",
       )
@@ -65,9 +61,8 @@ export class AgentStore {
   }
   deleteAgent(id: string) {
     if (id === "default") throw new Error("The default agent cannot be deleted");
-    return this.db.prepare("DELETE FROM agent_profiles WHERE id=?").run(id).changes > 0;
-  }
-  close() {
-    this.db.close();
+    return (
+      this.database.connection.prepare("DELETE FROM agent_profiles WHERE id=?").run(id).changes > 0
+    );
   }
 }

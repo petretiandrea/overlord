@@ -1,3 +1,4 @@
+import { memoryStores } from "./fixtures/memory.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { EnvironmentService, IngestEvent } from "@overlord/core/application";
@@ -29,14 +30,14 @@ function fixture(mode: "per_work" | "per_execution" = "per_work") {
   profileRuntime(settings, {
     environmentLifecycle: { mode, idleTimeoutMs: 1000, maxLifetimeMs: 10000 },
   });
-  new IngestEvent(source, settings, ids).execute(event());
+  new IngestEvent(memoryStores(source), settings, ids).execute(event());
   const work = source.works[0];
   const repository = new MemoryEnvironmentRepository();
   repository.works.set(work.id, work);
   const backend = new FakeBackend();
   const workspaces = new FakeWorkspaces();
   const service = new EnvironmentService(
-    repository,
+    memoryStores(repository),
     new Map([["compute-x", backend]]),
     workspaces,
     ids,

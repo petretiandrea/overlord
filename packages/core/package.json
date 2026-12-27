@@ -20,9 +20,29 @@
       "types": "./dist/adapters/sqlite-migrations.d.ts",
       "default": "./dist/adapters/sqlite-migrations.js"
     },
-    "./adapters/sqlite-ingestion": {
-      "types": "./dist/adapters/sqlite-ingestion.d.ts",
-      "default": "./dist/adapters/sqlite-ingestion.js"
+    "./adapters/sqlite-database": {
+      "types": "./dist/adapters/sqlite-database.d.ts",
+      "default": "./dist/adapters/sqlite-database.js"
+    },
+    "./adapters/sqlite-stores": {
+      "types": "./dist/adapters/sqlite-stores.d.ts",
+      "default": "./dist/adapters/sqlite-stores.js"
+    },
+    "./adapters/sqlite-works": {
+      "types": "./dist/adapters/sqlite-works.d.ts",
+      "default": "./dist/adapters/sqlite-works.js"
+    },
+    "./adapters/sqlite-sessions": {
+      "types": "./dist/adapters/sqlite-sessions.d.ts",
+      "default": "./dist/adapters/sqlite-sessions.js"
+    },
+    "./adapters/sqlite-inbox": {
+      "types": "./dist/adapters/sqlite-inbox.d.ts",
+      "default": "./dist/adapters/sqlite-inbox.js"
+    },
+    "./adapters/sqlite-outbox": {
+      "types": "./dist/adapters/sqlite-outbox.d.ts",
+      "default": "./dist/adapters/sqlite-outbox.js"
     },
     "./adapters/sqlite-environments": {
       "types": "./dist/adapters/sqlite-environments.d.ts",

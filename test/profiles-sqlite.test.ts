@@ -1,3 +1,4 @@
+import { onDatabase } from "./fixtures/sqlite.js";
 import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -17,7 +18,7 @@ const profile = (overrides: Record<string, unknown> = {}) => ({
 });
 
 test("saving a Profile creates versions and older ones stay readable", () => {
-  const repo = new SqliteProfileRepository(path());
+  const repo = onDatabase(path(), (db) => new SqliteProfileRepository(db));
   assert.equal(repo.saveProfile(profile()).version, 1);
   const second = repo.saveProfile(profile({ budget: { maxExecutions: 10 } }));
   assert.equal(second.version, 2);
@@ -37,7 +38,7 @@ test("saving a Profile creates versions and older ones stay readable", () => {
 });
 
 test("an invalid Profile is rejected and nothing is stored", () => {
-  const repo = new SqliteProfileRepository(path());
+  const repo = onDatabase(path(), (db) => new SqliteProfileRepository(db));
   assert.throws(
     () => repo.saveProfile(profile({ autonomy: { merge: "auto" } })),
     /merge cannot be auto/,
@@ -48,7 +49,7 @@ test("an invalid Profile is rejected and nothing is stored", () => {
 
 test("rules are versioned, need an existing Profile and survive a restart", () => {
   const file = path();
-  let repo = new SqliteProfileRepository(file);
+  let repo = onDatabase(file, (db) => new SqliteProfileRepository(db));
   const rule = {
     id: "linear-core",
     enabled: true,
@@ -63,7 +64,7 @@ test("rules are versioned, need an existing Profile and survive a restart", () =
   assert.equal(repo.saveRule({ ...rule, priority: 2 }).version, 2);
   assert.throws(() => repo.saveRule({ ...rule, id: " " }), /needs id/);
   repo.close();
-  repo = new SqliteProfileRepository(file);
+  repo = onDatabase(file, (db) => new SqliteProfileRepository(db));
   assert.deepEqual(
     repo.listRules().map((r) => [r.id, r.version, r.priority]),
     [["linear-core", 2, 2]],

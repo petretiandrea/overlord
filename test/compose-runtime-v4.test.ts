@@ -112,10 +112,10 @@ test(
       const workId = (
         await script(`
       import {readFile,mkdir,writeFile} from 'node:fs/promises'; import {join} from 'node:path'; import {createHash,randomUUID} from 'node:crypto'; import {execFileSync} from 'node:child_process';
-      import {SqliteEnvironmentRepository} from '@overlord/core/adapters/sqlite-environments'; import {IngestEvent} from '@overlord/core/application';
-      const root='/overlord/data'; const config=(await(await fetch('http://127.0.0.1:3000/orchestration/configuration',{headers:{Authorization:'Bearer ${token}'}})).json()).configuration; const db=new SqliteEnvironmentRepository(join(root,'execution.db'));
+      import {SqliteDatabase} from '@overlord/core/adapters/sqlite-database'; import {sqliteStores} from '@overlord/core/adapters/sqlite-stores'; import {IngestEvent} from '@overlord/core/application';
+      const root='/overlord/data'; const config=(await(await fetch('http://127.0.0.1:3000/orchestration/configuration',{headers:{Authorization:'Bearer ${token}'}})).json()).configuration; const database=new SqliteDatabase(join(root,'execution.db')); const db=sqliteStores(database);
       const now=new Date().toISOString(); const result=new IngestEvent(db,config,randomUUID).execute({schemaVersion:1,id:randomUUID(),integrationId:'linear-main',provider:'linear',providerEventId:randomUUID(),eventType:'work.requested',resource:{provider:'linear',type:'issue',id:'fixture'},actor:{id:'fixture'},occurredAt:now,receivedAt:now,payloadRef:'fixture',context:{},input:'Compose lifecycle verification'});
-      console.log(result.record.workId); db.close();
+      console.log(result.record.workId); database.close();
     `)
       ).trim();
       const allocated = await api(`/orchestration/works/${workId}/allocations`, "POST", {
@@ -167,7 +167,7 @@ test(
       );
       const setStatus = (status: string) =>
         script(
-          `import {SqliteExecutionRepository} from '@overlord/core/adapters/sqlite-executions';const db=new SqliteExecutionRepository('/overlord/data/execution.db');const work=db.getWork(${JSON.stringify(workId)});work.status=${JSON.stringify(status)};work.closedAt=work.status==='completed'?new Date().toISOString():null;db.saveWorkState(work);db.close();`,
+          `import {SqliteExecutionRepository} from '@overlord/core/adapters/sqlite-executions';const db=openStores('/overlord/data/execution.db');const work=db.getWork(${JSON.stringify(workId)});work.status=${JSON.stringify(status)};work.closedAt=work.status==='completed'?new Date().toISOString():null;db.saveWorkState(work);db.close();`,
         );
       await setStatus("completed");
       assert.equal(

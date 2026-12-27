@@ -44,11 +44,13 @@ import { SshTransport, SshWorkspaces } from "@overlord/ssh";
 import { createKubernetes, parseKubernetesConfig } from "@overlord/kubernetes";
 import { DatabaseConfigurationStore, liveExecutionKeys } from "./orchestration-config-store.js";
 import { settingsHttp } from "./settings-http.js";
-import { SqliteExecutionRepository } from "@overlord/core/adapters/sqlite-executions";
+import { SqliteDatabase } from "@overlord/core/adapters/sqlite-database";
+import { sqliteStores } from "@overlord/core/adapters/sqlite-stores";
 import { SqliteTaskRepository } from "@overlord/core/adapters/sqlite-tasks";
 import { SqliteRequirementRepository } from "@overlord/core/adapters/sqlite-requirements";
 import { SqliteApprovalRepository } from "@overlord/core/adapters/sqlite-approvals";
 import { stepDecisionsHttp } from "./step-decisions.js";
+import { updateRequirementAndFlag } from "./requirement-update.js";
 import { SqliteProfileRepository } from "@overlord/core/adapters/sqlite-profiles";
 import { profilesHttp } from "./profiles-http.js";
 import { ensureGeneralTeam } from "./default-team.js";
@@ -97,9 +99,11 @@ const knowledge = new KnowledgeStore(dataDir);
 const githubAuth = new GitHubAppAuth(dataDir);
 await githubAuth.load();
 const databasePath = join(dataDir, "execution.db");
-const store = new AgentStore(databasePath);
+// The one connection to execution.db: every store is composed on it (ADR 0027).
+const database = new SqliteDatabase(databasePath);
+const stores = sqliteStores(database);
+const store = new AgentStore(database);
 let orchestration: ReturnType<typeof createOrchestrationIntegration> | undefined;
-let environmentRepository!: SqliteExecutionRepository;
 let taskPlans!: SqliteTaskRepository;
 let requirementStore!: SqliteRequirementRepository;
 let approvalStore!: SqliteApprovalRepository;
@@ -118,15 +122,15 @@ let linearProvider!: LinearProvider;
 let providerHost!: ProviderHost;
 {
   const orchestrationPath = join(dataDir, "orchestration.json");
-  sharedAgents = new SharedAgentCatalog(databasePath, store, orchestrationPath);
-  profileStore = new SqliteProfileRepository(databasePath);
+  sharedAgents = new SharedAgentCatalog(database, store, orchestrationPath);
+  profileStore = new SqliteProfileRepository(database);
   // The file only seeds the first start (ADR 0023): afterwards the saved settings are the truth.
   const seedFile = await readFile(orchestrationPath, "utf8").then(
     (text) => text,
     () => undefined,
   );
   configuration = DatabaseConfigurationStore.open(
-    databasePath,
+    database,
     seedFile === undefined
       ? undefined
       : orchestrationConfigSchema.parse({
@@ -141,15 +145,13 @@ let providerHost!: ProviderHost;
   ensureGeneralTeam(profileStore, settings.environments);
   sharedAgents.profiles = () => profileStore.listProfiles();
   {
-    const executions = new SqliteExecutionRepository(databasePath);
-    taskPlans = new SqliteTaskRepository(databasePath);
-    approvalStore = new SqliteApprovalRepository(databasePath);
-    registryStore = new SqliteRegistryRepository(databasePath);
+    taskPlans = new SqliteTaskRepository(database);
+    approvalStore = new SqliteApprovalRepository(database);
+    registryStore = new SqliteRegistryRepository(database);
     requirementStore = new SqliteRequirementRepository(
-      databasePath,
+      database,
       () => "req-" + randomUUID().slice(0, 8),
     );
-    environmentRepository = executions;
     linearProvider = new LinearProvider(dataDir, linearStore, settings.outboundIntegrations);
     providers
       .register(githubProvider(githubAuth, settings.outboundIntegrations))
@@ -167,12 +169,12 @@ let providerHost!: ProviderHost;
       createWork: (request) => work.create(request),
       followUp: (id, prompt, key) => work.followUp(id, prompt, key),
       work: () => work,
-      repository: executions,
+      stores,
       plans: taskPlans,
       maxCorrections: (work) => liveProfilePolicies(profileStore, work)?.maxFeedbackCorrections,
       approvals: approvalCommandHandler({
         findWork: (integrationId, resource) =>
-          environmentRepository.findWork(integrationId, resource) ?? undefined,
+          stores.works.findWork(integrationId, resource) ?? undefined,
         approvers: (entry) => liveProfilePolicies(profileStore, entry)?.approvers ?? [],
         awaiting: (entry) => awaitingSteps(planView(), entry),
         record: (event) => approvalStore.record(event),
@@ -300,7 +302,7 @@ let providerHost!: ProviderHost;
       .runPreflights(AbortSignal.timeout(300_000), (line) => console.warn(line))
       .catch((error) => console.error("Backend preflight failed:", error));
     resources = new EnvironmentService(
-      environmentRepository,
+      stores,
       backends,
       new WorkspaceRegistry(workspaceProviders),
       randomUUID,
@@ -317,7 +319,7 @@ let providerHost!: ProviderHost;
     );
     const checkouts = new GitCheckouts(
       (executionId, command, signal) => {
-        const execution = executions.getExecution(executionId);
+        const execution = stores.executions.getExecution(executionId);
         if (!execution) throw new ExecutionFailure("policy_denied", "Execution unavailable");
         return resources.execute(execution.workId, executionId, command, signal);
       },
@@ -329,7 +331,7 @@ let providerHost!: ProviderHost;
     );
     const policy = repositoryPolicy({ profiles: profileStore, approvals: approvalStore });
     const repositories = new WorkRepositories(
-      executions,
+      stores,
       resources,
       { list: () => githubAuth.listRepositories() },
       checkouts,
@@ -337,12 +339,12 @@ let providerHost!: ProviderHost;
       (work, repository) => policy.checkoutRefused(work, repository),
     );
     const checks = new EnvironmentChecks(
-      executions,
+      stores,
       resources,
       (work) => liveProfilePolicies(profileStore, work)?.requireVerification ?? false,
     );
     tools = repositoryTools(
-      executions,
+      stores,
       repositories,
       () => {
         const url = process.env.OVERLORD_EXECUTION_TOOLS_URL;
@@ -354,7 +356,7 @@ let providerHost!: ProviderHost;
         return url.replace(/\/$/, "");
       },
       new WorkTools(
-        executions,
+        stores,
         resources,
         () => scheduler,
         async (work) => {
@@ -419,17 +421,17 @@ let providerHost!: ProviderHost;
       checks,
       policy.publishBlocked,
     );
-    if (executions) {
+    {
       if (
-        executions
+        stores.environments
           .listEnvironments()
           .some((record) =>
-            executions
+            stores.environments
               .allocationsForEnvironment(record.instance.id)
               .some(
                 (allocation) =>
                   ["active", "allocating"].includes(allocation.status) &&
-                  !executions.getExecution(allocation.executionId),
+                  !stores.executions.getExecution(allocation.executionId),
               ),
           )
       )
@@ -479,7 +481,7 @@ let providerHost!: ProviderHost;
       });
       await providers.registerPublishers(providerHost);
       scheduler = new ExecutionScheduler(
-        executions,
+        stores,
         resources,
         new Map<string, AgentRuntime>([
           ["codex", runtime],
@@ -489,7 +491,7 @@ let providerHost!: ProviderHost;
         new KnowledgeInstructions(
           new RegistryInstructions(sharedAgents!, registryStore),
           knowledge,
-          executions,
+          stores.works,
           () => activeSettings.execution,
           () => registryPlaybooks(registryStore),
         ),
@@ -501,7 +503,7 @@ let providerHost!: ProviderHost;
         createTaskExecution({
           plans: taskPlans,
           requirements: (workId) => requirementStore.list(workId),
-          goal: (workId) => executions.listInputs(workId)[0]?.input ?? "",
+          goal: (workId) => stores.works.listInputs(workId)[0]?.input ?? "",
           workspace: (workId) => resources.workspace(workId),
           checkouts,
           // The Profile's current version, so a step's mode and the parallelism change on a running Work.
@@ -529,17 +531,16 @@ let providerHost!: ProviderHost;
     }
   }
   orchestration = createOrchestrationIntegration(
-    databasePath,
+    stores,
     settings,
     resources,
     settings.execution.enabled ? scheduler : undefined,
-    environmentRepository,
     configuration,
     sharedAgents,
   );
 }
 const work = new UnifiedWorkService(
-  environmentRepository,
+  stores,
   configuration,
   scheduler,
   githubToolchainDetector((repository) =>
@@ -579,11 +580,7 @@ const { server, executionServer, close } = createOverlordServer(
   },
   [
     {
-      protectedRouter: unifiedWorkHttp(
-        work,
-        resources,
-        new WorkReconciler(environmentRepository, publishers),
-      ),
+      protectedRouter: unifiedWorkHttp(work, resources, new WorkReconciler(stores, publishers)),
       close: async () => {},
     },
     { protectedRouter: stepDecisionsHttp(work, approvalStore), close: async () => {} },
@@ -594,16 +591,15 @@ const { server, executionServer, close } = createOverlordServer(
     { protectedRouter: profilesHttp(profileStore), close: async () => {} },
     { protectedRouter: registryHttp(registryStore), close: async () => {} },
     {
-      protectedRouter: routingHttp(configuration, environmentRepository, scheduler, backendCatalog),
+      protectedRouter: routingHttp(configuration, stores, scheduler, backendCatalog),
       health: () => {
-        const executions = environmentRepository.listExecutions();
+        const executions = stores.executions.listExecutions();
         const count = (status: string) => executions.filter((e) => e.status === status).length;
         return {
           queued: count("queued"),
           provisioning: count("provisioning"),
           running: count("running"),
-          unroutable: environmentRepository.listEvents().filter((e) => e.status === "unroutable")
-            .length,
+          unroutable: stores.inbox.listEvents().filter((e) => e.status === "unroutable").length,
         };
       },
       close: async () => {},
@@ -616,7 +612,7 @@ const { server, executionServer, close } = createOverlordServer(
       const { state, heldBy } = codexLease.status();
       return {
         state,
-        workId: heldBy ? (environmentRepository.getExecution(heldBy)?.workId ?? null) : null,
+        workId: heldBy ? (stores.executions.getExecution(heldBy)?.workId ?? null) : null,
       };
     }),
     claudeCredentialsHttp(claudeCredentials),
@@ -649,7 +645,7 @@ const { server, executionServer, close } = createOverlordServer(
     settingsHttp(configuration, {
       busy: () =>
         scheduler.activeJobs() +
-        environmentRepository
+        stores.executions
           .listExecutions()
           .filter((entry) => ["queued", "provisioning", "running"].includes(entry.status)).length,
       restart: () => process.exit(0),
@@ -675,8 +671,8 @@ const stopProviders = providers.start(providerHost);
 /** What the owner is asked about a Work: the plan and requirements, with the modes and decisions in force. */
 function planView(): PlanViewOptions {
   return {
-    work: (id) => environmentRepository.getWork(id) ?? undefined,
-    works: () => environmentRepository.listWorks(),
+    work: (id) => stores.works.getWork(id) ?? undefined,
+    works: () => stores.works.listWorks(),
     plan: (workId) => taskPlans.getPlan(workId),
     requirements: (workId) => requirementStore.list(workId),
     planMode: (entry) => stepMode("plan", liveProfilePolicies(profileStore, entry)?.autonomy),
@@ -692,19 +688,21 @@ function planView(): PlanViewOptions {
       ),
     publishDecision: (workId) => approvalStore.find(workId, "publish"),
     retryTask: (workId, taskId) => scheduler.retryTask(workId, taskId),
-    updateRequirement: (workId, id, update) => {
-      const now = new Date().toISOString();
-      const list = requirementStore.update(workId, id, update, "owner", now);
-      // Like the agent's own change: the Tasks that serve it are flagged, nothing is blocked.
-      taskPlans.flagForRequirement(workId, id, now);
-      return list;
-    },
+    updateRequirement: (workId, id, update) =>
+      updateRequirementAndFlag(
+        { uow: database, requirements: requirementStore, plans: taskPlans },
+        workId,
+        id,
+        update,
+        "owner",
+        new Date().toISOString(),
+      ),
   };
 }
 
 const reminders = new ApprovalReminders({
   openWorks: () =>
-    environmentRepository
+    stores.works
       .listWorks()
       .filter((entry) => ["open", "in_progress", "waiting"].includes(entry.status)),
   plan: (workId) => taskPlans.getPlan(workId),
@@ -726,7 +724,7 @@ const reminders = new ApprovalReminders({
         id: key,
         integrationId: entry.integrationId,
         workId: entry.id,
-        executionId: environmentRepository.listExecutions(entry.id).at(-1)?.id ?? "",
+        executionId: stores.executions.listExecutions(entry.id).at(-1)?.id ?? "",
         kind: "resource.comment",
         target: {
           provider: entry.resource.provider,
@@ -746,12 +744,12 @@ reminderTimer.unref();
 // What a tracker shows on the Work's conversation: the plan, the question when a step needs the owner, a sign of life.
 const statusSync = new WorkStatusSync({
   openWorks: () =>
-    environmentRepository
+    stores.works
       .listWorks()
       .filter((entry) => ["open", "in_progress", "waiting"].includes(entry.status)),
   plan: (workId) => taskPlans.getPlan(workId),
   awaiting: (entry) => awaitingSteps(planView(), entry),
-  executions: (workId) => environmentRepository.listExecutions(workId),
+  executions: (workId) => stores.executions.listExecutions(workId),
   publisher: (integrationId) => publishers.get(integrationId),
   enabled: () => activeSettings.execution.allowedCredentials.includes("linear.write"),
 });
@@ -763,15 +761,8 @@ async function shutdown() {
   clearInterval(statusTimer);
   stopProviders();
   await close();
-  environmentRepository.close();
-  taskPlans.close();
-  requirementStore.close();
-  approvalStore.close();
-  profileStore.close();
-  registryStore.close();
-  sharedAgents?.close();
   linearStore.close();
-  store.close();
+  database.close();
 }
 process.once("SIGINT", () => void shutdown());
 process.once("SIGTERM", () => void shutdown());

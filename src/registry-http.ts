@@ -30,7 +30,10 @@ function toFile(entity: Record<string, unknown>) {
  * git and be reviewed in a PR; the database stays the source for execution.
  */
 export function registryHttp(
-  registry: SqliteRegistryRepository,
+  registry: Pick<
+    SqliteRegistryRepository,
+    "create" | "list" | "get" | "find" | "setState" | "listSources" | "addSource" | "removeSource"
+  >,
   github: GithubFiles = fetchGithubFiles(),
 ) {
   const router = express.Router();

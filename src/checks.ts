@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
+import type { ExecutionRepository, UnitOfWork, WorkRepository } from "@overlord/core/application";
 import type { EnvironmentService } from "@overlord/core/application";
-import type { SqliteExecutionRepository } from "@overlord/core/adapters/sqlite-executions";
 import {
   EnvironmentError,
   type RepositoryCheckout,
@@ -18,27 +18,33 @@ export interface CommandOutcome {
 const tail = (value: string, max = 1500) => (value.length > max ? "…" + value.slice(-max) : value);
 const sha = (value: string) => createHash("sha256").update(value).digest("hex");
 
+export interface CheckStores {
+  uow: UnitOfWork;
+  works: Pick<WorkRepository, "getWork" | "saveWorkState">;
+  executions: Pick<ExecutionRepository, "getExecution">;
+}
+
 /**
  * Setup and authoritative verification run by Overlord itself (not agent-reported). Commands come
  * from the environment's blueprint (administrator configuration), never from the model.
  */
 export class EnvironmentChecks {
   constructor(
-    private readonly repository: SqliteExecutionRepository,
+    private readonly stores: CheckStores,
     private readonly resources: EnvironmentService,
     /** Whether a Work needs a passed verification on the latest commit before a PR (its Profile decides). */
     private readonly required: (work: Work) => boolean,
   ) {}
 
   private blueprint(workId: string): EnvironmentBlueprint | null {
-    return this.repository.getWork(workId)?.route.environment.blueprint ?? null;
+    return this.stores.works.getWork(workId)?.route.environment.blueprint ?? null;
   }
   /** True when the Work's environment can verify something, so the tool is worth exposing. */
   hasVerification(work: Work): boolean {
     return (work.route.environment.blueprint?.verify.length ?? 0) > 0;
   }
   private requiresVerification(workId: string): boolean {
-    const work = this.repository.getWork(workId);
+    const work = this.stores.works.getWork(workId);
     return !!work && this.required(work) && !!this.blueprint(workId)?.verify.length;
   }
 
@@ -88,7 +94,7 @@ export class EnvironmentChecks {
     checkout: RepositoryCheckout,
     signal: AbortSignal,
   ): Promise<{ status: "skipped" | "done" | "failed"; outcomes: CommandOutcome[] }> {
-    const workId = this.repository.getExecution(executionId)!.workId;
+    const workId = this.stores.executions.getExecution(executionId)!.workId;
     const recipe = this.blueprint(workId);
     if (!recipe?.setup.length) return { status: "skipped", outcomes: [] };
     const directory = "/workspace/" + checkout.directory;
@@ -154,7 +160,7 @@ export class EnvironmentChecks {
 
   /** Runs configured verification, records authoritative results on the Work. */
   async verify(executionId: string, checkoutId: string, signal: AbortSignal) {
-    const execution = this.repository.getExecution(executionId);
+    const execution = this.stores.executions.getExecution(executionId);
     if (!execution) throw new EnvironmentError("not_found", "Execution not found");
     const workId = execution.workId;
     const checkout = this.checkout(workId, checkoutId);
@@ -184,8 +190,8 @@ export class EnvironmentChecks {
     }
     const after = await this.state(workId, executionId, checkout, signal);
     const stable = before.head === after.head && before.head !== "";
-    this.repository.transaction(() => {
-      const work = this.repository.getWork(workId)!;
+    this.stores.uow.transaction(() => {
+      const work = this.stores.works.getWork(workId)!;
       const recorded = (work.verifications ??= []);
       for (const outcome of outcomes) {
         const entry: WorkVerification = {
@@ -201,7 +207,7 @@ export class EnvironmentChecks {
         };
         recorded.push(entry);
       }
-      this.repository.saveWorkState(work);
+      this.stores.works.saveWorkState(work);
     });
     return {
       checkoutId,
@@ -214,8 +220,8 @@ export class EnvironmentChecks {
 
   /** Throws unless Overlord-run verification passed on the current, committed HEAD. */
   async assertVerified(executionId: string, checkout: RepositoryCheckout, signal: AbortSignal) {
-    const execution = this.repository.getExecution(executionId)!;
-    const work = this.repository.getWork(execution.workId)!;
+    const execution = this.stores.executions.getExecution(executionId)!;
+    const work = this.stores.works.getWork(execution.workId)!;
     if (!this.requiresVerification(work.id)) return;
     const recipe = this.blueprint(work.id)!;
     const state = await this.state(work.id, executionId, checkout, signal);

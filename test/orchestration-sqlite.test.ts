@@ -1,3 +1,4 @@
+import { openStores } from "./fixtures/sqlite.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -6,26 +7,27 @@ import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { Worker } from "node:worker_threads";
 import { IngestEvent } from "@overlord/core/application";
-import { SqliteIngestionRepository } from "@overlord/core/adapters/sqlite-ingestion";
 import { config, event } from "./fixtures/orchestration.js";
 
 test("concurrent worker connections produce one Work and exactly one input per delivery", async () => {
   const directory = mkdtempSync(join(tmpdir(), "overlord-ingest-concurrent-"));
   const path = join(directory, "state.db");
-  new SqliteIngestionRepository(path).close();
+  openStores(path).close();
   const source = `
     const { parentPort, workerData } = require("node:worker_threads");
     const { randomUUID } = require("node:crypto");
     (async () => {
       const { IngestEvent } = await import("@overlord/core/application");
-      const { SqliteIngestionRepository } = await import("@overlord/core/adapters/sqlite-ingestion");
-      const repository = new SqliteIngestionRepository(workerData.path);
+      const { SqliteDatabase } = await import("@overlord/core/adapters/sqlite-database");
+      const { sqliteStores } = await import("@overlord/core/adapters/sqlite-stores");
+      const database = new SqliteDatabase(workerData.path);
+      const repository = sqliteStores(database);
       try {
         const ingest = new IngestEvent(repository, workerData.config, randomUUID);
         const duplicate = ingest.execute({ ...workerData.event, id: randomUUID() }).duplicate;
         ingest.execute({ ...workerData.event, id: randomUUID(), providerEventId: "next-" + workerData.index });
         parentPort.postMessage({ duplicate });
-      } finally { repository.close(); }
+      } finally { database.close(); }
     })().catch((error) => { throw error; });
   `;
   try {
@@ -53,15 +55,15 @@ test("concurrent worker connections produce one Work and exactly one input per d
       return result.value;
     });
     assert.equal(successful.filter((result) => !result.duplicate).length, 1);
-    const repository = new SqliteIngestionRepository(path);
+    const repository = openStores(path);
     try {
-      assert.equal(repository.listWorks().length, 1);
-      const inputs = repository.listInputs(repository.listWorks()[0].id);
+      assert.equal(repository.works.listWorks().length, 1);
+      const inputs = repository.works.listInputs(repository.works.listWorks()[0].id);
       assert.deepEqual(
         inputs.map((input) => input.sequence),
         [1, 2, 3, 4, 5],
       );
-      assert.equal(repository.listEvents().length, 5);
+      assert.equal(repository.inbox.listEvents().length, 5);
     } finally {
       repository.close();
     }
@@ -73,8 +75,8 @@ test("concurrent worker connections produce one Work and exactly one input per d
 test("SQLite atomically deduplicates deliveries across connections and persists work/input/session after restart", () => {
   const directory = mkdtempSync(join(tmpdir(), "overlord-ingest-"));
   const path = join(directory, "state.db");
-  const first = new SqliteIngestionRepository(path);
-  const second = new SqliteIngestionRepository(path);
+  const first = openStores(path);
+  const second = openStores(path);
   try {
     const one = new IngestEvent(first, config(), randomUUID);
     const two = new IngestEvent(second, config(), randomUUID);
@@ -83,10 +85,10 @@ test("SQLite atomically deduplicates deliveries across connections and persists 
     const next = two.execute(event({ id: "next", providerEventId: "next" }));
     assert.equal(result.record.workId, next.record.workId);
     assert.deepEqual(
-      first.listInputs(result.record.workId!).map((item) => item.sequence),
+      first.works.listInputs(result.record.workId!).map((item) => item.sequence),
       [1, 2],
     );
-    assert.equal(first.listWorks().length, 1);
+    assert.equal(first.works.listWorks().length, 1);
     const independent = two.execute(
       event({
         id: "third",
@@ -99,13 +101,13 @@ test("SQLite atomically deduplicates deliveries across connections and persists 
     first.close();
     second.close();
   }
-  const reopened = new SqliteIngestionRepository(path);
+  const reopened = openStores(path);
   try {
-    assert.equal(reopened.listWorks().length, 2);
-    const work = reopened.listWorks()[0];
-    assert.equal(reopened.getSession(work.id)?.runtime, "runtime-x");
-    assert.equal(reopened.listInputs(work.id).length, 2);
-    assert.equal(reopened.listEvents().length, 3);
+    assert.equal(reopened.works.listWorks().length, 2);
+    const work = reopened.works.listWorks()[0];
+    assert.equal(reopened.sessions.getSession(work.id)?.runtime, "runtime-x");
+    assert.equal(reopened.works.listInputs(work.id).length, 2);
+    assert.equal(reopened.inbox.listEvents().length, 3);
   } finally {
     reopened.close();
     rmSync(directory, { recursive: true, force: true });
@@ -113,26 +115,26 @@ test("SQLite atomically deduplicates deliveries across connections and persists 
 });
 
 test("SQLite rolls back failed ingestion including work, session and event", () => {
-  const repository = new SqliteIngestionRepository(":memory:");
+  const repository = openStores(":memory:");
   try {
-    const append = repository.appendInput.bind(repository);
-    repository.appendInput = () => {
+    const append = repository.works.appendInput.bind(repository.works);
+    repository.works.appendInput = () => {
       throw new Error("disk failure");
     };
     const ingest = new IngestEvent(repository, config(), randomUUID);
     assert.throws(() => ingest.execute(event()), /disk failure/);
-    assert.deepEqual(repository.listWorks(), []);
-    assert.deepEqual(repository.listEvents(), []);
-    repository.appendInput = append;
+    assert.deepEqual(repository.works.listWorks(), []);
+    assert.deepEqual(repository.inbox.listEvents(), []);
+    repository.works.appendInput = append;
     assert.equal(ingest.execute(event()).duplicate, false);
-    assert.equal(repository.listInputs(repository.listWorks()[0].id).length, 1);
+    assert.equal(repository.works.listInputs(repository.works.listWorks()[0].id).length, 1);
   } finally {
     repository.close();
   }
 });
 
 test("delivery identity includes integration and provider; resource identity never uses display", () => {
-  const repository = new SqliteIngestionRepository(":memory:");
+  const repository = openStores(":memory:");
   const settings = config();
   settings.integrations.push({ ...settings.integrations[0], id: "second" });
   settings.intakeRules.push({ ...settings.intakeRules[0], id: "second", integrationId: "second" });
@@ -141,7 +143,7 @@ test("delivery identity includes integration and provider; resource identity nev
     const first = ingest.execute(event());
     const second = ingest.execute(event({ id: "second", integrationId: "second" }));
     assert.notEqual(first.record.workId, second.record.workId);
-    assert.equal(repository.listWorks().length, 2);
+    assert.equal(repository.works.listWorks().length, 2);
   } finally {
     repository.close();
   }

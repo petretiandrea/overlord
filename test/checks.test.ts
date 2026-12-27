@@ -24,7 +24,7 @@ function withBlueprint(
   workId: string,
   commands: { setup?: string[]; verify?: string[] },
 ) {
-  const work = f.repository.getWork(workId)!;
+  const work = f.repository.works.getWork(workId)!;
   work.route.environment = {
     ...work.route.environment,
     blueprint: {
@@ -37,7 +37,7 @@ function withBlueprint(
       cache: false,
     },
   };
-  f.repository.saveWorkState(work);
+  f.repository.works.saveWorkState(work);
 }
 
 async function setup(overrides: { requireVerification?: boolean } = {}) {
@@ -52,7 +52,7 @@ async function setup(overrides: { requireVerification?: boolean } = {}) {
   withBlueprint(f, work.id, { setup: ["npm ci"], verify: ["npm test", "npm run lint"] });
   await f.scheduler.tick();
   await f.scheduler.drain();
-  const execution = f.repository.listExecutions(work.id).at(-1)!;
+  const execution = f.repository.executions.listExecutions(work.id).at(-1)!;
   const state = {
     head: "1".repeat(40),
     dirty: "",
@@ -147,7 +147,7 @@ test("run_verification records authoritative results and gates PRs on the curren
     await assert.rejects(checks.assertVerified(execution.id, checkout, signal()), /uncommitted/);
     state.dirty = "";
     await checks.assertVerified(execution.id, checkout, signal());
-    const stored = f.repository.getWork(work.id)!.verifications!;
+    const stored = f.repository.works.getWork(work.id)!.verifications!;
     assert.deepEqual(
       stored.map((v) => [v.source, v.command, v.status, v.head === state.head]),
       [
@@ -165,7 +165,7 @@ test("run_verification records authoritative results and gates PRs on the curren
     await assert.rejects(checks.assertVerified(execution.id, checkout, signal()), /failed/);
     // Agent-reported verification can never satisfy the gate.
     state.results.clear();
-    const fresh = f.repository.getWork(work.id)!;
+    const fresh = f.repository.works.getWork(work.id)!;
     fresh.verifications = [
       ...fresh.verifications!.filter((v) => v.head !== state.head),
       {
@@ -179,7 +179,7 @@ test("run_verification records authoritative results and gates PRs on the curren
         checkoutId: "c1",
       },
     ];
-    f.repository.saveWorkState(fresh);
+    f.repository.works.saveWorkState(fresh);
     await assert.rejects(checks.assertVerified(execution.id, checkout, signal()), /was not run/);
   } finally {
     await f.close();
@@ -201,7 +201,7 @@ test("verification gate is off when the Profile does not require it or without c
         },
         r,
       )
-        .list(f.repository.getWork(work.id)!)
+        .list(f.repository.works.getWork(work.id)!)
         .map((t) => t.name);
     assert.ok(tools(checks).includes("run_verification"));
     assert.ok(!tools().includes("run_verification"));

@@ -8,7 +8,6 @@ import type {
   InboundEventRecord,
   ExternalResourceRef,
 } from "@overlord/core/domain";
-import type { IngestionRepository } from "@overlord/core/application";
 
 /** Sets runtime policies on the first Profile (the one the default rule picks). */
 export function profileRuntime(settings: OrchestrationConfig, patch: ProfileRuntime) {
@@ -110,7 +109,7 @@ export function event(overrides: Partial<TriggerEvent> = {}): TriggerEvent {
 }
 
 /** Fake port: no filesystem, database, SDK, credentials or network. */
-export class MemoryIngestionRepository implements IngestionRepository {
+export class MemoryIngestionRepository {
   works: Work[] = [];
   sessions: Session[] = [];
   events: InboundEventRecord[] = [];
@@ -157,8 +156,10 @@ export class MemoryIngestionRepository implements IngestionRepository {
   saveEvent(record: InboundEventRecord): void {
     this.events.push(structuredClone(record));
   }
-  saveWork(work: Work, session: Session): void {
+  insertWork(work: Work): void {
     this.works.push(structuredClone(work));
+  }
+  insertSession(session: Session): void {
     this.sessions.push(structuredClone(session));
   }
   appendInput(input: Omit<WorkInput, "sequence">): WorkInput {

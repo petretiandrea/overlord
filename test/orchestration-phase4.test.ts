@@ -1,3 +1,5 @@
+import { onDatabase, openStores } from "./fixtures/sqlite.js";
+import { memoryStores } from "./fixtures/memory.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { randomUUID } from "node:crypto";
@@ -6,7 +8,6 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { EnvironmentService, IngestEvent } from "@overlord/core/application";
 import { ArchiveClosedWorkspaces, validateProfile, type Work } from "@overlord/core/domain";
-import { SqliteEnvironmentRepository } from "@overlord/core/adapters/sqlite-environments";
 import { DatabaseConfigurationStore } from "../src/orchestration-config-store.js";
 import {
   orchestrationConfigSchema,
@@ -36,14 +37,14 @@ function fixture() {
       maxLifetimeMs: 10000,
     },
   });
-  new IngestEvent(source, settings, randomUUID).execute(event());
+  new IngestEvent(memoryStores(source), settings, randomUUID).execute(event());
   const work = source.works[0];
   const repository = new MemoryEnvironmentRepository();
   repository.works.set(work.id, work);
   const backend = new FakeBackend();
   let now = Date.now();
   const service = new EnvironmentService(
-    repository,
+    memoryStores(repository),
     new Map([["compute-x", backend]]),
     new FakeWorkspaces(),
     randomUUID,
@@ -137,8 +138,8 @@ test("persistent principal and tenant isolate ownership; cancellation destroys c
 test("SQLite independent connections arbitrate scope claims and preserve them through restart", async () => {
   const directory = await mkdtemp(join(tmpdir(), "overlord-scopes-"));
   const path = join(directory, "state.db");
-  const first = new SqliteEnvironmentRepository(path);
-  const second = new SqliteEnvironmentRepository(path);
+  const first = openStores(path);
+  const second = openStores(path);
   try {
     const workId = new IngestEvent(first, config(), randomUUID).execute(event()).record.workId!;
     const otherId = new IngestEvent(first, config(), randomUUID).execute(
@@ -155,23 +156,27 @@ test("SQLite independent connections arbitrate scope claims and preserve them th
       workId,
       createdAt: new Date().toISOString(),
     };
-    assert.equal(first.claimPersistentScope(scope), true);
-    assert.equal(second.claimPersistentScope({ ...scope, workId: otherId }), false);
-    assert.equal(second.claimPersistentScope(scope), true);
+    assert.equal(first.environments.claimPersistentScope(scope), true);
+    assert.equal(second.environments.claimPersistentScope({ ...scope, workId: otherId }), false);
+    assert.equal(second.environments.claimPersistentScope(scope), true);
     assert.equal(
-      second.claimPersistentScope({ ...scope, principalId: "separate", workId: otherId }),
+      second.environments.claimPersistentScope({
+        ...scope,
+        principalId: "separate",
+        workId: otherId,
+      }),
       true,
     );
     const lease = { workId, owner: "writer" };
-    first.acquireEnvironmentLease(lease, 1, 100);
+    first.environments.acquireEnvironmentLease(lease, 1, 100);
     assert.throws(
-      () => second.deletePersistentScope(scope, { workId, owner: "stale" }, 2),
+      () => second.environments.deletePersistentScope(scope, { workId, owner: "stale" }, 2),
       /lease lost/,
     );
-    assert.equal(second.listPersistentScopes().length, 2);
-    const reopened = new SqliteEnvironmentRepository(path);
+    assert.equal(second.environments.listPersistentScopes().length, 2);
+    const reopened = openStores(path);
     try {
-      assert.equal(reopened.listPersistentScopes()[0].workId, workId);
+      assert.equal(reopened.environments.listPersistentScopes()[0].workId, workId);
     } finally {
       reopened.close();
     }
@@ -209,10 +214,10 @@ test("configuration store CAS, concurrent writers and pinned Work snapshots", as
   const directory = await mkdtemp(join(tmpdir(), "overlord-config-store-"));
   const path = join(directory, "settings.db");
   const settings = orchestrationConfigSchema.parse(config());
-  const store = DatabaseConfigurationStore.open(path, settings);
-  const other = DatabaseConfigurationStore.open(path, settings);
+  const store = onDatabase(path, (db) => DatabaseConfigurationStore.open(db, settings));
+  const other = onDatabase(path, (db) => DatabaseConfigurationStore.open(db, settings));
   const repository = new MemoryIngestionRepository();
-  const ingest = new IngestEvent(repository, settings, randomUUID);
+  const ingest = new IngestEvent(memoryStores(repository), settings, randomUUID);
   ingest.execute(event());
   const change = (settings: OrchestrationSettings) => {
     settings.environments[0].version++;

@@ -1,6 +1,4 @@
-import Database from "better-sqlite3";
-import { migrate } from "./sqlite-migrations.js";
-import { EXECUTION_MIGRATIONS } from "./sqlite-schema.js";
+import type { SqliteDatabase } from "./sqlite-database.js";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
@@ -15,22 +13,16 @@ import {
 
 /** One identity catalog; immutable execution versions are snapshots, not another registry. */
 export class SharedAgentCatalog implements AgentInstructions {
-  private readonly db: Database.Database;
   /** Profiles that name an agent as coordinator or allowed agent; set once the Profile store exists. */
   profiles?: () => { coordinator: string; allowedAgents: readonly string[] }[];
   constructor(
-    databasePath: string,
+    private readonly database: SqliteDatabase,
     private readonly store: AgentStore,
     private readonly configurationPath: string,
-  ) {
-    this.db = new Database(databasePath);
-    this.db.pragma("journal_mode = WAL");
-    this.db.pragma("busy_timeout = 5000");
-    migrate(this.db, EXECUTION_MIGRATIONS);
-  }
+  ) {}
   definitions(): AgentDefinition[] {
     return this.store.listAgents().map((agent) =>
-      this.db
+      this.database.connection
         .transaction(() => {
           const settings: Record<string, string> = {};
           if (agent.agentSelection?.model) settings.model = agent.agentSelection.model;
@@ -47,7 +39,7 @@ export class SharedAgentCatalog implements AgentInstructions {
           const fingerprint = createHash("sha256")
             .update(JSON.stringify({ ...content, instructions: agent.instructions }))
             .digest("hex");
-          const previous = this.db
+          const previous = this.database.connection
             .prepare(
               "SELECT version,fingerprint,definition FROM shared_agent_versions WHERE agent_id=? ORDER BY version DESC LIMIT 1",
             )
@@ -61,7 +53,7 @@ export class SharedAgentCatalog implements AgentInstructions {
             version,
             instructionsRef: this.reference(agent.id, version),
           };
-          this.db
+          this.database.connection
             .prepare("INSERT INTO shared_agent_versions VALUES (?,?,?,?,?)")
             .run(agent.id, version, fingerprint, JSON.stringify(definition), agent.instructions);
           return definition;
@@ -72,7 +64,7 @@ export class SharedAgentCatalog implements AgentInstructions {
   async load(work: Work, signal: AbortSignal) {
     signal.throwIfAborted();
     const definition = work.route.agent;
-    const row = this.db
+    const row = this.database.connection
       .prepare(
         "SELECT definition,instructions FROM shared_agent_versions WHERE agent_id=? AND version=?",
       )
@@ -94,7 +86,7 @@ export class SharedAgentCatalog implements AgentInstructions {
       (profile) => profile.coordinator === id || profile.allowedAgents.includes(id),
     ).length;
     const works = (
-      this.db
+      this.database.connection
         .prepare(
           "SELECT count(*) AS count FROM orchestration_works WHERE json_extract(snapshot,'$.route.agent.id')=?",
         )
@@ -114,9 +106,6 @@ export class SharedAgentCatalog implements AgentInstructions {
         "conflict",
         "Agent used by Profiles or Works; disable it or remove it from unused Profiles first",
       );
-  }
-  close() {
-    this.db.close();
   }
   private reference(id: string, version: number) {
     return `catalog:${encodeURIComponent(id)}:${version}`;

@@ -6,15 +6,14 @@ import {
   type PersistentScope,
 } from "../domain/environment-policy.js";
 import type { WorkspaceInstance } from "../domain/execution.js";
-import { SqliteIngestionRepository } from "./sqlite-ingestion.js";
+import type { SqliteDatabase } from "./sqlite-database.js";
 
-export class SqliteEnvironmentRepository
-  extends SqliteIngestionRepository
-  implements EnvironmentRepository
-{
+export class SqliteEnvironmentRepository implements EnvironmentRepository {
+  constructor(private readonly database: SqliteDatabase) {}
+
   acquireEnvironmentLease(lease: EnvironmentLease, now: number, until: number): boolean {
     return (
-      this.db
+      this.database.connection
         .prepare(
           `INSERT INTO orchestration_environment_leases(work_id,task_id,owner,expires_at) VALUES (?,?,?,?)
       ON CONFLICT(work_id,task_id) DO UPDATE SET owner=excluded.owner,expires_at=excluded.expires_at
@@ -25,7 +24,7 @@ export class SqliteEnvironmentRepository
   }
   renewEnvironmentLease(lease: EnvironmentLease, now: number, until: number): boolean {
     return (
-      this.db
+      this.database.connection
         .prepare(
           "UPDATE orchestration_environment_leases SET expires_at=? WHERE work_id=? AND task_id=? AND owner=? AND expires_at>?",
         )
@@ -33,7 +32,7 @@ export class SqliteEnvironmentRepository
     );
   }
   releaseEnvironmentLease(lease: EnvironmentLease): void {
-    this.db
+    this.database.connection
       .prepare(
         "DELETE FROM orchestration_environment_leases WHERE work_id=? AND task_id=? AND owner=?",
       )
@@ -41,7 +40,7 @@ export class SqliteEnvironmentRepository
   }
   private assertLease(lease: EnvironmentLease, now: number): void {
     if (
-      !this.db
+      !this.database.connection
         .prepare(
           "SELECT 1 FROM orchestration_environment_leases WHERE work_id=? AND task_id=? AND owner=? AND expires_at>?",
         )
@@ -51,7 +50,7 @@ export class SqliteEnvironmentRepository
   }
 
   getWorkspaceInstance(workId: string): WorkspaceInstance | null {
-    const row = this.db
+    const row = this.database.connection
       .prepare("SELECT record FROM orchestration_workspace_instances WHERE work_id=?")
       .get(workId) as { record: string } | undefined;
     return row ? (JSON.parse(row.record) as WorkspaceInstance) : null;
@@ -61,7 +60,7 @@ export class SqliteEnvironmentRepository
     lease: EnvironmentLease,
     now: number,
   ): void {
-    this.transaction(() => {
+    this.database.transaction(() => {
       this.assertLease(lease, now);
       const previous = this.getWorkspaceInstance(lease.workId);
       if (
@@ -75,7 +74,7 @@ export class SqliteEnvironmentRepository
           "policy_denied",
           "Workspace identity cannot change during restore/archive",
         );
-      this.db
+      this.database.connection
         .prepare("UPDATE orchestration_workspace_instances SET record=? WHERE work_id=? AND id=?")
         .run(JSON.stringify(workspace), lease.workId, workspace.id);
     });
@@ -85,21 +84,21 @@ export class SqliteEnvironmentRepository
     lease: EnvironmentLease,
     now: number,
   ): void {
-    this.transaction(() => {
+    this.database.transaction(() => {
       this.assertLease(lease, now);
       if (workspace.workId !== lease.workId)
         throw new EnvironmentError("policy_denied", "Workspace ownership mismatch");
-      this.db
+      this.database.connection
         .prepare("DELETE FROM orchestration_workspace_instances WHERE work_id=? AND id=?")
         .run(lease.workId, workspace.id);
     });
   }
   claimPersistentScope(scope: PersistentScope): boolean {
-    return this.transaction(() => {
-      this.db
+    return this.database.transaction(() => {
+      this.database.connection
         .prepare("INSERT OR IGNORE INTO orchestration_persistent_scopes VALUES (?,?,?,?,?)")
         .run(scope.tenantId, scope.principalId, scope.key, scope.workId, JSON.stringify(scope));
-      const row = this.db
+      const row = this.database.connection
         .prepare(
           "SELECT work_id FROM orchestration_persistent_scopes WHERE tenant_id=? AND principal_id=? AND scope_key=?",
         )
@@ -109,17 +108,17 @@ export class SqliteEnvironmentRepository
   }
   listPersistentScopes(): PersistentScope[] {
     return (
-      this.db
+      this.database.connection
         .prepare("SELECT record FROM orchestration_persistent_scopes ORDER BY rowid")
         .all() as { record: string }[]
     ).map((row) => JSON.parse(row.record) as PersistentScope);
   }
   deletePersistentScope(scope: PersistentScope, lease: EnvironmentLease, now: number): void {
-    this.transaction(() => {
+    this.database.transaction(() => {
       this.assertLease(lease, now);
       if (scope.workId !== lease.workId)
         throw new EnvironmentError("policy_denied", "Persistent scope ownership mismatch");
-      this.db
+      this.database.connection
         .prepare(
           "DELETE FROM orchestration_persistent_scopes WHERE tenant_id=? AND principal_id=? AND scope_key=? AND work_id=?",
         )
@@ -127,11 +126,11 @@ export class SqliteEnvironmentRepository
     });
   }
   saveWorkspaceInstance(workspace: WorkspaceInstance, lease: EnvironmentLease, now: number): void {
-    this.transaction(() => {
+    this.database.transaction(() => {
       this.assertLease(lease, now);
       if (workspace.workId !== lease.workId)
         throw new EnvironmentError("policy_denied", "Workspace ownership mismatch");
-      this.db
+      this.database.connection
         .prepare("INSERT INTO orchestration_workspace_instances(id,work_id,record) VALUES (?,?,?)")
         .run(workspace.id, workspace.workId, JSON.stringify(workspace));
     });
@@ -139,25 +138,27 @@ export class SqliteEnvironmentRepository
   listEnvironments(workId?: string): EnvironmentRecord[] {
     const rows = (
       workId === undefined
-        ? this.db.prepare("SELECT record FROM orchestration_environments ORDER BY rowid").all()
-        : this.db
+        ? this.database.connection
+            .prepare("SELECT record FROM orchestration_environments ORDER BY rowid")
+            .all()
+        : this.database.connection
             .prepare("SELECT record FROM orchestration_environments WHERE work_id=? ORDER BY rowid")
             .all(workId)
     ) as { record: string }[];
     return rows.map((row) => JSON.parse(row.record) as EnvironmentRecord);
   }
   getEnvironment(id: string): EnvironmentRecord | null {
-    const row = this.db
+    const row = this.database.connection
       .prepare("SELECT record FROM orchestration_environments WHERE id=?")
       .get(id) as { record: string } | undefined;
     return row ? (JSON.parse(row.record) as EnvironmentRecord) : null;
   }
   saveEnvironment(record: EnvironmentRecord, lease: EnvironmentLease, now: number): void {
-    this.transaction(() => {
+    this.database.transaction(() => {
       this.assertLease(lease, now);
       if (record.workId !== lease.workId)
         throw new EnvironmentError("policy_denied", "Environment ownership mismatch");
-      const changed = this.db
+      const changed = this.database.connection
         .prepare(
           `INSERT INTO orchestration_environments VALUES (?,?,?)
         ON CONFLICT(id) DO UPDATE SET record=excluded.record WHERE work_id=excluded.work_id`,
@@ -168,7 +169,7 @@ export class SqliteEnvironmentRepository
     });
   }
   getAllocation(executionId: string): Allocation | null {
-    const row = this.db
+    const row = this.database.connection
       .prepare("SELECT * FROM orchestration_allocations WHERE execution_id=?")
       .get(executionId) as
       | {
@@ -190,7 +191,7 @@ export class SqliteEnvironmentRepository
       : null;
   }
   saveAllocation(allocation: Allocation, lease: EnvironmentLease, now: number): void {
-    this.transaction(() => {
+    this.database.transaction(() => {
       this.assertLease(lease, now);
       if (
         allocation.workId !== lease.workId ||
@@ -198,7 +199,7 @@ export class SqliteEnvironmentRepository
         this.getEnvironment(allocation.environmentId)?.workId !== lease.workId
       )
         throw new EnvironmentError("policy_denied", "Allocation ownership mismatch");
-      const changed = this.db
+      const changed = this.database.connection
         .prepare(
           `INSERT INTO orchestration_allocations(execution_id,work_id,environment_id,status,task_id) VALUES (?,?,?,?,?)
         ON CONFLICT(execution_id) DO UPDATE SET status=excluded.status
@@ -220,7 +221,7 @@ export class SqliteEnvironmentRepository
   }
   allocationsForEnvironment(id: string): Allocation[] {
     return (
-      this.db
+      this.database.connection
         .prepare("SELECT execution_id FROM orchestration_allocations WHERE environment_id=?")
         .all(id) as { execution_id: string }[]
     ).map((row) => this.getAllocation(row.execution_id)!);
@@ -232,7 +233,7 @@ export class SqliteEnvironmentRepository
     reason: string,
     at: string,
   ): void {
-    this.db
+    this.database.connection
       .prepare(
         "INSERT INTO orchestration_environment_audit(work_id,instance_id,action,reason,at) VALUES (?,?,?,?,?)",
       )
@@ -241,7 +242,7 @@ export class SqliteEnvironmentRepository
   listEnvironmentAudit(
     workId: string,
   ): { instanceId: string | null; action: string; reason: string; at: string }[] {
-    return this.db
+    return this.database.connection
       .prepare(
         "SELECT instance_id AS instanceId,action,reason,at FROM orchestration_environment_audit WHERE work_id=? ORDER BY id",
       )

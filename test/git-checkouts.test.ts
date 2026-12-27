@@ -1,3 +1,4 @@
+import { memoryStores } from "./fixtures/memory.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { mkdtemp, mkdir, writeFile, readFile, rm, symlink } from "node:fs/promises";
@@ -35,7 +36,7 @@ test("multiple checkouts preserve files; only GitHub App author AND committer ca
     const settings = config();
     settings.workspaces[0].provider = "directory";
     const repository = new MemoryIngestionRepository();
-    new IngestEvent(repository, settings, () => "work").execute(event());
+    new IngestEvent(memoryStores(repository), settings, () => "work").execute(event());
     const work = repository.works[0];
     const manager = new DirectoryWorkspaces(join(root, "workspaces"), join(root, "archives"));
     const workspace = await manager.materialize(work, work.route.workspace, signal);

@@ -1,3 +1,4 @@
+import { onDatabase } from "./fixtures/sqlite.js";
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -25,7 +26,7 @@ test("setup UI protects login controls and starts Codex device flow", async () =
   writeFileSync(join(bin, "gh"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
   const oldPath = process.env.PATH;
   process.env.PATH = `${bin}${delimiter}${oldPath}`;
-  const store = new AgentStore(join(dir, "state.db"));
+  const store = onDatabase(join(dir, "state.db"), (db) => new AgentStore(db));
   const app = createOverlordServer(store, { apiToken: "admin" }, [createSetupIntegration(dir)]);
 
   try {
@@ -80,7 +81,7 @@ test("setup status reports the Codex login lease state and fails readiness when 
   writeFileSync(join(bin, "gh"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
   const oldPath = process.env.PATH;
   process.env.PATH = `${bin}${delimiter}${oldPath}`;
-  const store = new AgentStore(join(dir, "state.db"));
+  const store = onDatabase(join(dir, "state.db"), (db) => new AgentStore(db));
   let login: { state: "active" | "in_use" | "login_required"; workId: string | null } = {
     state: "in_use",
     workId: "work-7",

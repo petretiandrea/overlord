@@ -147,7 +147,7 @@ test("a Linear session message that is a command is decided, never given to the 
       agentActivity: { content: { body } },
       deliveryId: id,
     });
-    const before = f.repository.listWorks().length;
+    const before = f.repository.works.listWorks().length;
     await bridge.ingest(prompted("/approve plan ok", "d1"), "d1", live);
     assert.deepEqual(requests, [
       {
@@ -157,7 +157,7 @@ test("a Linear session message that is a command is decided, never given to the 
         command: { decision: "approve", step: "plan", note: "ok" },
       },
     ]);
-    assert.equal(f.repository.listWorks().length, before, "a command starts no Work");
+    assert.equal(f.repository.works.listWorks().length, before, "a command starts no Work");
     assert.deepEqual(
       activities.filter((text) => text === "Approved the plan."),
       activities.length ? ["Approved the plan."] : [],

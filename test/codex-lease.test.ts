@@ -1,3 +1,4 @@
+import { memoryStores } from "./fixtures/memory.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { randomUUID } from "node:crypto";
@@ -15,7 +16,7 @@ import { FakeRuntime, MemoryExecutionRepository } from "./fixtures/executions.js
 function fixture(lease = new AgentLoginLease("codex")) {
   const now = Date.now();
   const source = new MemoryIngestionRepository();
-  new IngestEvent(source, config(), randomUUID).execute(event());
+  new IngestEvent(memoryStores(source), config(), randomUUID).execute(event());
   const repository = new MemoryExecutionRepository();
   const base = source.works[0];
   const works = ["codex", "codex", "claude"].map((runtime, index) => {
@@ -42,7 +43,7 @@ function fixture(lease = new AgentLoginLease("codex")) {
   });
   const runtimes = { codex: new FakeRuntime(), claude: new FakeRuntime() };
   const resources = new EnvironmentService(
-    repository,
+    memoryStores(repository),
     new Map([["compute-x", new FakeBackend()]]),
     new FakeWorkspaces(),
     randomUUID,
@@ -50,7 +51,7 @@ function fixture(lease = new AgentLoginLease("codex")) {
     () => now,
   );
   const scheduler = new ExecutionScheduler(
-    repository,
+    memoryStores(repository),
     resources,
     new Map([
       ["codex", runtimes.codex],

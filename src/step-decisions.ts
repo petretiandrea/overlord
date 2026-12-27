@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { WorkRepository } from "@overlord/core/application";
 import express from "express";
 import { z } from "zod";
 import {
@@ -31,14 +32,17 @@ export function followUpText(step: AutonomyStep, granted: boolean, note?: string
  * wins; a repeat answers with the decision in force and starts no new turn.
  */
 export function stepDecisionsHttp(
-  service: Pick<UnifiedWorkService, "repository" | "followUp">,
-  approvals: SqliteApprovalRepository,
+  service: Pick<UnifiedWorkService, "followUp"> & {
+    stores: { works: Pick<WorkRepository, "getWork"> };
+  },
+  approvals: Pick<SqliteApprovalRepository, "list" | "record">,
   actor: () => string = () => "owner",
 ) {
   const router = express.Router();
   router.get("/work/:id/decisions", (request, response) => {
     const id = String(request.params.id);
-    if (!service.repository.getWork(id)) throw new EnvironmentError("not_found", "Work not found");
+    if (!service.stores.works.getWork(id))
+      throw new EnvironmentError("not_found", "Work not found");
     response.json({ decisions: approvals.list(id) });
   });
   router.post("/work/:id/decisions", async (request, response) => {
@@ -46,7 +50,7 @@ export function stepDecisionsHttp(
     const parsed = decisionRequest.safeParse(request.body);
     if (!parsed.success) throw new EnvironmentError("policy_denied", "Invalid decision");
     const body = parsed.data;
-    const work = service.repository.getWork(id);
+    const work = service.stores.works.getWork(id);
     if (!work) throw new EnvironmentError("not_found", "Work not found");
     const event: ApprovalEvent = {
       type: body.decision === "approve" ? "approval.granted" : "approval.rejected",

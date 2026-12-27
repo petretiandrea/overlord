@@ -1,3 +1,4 @@
+import { onDatabase } from "./fixtures/sqlite.js";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { generateKeyPairSync, createVerify } from "node:crypto";
@@ -182,7 +183,7 @@ test("GitHub manifest callback configures App without exposing PEM to browser", 
     if (path === "/app") return Response.json({ slug: "overlord-manifest-test" });
     return Response.json({}, { status: 404 });
   }) as typeof fetch;
-  const store = new AgentStore(join(dir, "state.db"));
+  const store = onDatabase(join(dir, "state.db"), (db) => new AgentStore(db));
   const auth = new GitHubAppAuth(dir, request);
   const app = createOverlordServer(store, { apiToken: "admin" }, [
     createGitHubAuthIntegration(auth),

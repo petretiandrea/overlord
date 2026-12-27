@@ -1,3 +1,4 @@
+import { onDatabase } from "./fixtures/sqlite.js";
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -8,7 +9,10 @@ import { ensureGeneralTeam, GENERAL_TEAM_ID } from "../src/default-team.js";
 
 async function repository() {
   const directory = await mkdtemp(join(tmpdir(), "overlord-team-"));
-  return { directory, store: new SqliteProfileRepository(join(directory, "profiles.db")) };
+  return {
+    directory,
+    store: onDatabase(join(directory, "profiles.db"), (db) => new SqliteProfileRepository(db)),
+  };
 }
 
 test("a Team of the general agent alone is created once, and the owner's changes are kept", async () => {

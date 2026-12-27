@@ -1,3 +1,4 @@
+import { onDatabase } from "./fixtures/sqlite.js";
 import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -16,12 +17,12 @@ const counter = () => {
 
 test("requirements persist per Work in order and survive a restart", () => {
   const file = path();
-  let repo = new SqliteRequirementRepository(file, counter());
+  let repo = onDatabase(file, (db) => new SqliteRequirementRepository(db, counter()));
   repo.propose("w1", [{ text: "Login redirects to Google" }, { text: "Tests and lint pass" }], NOW);
   repo.propose("w2", [{ text: "Another Work's requirement" }], NOW);
   repo.update("w1", "r1", { status: "done", evidence: "ran it" }, "agent", NOW);
   repo.close();
-  repo = new SqliteRequirementRepository(file, counter());
+  repo = onDatabase(file, (db) => new SqliteRequirementRepository(db, counter()));
   assert.deepEqual(
     repo.list("w1").map((r) => [r.id, r.status]),
     [
@@ -35,7 +36,7 @@ test("requirements persist per Work in order and survive a restart", () => {
 });
 
 test("a rejected update changes nothing", () => {
-  const repo = new SqliteRequirementRepository(path(), counter());
+  const repo = onDatabase(path(), (db) => new SqliteRequirementRepository(db, counter()));
   repo.propose("w1", [{ text: "Errors are shown to the user" }], NOW);
   assert.throws(
     () => repo.update("w1", "r1", { status: "done" }, "agent", NOW),
@@ -46,7 +47,7 @@ test("a rejected update changes nothing", () => {
 });
 
 test("flagging a requirement marks the Tasks that serve it without changing the plan revision", () => {
-  const plans = new SqliteTaskRepository(path());
+  const plans = onDatabase(path(), (db) => new SqliteTaskRepository(db));
   plans.editPlan(
     "w1",
     0,

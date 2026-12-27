@@ -1,15 +1,23 @@
 import { randomBytes } from "node:crypto";
+import type {
+  EnvironmentRepository,
+  ExecutionRepository,
+  WorkRepository,
+} from "@overlord/core/application";
 import express from "express";
 import type { WorkRepositories } from "@overlord/core/application";
 import type { Work } from "@overlord/core/domain";
-import type { SqliteExecutionRepository } from "@overlord/core/adapters/sqlite-executions";
 import type { WorkTools } from "./work-tools.js";
 import type { EnvironmentChecks } from "./checks.js";
 import { relayLinearMcp, type LinearMcpBridge } from "./linear-mcp.js";
 
 /** Execution-scoped MCP endpoint. Administrative API token never enters compute. */
 export function repositoryTools(
-  repository: SqliteExecutionRepository,
+  stores: {
+    environments: Pick<EnvironmentRepository, "getWorkspaceInstance">;
+    works: Pick<WorkRepository, "getWork">;
+    executions: Pick<ExecutionRepository, "getExecution">;
+  },
   repositories: WorkRepositories,
   url: () => string,
   actions?: Pick<WorkTools, "list" | "call">,
@@ -43,8 +51,8 @@ export function repositoryTools(
       revokers: (() => Promise<void>)[];
     } = { executionId, controller, linearSession: {}, revokers: [] };
     tokens.set(token, grant);
-    const execution = repository.getExecution(executionId);
-    const work = execution && repository.getWork(execution.workId);
+    const execution = stores.executions.getExecution(executionId);
+    const work = execution && stores.works.getWork(execution.workId);
     return {
       url: endpoint,
       ...(work && linear?.available(work) ? { linearUrl: url() + "/execution-linear" } : {}),
@@ -98,8 +106,8 @@ export function repositoryTools(
     async (req, res) => {
       res.setHeader("cache-control", "no-store");
       const grant = tokens.get(req.headers.authorization?.replace(/^Bearer /i, "") ?? "");
-      const execution = grant && repository.getExecution(grant.executionId);
-      const work = execution && repository.getWork(execution.workId);
+      const execution = grant && stores.executions.getExecution(grant.executionId);
+      const work = execution && stores.works.getWork(execution.workId);
       if (
         !grant ||
         !execution ||
@@ -115,7 +123,7 @@ export function repositoryTools(
       const selection = req.body?.repository;
       const checkout =
         typeof selection === "string" &&
-        repository
+        stores.environments
           .getWorkspaceInstance(work.id)
           ?.repositories?.find((item) => item.fullName.toLowerCase() === selection.toLowerCase());
       const blocked = publishBlocked?.(work, checkout ? checkout.fullName : undefined);
@@ -131,7 +139,7 @@ export function repositoryTools(
       }
       try {
         const lease = await github.issue(checkout.repository);
-        const current = repository.getExecution(execution.id);
+        const current = stores.executions.getExecution(execution.id);
         if (
           !lease ||
           grant.controller.signal.aborted ||
@@ -140,7 +148,7 @@ export function repositoryTools(
           current.cancelRequested ||
           current.lease?.owner !== execution.lease.owner ||
           Date.parse(current.lease?.expiresAt ?? "") <= Date.now() ||
-          repository.getWork(work.id)?.status !== "in_progress" ||
+          stores.works.getWork(work.id)?.status !== "in_progress" ||
           !github.available()
         )
           throw Error("unavailable");
@@ -154,8 +162,8 @@ export function repositoryTools(
   executionRouter.all("/execution-linear", express.json({ limit: "1mb" }), async (req, res) => {
     const token = req.headers.authorization?.replace(/^Bearer /i, "") ?? "";
     const grant = tokens.get(token);
-    const execution = grant && repository.getExecution(grant.executionId);
-    const work = execution && repository.getWork(execution.workId);
+    const execution = grant && stores.executions.getExecution(grant.executionId);
+    const work = execution && stores.works.getWork(execution.workId);
     if (
       !grant ||
       !execution ||
@@ -200,7 +208,7 @@ export function repositoryTools(
     const token = req.headers.authorization?.replace(/^Bearer /i, "") ?? "";
     const grant = tokens.get(token),
       executionId = grant?.executionId,
-      execution = executionId ? repository.getExecution(executionId) : null;
+      execution = executionId ? stores.executions.getExecution(executionId) : null;
     if (
       !executionId ||
       !execution ||
@@ -208,7 +216,7 @@ export function repositoryTools(
       execution.cancelRequested ||
       !execution.lease ||
       Date.parse(execution.lease.expiresAt) <= Date.now() ||
-      repository.getWork(execution.workId)?.status !== "in_progress"
+      stores.works.getWork(execution.workId)?.status !== "in_progress"
     ) {
       res.status(401).json({ error: "Execution tool authorization expired" });
       return;
@@ -236,7 +244,7 @@ export function repositoryTools(
       return;
     }
     if (body.method === "tools/list") {
-      ok({ tools: [...tools, ...(actions?.list(repository.getWork(execution.workId)!) ?? [])] });
+      ok({ tools: [...tools, ...(actions?.list(stores.works.getWork(execution.workId)!) ?? [])] });
       return;
     }
     if (body.method !== "tools/call") {

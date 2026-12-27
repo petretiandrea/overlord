@@ -1,3 +1,4 @@
+import { onDatabase, openStores } from "./fixtures/sqlite.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -6,7 +7,6 @@ import { tmpdir } from "node:os";
 import { randomUUID } from "node:crypto";
 import { AgentStore } from "@overlord/core";
 import { IngestEvent, EnvironmentService } from "@overlord/core/application";
-import { SqliteEnvironmentRepository } from "@overlord/core/adapters/sqlite-environments";
 import { createOrchestrationIntegration } from "../src/orchestration.js";
 import { DatabaseConfigurationStore } from "../src/orchestration-config-store.js";
 import { orchestrationConfigSchema } from "../src/orchestration-config.js";
@@ -17,8 +17,8 @@ import { FakeBackend, FakeWorkspaces } from "./fixtures/environments.js";
 test("phase 2 API authenticates allocations/releases, exposes durable resources, and keeps agent execution disabled", async () => {
   const directory = await mkdtemp(join(tmpdir(), "overlord-environment-api-"));
   const database = join(directory, "state.db");
-  const store = new AgentStore(database);
-  const repository = new SqliteEnvironmentRepository(database);
+  const store = onDatabase(database, (db) => new AgentStore(db));
+  const repository = openStores(database);
   const resources = new EnvironmentService(
     repository,
     new Map([["compute-x", new FakeBackend()]]),
@@ -33,12 +33,13 @@ test("phase 2 API authenticates allocations/releases, exposes durable resources,
   });
   const configPath = join(directory, "orchestration.json");
   await writeFile(configPath, JSON.stringify(settings));
-  const configuration = DatabaseConfigurationStore.open(join(directory, "settings.db"), settings);
+  const configuration = onDatabase(join(directory, "settings.db"), (db) =>
+    DatabaseConfigurationStore.open(db, settings),
+  );
   const extension = createOrchestrationIntegration(
-    database,
+    repository,
     settings,
     resources,
-    undefined,
     undefined,
     configuration,
   );

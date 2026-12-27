@@ -1,3 +1,4 @@
+import { onDatabase } from "./fixtures/sqlite.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { EnvironmentService } from "@overlord/core/application";
@@ -24,7 +25,7 @@ const checkout = {
 test("publishing waits for the owner's decision on the publish step, then resumes the agent", async () => {
   const f = await fixture();
   let mode: AutonomyMode = "approve";
-  const approvals = new SqliteApprovalRepository(":memory:");
+  const approvals = onDatabase(":memory:", (db) => new SqliteApprovalRepository(db));
   const blocked = (work: Work) => stepBlocked("publish", mode, approvals.find(work.id, "publish"));
   const tools = new WorkTools(
     f.repository,
@@ -87,13 +88,16 @@ test("publishing waits for the owner's decision on the publish step, then resume
       ).status,
       202,
     );
-    assert.match(blocked(f.repository.getWork(work.id)!)!, /rejected: Too broad/);
+    assert.match(blocked(f.repository.works.getWork(work.id)!)!, /rejected: Too broad/);
     assert.equal(
       (await post(`/work/${work.id}/decisions`, { step: "publish", decision: "approve" })).status,
       200,
       "a decided step is not decided twice",
     );
-    assert.match(f.repository.listInputs(work.id).at(-1)!.input, /rejected\. Reason: Too broad/);
+    assert.match(
+      f.repository.works.listInputs(work.id).at(-1)!.input,
+      /rejected\. Reason: Too broad/,
+    );
 
     // A new work approves it; the next turn is no longer blocked by policy.
     const other = await f.service.create({
@@ -107,12 +111,12 @@ test("publishing waits for the owner's decision on the publish step, then resume
       (await post(`/work/${other.id}/decisions`, { step: "publish", decision: "approve" })).status,
       202,
     );
-    assert.equal(blocked(f.repository.getWork(other.id)!), null);
+    assert.equal(blocked(f.repository.works.getWork(other.id)!), null);
 
     mode = "auto";
-    assert.equal(blocked({ ...f.repository.getWork(work.id)! }), null);
+    assert.equal(blocked({ ...f.repository.works.getWork(work.id)! }), null);
     mode = "off";
-    assert.match(blocked(f.repository.getWork(work.id)!)!, /turned off/);
+    assert.match(blocked(f.repository.works.getWork(work.id)!)!, /turned off/);
   } finally {
     await server.close();
     approvals.close();

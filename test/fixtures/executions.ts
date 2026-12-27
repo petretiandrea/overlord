@@ -9,6 +9,7 @@ import type {
   AgentRunResult,
   AgentRuntime,
   ExecutionRepository,
+  OutboxRepository,
 } from "@overlord/core/application";
 import { MemoryEnvironmentRepository } from "./environments.js";
 import type { WorkMigrationRecord } from "@overlord/core/domain";
@@ -16,7 +17,7 @@ import type { Work, WorkInput } from "@overlord/core/domain";
 
 export class MemoryExecutionRepository
   extends MemoryEnvironmentRepository
-  implements ExecutionRepository
+  implements ExecutionRepository, OutboxRepository
 {
   readonly sessions = new Map<string, ExecutionSession>();
   readonly inputs: WorkInput[] = [];
@@ -117,38 +118,18 @@ export class MemoryExecutionRepository
       throw new Error("Concurrent execution constraint");
     this.executions.set(execution.id, structuredClone(execution));
   }
-  claimExecution(
-    owner: string,
-    now: number,
-    until: number,
-    capacity: number,
-    expired: boolean,
-    eligible: (execution: ScheduledExecution) => boolean = () => true,
-  ) {
-    if (
-      !expired &&
-      this.listExecutions().filter((execution) =>
-        ["provisioning", "running"].includes(execution.status),
-      ).length >= capacity
-    )
-      return null;
-    const execution = this.listExecutions().find((entry) =>
+  countActiveExecutions() {
+    return this.listExecutions().filter((execution) =>
+      ["provisioning", "running"].includes(execution.status),
+    ).length;
+  }
+  listClaimableExecutions(now: number, expired: boolean) {
+    return this.listExecutions().filter((entry) =>
       expired
         ? ["provisioning", "running"].includes(entry.status) &&
-          Boolean(entry.lease && Date.parse(entry.lease.expiresAt) <= now) &&
-          eligible(entry)
-        : entry.status === "queued" && entry.availableAt <= now && eligible(entry),
+          Boolean(entry.lease && Date.parse(entry.lease.expiresAt) <= now)
+        : entry.status === "queued" && entry.availableAt <= now,
     );
-    if (!execution) return null;
-    if (!expired) execution.status = "provisioning";
-    execution.lease = { owner, expiresAt: new Date(until).toISOString() };
-    this.saveExecution(execution);
-    const work = this.getWork(execution.workId)!;
-    if (["open", "in_progress", "waiting"].includes(work.status)) {
-      work.status = "in_progress";
-      this.saveWorkState(work);
-    }
-    return execution;
   }
   withExecutionClaim(id: string, owner: string, now: number, operation: () => void) {
     return this.transaction(() => {
@@ -170,18 +151,6 @@ export class MemoryExecutionRepository
       execution.lease = { owner, expiresAt: new Date(until).toISOString() };
       this.saveExecution(execution);
     });
-  }
-  requestWorkStop(workId: string, status: "canceled" | "completed") {
-    const work = this.getWork(workId)!;
-    work.status = status;
-    this.saveWorkState(work);
-    for (const execution of this.listExecutions(workId)) {
-      if (["queued", "provisioning", "running"].includes(execution.status)) {
-        execution.cancelRequested = true;
-        if (execution.status === "queued") execution.status = "canceled";
-        this.saveExecution(execution);
-      }
-    }
   }
   listOutbox(workId?: string) {
     return structuredClone(

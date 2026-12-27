@@ -1,10 +1,10 @@
+import type { UnitOfWork, WorkRepository } from "./persistence.js";
 import type {
   Allocation,
   EnvironmentRecord,
   PersistentScope,
 } from "../domain/environment-policy.js";
 import type { EnvironmentInstance, WorkspaceInstance } from "../domain/execution.js";
-import type { Work } from "../domain/orchestration.js";
 
 export interface EnvironmentLease {
   workId: string;
@@ -13,9 +13,6 @@ export interface EnvironmentLease {
   owner: string;
 }
 export interface EnvironmentRepository {
-  transaction<T>(operation: () => T): T;
-  getWork(id: string): Work | null;
-  listWorks(): Work[];
   acquireEnvironmentLease(lease: EnvironmentLease, now: number, until: number): boolean;
   renewEnvironmentLease(lease: EnvironmentLease, now: number, until: number): boolean;
   releaseEnvironmentLease(lease: EnvironmentLease): void;
@@ -43,6 +40,13 @@ export interface EnvironmentRepository {
   listEnvironmentAudit(
     workId: string,
   ): { instanceId: string | null; action: string; reason: string; at: string }[];
+}
+
+/** What the environment service reads and writes. */
+export interface EnvironmentStores {
+  uow: UnitOfWork;
+  works: Pick<WorkRepository, "getWork" | "listWorks">;
+  environments: EnvironmentRepository;
 }
 
 export interface AllocatedEnvironment {

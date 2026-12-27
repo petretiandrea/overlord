@@ -1,4 +1,5 @@
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
+import type { UnitOfWork, WorkRepository } from "@overlord/core/application";
 import express from "express";
 import {
   PlanError,
@@ -10,7 +11,6 @@ import {
   type Work,
 } from "@overlord/core/domain";
 import type { SqliteTaskRepository } from "@overlord/core/adapters/sqlite-tasks";
-import type { SqliteExecutionRepository } from "@overlord/core/adapters/sqlite-executions";
 
 export interface FollowResult {
   status: "followed" | "ignored";
@@ -21,17 +21,22 @@ export interface FollowResult {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Payload = Record<string, any>;
 
+export interface PullRequestStores {
+  uow: UnitOfWork;
+  works: Pick<WorkRepository, "getWork" | "listWorks" | "saveWorkState">;
+}
+
 /**
  * Turns review/comment/CI events on PRs opened by Overlord into correction Tasks and follow-up turns (ADR 0021).
  * Untrusted senders never start work; the number of correction Tasks per Work is capped.
  */
 export class PullRequestFollower {
   constructor(
-    private readonly repository: SqliteExecutionRepository,
+    private readonly stores: PullRequestStores,
     private readonly followUp: (workId: string, prompt: string, key: string) => Promise<unknown>,
     private readonly config: () => ExecutionConfig,
     private readonly options: {
-      plans: SqliteTaskRepository;
+      plans: Pick<SqliteTaskRepository, "getPlan" | "savePlan">;
       /** Correction Tasks a Work may get from feedback (ADR 0021); absent means `maxFollowUps` of the config. */
       maxCorrections?: (work: Work) => number | undefined;
       newId?: () => string;
@@ -52,7 +57,7 @@ export class PullRequestFollower {
 
   /** ADR 0021: the signal is trusted or it is ignored; a trusted one becomes a correction Task. */
   private async handleSignal(
-    plans: SqliteTaskRepository,
+    plans: Pick<SqliteTaskRepository, "getPlan" | "savePlan">,
     work: Work,
     event: string,
     delivery: string,
@@ -72,11 +77,11 @@ export class PullRequestFollower {
       maxCorrections: cap,
     });
     if (result.action === "cap_reached") {
-      this.repository.transaction(() => {
-        const fresh = this.repository.getWork(workId)!;
+      this.stores.uow.transaction(() => {
+        const fresh = this.stores.works.getWork(workId)!;
         if (["open", "in_progress", "waiting"].includes(fresh.status)) {
           fresh.status = "needs_attention";
-          this.repository.saveWorkState(fresh);
+          this.stores.works.saveWorkState(fresh);
         }
       });
       return { status: "ignored", reason: result.reason, workId };
@@ -126,7 +131,7 @@ export class PullRequestFollower {
   }
 
   private find(repo: string, numbers: number[]) {
-    for (const work of this.repository.listWorks()) {
+    for (const work of this.stores.works.listWorks()) {
       const index = (work.pullRequests ?? []).findIndex(
         (pr) => pr.repository === repo && numbers.includes(pr.number),
       );

@@ -1,3 +1,4 @@
+import { onDatabase } from "./fixtures/sqlite.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { Server } from "node:http";
@@ -22,7 +23,7 @@ function extensions() {
 }
 
 test("with an execution port, execution routes answer only there and the main port gives 404", async () => {
-  const store = new AgentStore(":memory:");
+  const store = onDatabase(":memory:", (db) => new AgentStore(db));
   const app = createOverlordServer(store, { apiToken: "t", executionPort: 4100 }, extensions());
   assert.ok(app.executionServer);
   const main = await listen(app.server);
@@ -45,7 +46,7 @@ test("with an execution port, execution routes answer only there and the main po
 });
 
 test("without an execution port everything stays on the single port", async () => {
-  const store = new AgentStore(":memory:");
+  const store = onDatabase(":memory:", (db) => new AgentStore(db));
   const app = createOverlordServer(store, { apiToken: "t" }, extensions());
   assert.equal(app.executionServer, undefined);
   const main = await listen(app.server);

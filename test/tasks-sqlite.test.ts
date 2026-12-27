@@ -1,3 +1,4 @@
+import { onDatabase } from "./fixtures/sqlite.js";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -18,7 +19,7 @@ function database() {
 
 test("a Work without a plan has an empty plan at revision 0", () => {
   const db = database();
-  const repo = new SqliteTaskRepository(db.path);
+  const repo = onDatabase(db.path, (db) => new SqliteTaskRepository(db));
   assert.deepEqual(repo.getPlan("w1"), { workId: "w1", revision: 0, tasks: [] });
   repo.close();
   db.cleanup();
@@ -26,7 +27,7 @@ test("a Work without a plan has an empty plan at revision 0", () => {
 
 test("plan edits persist, keep task order and survive a restart", () => {
   const db = database();
-  let repo = new SqliteTaskRepository(db.path);
+  let repo = onDatabase(db.path, (db) => new SqliteTaskRepository(db));
   repo.editPlan(
     "w1",
     0,
@@ -38,7 +39,7 @@ test("plan edits persist, keep task order and survive a restart", () => {
   );
   repo.moveTask("w1", "a", "running", NOW);
   repo.close();
-  repo = new SqliteTaskRepository(db.path);
+  repo = onDatabase(db.path, (db) => new SqliteTaskRepository(db));
   const plan = repo.getPlan("w1");
   assert.equal(plan.revision, 1);
   assert.deepEqual(
@@ -55,7 +56,7 @@ test("plan edits persist, keep task order and survive a restart", () => {
 
 test("progress does not change the revision, so an agent's edit is not made stale by it", () => {
   const db = database();
-  const repo = new SqliteTaskRepository(db.path);
+  const repo = onDatabase(db.path, (db) => new SqliteTaskRepository(db));
   repo.editPlan("w1", 0, [{ op: "add_task", id: "a", title: "A" }], NOW);
   repo.moveTask("w1", "a", "running", NOW);
   const next = repo.editPlan("w1", 1, [{ op: "add_task", id: "b", title: "B" }], NOW);
@@ -67,8 +68,8 @@ test("progress does not change the revision, so an agent's edit is not made stal
 
 test("two connections cannot overwrite each other: the second writer gets stale_revision", () => {
   const db = database();
-  const one = new SqliteTaskRepository(db.path);
-  const two = new SqliteTaskRepository(db.path);
+  const one = onDatabase(db.path, (db) => new SqliteTaskRepository(db));
+  const two = onDatabase(db.path, (db) => new SqliteTaskRepository(db));
   one.editPlan("w1", 0, [{ op: "add_task", id: "a", title: "A" }], NOW);
   assert.throws(
     () => two.editPlan("w1", 0, [{ op: "add_task", id: "b", title: "B" }], NOW),
@@ -89,7 +90,7 @@ test("two connections cannot overwrite each other: the second writer gets stale_
 
 test("a rejected batch writes nothing", () => {
   const db = database();
-  const repo = new SqliteTaskRepository(db.path);
+  const repo = onDatabase(db.path, (db) => new SqliteTaskRepository(db));
   repo.editPlan("w1", 0, [{ op: "add_task", id: "a", title: "A" }], NOW);
   assert.throws(() =>
     repo.editPlan(

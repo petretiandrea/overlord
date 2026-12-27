@@ -1,3 +1,4 @@
+import { onDatabase } from "./fixtures/sqlite.js";
 import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -16,8 +17,9 @@ const plan = (revision: number, tasks = 1): TaskPlan => ({
 });
 
 function setup() {
-  const approvals = new SqliteApprovalRepository(
+  const approvals = onDatabase(
     join(mkdtempSync(join(tmpdir(), "overlord-rem-")), "a.db"),
+    (db) => new SqliteApprovalRepository(db),
   );
   const sent: string[] = [];
   let now = 1_000_000;

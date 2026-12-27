@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
+import type { SqliteDatabase } from "@overlord/core/adapters/sqlite-database";
 import {
   EnvironmentError,
   type AgentDefinition,
@@ -78,7 +79,10 @@ export class DatabaseConfigurationStore implements ConfigurationStore {
   onChange?: (settings: OrchestrationSettings) => void;
 
   private constructor(
-    private readonly repository: SqliteSettingsRepository,
+    private readonly repository: Pick<
+      SqliteSettingsRepository,
+      "apply" | "audit" | "revision" | "sections"
+    >,
     private readonly agents?: () => AgentDefinition[],
     /** Profiles and Intake rules live in their own versioned store; every read sees their latest versions. */
     private readonly routes?: Routes,
@@ -88,19 +92,18 @@ export class DatabaseConfigurationStore implements ConfigurationStore {
   }
 
   /**
-   * Opens the settings in `databasePath`. On the first start `seed` (the content of
+   * Opens the settings in `database`. On the first start `seed` (the content of
    * `orchestration.json`) is imported once; later starts ignore it and read what the console saved.
    */
   static open(
-    databasePath: string,
+    database: SqliteDatabase,
     seed: OrchestrationSettings | undefined,
     agents?: () => AgentDefinition[],
     routes?: Routes,
   ) {
-    const repository = new SqliteSettingsRepository(databasePath);
+    const repository = new SqliteSettingsRepository(database);
     if (repository.isEmpty()) {
       if (!seed) {
-        repository.close();
         throw new Error(
           "No settings saved yet and no orchestration.json to start from; provide the seed file",
         );
@@ -154,10 +157,6 @@ export class DatabaseConfigurationStore implements ConfigurationStore {
     expectedRevision: number,
   ) {
     return this.save(change, expectedRevision, false);
-  }
-
-  close() {
-    this.repository.close();
   }
 
   private async save(

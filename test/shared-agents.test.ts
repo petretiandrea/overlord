@@ -1,3 +1,4 @@
+import { onDatabase, openStores } from "./fixtures/sqlite.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { mkdtemp, writeFile, readFile, rm } from "node:fs/promises";
@@ -6,7 +7,6 @@ import { tmpdir } from "node:os";
 import { randomUUID } from "node:crypto";
 import { AgentStore } from "@overlord/core";
 import { SharedAgentCatalog } from "@overlord/core/adapters/shared-agents";
-import { SqliteExecutionRepository } from "@overlord/core/adapters/sqlite-executions";
 import { IngestEvent } from "@overlord/core/application";
 import { snapshotProfile } from "@overlord/core/domain";
 import { DatabaseConfigurationStore } from "../src/orchestration-config-store.js";
@@ -18,7 +18,7 @@ async function fixture() {
   const directory = await mkdtemp(join(tmpdir(), "overlord-agents-"));
   const database = join(directory, "execution.db");
   const path = join(directory, "orchestration.json");
-  const store = new AgentStore(database);
+  const store = onDatabase(database, (db) => new AgentStore(db));
   store.saveAgent({
     id: "developer",
     name: "Developer",
@@ -26,14 +26,14 @@ async function fixture() {
     agentSelection: { provider: "codex", model: "gpt-6", effort: "high" },
     enabled: true,
   });
-  const catalog = new SharedAgentCatalog(database, store, path);
+  const catalog = onDatabase(database, (db) => new SharedAgentCatalog(db, store, path));
   catalog.profiles = () => [{ coordinator: "developer", allowedAgents: [] }];
   const settings = orchestrationConfigSchema.parse({ ...config(), agents: catalog.definitions() });
   await writeFile(path, JSON.stringify({ ...settings, agents: [] }));
-  const configuration = DatabaseConfigurationStore.open(database, settings, () =>
-    catalog.definitions(),
+  const configuration = onDatabase(database, (db) =>
+    DatabaseConfigurationStore.open(db, settings, () => catalog.definitions()),
   );
-  const repository = new SqliteExecutionRepository(database);
+  const repository = openStores(database);
   return {
     directory,
     path,
@@ -78,7 +78,7 @@ test("canonical agent edits create immutable future versions; existing work reta
     const routed = new IngestEvent(f.repository, await f.configuration.load(), randomUUID).execute(
       event(),
     );
-    const work = f.repository.getWork(routed.record.workId!)!;
+    const work = f.repository.works.getWork(routed.record.workId!)!;
     assert.equal(
       await f.catalog.load(work, AbortSignal.timeout(5000)),
       "Initial trusted instructions",

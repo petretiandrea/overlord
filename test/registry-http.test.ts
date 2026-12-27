@@ -1,3 +1,4 @@
+import { onDatabase } from "./fixtures/sqlite.js";
 import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -32,8 +33,9 @@ tools: [{ id: github }]
 
 test("definitions import from YAML, activate, export back and are found by role", async () => {
   const f = await fixture();
-  const registry = new SqliteRegistryRepository(
+  const registry = onDatabase(
     join(mkdtempSync(join(tmpdir(), "overlord-rh-")), "r.db"),
+    (db) => new SqliteRegistryRepository(db),
   );
   const server = createOverlordServer(f.store, { apiToken: "t" }, [
     { protectedRouter: registryHttp(registry), close: async () => {} },
@@ -122,8 +124,9 @@ test("definitions import from YAML, activate, export back and are found by role"
 
 test("an import with any invalid document stores nothing", async () => {
   const f = await fixture();
-  const registry = new SqliteRegistryRepository(
+  const registry = onDatabase(
     join(mkdtempSync(join(tmpdir(), "overlord-rh2-")), "r.db"),
+    (db) => new SqliteRegistryRepository(db),
   );
   const server = createOverlordServer(f.store, { apiToken: "t" }, [
     { protectedRouter: registryHttp(registry), close: async () => {} },

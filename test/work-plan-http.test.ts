@@ -1,3 +1,4 @@
+import { onDatabase } from "./fixtures/sqlite.js";
 import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -17,8 +18,9 @@ import { fixture } from "./fixtures/engine.js";
 
 test("the plan of a Work says whether its current revision still waits for the owner", async () => {
   const f = await fixture();
-  const approvals = new SqliteApprovalRepository(
+  const approvals = onDatabase(
     join(mkdtempSync(join(tmpdir(), "overlord-plan-http-")), "a.db"),
+    (db) => new SqliteApprovalRepository(db),
   );
   let mode: AutonomyMode = "approve";
   const plan: TaskPlan = {
@@ -44,7 +46,7 @@ test("the plan of a Work says whether its current revision still waits for the o
   const server = createOverlordServer(f.store, { apiToken: "t" }, [
     {
       protectedRouter: workPlanHttp({
-        work: (id) => f.repository.getWork(id) ?? undefined,
+        work: (id) => f.repository.works.getWork(id) ?? undefined,
         plan: (workId) => ({ ...plan, workId }),
         requirements: () => [],
         planMode: () => mode,
@@ -110,14 +112,15 @@ test("the plan of a Work says whether its current revision still waits for the o
 
 test("the plan view says when the requirements wait for the owner", async () => {
   const f = await fixture();
-  const approvals = new SqliteApprovalRepository(
+  const approvals = onDatabase(
     join(mkdtempSync(join(tmpdir(), "overlord-plan-http-")), "a.db"),
+    (db) => new SqliteApprovalRepository(db),
   );
   const requirements = [{ id: "r1", text: "Login works", status: "open" }] as never[];
   const server = createOverlordServer(f.store, { apiToken: "t" }, [
     {
       protectedRouter: workPlanHttp({
-        work: (id) => f.repository.getWork(id) ?? undefined,
+        work: (id) => f.repository.works.getWork(id) ?? undefined,
         plan: (workId) => ({ workId, revision: 0, tasks: [] }),
         requirements: () => requirements,
         planMode: () => "auto",
@@ -164,8 +167,9 @@ test("the plan view says when the requirements wait for the owner", async () => 
 });
 
 test("publishing is awaited once per Work until the owner decides it", async () => {
-  const approvals = new SqliteApprovalRepository(
+  const approvals = onDatabase(
     join(mkdtempSync(join(tmpdir(), "overlord-plan-http-")), "a.db"),
+    (db) => new SqliteApprovalRepository(db),
   );
   const options = {
     work: () => undefined,
@@ -198,15 +202,15 @@ test("publishing is awaited once per Work until the owner decides it", async () 
 
 test("the owner edits, waives and reopens a requirement; the agent's evidence rule does not apply", async () => {
   const f = await fixture();
-  const requirements = new SqliteRequirementRepository(
+  const requirements = onDatabase(
     join(mkdtempSync(join(tmpdir(), "overlord-req-http-")), "r.db"),
-    () => "r1",
+    (db) => new SqliteRequirementRepository(db, () => "r1"),
   );
   const flagged: string[] = [];
   const server = createOverlordServer(f.store, { apiToken: "t" }, [
     {
       protectedRouter: workPlanHttp({
-        work: (id) => f.repository.getWork(id) ?? undefined,
+        work: (id) => f.repository.works.getWork(id) ?? undefined,
         plan: (workId): TaskPlan => ({ workId, revision: 0, tasks: [] }),
         requirements: (workId) => requirements.list(workId),
         planMode: () => "auto",
@@ -282,7 +286,7 @@ test("retrying a Task goes through the scheduler and its refusals become 404 and
   const server = createOverlordServer(f.store, { apiToken: "t" }, [
     {
       protectedRouter: workPlanHttp({
-        work: (id) => f.repository.getWork(id) ?? undefined,
+        work: (id) => f.repository.works.getWork(id) ?? undefined,
         plan: (workId): TaskPlan => ({ workId, revision: 0, tasks: [] }),
         requirements: () => [],
         planMode: () => "auto",
@@ -372,8 +376,9 @@ test("the Board puts each Work in the column that matches how far its plan got",
 
 test("GET /board lists every Work with what waits for the owner", async () => {
   const f = await fixture();
-  const approvals = new SqliteApprovalRepository(
+  const approvals = onDatabase(
     join(mkdtempSync(join(tmpdir(), "overlord-board-")), "a.db"),
+    (db) => new SqliteApprovalRepository(db),
   );
   const plan: TaskPlan = {
     workId: "",
@@ -398,8 +403,8 @@ test("GET /board lists every Work with what waits for the owner", async () => {
   const server = createOverlordServer(f.store, { apiToken: "t" }, [
     {
       protectedRouter: workPlanHttp({
-        work: (id) => f.repository.getWork(id) ?? undefined,
-        works: () => f.repository.listWorks(),
+        work: (id) => f.repository.works.getWork(id) ?? undefined,
+        works: () => f.repository.works.listWorks(),
         plan: (workId) => ({ ...plan, workId }),
         requirements: () => [],
         planMode: () => "approve",

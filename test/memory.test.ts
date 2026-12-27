@@ -74,7 +74,7 @@ test("the prompt notes follow expiry, obsolescence and the cap, and say when som
     environmentId: "docker",
     idempotencyKey: "memory-1",
   });
-  const stored = f.repository.getWork(work.id)!;
+  const stored = f.repository.works.getWork(work.id)!;
   const notes = [
     { ...note("n1", "Use pnpm", { repository: "acme/backend" }), repository: "acme/backend" },
     note("n2", "x".repeat(200)),

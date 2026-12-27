@@ -1,3 +1,4 @@
+import { memoryStores } from "./fixtures/memory.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { randomUUID } from "node:crypto";
@@ -29,7 +30,7 @@ class ReleasableWorkspaces extends FakeWorkspaces {
 
 function fixture(releaseAfterMs = 24 * hour) {
   const source = new MemoryIngestionRepository();
-  new IngestEvent(source, config(), randomUUID).execute(event());
+  new IngestEvent(memoryStores(source), config(), randomUUID).execute(event());
   const work = source.works[0];
   const openStatus = work.status;
   delete work.route.policies.workspaceRetention;
@@ -38,7 +39,7 @@ function fixture(releaseAfterMs = 24 * hour) {
   let now = Date.now();
   const workspaces = new ReleasableWorkspaces();
   const service = new EnvironmentService(
-    repository,
+    memoryStores(repository),
     new Map([["compute-x", new FakeBackend()]]),
     workspaces,
     randomUUID,

@@ -1,3 +1,4 @@
+import { onDatabase } from "./fixtures/sqlite.js";
 import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -10,8 +11,9 @@ import { fixture } from "./fixtures/engine.js";
 
 test("one approval event over HTTP: first decision wins, a repeat starts no new turn", async () => {
   const f = await fixture();
-  const approvals = new SqliteApprovalRepository(
+  const approvals = onDatabase(
     join(mkdtempSync(join(tmpdir(), "overlord-decisions-")), "a.db"),
+    (db) => new SqliteApprovalRepository(db),
   );
   const server = createOverlordServer(f.store, { apiToken: "t" }, [
     { protectedRouter: stepDecisionsHttp(f.service, approvals), close: async () => {} },
@@ -40,7 +42,7 @@ test("one approval event over HTTP: first decision wins, a repeat starts no new 
       404,
     );
 
-    const inputsBefore = f.repository.listInputs(work.id).length;
+    const inputsBefore = f.repository.works.listInputs(work.id).length;
     const granted = await post(path, {
       step: "plan",
       revision: 1,
@@ -51,15 +53,18 @@ test("one approval event over HTTP: first decision wins, a repeat starts no new 
     const body = (await granted.json()) as { recorded: boolean; decision: { type: string } };
     assert.equal(body.recorded, true);
     assert.equal(body.decision.type, "approval.granted");
-    assert.equal(f.repository.listInputs(work.id).length, inputsBefore + 1);
-    assert.match(f.repository.listInputs(work.id).at(-1)!.input, /Step "plan" approved.*Note: go/);
+    assert.equal(f.repository.works.listInputs(work.id).length, inputsBefore + 1);
+    assert.match(
+      f.repository.works.listInputs(work.id).at(-1)!.input,
+      /Step "plan" approved.*Note: go/,
+    );
 
     const contradiction = await post(path, { step: "plan", revision: 1, decision: "reject" });
     assert.equal(contradiction.status, 200);
     const same = (await contradiction.json()) as { recorded: boolean; decision: { type: string } };
     assert.equal(same.recorded, false);
     assert.equal(same.decision.type, "approval.granted");
-    assert.equal(f.repository.listInputs(work.id).length, inputsBefore + 1);
+    assert.equal(f.repository.works.listInputs(work.id).length, inputsBefore + 1);
 
     const rejected = await post(path, {
       step: "plan",
@@ -69,7 +74,7 @@ test("one approval event over HTTP: first decision wins, a repeat starts no new 
     });
     assert.equal(rejected.status, 202);
     assert.match(
-      f.repository.listInputs(work.id).at(-1)!.input,
+      f.repository.works.listInputs(work.id).at(-1)!.input,
       /rejected.*Reason: smaller.*approval again/,
     );
 
