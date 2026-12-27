@@ -178,3 +178,24 @@ test("Kubernetes release deletes only an archived claim and tolerates one that i
   });
   assert.equal(kube.pvcs.size, 1, "another owner's claim is kept");
 });
+
+test("freeing a closed Work's workspace archives and releases it at once, and refuses an open Work", async () => {
+  const { repository, service, work, workspaces, close } = fixture();
+  try {
+    await service.allocate(work.id, "one", signal());
+    await service.release("one", signal());
+    await assert.rejects(service.freeWorkspace(work.id, signal()), /Close Work/);
+    assert.deepEqual(workspaces.released, []);
+
+    close();
+    await service.finalizeWork(work.id, signal());
+    await service.freeWorkspace(work.id, signal());
+    assert.deepEqual(workspaces.released, [work.id]);
+    assert.equal(repository.getWorkspaceInstance(work.id), null);
+    const actions = service.auditLog(work.id).map((line) => line.action);
+    assert.ok(actions.includes("workspace.archive") && actions.includes("workspace.release"));
+    await assert.rejects(service.freeWorkspace(work.id, signal()), { code: "not_found" });
+  } finally {
+    await service.close();
+  }
+});

@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { WorkspaceManager } from "@overlord/core/application";
 import {
+  CapacityUnavailable,
   EnvironmentError,
   type Work,
   type WorkspaceDefinition,
@@ -49,6 +50,15 @@ export class KubernetesWorkspaces implements WorkspaceManager {
       try {
         pvc = await this.api.createPvc(this.manifest(name, work.id, definition), signal);
       } catch (error) {
+        // Full right now, not forbidden forever: the Work waits until a closed Work's folder is freed.
+        if (
+          error instanceof KubeError &&
+          error.status === 403 &&
+          /exceeded quota/i.test(error.message)
+        )
+          throw new CapacityUnavailable(
+            `Kubernetes storage quota is full: free the folder of a closed Work. ${error.message}`,
+          );
         if (!(error instanceof KubeError && error.status === 409)) throw error;
         pvc = await this.api.getPvc(name, signal); // concurrent idempotent create
       }

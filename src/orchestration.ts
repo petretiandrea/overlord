@@ -148,6 +148,14 @@ export function createOrchestrationIntegration(
       ),
     );
   });
+  protectedRouter.post("/orchestration/works/:id/free-space", async (request, response) => {
+    if (!resources) {
+      response.status(503).json({ error: "Environment management disabled" });
+      return;
+    }
+    await resources.freeWorkspace(String(request.params.id), AbortSignal.timeout(120_000));
+    response.json({ freed: true });
+  });
   protectedRouter.post("/orchestration/works/:id/allocations", async (request, response, next) => {
     if (scheduler) {
       response.status(409).json({ error: "Scheduler owns execution allocations" });
