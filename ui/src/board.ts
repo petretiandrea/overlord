@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api } from "./api";
+import { list } from "./api";
 
 export type BoardStage = "requirements" | "plan" | "running" | "pull_request" | "done";
 export type AwaitingStep = "requirements" | "plan" | "publish";
@@ -13,16 +13,16 @@ export interface BoardEntry {
   pullRequests: { url: string; repository: string; number: number }[];
 }
 
-/** The Board, refreshed while the console is open. */
+/** The open Works of the Board, refreshed while the console is open. */
 export function useBoard(active: boolean, intervalMs = 5000): BoardEntry[] {
   const [entries, setEntries] = useState<BoardEntry[]>([]);
   useEffect(() => {
     if (!active) return;
     let mounted = true;
     const load = () =>
-      void api<BoardEntry[]>("/board")
-        .then((value) => {
-          if (mounted) setEntries(value);
+      void list<BoardEntry>("/board?state=open")
+        .then(({ items }) => {
+          if (mounted) setEntries(items);
         })
         .catch(() => undefined);
     load();

@@ -10,6 +10,11 @@ const STATE_MIGRATIONS: readonly Migration[] = [
  CREATE TABLE IF NOT EXISTS linear_work_sessions(session_id TEXT PRIMARY KEY,organization_id TEXT NOT NULL,issue_id TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS linear_execution_replies(id TEXT PRIMARY KEY,fingerprint TEXT NOT NULL,delivered INTEGER NOT NULL DEFAULT 0);
  `),
+  // Version 2: the poll for pending webhooks must not walk every delivery ever received.
+  (db) =>
+    db.exec(
+      "CREATE INDEX linear_webhook_inbox_pending ON linear_webhook_inbox(created_at) WHERE status='pending'",
+    ),
 ];
 export class LinearStore {
   private readonly db: Database.Database;

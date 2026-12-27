@@ -40,11 +40,14 @@ test("an unversioned execution database is upgraded without losing data", async 
   const path = join(directory, "execution.db");
   const work = { id: "w1", status: "open" };
   const task = { id: "t1", status: "ready" };
+  const execution = { id: "e1", workId: "w1", status: "succeeded", output: 'Done: "é"\nnext' };
   await released(
     path,
     "schema-1.43.4-execution.sql",
     `INSERT INTO agent_profiles VALUES ('default', '{"id":"default","name":"Mine"}');
      INSERT INTO orchestration_works VALUES ('w1','i','manual','issue','1','${JSON.stringify(work)}');
+     INSERT INTO orchestration_executions VALUES
+       ('e1','w1','succeeded',0,NULL,NULL,'${JSON.stringify(execution)}','');
      INSERT INTO orchestration_plans VALUES ('w1', 3, '2026-12-25T00:00:00Z');
      INSERT INTO orchestration_tasks VALUES ('w1','t1',0,'ready','${JSON.stringify(task)}');`,
   );
@@ -56,12 +59,27 @@ test("an unversioned execution database is upgraded without losing data", async 
   const plans = onDatabase(path, (db) => new SqliteTaskRepository(db));
   assert.equal(agents.getAgent("default")?.name, "Mine");
   assert.deepEqual(executions.works.getWork("w1"), work);
+  assert.deepEqual(executions.works.listWorks(["open"]), [work]);
+  // The output moved to its own table and still comes back with the execution.
+  assert.deepEqual(executions.executions.getExecution("e1"), execution);
+  assert.equal(
+    executions.database.connection
+      .prepare("SELECT json_type(record, '$.output') FROM orchestration_executions")
+      .pluck()
+      .get(),
+    null,
+  );
   assert.deepEqual(plans.getPlan("w1"), { workId: "w1", revision: 3, tasks: [task] });
   agents.close();
   executions.close();
   plans.close();
 
-  assert.deepEqual(inspect(path), { version: 1, objects: before.objects });
+  const after = inspect(path);
+  assert.equal(after.version, 2);
+  assert.deepEqual(
+    before.objects.filter((name) => !after.objects.includes(name)),
+    [],
+  );
   const fresh = join(directory, "fresh.db");
   onDatabase(fresh, (db) => new AgentStore(db)).close();
   assert.deepEqual(inspect(fresh), inspect(path));
@@ -84,7 +102,10 @@ test("an unversioned Linear state database is upgraded without losing data", asy
   });
   store.close();
 
-  assert.deepEqual(inspect(path), { version: 1, objects: before.objects });
+  assert.deepEqual(inspect(path), {
+    version: 2,
+    objects: [...before.objects, "linear_webhook_inbox_pending"].sort(),
+  });
 });
 
 const create: Migration = (db) => db.exec("CREATE TABLE notes (id TEXT)");

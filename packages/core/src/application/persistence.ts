@@ -25,11 +25,36 @@ export interface UnitOfWork {
   transaction<T>(operation: () => T): T;
 }
 
+/** A slice of a list, newest first: at most `limit` records older than the `before` cursor. */
+export interface PageRequest {
+  limit: number;
+  before?: number;
+}
+export interface Page<T> {
+  items: T[];
+  /** The `before` of the following page; null on the last one. */
+  next: number | null;
+}
+
+/** Usage summed over the executions of the Works one agent leads. */
+export interface AgentUsage {
+  agent: string;
+  executions: number;
+  inputTokens: number;
+  outputTokens: number;
+  costUsd: number;
+  durationMs: number;
+}
+
 /** A Work with its inputs and its Profile migration history. */
 export interface WorkRepository {
   findWork(integrationId: string, resource: ExternalResourceRef): Work | null;
   getWork(id: string): Work | null;
-  listWorks(): Work[];
+  /** All Works, oldest first; with `statuses`, only those in one of them. */
+  listWorks(statuses?: readonly Work["status"][]): Work[];
+  pageWorks(page: PageRequest, statuses?: readonly Work["status"][]): Page<Work>;
+  /** Closed Works whose session is not closed yet. */
+  listWorksToFinalize(): Work[];
   insertWork(work: Work): void;
   saveWorkState(work: Work): void;
   appendInput(input: Omit<WorkInput, "sequence">): WorkInput;
@@ -60,10 +85,19 @@ export interface InboxRepository {
   ): InboundEventRecord | null;
   saveEvent(record: InboundEventRecord): void;
   listEvents(): InboundEventRecord[];
+  getEvent(id: string): InboundEventRecord | null;
+  countUnroutableEvents(): number;
+  pageEvents(page: PageRequest): Page<InboundEventRecord>;
+  /** The newest unroutable event of each resource that still has no Work. */
+  pageUnassignedEvents(page: PageRequest): Page<InboundEventRecord>;
 }
 
 export interface ExecutionRepository {
   listExecutions(workId?: string): ScheduledExecution[];
+  listExecutionsByStatus(statuses: readonly ScheduledExecution["status"][]): ScheduledExecution[];
+  countExecutionsByStatus(status: ScheduledExecution["status"]): number;
+  pageExecutions(page: PageRequest): Page<ScheduledExecution>;
+  usageByAgent(): AgentUsage[];
   getExecution(id: string): ScheduledExecution | null;
   insertExecution(execution: ScheduledExecution): void;
   saveExecution(execution: ScheduledExecution): void;
@@ -82,5 +116,8 @@ export interface OutboxRepository {
   saveOutbox(record: OutboxRecord): void;
   claimOutbox(owner: string, now: number, until: number): OutboxRecord | null;
   renewOutbox(id: string, owner: string, now: number, until: number): boolean;
+  getOutbox(id: string): OutboxRecord | null;
+  listOutboxByStatus(status: OutboxRecord["status"]): OutboxRecord[];
+  pageOutbox(page: PageRequest): Page<OutboxRecord>;
   withOutboxClaim(id: string, owner: string, now: number, operation: () => void): boolean;
 }

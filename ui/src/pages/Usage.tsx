@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api } from "../api";
+import { page } from "../api";
 import { Badge, Empty, PageHeader, Panel } from "../components";
 
 interface Totals {
@@ -20,9 +20,21 @@ const cost = (n: number) => (n ? "$" + n.toFixed(2) : "—");
 
 export function UsagePage() {
   const [report, setReport] = useState<UsageReport>();
+  const [next, setNext] = useState<string | null>(null);
   useEffect(() => {
-    void api<UsageReport>("/usage").then(setReport);
+    void page<UsageReport>("/usage").then(({ data, next }) => {
+      setReport(data);
+      setNext(next);
+    });
   }, []);
+  async function more() {
+    const result = await page<UsageReport>("/usage", next);
+    setReport((current) => ({
+      ...result.data,
+      works: [...(current?.works ?? []), ...result.data.works],
+    }));
+    setNext(result.next);
+  }
   if (!report) return null;
   return (
     <>
@@ -65,6 +77,11 @@ export function UsagePage() {
           ))
         ) : (
           <Empty title="No Works" description="No Works recorded." />
+        )}
+        {next && (
+          <button className="button" onClick={() => void more()}>
+            Show older Works
+          </button>
         )}
       </Panel>
     </>

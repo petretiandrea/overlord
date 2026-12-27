@@ -6,7 +6,7 @@ import type {
   PersistentScope,
   Work,
 } from "@overlord/core/domain";
-import { api, ApiError } from "../api";
+import { api, ApiError, list } from "../api";
 import { Badge, Empty, Notice, PageHeader, Panel } from "../components";
 import { EnvironmentDefinitions } from "./EnvironmentDefinitions";
 import { ProfileEditor } from "./ProfileEditor";
@@ -21,10 +21,13 @@ interface Envelope {
   editable: boolean;
 }
 const path = (value: string) => encodeURIComponent(value);
+const ENVIRONMENTS_PAGE = 50;
 export function OrchestrationPage({ view }: { view: "profiles" | "rules" | "environments" }) {
   const [catalog, setCatalog] = useState<Envelope>();
   const [works, setWorks] = useState<Work[]>([]);
   const [environments, setEnvironments] = useState<EnvironmentRecord[]>([]);
+  const [environmentCount, setEnvironmentCount] = useState(ENVIRONMENTS_PAGE);
+  const [moreEnvironments, setMoreEnvironments] = useState(false);
   const [scopes, setScopes] = useState<PersistentScope[]>([]);
   const [unassigned, setUnassigned] = useState<InboundEventRecord[]>([]);
   const [error, setError] = useState("");
@@ -34,32 +37,34 @@ export function OrchestrationPage({ view }: { view: "profiles" | "rules" | "envi
   async function refresh() {
     const [next, rows, pending] = await Promise.all([
       api<Envelope>("/orchestration/configuration"),
-      api<Work[]>("/orchestration/works"),
-      api<InboundEventRecord[]>("/routing/unassigned"),
+      // Only used to name the Work of an environment; an older one shows its id.
+      list<Work>("/orchestration/works", 500),
+      list<InboundEventRecord>("/routing/unassigned"),
     ]);
     setCatalog(next);
-    setWorks(rows);
-    setUnassigned(pending);
-    const optional = async <T,>(url: string): Promise<T[]> => {
+    setWorks(rows.items);
+    setUnassigned(pending.items);
+    const optional = async <T,>(url: string, count?: number) => {
       try {
-        return await api<T[]>(url);
+        return await list<T>(url, count);
       } catch (reason) {
-        if (reason instanceof ApiError && reason.status === 503) return [];
+        if (reason instanceof ApiError && reason.status === 503) return { items: [], more: false };
         throw reason;
       }
     };
     const [compute, owners] = await Promise.all([
-      optional<EnvironmentRecord>("/orchestration/environments"),
+      optional<EnvironmentRecord>("/orchestration/environments", environmentCount),
       optional<PersistentScope>("/orchestration/scopes"),
     ]);
-    setEnvironments(compute);
-    setScopes(owners);
+    setEnvironments(compute.items);
+    setMoreEnvironments(compute.more);
+    setScopes(owners.items);
   }
   useEffect(() => {
     void refresh()
       .catch((reason: unknown) => setError(String(reason)))
       .finally(() => setLoading(false));
-  }, []);
+  }, [environmentCount]);
   async function run(operation: () => Promise<unknown>) {
     setBusy(true);
     setError("");
@@ -282,6 +287,15 @@ export function OrchestrationPage({ view }: { view: "profiles" | "rules" | "envi
                     </div>
                   </div>
                 ))}
+                {moreEnvironments && (
+                  <button
+                    className="button"
+                    disabled={busy}
+                    onClick={() => setEnvironmentCount((count) => count + ENVIRONMENTS_PAGE)}
+                  >
+                    Show older environments
+                  </button>
+                )}
               </Panel>
               <Panel title="Persistent environment reservations">
                 <Notice>

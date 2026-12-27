@@ -140,5 +140,48 @@ const baseline: Migration = (db) => {
   `);
 };
 
+/**
+ * Version 2: reading what is live no longer depends on how much history there is. The states a query filters on
+ * become indexed columns read from the JSON records, rows of one Work are found by index, and execution output,
+ * the bulk of an execution, moves out of its record.
+ */
+const liveQueries: Migration = (db) => {
+  db.exec(`
+      ALTER TABLE orchestration_works ADD COLUMN status TEXT
+        GENERATED ALWAYS AS (json_extract(snapshot, '$.status')) VIRTUAL;
+      CREATE INDEX orchestration_works_status ON orchestration_works(status);
+      ALTER TABLE orchestration_sessions ADD COLUMN status TEXT
+        GENERATED ALWAYS AS (json_extract(record, '$.status')) VIRTUAL;
+      CREATE INDEX orchestration_sessions_unclosed ON orchestration_sessions(work_id) WHERE status <> 'closed';
+      ALTER TABLE orchestration_inbox ADD COLUMN status TEXT
+        GENERATED ALWAYS AS (json_extract(record, '$.status')) VIRTUAL;
+      CREATE INDEX orchestration_inbox_status ON orchestration_inbox(status);
+      ALTER TABLE orchestration_environments ADD COLUMN state TEXT
+        GENERATED ALWAYS AS (json_extract(record, '$.instance.state')) VIRTUAL;
+      CREATE INDEX orchestration_environments_live ON orchestration_environments(id) WHERE state <> 'terminated';
+      CREATE INDEX orchestration_environments_work ON orchestration_environments(work_id);
+      CREATE INDEX orchestration_allocations_live ON orchestration_allocations(environment_id)
+        WHERE status IN ('allocating','active');
+      CREATE INDEX orchestration_allocations_environment ON orchestration_allocations(environment_id);
+      CREATE INDEX orchestration_executions_work ON orchestration_executions(work_id);
+      CREATE INDEX orchestration_outbox_work ON orchestration_outbox(work_id);
+      CREATE INDEX orchestration_work_migrations_work ON orchestration_work_migrations(work_id);
+      CREATE INDEX orchestration_tasks_by_status ON orchestration_tasks(status, work_id);
+      CREATE TABLE orchestration_execution_outputs (
+        execution_id TEXT PRIMARY KEY REFERENCES orchestration_executions(id), output TEXT NOT NULL
+      );
+  `);
+  const ids = db.prepare("SELECT id FROM orchestration_executions").pluck().all() as string[];
+  const read = db.prepare("SELECT record FROM orchestration_executions WHERE id=?").pluck();
+  const write = db.prepare("UPDATE orchestration_executions SET record=? WHERE id=?");
+  const keep = db.prepare("INSERT INTO orchestration_execution_outputs VALUES (?,?)");
+  // One record at a time: a large history does not have to fit in memory.
+  for (const id of ids) {
+    const { output, ...record } = JSON.parse(read.get(id) as string) as { output?: string | null };
+    if (typeof output === "string") keep.run(id, output);
+    write.run(JSON.stringify(record), id);
+  }
+};
+
 /** Schema of `execution.db`, shared by every store that opens it. */
-export const EXECUTION_MIGRATIONS: readonly Migration[] = [baseline];
+export const EXECUTION_MIGRATIONS: readonly Migration[] = [baseline, liveQueries];

@@ -13,7 +13,6 @@ const ASK: Record<AwaitingStep, string> = {
   plan: "Approve plan",
   publish: "Approve publishing",
 };
-const DONE_SHOWN = 8;
 
 export interface BoardCard {
   id: string;
@@ -27,10 +26,13 @@ export function Board({
   cards,
   board,
   onOpen,
+  onMoreDone,
 }: {
   cards: readonly BoardCard[];
   board: readonly BoardEntry[];
   onOpen: (id: string) => void;
+  /** Loads older closed Works; absent when all of them are shown. */
+  onMoreDone?: () => void;
 }) {
   const entryOf = (id: string) => board.find((entry) => entry.workId === id);
   if (!cards.length)
@@ -41,16 +43,20 @@ export function Board({
         const inColumn = cards.filter(
           (card) => (entryOf(card.id)?.stage ?? "requirements") === stage,
         );
-        const shown = stage === "done" ? inColumn.slice(0, DONE_SHOWN) : inColumn;
+        const more = stage === "done" ? onMoreDone : undefined;
         return (
           <section key={stage} className="board-column" aria-label={name}>
             <header>
               <h2>
-                {name} <span className="mono">{inColumn.length}</span>
+                {name}{" "}
+                <span className="mono">
+                  {inColumn.length}
+                  {more && "+"}
+                </span>
               </h2>
               <small>{hint}</small>
             </header>
-            {shown.map((card) => {
+            {inColumn.map((card) => {
               const entry = entryOf(card.id);
               const ask = entry?.awaiting[0];
               return (
@@ -77,8 +83,10 @@ export function Board({
                 </a>
               );
             })}
-            {inColumn.length > shown.length && (
-              <small className="board-more">{inColumn.length - shown.length} older Works</small>
+            {more && (
+              <button className="button board-more" onClick={more}>
+                Show older Works
+              </button>
             )}
           </section>
         );

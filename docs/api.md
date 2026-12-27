@@ -4,12 +4,19 @@ All protected routes require `Authorization: Bearer $OVERLORD_API_TOKEN` or, fro
 [OIDC session](auth-setup.md#console-sign-in-with-openid-connect). Errors have the
 form `{ "error": "..." }` (404 not found, 409 conflict, 422 invalid request).
 
+## Pagination
+
+The list endpoints (`GET /work`, `/board`, `/usage` for its `works`, `/workspaces`, `/routing/unassigned` and
+`/orchestration/{works,events,executions,outbox,environments,scopes,workspaces}`) return one page, **newest first**:
+`?limit=` records (default 100, at most 500). When there are more, the response carries an `X-Next-Cursor` header;
+pass it back as `?cursor=` to get the next page. An invalid `limit`, `cursor` or `state` is a 422.
+
 ## Works
 
 | Method and path                    | Purpose                                                                                                                                                                                                             |
 | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `POST /work`                       | Creates a Work: `{prompt, agentId, environmentId, workspaceId?, profileId?, idempotencyKey?, repositoryHints?}`. With the same `idempotencyKey` and the same body it returns the same Work; a different body → 409. |
-| `GET /work`                        | List of Works.                                                                                                                                                                                                      |
+| `GET /work`                        | List of Works, paginated; `?state=open\|closed` (closed: completed or canceled).                                                                                                                                    |
 | `GET /work/:id`                    | Detail: inputs, executions (with `usage`), outbox, workspace, `recovery`.                                                                                                                                           |
 | `GET /work/:id/events`             | SSE stream: sends the whole detail on every change (activity, plan, status). Heartbeat every 15 s. Use `curl -N` or `fetch` with an authorization header.                                                           |
 | `GET /work/:id/diff`               | Changes (`git status`/`diff`) of the workspace repositories, read-only. Only while an execution is in progress (409 otherwise).                                                                                     |
@@ -20,7 +27,7 @@ form `{ "error": "..." }` (404 not found, 409 conflict, 422 invalid request).
 | `PATCH /work/:id/requirements/:id` | Owner edit of a requirement: `{text?, status?: "open"                                                                                                                                                               | "done"                                                                                    | "waived", evidence?}`. |
 | `POST /work/:id/tasks/:id/retry`   | Retry a Task that failed or is in conflict (409 for any other status).                                                                                                                                              |
 | `POST /work/:id/reconcile`         | Read-only check of external deliveries.                                                                                                                                                                             |
-| `GET /usage`                       | Tokens, cost and time per Work, per agent and totals.                                                                                                                                                               |
+| `GET /usage`                       | Tokens, cost and time per Work (paginated), per agent and totals.                                                                                                                                                   |
 | `GET/POST/DELETE /knowledge`       | Per-repository notes (`{repository?, text}`), see below.                                                                                                                                                            |
 | `GET /health`                      | `{ok, engine}`; 503 if the engine is not healthy.                                                                                                                                                                   |
 

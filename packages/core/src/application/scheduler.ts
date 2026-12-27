@@ -48,6 +48,7 @@ import type {
   SessionRepository,
   UnitOfWork,
   WorkRepository,
+  PageRequest,
 } from "./persistence.js";
 import { claimExecution, stopWork } from "./work-state.js";
 
@@ -55,7 +56,13 @@ export interface SchedulerStores {
   uow: UnitOfWork;
   works: Pick<
     WorkRepository,
-    "getWork" | "listWorks" | "listInputs" | "saveWorkState" | "recordMigration" | "listMigrations"
+    | "getWork"
+    | "listWorks"
+    | "listWorksToFinalize"
+    | "listInputs"
+    | "saveWorkState"
+    | "recordMigration"
+    | "listMigrations"
   >;
   sessions: Pick<
     SessionRepository,
@@ -120,10 +127,11 @@ export type TaskIntegrationResult =
 /** The slice of the plan store the scheduler needs to start Tasks. */
 export interface TaskPlanStore {
   getPlan(workId: string): TaskPlan;
+  worksWithRunningTasks(): string[];
   moveTask(workId: string, taskId: string, to: TaskStatus, now: string): TaskPlan;
 }
-const activeStates = ["queued", "provisioning", "running"];
-const openStates = ["open", "in_progress", "waiting"];
+const activeStates: ScheduledExecution["status"][] = ["queued", "provisioning", "running"];
+const openStates: Work["status"][] = ["open", "in_progress", "waiting"];
 /** Appended to an execution's decision when its prompt does not carry the whole history. */
 const historyNote = ({ omitted }: BuiltContext) => (omitted ? `; history: ${omitted}` : "");
 
@@ -206,8 +214,7 @@ export class ExecutionScheduler {
   }
   /** Queued executions that need a held login lease stay queued, with a visible reason. */
   private markLeaseWaits(): void {
-    for (const execution of this.stores.executions.listExecutions()) {
-      if (execution.status !== "queued") continue;
+    for (const execution of this.stores.executions.listExecutionsByStatus(["queued"])) {
       const ids = { workId: execution.workId, executionId: execution.id };
       this.isolated("mark login wait", ids, () => {
         const lease = this.leaseFor(execution);
@@ -268,11 +275,17 @@ export class ExecutionScheduler {
       }
     }
   }
-  executions(workId?: string) {
+  executions(workId: string) {
     return this.stores.executions.listExecutions(workId);
   }
-  outbox(workId?: string) {
+  outbox(workId: string) {
     return this.stores.outbox.listOutbox(workId);
+  }
+  pageExecutions(page: PageRequest) {
+    return this.stores.executions.pageExecutions(page);
+  }
+  pageOutbox(page: PageRequest) {
+    return this.stores.outbox.pageOutbox(page);
   }
   /** Agent-requested actions share approval, publishers and durable receipts with automatic delivery. */
   performAction(
@@ -411,7 +424,7 @@ export class ExecutionScheduler {
   }
   retryAction(id: string): void {
     this.stores.uow.transaction(() => {
-      const record = this.stores.outbox.listOutbox().find((entry) => entry.action.id === id);
+      const record = this.stores.outbox.getOutbox(id);
       if (!record) throw new EnvironmentError("not_found", "Action not found");
       if (!["failed", "needs_attention"].includes(record.status))
         throw new EnvironmentError("conflict", "Action is not available for manual retry");
@@ -492,12 +505,10 @@ export class ExecutionScheduler {
       }
       this.markLeaseWaits();
       // Failed archival/finalization must not starve runnable executions or deliveries.
-      for (const work of this.stores.works.listWorks()) {
+      for (const work of this.stores.works.listWorksToFinalize()) {
         if (this.jobs.size >= this.config.maxConcurrent) break;
         this.isolated("finalize closed Work", { workId: work.id }, () => {
           if (
-            ["completed", "canceled"].includes(work.status) &&
-            this.stores.sessions.getExecutionSession(work.id).status !== "closed" &&
             !this.finalizing.has(work.id) &&
             !this.stores.executions
               .listExecutions(work.id)
@@ -524,7 +535,7 @@ export class ExecutionScheduler {
   }
 
   private enqueueInputs(): void {
-    for (const { id } of this.stores.works.listWorks())
+    for (const { id } of this.stores.works.listWorks(openStates))
       this.isolated("enqueue input", { workId: id }, () =>
         this.stores.uow.transaction(() => this.enqueueInput(this.stores.works.getWork(id)!)),
       );
@@ -560,8 +571,11 @@ export class ExecutionScheduler {
   private reconcileTasks(): void {
     const plans = this.tasks?.plans;
     if (!plans) return;
-    for (const work of this.stores.works.listWorks())
-      this.isolated("reconcile Tasks", { workId: work.id }, () => this.reconcileWork(work, plans));
+    for (const workId of plans.worksWithRunningTasks())
+      this.isolated("reconcile Tasks", { workId }, () => {
+        const work = this.stores.works.getWork(workId);
+        if (work) this.reconcileWork(work, plans);
+      });
   }
   private reconcileWork(work: Work, plans: TaskPlanStore): void {
     for (const task of plans.getPlan(work.id).tasks) {
@@ -593,10 +607,8 @@ export class ExecutionScheduler {
     const plans = this.tasks?.plans;
     if (!plans || this.draining) return;
     const now = new Date(this.clock()).toISOString();
-    const active = this.stores.executions
-      .listExecutions()
-      .filter((execution) => activeStates.includes(execution.status));
-    for (const work of this.stores.works.listWorks())
+    const active = this.stores.executions.listExecutionsByStatus(activeStates);
+    for (const work of this.stores.works.listWorks(openStates))
       this.isolated("start Tasks", { workId: work.id }, () =>
         this.startWorkTasks(work, plans, active, now),
       );

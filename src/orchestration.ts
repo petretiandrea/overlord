@@ -1,3 +1,4 @@
+import { pageRequest, sendPage, workStatuses } from "./pagination.js";
 import express from "express";
 import {
   type EnvironmentService,
@@ -21,9 +22,9 @@ function logReconciliationErrors(errors: { instanceId: string; reason: string; c
 }
 
 export interface OrchestrationStores {
-  works: Pick<WorkRepository, "getWork" | "listWorks" | "listInputs">;
+  works: Pick<WorkRepository, "getWork" | "pageWorks" | "listInputs">;
   sessions: Pick<SessionRepository, "getSession">;
-  inbox: Pick<InboxRepository, "listEvents">;
+  inbox: Pick<InboxRepository, "pageEvents">;
 }
 
 export function createOrchestrationIntegration(
@@ -56,12 +57,14 @@ export function createOrchestrationIntegration(
       ...(scheduler ? { scheduler: scheduler.status() } : {}),
     });
   });
-  protectedRouter.get("/orchestration/works", (_request, response) =>
-    response.json(stores.works.listWorks()),
-  );
-  protectedRouter.get("/orchestration/events", (_request, response) =>
-    response.json(stores.inbox.listEvents()),
-  );
+  protectedRouter.get("/orchestration/works", (request, response) => {
+    const page = stores.works.pageWorks(pageRequest(request.query), workStatuses(request.query));
+    sendPage(response, page, page.items);
+  });
+  protectedRouter.get("/orchestration/events", (request, response) => {
+    const page = stores.inbox.pageEvents(pageRequest(request.query));
+    sendPage(response, page, page.items);
+  });
   protectedRouter.get("/orchestration/works/:id", (request, response) => {
     const work = stores.works.getWork(String(request.params.id));
     if (!work) {
@@ -89,26 +92,29 @@ export function createOrchestrationIntegration(
     });
   });
 
-  protectedRouter.get("/orchestration/environments", (_request, response) => {
+  protectedRouter.get("/orchestration/environments", (request, response) => {
     if (!resources) {
       response.status(503).json({ error: "Environment management disabled" });
       return;
     }
-    response.json(resources.list());
+    const page = resources.pageEnvironments(pageRequest(request.query));
+    sendPage(response, page, page.items);
   });
-  protectedRouter.get("/orchestration/scopes", (_request, response) => {
+  protectedRouter.get("/orchestration/scopes", (request, response) => {
     if (!resources) {
       response.status(503).json({ error: "Environment management disabled" });
       return;
     }
-    response.json(resources.scopes());
+    const page = resources.pageScopes(pageRequest(request.query));
+    sendPage(response, page, page.items);
   });
-  protectedRouter.get("/orchestration/workspaces", (_request, response) => {
+  protectedRouter.get("/orchestration/workspaces", (request, response) => {
     if (!resources) {
       response.status(503).json({ error: "Environment management disabled" });
       return;
     }
-    response.json(resources.workspaceInventory());
+    const page = resources.pageWorkspaceInventory(pageRequest(request.query));
+    sendPage(response, page, page.items);
   });
   protectedRouter.post("/orchestration/environments/:id/terminate", async (request, response) => {
     if (!resources) {
@@ -230,12 +236,13 @@ export function createOrchestrationIntegration(
   });
   let timer: NodeJS.Timeout | undefined;
   let schedulerTimer: NodeJS.Timeout | undefined;
-  protectedRouter.get("/orchestration/executions", (_request, response) => {
+  protectedRouter.get("/orchestration/executions", (request, response) => {
     if (!scheduler) {
       response.status(503).json({ error: "Execution disabled" });
       return;
     }
-    response.json(scheduler.executions());
+    const page = scheduler.pageExecutions(pageRequest(request.query));
+    sendPage(response, page, page.items);
   });
   protectedRouter.post("/orchestration/works/:id/migrate", async (request, response, next) => {
     if (!scheduler) {
@@ -254,12 +261,13 @@ export function createOrchestrationIntegration(
       next(error);
     }
   });
-  protectedRouter.get("/orchestration/outbox", (_request, response) => {
+  protectedRouter.get("/orchestration/outbox", (request, response) => {
     if (!scheduler) {
       response.status(503).json({ error: "Execution disabled" });
       return;
     }
-    response.json(scheduler.outbox());
+    const page = scheduler.pageOutbox(pageRequest(request.query));
+    sendPage(response, page, page.items);
   });
   for (const command of ["cancel", "close", "retry"] as const)
     protectedRouter.post(`/orchestration/works/:id/${command}`, async (request, response, next) => {

@@ -8,6 +8,9 @@ import {
 import type { WorkspaceInstance } from "../domain/execution.js";
 import type { SqliteDatabase } from "./sqlite-database.js";
 
+import type { Page, PageRequest } from "../application/persistence.js";
+import { pageRows } from "./sqlite-page.js";
+
 export class SqliteEnvironmentRepository implements EnvironmentRepository {
   constructor(private readonly database: SqliteDatabase) {}
 
@@ -146,6 +149,41 @@ export class SqliteEnvironmentRepository implements EnvironmentRepository {
             .all(workId)
     ) as { record: string }[];
     return rows.map((row) => JSON.parse(row.record) as EnvironmentRecord);
+  }
+  listUnsettledEnvironments(): EnvironmentRecord[] {
+    const rows = this.database.connection
+      .prepare(
+        `SELECT record FROM orchestration_environments WHERE id IN (
+           SELECT id FROM orchestration_environments WHERE state <> 'terminated'
+           UNION SELECT environment_id FROM orchestration_allocations WHERE status IN ('allocating','active')
+         ) ORDER BY +rowid`,
+      )
+      .all() as { record: string }[];
+    return rows.map((row) => JSON.parse(row.record) as EnvironmentRecord);
+  }
+  pageEnvironments(page: PageRequest): Page<EnvironmentRecord> {
+    return this.page("orchestration_environments", page);
+  }
+  listWorkspaceInstances(): WorkspaceInstance[] {
+    const rows = this.database.connection
+      .prepare("SELECT record FROM orchestration_workspace_instances ORDER BY rowid")
+      .all() as { record: string }[];
+    return rows.map((row) => JSON.parse(row.record) as WorkspaceInstance);
+  }
+  pageWorkspaceInstances(page: PageRequest): Page<WorkspaceInstance> {
+    return this.page("orchestration_workspace_instances", page);
+  }
+  pagePersistentScopes(page: PageRequest): Page<PersistentScope> {
+    return this.page("orchestration_persistent_scopes", page);
+  }
+  private page<T>(table: string, page: PageRequest): Page<T> {
+    return pageRows(
+      this.database,
+      `SELECT rowid AS cursor, record FROM ${table} WHERE 1`,
+      table,
+      page,
+      (row: { record: string }) => JSON.parse(row.record) as T,
+    );
   }
   getEnvironment(id: string): EnvironmentRecord | null {
     const row = this.database.connection

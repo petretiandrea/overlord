@@ -33,6 +33,14 @@ export class SqliteTaskRepository {
     };
   }
 
+  /** Works with a Task recorded as `running`, open or not. */
+  worksWithRunningTasks(): string[] {
+    return this.database.connection
+      .prepare("SELECT DISTINCT work_id FROM orchestration_tasks WHERE status='running'")
+      .pluck()
+      .all() as string[];
+  }
+
   /** Applies plan operations atomically against the stored revision. */
   editPlan(
     workId: string,

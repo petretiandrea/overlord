@@ -50,6 +50,7 @@ More: [package boundaries](docs/package-boundaries.md), [implemented design](doc
 npm test            # builds first, then node --test test/*.test.ts (kind/docker cases skip without the env)
 npm run lint        # version consistency + eslint + prettier --check
 npm run typecheck
+npm run bench:tick  # tick time as closed Works pile up; fails if it grows
 npm run format
 ```
 

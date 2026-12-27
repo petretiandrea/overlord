@@ -1,5 +1,6 @@
 import type { InboundEventRecord } from "../domain/orchestration.js";
-import type { InboxRepository } from "../application/persistence.js";
+import type { InboxRepository, Page, PageRequest } from "../application/persistence.js";
+import { pageRows } from "./sqlite-page.js";
 import type { SqliteDatabase } from "./sqlite-database.js";
 
 export class SqliteInboxRepository implements InboxRepository {
@@ -37,6 +38,41 @@ export class SqliteInboxRepository implements InboxRepository {
   }
   listEvents(): InboundEventRecord[] {
     return this.all<InboundEventRecord>("SELECT record FROM orchestration_inbox ORDER BY rowid");
+  }
+
+  getEvent(id: string): InboundEventRecord | null {
+    return this.read<InboundEventRecord>("SELECT record FROM orchestration_inbox WHERE id=?", id);
+  }
+  countUnroutableEvents(): number {
+    return this.database.connection
+      .prepare("SELECT COUNT(*) FROM orchestration_inbox WHERE status='unroutable'")
+      .pluck()
+      .get() as number;
+  }
+  pageEvents(page: PageRequest): Page<InboundEventRecord> {
+    return this.page(page, "1");
+  }
+  pageUnassignedEvents(page: PageRequest): Page<InboundEventRecord> {
+    const resource = (row: string) =>
+      `json_extract(${row}.record,'$.event.resource.type'), json_extract(${row}.record,'$.event.resource.id')`;
+    return this.page(
+      page,
+      `orchestration_inbox.rowid IN (
+         SELECT MAX(e.rowid) FROM orchestration_inbox e
+         WHERE e.status='unroutable' AND NOT EXISTS (
+           SELECT 1 FROM orchestration_works w WHERE w.integration_id=e.integration_id AND w.provider=e.provider
+             AND (w.resource_type, w.resource_id) = (${resource("e")}))
+         GROUP BY e.integration_id, e.provider, ${resource("e")})`,
+    );
+  }
+  private page(page: PageRequest, where: string): Page<InboundEventRecord> {
+    return pageRows(
+      this.database,
+      `SELECT rowid AS cursor, record FROM orchestration_inbox WHERE ${where}`,
+      "orchestration_inbox",
+      page,
+      (row: { record: string }) => JSON.parse(row.record) as InboundEventRecord,
+    );
   }
 
   private read<T>(sql: string, ...parameters: string[]): T | null {
