@@ -44,8 +44,6 @@ export class EnvironmentService {
     private readonly materialization: WorkspaceMaterializationPolicy = new IsolatedWorkMaterialization(),
     private readonly timeouts: TimeoutPolicy = new BoundedEnvironmentTimeouts(),
     private readonly retention: WorkspaceRetentionPolicy = new ArchiveClosedWorkspaces(),
-    /** A backend that is not in use stays idle: no inventory, no cleanup, no noise. */
-    private readonly backendInUse: (backend: string) => boolean = () => true,
   ) {}
 
   list(workId?: string) {
@@ -896,7 +894,6 @@ export class EnvironmentService {
   /** Destroys resources a backend owns that have no live durable record. */
   private async destroyOrphans(report: ReconciliationReport, signal: AbortSignal): Promise<void> {
     for (const [key, backend] of this.backends) {
-      if (!this.backendInUse(key)) continue;
       try {
         for (const instance of await backend.listManaged(signal)) {
           // Re-read after provider I/O: provisioning always commits its record before creating compute.

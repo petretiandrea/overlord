@@ -26,6 +26,7 @@ interface SettingsView {
     execution: ExecutionSettings;
     environmentManagement: { enabled: boolean };
     workspaceRetention: { enabled: boolean; archiveAfterMs: number; releaseAfterMs: number };
+    backends: { docker: { enabled: boolean }; kubernetes: { enabled: boolean } };
     sshBackends: unknown[];
     outboundIntegrations: unknown[];
   };
@@ -338,6 +339,10 @@ export function LimitsSettings() {
     releaseAfterMs: 604800000,
   });
   const [management, setManagement] = useState(false);
+  const [backends, setBackends] = useState({
+    docker: { enabled: true },
+    kubernetes: { enabled: true },
+  });
   const [ssh, setSsh] = useState("[]");
   const [outbound, setOutbound] = useState("[]");
   const [problem, setProblem] = useState("");
@@ -346,6 +351,7 @@ export function LimitsSettings() {
     setLimits(view.sections.execution);
     setRetention(view.sections.workspaceRetention);
     setManagement(view.sections.environmentManagement.enabled);
+    setBackends(view.sections.backends);
     setSsh(JSON.stringify(view.sections.sshBackends, null, 2));
     setOutbound(JSON.stringify(view.sections.outboundIntegrations, null, 2));
   }, [view]);
@@ -455,14 +461,15 @@ export function LimitsSettings() {
             className="button button-primary"
             disabled={busy}
             onClick={() => {
-              void save("workspaceRetention", retention, "Saved. It applies after a restart.").then(
-                () =>
+              void save("workspaceRetention", retention, "Saved. It applies after a restart.")
+                .then(() =>
                   save(
                     "environmentManagement",
                     { enabled: management },
                     "Saved. It applies after a restart.",
                   ),
-              );
+                )
+                .then(() => save("backends", backends, "Saved. It applies after a restart."));
             }}
           >
             Save
@@ -476,6 +483,26 @@ export function LimitsSettings() {
             onChange={(event) => setManagement(event.target.checked)}
           />
           <span>Manage environments (required to run Works)</span>
+        </label>
+        <label className="checkbox-row">
+          <input
+            type="checkbox"
+            checked={backends.docker.enabled}
+            onChange={(event) =>
+              setBackends({ ...backends, docker: { enabled: event.target.checked } })
+            }
+          />
+          <span>Use Docker on this machine (switch off when the controller has no Docker)</span>
+        </label>
+        <label className="checkbox-row">
+          <input
+            type="checkbox"
+            checked={backends.kubernetes.enabled}
+            onChange={(event) =>
+              setBackends({ ...backends, kubernetes: { enabled: event.target.checked } })
+            }
+          />
+          <span>Use Kubernetes (needs kubernetes.json in the data folder)</span>
         </label>
         <label className="checkbox-row">
           <input

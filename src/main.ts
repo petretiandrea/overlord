@@ -195,27 +195,28 @@ let providerHost!: ProviderHost;
           workerDocker ?? ((args: string[], s: AbortSignal) => run("docker", args, { signal: s })),
         ),
     });
-    const backends = new Map<string, ExecutionBackend>([["docker", localDocker]]);
+    // A backend that is switched off in the settings is not registered at all: it is never asked for anything.
+    const backends = new Map<string, ExecutionBackend>();
     // Image ports registered per backend key beside the backend (ADR 0007, point 2).
-    const backendImages = new Map<string, EnvironmentImages>([
-      [
-        "docker",
-        {
-          check: (blueprint, tools, signal) => localDocker.checkImage(blueprint, tools, signal),
-          prepare: async (blueprint, signal, options) => {
-            // The bundled base image is built by the controller's own Docker.
-            await prepareExecutionImages(
-              [{ backend: "docker", blueprint }],
-              workerDocker ??
-                ((args: string[], s: AbortSignal) => run("docker", args, { signal: s })),
-            );
-            await localDocker.prepareImage(blueprint, signal, options);
-          },
-        },
-      ],
-    ]);
+    const backendImages = new Map<string, EnvironmentImages>();
     // Backend key → workspace provider key, declared where each backend is registered.
-    const backendWorkspaces = new Map<string, string>([["docker", "directory"]]);
+    const backendWorkspaces = new Map<string, string>();
+    if (settings.backends.docker.enabled) {
+      backends.set("docker", localDocker);
+      backendImages.set("docker", {
+        check: (blueprint, tools, signal) => localDocker.checkImage(blueprint, tools, signal),
+        prepare: async (blueprint, signal, options) => {
+          // The bundled base image is built by the controller's own Docker.
+          await prepareExecutionImages(
+            [{ backend: "docker", blueprint }],
+            workerDocker ??
+              ((args: string[], s: AbortSignal) => run("docker", args, { signal: s })),
+          );
+          await localDocker.prepareImage(blueprint, signal, options);
+        },
+      });
+      backendWorkspaces.set("docker", "directory");
+    }
     // Backends that cannot install toolchains swap the agent image for its variant instead.
     const backendToolchainVariants = new Map<string, { agentImage: string }>();
     const workspaceProviders = new Map<string, WorkspaceManager>([
@@ -277,7 +278,7 @@ let providerHost!: ProviderHost;
         throw error;
       },
     );
-    if (kubernetesConfig) {
+    if (kubernetesConfig && settings.backends.kubernetes.enabled) {
       const kubernetes = createKubernetes(kubernetesConfig, { owner });
       backends.set(kubernetes.key, kubernetes.backend);
       workspaceProviders.set(kubernetes.workspaceProvider, kubernetes.workspaces);
@@ -314,15 +315,6 @@ let providerHost!: ProviderHost;
         settings.workspaceRetention.archiveAfterMs,
         settings.workspaceRetention.releaseAfterMs,
       ),
-      // A backend is in use when an environment is configured on it, or while it still holds live compute.
-      (backend) =>
-        settings.environments.some((environment) => environment.backend === backend) ||
-        environmentRepository
-          .listEnvironments()
-          .some(
-            (record) =>
-              record.instance.backend === backend && record.instance.state !== "terminated",
-          ),
     );
     const checkouts = new GitCheckouts(
       (executionId, command, signal) => {
