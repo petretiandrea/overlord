@@ -760,6 +760,17 @@ export class EnvironmentService {
       );
     });
   }
+  /**
+   * Frees the folder of a closed Work now, without waiting for the retention time: archives it when it is not yet,
+   * then releases the storage. A reopened Work gets a new, empty folder.
+   */
+  async freeWorkspace(workId: string, signal: AbortSignal): Promise<void> {
+    const workspace = this.stores.environments.getWorkspaceInstance(workId);
+    if (!workspace) throw new EnvironmentError("not_found", "Workspace not found");
+    if (!workspace.artifactRef && workspace.state !== "archived")
+      await this.archiveWorkspace(workId, signal, true);
+    await this.releaseWorkspace(workId, signal, true);
+  }
   async retainClosedWorkspaces(
     signal: AbortSignal,
   ): Promise<{ archived: string[]; released: string[]; errors: string[] }> {

@@ -49,6 +49,30 @@ export function WorkspacesPage() {
       setBusy(false);
     }
   }
+  const closed = rows.filter((row) => ["completed", "canceled"].includes(row.workStatus));
+  async function free(ids: string[]) {
+    if (
+      !window.confirm(
+        `Delete the files of ${ids.length} closed ${ids.length === 1 ? "Work" : "Works"} to free the space? A Work that is reopened later starts again from a fresh clone.`,
+      )
+    )
+      return;
+    setBusy(true);
+    setError("");
+    try {
+      for (const id of ids)
+        await api(`/orchestration/works/${encodeURIComponent(id)}/free-space`, {
+          method: "POST",
+          body: "{}",
+        });
+      await refresh();
+    } catch (e) {
+      setError(String(e));
+      await refresh().catch(() => undefined);
+    } finally {
+      setBusy(false);
+    }
+  }
   const visible = rows.filter(
     (row) => filter === "all" || (row.workspace.state ?? "ready") === filter,
   );
@@ -142,7 +166,18 @@ export function WorkspacesPage() {
         Available: files ready to resume. Archived: files kept and restored automatically on the
         next execution. All: both categories.
       </p>
-      <Panel title="Work Files">
+      <Panel
+        title="Work Files"
+        action={
+          <button
+            className="button"
+            disabled={busy || !closed.length}
+            onClick={() => void free(closed.map((row) => row.workId))}
+          >
+            Free space of all closed Works ({closed.length})
+          </button>
+        }
+      >
         {!visible.length && (
           <Empty title="No workspaces" description="Files are created on the first execution." />
         )}
@@ -178,7 +213,14 @@ export function WorkspacesPage() {
               onClick={() => void archive(row.workId)}
             >
               Archive files
-            </button>
+            </button>{" "}
+            {["completed", "canceled"].includes(row.workStatus) ? (
+              <button className="button" disabled={busy} onClick={() => void free([row.workId])}>
+                Free space
+              </button>
+            ) : (
+              <span className="helper">Close the Work to free its space.</span>
+            )}
           </article>
         ))}
       </Panel>

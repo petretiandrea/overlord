@@ -8,7 +8,8 @@ import { GitCheckouts } from "@overlord/core/adapters/git-checkouts";
 import { DirectoryWorkspaces } from "@overlord/core/adapters/directory-workspaces";
 import { WorkspaceRegistry } from "@overlord/core/adapters/workspace-registry";
 import { FakeWorkspaces } from "./fixtures/environments.js";
-import type { RepositoryCheckout, Work } from "@overlord/core/domain";
+import type { RepositoryCheckout, Work, WorkspaceInstance } from "@overlord/core/domain";
+import type { WorkspaceManager } from "@overlord/core/application";
 import { checked, run } from "@overlord/core";
 import { IngestEvent } from "@overlord/core/application";
 import { config, event, MemoryIngestionRepository } from "./fixtures/orchestration.js";
@@ -318,5 +319,29 @@ test("a directory workspace and the registry that holds it share the workspace a
   assert.equal(
     new WorkspaceRegistry(new Map([["directory", silent]])).sharesAcrossEnvironments(work),
     false,
+  );
+});
+
+test("the registry hands a release to the Work's provider, and refuses when it has none", async () => {
+  const released: string[] = [];
+  const work = { id: "w1", route: { workspace: { provider: "kube" } } } as unknown as Work;
+  const instance = {} as WorkspaceInstance;
+  const capable = {
+    release: async (target: Work) => void released.push(target.id),
+  } as unknown as WorkspaceManager;
+  await new WorkspaceRegistry(new Map([["kube", capable]])).release(
+    work,
+    instance,
+    AbortSignal.timeout(1000),
+  );
+  assert.deepEqual(released, ["w1"]);
+  assert.throws(
+    () =>
+      new WorkspaceRegistry(new Map([["kube", {} as WorkspaceManager]])).release(
+        work,
+        instance,
+        AbortSignal.timeout(1000),
+      ),
+    { code: "unsupported_capability" },
   );
 });

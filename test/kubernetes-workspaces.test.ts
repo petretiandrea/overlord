@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { KubernetesWorkspaces } from "@overlord/kubernetes";
+import { KubeError, KubernetesWorkspaces } from "@overlord/kubernetes";
 import type { Work, WorkspaceDefinition } from "@overlord/core/domain";
 import { FakeKube } from "./fixtures/kube-fake.js";
 
@@ -89,4 +89,25 @@ test("finalize checks the claim and never deletes it", async () => {
 test("a PVC workspace is not shared across Task environments", () => {
   const { workspaces } = setup();
   assert.equal(workspaces.sharesAcrossEnvironments?.(work()) ?? false, false);
+});
+
+test("a full storage quota makes the Work wait instead of failing", async () => {
+  const { kube, workspaces } = setup();
+  kube.createPvc = async () => {
+    throw new KubeError(
+      403,
+      'persistentvolumeclaims "overlord-ws-x" is forbidden: exceeded quota: overlord-agents',
+    );
+  };
+  await assert.rejects(workspaces.materialize(work(), definition, signal()), (error: Error) => {
+    assert.equal(error.name, "CapacityUnavailable");
+    assert.match(error.message, /free the folder of a closed Work/);
+    return true;
+  });
+  kube.createPvc = async () => {
+    throw new KubeError(403, "forbidden: User cannot create persistentvolumeclaims");
+  };
+  await assert.rejects(workspaces.materialize(work("work-2"), definition, signal()), {
+    name: "KubeError",
+  });
 });
