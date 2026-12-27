@@ -858,7 +858,12 @@ export class ExecutionScheduler {
             messages: [],
           });
           snapshot.updatedAt = new Date(this.clock()).toISOString();
-          if (event.kind === "tool") snapshot.tool = { label: event.label, status: event.status };
+          if (event.kind === "tool")
+            snapshot.tool = {
+              label: event.label,
+              ...(event.detail && { detail: event.detail }),
+              status: event.status,
+            };
           else if (!snapshot.messages.some((message) => message.id === event.id))
             snapshot.messages = [
               ...snapshot.messages,

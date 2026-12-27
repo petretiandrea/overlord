@@ -4,6 +4,7 @@ import {
   trustedAgentContext,
   workProgressContext,
   skillFiles,
+  toolDetail,
   type AgentRunRequest,
   type AgentRunResult,
   type AgentRuntime,
@@ -70,6 +71,7 @@ interface Block {
   text?: string;
   id?: string;
   name?: string;
+  input?: { command?: unknown; file_path?: unknown };
   tool_use_id?: string;
 }
 
@@ -313,6 +315,12 @@ export class ClaudeCodeRuntime implements AgentRuntime {
       };
       const label = (name: string) =>
         name === "Bash" ? "Terminal" : name.startsWith("mcp__") ? "Connected tool" : "Agent tool";
+      const detail = ({ name = "", input }: Block) => {
+        if (name === "Bash") return toolDetail(input?.command, secrets);
+        if (["Read", "Edit", "Write"].includes(name))
+          return toolDetail(input?.file_path, secrets, "end");
+        return name.startsWith("mcp__") ? toolDetail(name, secrets) : undefined;
+      };
       const line = (text: string) => {
         let event: StreamEvent;
         try {
@@ -349,6 +357,7 @@ export class ClaudeCodeRuntime implements AgentRuntime {
                 kind: "tool",
                 id: block.id,
                 label: label(String(block.name ?? "")),
+                detail: detail(block),
                 status: "running",
               });
             }

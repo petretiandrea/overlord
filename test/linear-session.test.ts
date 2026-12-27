@@ -137,13 +137,23 @@ test("a quiet run gets a sign of life and a running tool is named", async () => 
   state.executions = [
     run({
       updatedAt: new Date(state.now).toISOString(),
-      tool: { label: "npm test --silent", status: "running" },
+      tool: { label: "Terminal", detail: "npm test --silent", status: "running" },
       messages: [],
     }),
   ];
   await sync.tick();
-  assert.equal(sent.at(-1)!.attributes.tool, "npm test");
+  assert.equal(sent.at(-1)!.attributes.tool, "Terminal");
   assert.equal(sent.at(-1)!.attributes.body, "npm test --silent");
+  state.now += 60_000;
+  state.executions = [
+    run({
+      updatedAt: new Date(state.now).toISOString(),
+      tool: { label: "Agent tool", status: "running" },
+      messages: [],
+    }),
+  ];
+  await sync.tick();
+  assert.deepEqual(sent.at(-1)!.attributes, { body: "Agent tool" }, "the name is not repeated");
 });
 
 async function linearFixture() {

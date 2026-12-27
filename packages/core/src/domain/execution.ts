@@ -99,14 +99,21 @@ export interface Execution {
   lease: { owner: string; expiresAt: string } | null;
   activity?: {
     updatedAt: string;
-    tool?: { label: string; status: "running" | "completed" };
+    tool?: { label: string; detail?: string; status: "running" | "completed" };
     messages: { id: string; text: string; at: string }[];
   };
 }
 
 export type RuntimeActivity =
   | { kind: "message"; id: string; text: string; forward: boolean }
-  | { kind: "tool"; id: string; label: string; status: "running" | "completed" };
+  | {
+      kind: "tool";
+      id: string;
+      label: string;
+      /** What the tool works on, already redacted and short. */
+      detail?: string;
+      status: "running" | "completed";
+    };
 
 export type FailureClass =
   "infrastructure" | "runtime" | "policy_denied" | "task" | "unsupported_capability";

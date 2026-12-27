@@ -149,8 +149,9 @@ export class WorkStatusSync {
           publisher,
           work,
           "session.status",
-          `tool:${execution.id}:${tool.label}:${Math.floor(now / TOOL_THROTTLE_MS)}`,
-          { body: tool.label, tool: toolName(tool.label) },
+          `tool:${execution.id}:${tool.label}:${hash(tool.detail ?? "")}:${Math.floor(now / TOOL_THROTTLE_MS)}`,
+          // A tracker shows the tool's name next to what it works on; without the latter, the name alone.
+          tool.detail ? { body: tool.detail, tool: tool.label } : { body: tool.label },
         );
         this.beat.set(execution.id, now);
         sent += 1;
@@ -198,11 +199,6 @@ export class WorkStatusSync {
     };
     await publisher.publish(action, AbortSignal.timeout(30000));
   }
-}
-
-/** A tool's label such as "npm test" or "Edit file src/a.ts": its first words name the tool, the rest is what it works on. */
-function toolName(label: string): string {
-  return label.trim().split(/\s+/).slice(0, 2).join(" ").slice(0, 40) || "Tool";
 }
 
 function hash(text: string): string {

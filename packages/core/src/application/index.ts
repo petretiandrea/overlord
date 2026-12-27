@@ -9,5 +9,6 @@ export * from "./agent-context.js";
 export * from "./github-access.js";
 export * from "./login-lease.js";
 export * from "./failure-log.js";
+export * from "./tool-detail.js";
 export * from "./persistence.js";
 export * from "./work-state.js";
