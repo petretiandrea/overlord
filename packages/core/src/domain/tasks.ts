@@ -345,9 +345,9 @@ export interface TaskCapacity {
   /** Tasks of this Work already running. */
   workRunning: number;
   maxParallelTasks: number;
-  /** True when a Codex execution already holds the login lease (ADR 0009). */
-  codexLeaseHeld: boolean;
-  /** The runtime a Task would use (`codex`, `claude`, ...). */
+  /** Runtimes whose login limits how many executions run at once (ADR 0009), with the slots still free. */
+  logins: readonly { runtime: string; free: number; reason: string }[];
+  /** The runtime id a Task would use. */
   runtimeOf: (task: Task) => string;
   /** Set when the Work budget is exceeded: nothing starts and the Work needs attention. */
   budgetExceeded?: string | null;
@@ -364,7 +364,7 @@ export interface TaskStartDecision {
 /**
  * Which ready Tasks may start now (design v3 section 7). Pure: the scheduler applies the decision.
  * Limits are checked in order for each Task, ready Tasks in plan order; a Task blocked by a limit waits, it
- * does not fail. At most one Codex Task starts, and none while the login lease is held.
+ * does not fail. No more Tasks of a runtime start than its login has free slots.
  */
 export function selectTasksToStart(plan: TaskPlan, capacity: TaskCapacity): TaskStartDecision {
   const ready = runnableTasks(plan);
@@ -374,19 +374,21 @@ export function selectTasksToStart(plan: TaskPlan, capacity: TaskCapacity): Task
   const waiting: { taskId: string; reason: string }[] = [];
   let globalRunning = capacity.globalRunning;
   let workRunning = capacity.workRunning;
-  let codex = capacity.codexLeaseHeld;
+  const free = new Map(capacity.logins.map((login) => [login.runtime, login.free]));
   for (const task of ready) {
+    const runtime = capacity.runtimeOf(task);
+    const login = capacity.logins.find((entry) => entry.runtime === runtime);
     if (globalRunning >= capacity.globalCap) {
       waiting.push({ taskId: task.id, reason: "global execution cap reached" });
     } else if (workRunning >= capacity.maxParallelTasks) {
       waiting.push({ taskId: task.id, reason: "parallel Task limit of this Work reached" });
-    } else if (capacity.runtimeOf(task) === "codex" && codex) {
-      waiting.push({ taskId: task.id, reason: "waiting for the Codex login lease" });
+    } else if (login && free.get(runtime)! <= 0) {
+      waiting.push({ taskId: task.id, reason: login.reason });
     } else {
       start.push(task);
       globalRunning += 1;
       workRunning += 1;
-      if (capacity.runtimeOf(task) === "codex") codex = true;
+      if (login) free.set(runtime, free.get(runtime)! - 1);
     }
   }
   return { start, waiting };

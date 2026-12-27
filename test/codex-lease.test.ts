@@ -13,7 +13,7 @@ import { config, event, MemoryIngestionRepository } from "./fixtures/orchestrati
 import { FakeBackend, FakeWorkspaces } from "./fixtures/environments.js";
 import { FakeRuntime, MemoryExecutionRepository } from "./fixtures/executions.js";
 
-function fixture(lease = new AgentLoginLease("codex")) {
+function fixture(lease = new AgentLoginLease("codex", { name: "Codex" })) {
   const now = Date.now();
   const source = new MemoryIngestionRepository();
   new IngestEvent(memoryStores(source), config(), randomUUID).execute(event());

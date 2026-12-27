@@ -166,7 +166,7 @@ const capacity = (overrides: Partial<TaskCapacity> = {}): TaskCapacity => ({
   globalCap: 4,
   workRunning: 0,
   maxParallelTasks: 2,
-  codexLeaseHeld: false,
+  logins: [],
   runtimeOf: () => "claude",
   ...overrides,
 });
@@ -198,7 +198,11 @@ test("the global cap counts executions of other Works", () => {
 });
 
 test("only one Codex Task runs at a time and none while the lease is held", () => {
-  const codex = capacity({ runtimeOf: (task) => (task.id === "c" ? "claude" : "codex") });
+  const login = { runtime: "codex", free: 1, reason: "waiting for Codex login" };
+  const codex = capacity({
+    logins: [login],
+    runtimeOf: (task) => (task.id === "c" ? "claude" : "codex"),
+  });
   const first = selectTasksToStart(three(), codex);
   assert.deepEqual(
     first.start.map((t) => t.id),
@@ -208,7 +212,7 @@ test("only one Codex Task runs at a time and none while the lease is held", () =
     first.waiting.map((w) => w.taskId),
     ["b"],
   );
-  const held = selectTasksToStart(three(), { ...codex, codexLeaseHeld: true });
+  const held = selectTasksToStart(three(), { ...codex, logins: [{ ...login, free: 0 }] });
   assert.deepEqual(
     held.start.map((t) => t.id),
     ["c"],

@@ -3,8 +3,8 @@ import { CheckCircle2, Circle } from "lucide-react";
 import type { EnvironmentBlueprint, OrchestrationConfig, Work } from "@overlord/core/domain";
 import { api, type AgentDefinition } from "../api";
 import { Notice, PageHeader, Panel } from "../components";
+import { fetchRuntimes, type Runtime } from "../runtimes";
 
-type Engine = "codex" | "claude";
 type Toolchain = "node" | "python" | "custom";
 const defaultBase = "overlord-default:codex-node24";
 
@@ -63,10 +63,11 @@ const titles = ["Engine", "Agent", "Environment", "Test"];
 
 export function SetupPage() {
   const [step, setStep] = useState(0);
-  const [engine, setEngine] = useState<Engine>("codex");
-  const [codexOk, setCodexOk] = useState(false);
-  const [claudeOk, setClaudeOk] = useState(false);
-  const [claudeToken, setClaudeToken] = useState("");
+  const [runtimes, setRuntimes] = useState<Runtime[]>([]);
+  const [chosen, setEngine] = useState("");
+  const selected = runtimes.find((runtime) => runtime.id === chosen) ?? runtimes[0];
+  const engine = selected?.id ?? "";
+  const [token, setToken] = useState("");
   const [role, setRole] = useState<Role>("developer");
   const [agentName, setAgentName] = useState<string>(roles.developer.name);
   const [instructions, setInstructions] = useState<string>(roles.developer.instructions);
@@ -84,15 +85,13 @@ export function SetupPage() {
   const [log, setLog] = useState<string[]>([]);
 
   async function refresh() {
-    const [codex, claude, next] = await Promise.all([
-      api<{ codex: boolean }>("/setup/status"),
-      api<{ configured: boolean }>("/setup/claude"),
+    const [engines, next] = await Promise.all([
+      fetchRuntimes(),
       api<{ configuration: OrchestrationConfig & { revision: number } }>(
         "/orchestration/configuration",
       ),
     ]);
-    setCodexOk(codex.codex);
-    setClaudeOk(claude.configured);
+    setRuntimes(engines);
     setConfig(next.configuration);
     setEnvId((current) => current || next.configuration.environments[0]?.id || "");
     if (!next.configuration.environments.length) setEnvMode("new");
@@ -103,7 +102,7 @@ export function SetupPage() {
     return () => clearInterval(timer);
   }, []);
 
-  const engineReady = engine === "codex" ? codexOk : claudeOk;
+  const engineReady = !!selected?.status.connected;
   const newEnvId = slug(envName) || "project";
   const blueprint: EnvironmentBlueprint = {
     base: defaultBase,
@@ -227,63 +226,62 @@ export function SetupPage() {
             no other keys are needed.
           </p>
           <div className="form-grid">
-            <label>
-              <input
-                type="radio"
-                checked={engine === "codex"}
-                onChange={() => setEngine("codex")}
-              />{" "}
-              Codex (ChatGPT subscription) {codexOk ? "· connected" : "· not connected"}
-            </label>
-            <label>
-              <input
-                type="radio"
-                checked={engine === "claude"}
-                onChange={() => setEngine("claude")}
-              />{" "}
-              Claude Code (Claude subscription or API key){" "}
-              {claudeOk ? "· connected" : "· not connected"}
-            </label>
+            {runtimes.map((runtime) => (
+              <label key={runtime.id}>
+                <input
+                  type="radio"
+                  checked={engine === runtime.id}
+                  onChange={() => {
+                    setEngine(runtime.id);
+                    setToken("");
+                  }}
+                />{" "}
+                {runtime.name} ({runtime.subscription}){" "}
+                {runtime.status.connected ? "· connected" : "· not connected"}
+              </label>
+            ))}
           </div>
-          {engine === "codex" && !codexOk && (
+          {selected?.login.kind === "device-code" && !selected.status.connected && (
             <Notice>
-              Codex requires a device-code sign-in. Open it in{" "}
+              {selected.name} requires a device-code sign-in. Open it in{" "}
               <a href="/app/integrations" target="_blank" rel="noreferrer">
                 Connections
               </a>
               , complete the sign-in and come back here: this page updates by itself.
             </Notice>
           )}
-          {engine === "claude" && !claudeOk && (
+          {selected?.login.kind === "token" && !selected.status.connected && (
             <form
               className="form-grid"
               onSubmit={(event) => {
                 event.preventDefault();
                 setBusy(true);
                 setError("");
-                void api("/setup/claude", {
+                void api(`/runtimes/${selected.id}/credentials`, {
                   method: "PUT",
-                  body: JSON.stringify({ kind: "oauth", value: claudeToken }),
+                  body: JSON.stringify({ value: token }),
                 })
                   .then(() => {
-                    setClaudeToken("");
+                    setToken("");
                     return refresh();
                   })
                   .catch((e) => setError(e instanceof Error ? e.message : String(e)))
                   .finally(() => setBusy(false));
               }}
             >
-              <p className="helper">
-                On your computer run <code>claude setup-token</code> and paste the token here.
-              </p>
+              <ol className="helper">
+                {selected.login.steps.map((item) => (
+                  <li key={item}>{item.replaceAll("`", "")}</li>
+                ))}
+              </ol>
               <label>
                 Token
                 <input
                   type="password"
                   autoComplete="off"
                   required
-                  value={claudeToken}
-                  onChange={(event) => setClaudeToken(event.target.value)}
+                  value={token}
+                  onChange={(event) => setToken(event.target.value)}
                 />
               </label>
               <button className="button button-primary" disabled={busy}>
@@ -442,7 +440,7 @@ export function SetupPage() {
         <Panel title="4. Summary and test">
           <p>
             Creating the agent <strong>{agentName}</strong> with the engine{" "}
-            <strong>{engine === "codex" ? "Codex" : "Claude Code"}</strong>
+            <strong>{selected?.name}</strong>
             {envMode === "new" ? (
               <>
                 , together with a new environment <strong>{newEnvId}</strong> (

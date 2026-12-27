@@ -1,6 +1,7 @@
 import { copyFile, mkdir, readFile, writeFile, chmod } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { orchestrationConfigSchema } from "../dist/orchestration-config.js";
+import { builtinRuntimes } from "../dist/runtimes.js";
 import { AgentStore } from "@overlord/core";
 import { SharedAgentCatalog } from "@overlord/core/adapters/shared-agents";
 import { SqliteDatabase } from "@overlord/core/adapters/sqlite-database";
@@ -19,7 +20,12 @@ export async function bootstrapOrchestration(dataDir, seed) {
   if (!exists) {
     const database = new SqliteDatabase(join(dataDir, "execution.db"));
     const profiles = new AgentStore(database);
-    const catalog = new SharedAgentCatalog(database, profiles, target);
+    const catalog = new SharedAgentCatalog(
+      database,
+      profiles,
+      target,
+      builtinRuntimes.defaultId,
+    );
     let settings;
     try {
       const raw = JSON.parse(await readFile(seed, "utf8"));

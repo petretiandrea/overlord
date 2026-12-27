@@ -23,13 +23,6 @@ export function skillFiles(skills: readonly AgentSkill[] = []) {
     ];
   });
 }
-/** Writes `skillFiles` under `dir`; input is {dir, files}. Runs inside the environment. */
-export const installSkillsScript = String.raw`
-const fs=require('node:fs'),path=require('node:path');let d='';
-process.stdin.on('data',x=>d+=x);
-process.stdin.on('end',()=>{const p=JSON.parse(d);
-  for(const f of p.files){const t=path.join(p.dir,f.path);fs.mkdirSync(path.dirname(t),{recursive:true,mode:448});fs.writeFileSync(t,f.content,{mode:384});}
-});`;
 /** For runtimes without native skills: a short index pointing at the files. */
 export function skillIndex(skills: readonly AgentSkill[] = [], dir: string): string {
   if (!skills.length) return "";

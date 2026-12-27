@@ -1,20 +1,23 @@
 import { useEffect, useState } from "react";
 import { api, type AgentDefinition } from "../api";
 import { Badge, Notice, PageHeader, Panel } from "../components";
+import { engineNames, useRuntimes, type Runtime, type RuntimeModel } from "../runtimes";
 import { RegistryPage } from "./Registry";
 
-type Model = { id: string; efforts: string[]; isDefault: boolean };
-const claudeModels = ["sonnet", "opus", "haiku"];
+type Setting = Runtime["settings"][number];
 
 export function AgentsPage() {
   const [agents, setAgents] = useState<AgentDefinition[]>([]);
-  const [models, setModels] = useState<Model[]>([]);
+  const runtimes = useRuntimes();
+  const [models, setModels] = useState<RuntimeModel[]>([]);
   const [selected, setSelected] = useState<string | null>("default");
   const [name, setName] = useState("");
   const [instructions, setInstructions] = useState("");
-  const [model, setModel] = useState("");
-  const [effort, setEffort] = useState("");
-  const [provider, setProvider] = useState<"codex" | "claude">("codex");
+  const [settings, setSettings] = useState<Record<string, string>>({});
+  // Empty means the default engine, the first registered one.
+  const [chosen, setProvider] = useState("");
+  const runtime = runtimes.find((entry) => entry.id === chosen) ?? runtimes[0];
+  const provider = runtime?.id ?? "";
   const [enabled, setEnabled] = useState(true);
   const [skills, setSkills] = useState<string[]>([]);
   const [available, setAvailable] = useState<{ id: string; name: string }[]>([]);
@@ -23,12 +26,8 @@ export function AgentsPage() {
 
   async function refresh() {
     try {
-      const [nextAgents, nextModels] = await Promise.all([
-        api<AgentDefinition[]>("/agents"),
-        api<{ models: Model[] }>("/agent/models").catch(() => ({ models: [] })),
-      ]);
+      const nextAgents = await api<AgentDefinition[]>("/agents");
       setAgents(nextAgents);
-      setModels(nextModels.models);
       setSelected((current) =>
         current === null || nextAgents.some((agent) => agent.id === current) ? current : "default",
       );
@@ -53,12 +52,28 @@ export function AgentsPage() {
   }, []);
 
   useEffect(() => {
+    setModels([]);
+    if (!provider) return;
+    let current = true;
+    void api<{ models: RuntimeModel[] }>(`/runtimes/${provider}/models`)
+      .then((data) => current && setModels(data.models))
+      .catch(() => {});
+    return () => {
+      current = false;
+    };
+  }, [provider]);
+
+  useEffect(() => {
     const agent = agents.find((entry) => entry.id === selected);
     setName(agent?.name ?? "");
     setInstructions(agent?.instructions ?? "");
-    setModel(agent?.agentSelection?.model ?? "");
-    setEffort(agent?.agentSelection?.effort ?? "");
-    setProvider(agent?.agentSelection?.provider === "claude" ? "claude" : "codex");
+    const { provider: engine = "", ...stored } = agent?.agentSelection ?? {};
+    setProvider(engine);
+    setSettings(
+      Object.fromEntries(
+        Object.entries(stored).filter((entry): entry is [string, string] => !!entry[1]),
+      ),
+    );
     setEnabled(agent?.enabled ?? true);
     setSkills(agent?.skills ?? []);
   }, [selected, agents]);
@@ -67,6 +82,7 @@ export function AgentsPage() {
     event.preventDefault();
     setBusy(true);
     setError("");
+    const selection = Object.fromEntries(Object.entries(settings).filter(([, value]) => value));
     try {
       const saved = await api<AgentDefinition>(selected ? `/agents/${selected}` : "/agents", {
         method: selected ? "PUT" : "POST",
@@ -75,12 +91,11 @@ export function AgentsPage() {
           instructions,
           enabled,
           skills,
+          // The default engine with no settings is stored as "no selection".
           agentSelection:
-            provider === "claude"
-              ? { provider: "claude", ...(model ? { model } : {}) }
-              : model || effort
-                ? { provider: "codex", ...(model ? { model } : {}), ...(effort ? { effort } : {}) }
-                : null,
+            provider && (provider !== runtimes[0]?.id || Object.keys(selection).length)
+              ? { provider, ...selection }
+              : null,
         }),
       });
       await refresh();
@@ -108,16 +123,27 @@ export function AgentsPage() {
   }
 
   const agent = agents.find((entry) => entry.id === selected);
-  const efforts = model
-    ? (models.find((entry) => entry.id === model)?.efforts ?? [])
-    : [...new Set(models.flatMap((entry) => entry.efforts))];
+  /** The values to choose from for a setting of the selected engine. */
+  function choices(setting: Setting): string[] {
+    if (setting.key === "model")
+      return models.length ? models.map((entry) => entry.id) : [...(setting.suggestions ?? [])];
+    if (setting.key === "effort") {
+      const selected = models.filter((entry) => !settings.model || entry.id === settings.model);
+      // The CLI may list efforts the engine does not accept.
+      const efforts = [...new Set(selected.flatMap((entry) => entry.efforts ?? []))].filter(
+        (effort) => !setting.options || setting.options.includes(effort),
+      );
+      if (efforts.length) return efforts;
+    }
+    return [...(setting.options ?? setting.suggestions ?? [])];
+  }
 
   return (
     <>
       <PageHeader
         eyebrow="SET UP"
         title="Agents"
-        description="The agent that runs a Work is the coordinator: it reads the request, writes the requirements and the plan and does the work. Create it here (engine Codex or Claude Code, plus instructions). A Team then picks it. Further down you can add specialist agents (for example a reviewer) that the coordinator may give single Tasks to."
+        description={`The agent that runs a Work is the coordinator: it reads the request, writes the requirements and the plan and does the work. Create it here (engine ${engineNames(runtimes)}, plus instructions). A Team then picks it. Further down you can add specialist agents (for example a reviewer) that the coordinator may give single Tasks to.`}
       />
       {error && <Notice tone="error">{error}</Notice>}
       <div className="activity-grid">
@@ -188,59 +214,50 @@ export function AgentsPage() {
                 <select
                   value={provider}
                   onChange={(event) => {
-                    setProvider(event.target.value as "codex" | "claude");
-                    setModel("");
-                    setEffort("");
+                    setProvider(event.target.value);
+                    setSettings({});
                   }}
                 >
-                  <option value="codex">Codex</option>
-                  <option value="claude">Claude Code</option>
+                  {runtimes.map((entry) => (
+                    <option key={entry.id} value={entry.id}>
+                      {entry.name}
+                    </option>
+                  ))}
                 </select>
               </label>
-              <label>
-                {provider === "claude" ? "Claude model" : "Codex model"}
-                <select
-                  value={model}
-                  onChange={(event) => {
-                    setModel(event.target.value);
-                    setEffort("");
-                  }}
-                >
-                  <option value="">Default</option>
-                  {model &&
-                    !(
-                      provider === "claude" ? claudeModels : models.map((entry) => entry.id)
-                    ).includes(model) && <option value={model}>{model} · configured</option>}
-                  {provider === "claude"
-                    ? claudeModels.map((id) => (
-                        <option key={id} value={id}>
-                          {id}
-                        </option>
-                      ))
-                    : models.map((item) => (
-                        <option key={item.id} value={item.id}>
-                          {item.id}
-                          {item.isDefault ? " · default" : ""}
-                        </option>
-                      ))}
-                </select>
-              </label>
-              {provider === "codex" && (
-                <label>
-                  Effort
-                  <select value={effort} onChange={(event) => setEffort(event.target.value)}>
-                    <option value="">Default</option>
-                    {effort && !efforts.includes(effort) && (
-                      <option value={effort}>{effort} · configured</option>
+              {runtime?.settings.map((setting) => {
+                const value = settings[setting.key] ?? "";
+                const values = choices(setting);
+                // Changing the model clears the other settings: they depend on it.
+                const change = (next: string) =>
+                  setSettings((current) =>
+                    setting.key === "model" ? { model: next } : { ...current, [setting.key]: next },
+                  );
+                return (
+                  <label key={`${runtime.id}-${setting.key}`}>
+                    {setting.key === "model" ? `${runtime.name} model` : setting.label}
+                    {setting.key === "model" || values.length ? (
+                      <select value={value} onChange={(event) => change(event.target.value)}>
+                        <option value="">Default</option>
+                        {value && !values.includes(value) && (
+                          <option value={value}>{value} · configured</option>
+                        )}
+                        {values.map((item) => (
+                          <option key={item} value={item}>
+                            {item}
+                            {setting.key === "model" &&
+                            models.find((entry) => entry.id === item)?.isDefault
+                              ? " · default"
+                              : ""}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <input value={value} onChange={(event) => change(event.target.value)} />
                     )}
-                    {efforts.map((item) => (
-                      <option key={item} value={item}>
-                        {item}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              )}
+                  </label>
+                );
+              })}
               <fieldset>
                 <legend>Skills</legend>
                 <small className="helper">

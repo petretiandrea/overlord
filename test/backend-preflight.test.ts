@@ -1,3 +1,4 @@
+import { builtinRuntimes } from "../src/runtimes.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { ReadinessCheck } from "@overlord/core/domain";
@@ -32,8 +33,8 @@ const deps = (backends: BackendCatalog): SpawnCheckDeps => ({
     allowedCredentials: ["claude.login", "github.write", "repository.write"],
     allowedActions: ["github.cli"],
   }),
-  claudeConfigured: async () => true,
-  codexLoggedIn: async () => true,
+  runtimes: builtinRuntimes,
+  loggedIn: async () => true,
   githubConfigured: () => true,
 });
 

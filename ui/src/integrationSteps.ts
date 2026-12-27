@@ -7,7 +7,7 @@ export interface IntegrationSteps {
 
 const done = (labels: readonly string[]): IntegrationSteps => ({ labels, current: labels.length });
 
-export function codexSteps(state: {
+export function deviceCodeSteps(state: {
   connected: boolean;
   loginRunning: boolean;
   codeShown: boolean;
@@ -17,9 +17,9 @@ export function codexSteps(state: {
   return { labels, current: state.loginRunning && state.codeShown ? 1 : 0 };
 }
 
-export function claudeSteps(state: { configured: boolean }): IntegrationSteps {
+export function tokenSteps(state: { connected: boolean }): IntegrationSteps {
   const labels = ["Create a token", "Paste it", "Connected"];
-  return state.configured ? done(labels) : { labels, current: 0 };
+  return state.connected ? done(labels) : { labels, current: 0 };
 }
 
 export function githubSteps(state: {

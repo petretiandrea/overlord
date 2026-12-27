@@ -73,6 +73,20 @@ A skill is text that an agent reads, so an imported one is never active until so
 A skill assigned to an agent reaches it as an on-demand skill with the files next to it, not pasted into its
 instructions.
 
+## Agent engines
+
+The registered runtimes (ADR 0028) and their logins, with the admin token.
+
+- `GET /runtimes`: `{ runtimes }`, each with its descriptor (`id`, `name`, `settings`, `login`, `subscription`),
+  the `credential` policy name and `status` (`connected`, `loginRequired`, `workId` of the Work holding a
+  limited login, `detail`, `remedy`).
+- `GET /runtimes/:id/models`: `{ models: [{ id, efforts?, isDefault? }] }`.
+- `PUT /runtimes/:id/credentials` `{ value }`, `DELETE /runtimes/:id/credentials`: token logins. The value is
+  never returned.
+- `POST /runtimes/:id/login`, `GET /runtime-login`, `DELETE /runtime-login`: device-code logins, one at a time.
+
+An agent's `agentSelection` is `{ provider, ...settings }`, validated against the runtime's declared settings.
+
 ## Knowledge and playbooks
 
 - **Playbooks**: a registry skill with a `match` (case-insensitive regex, at most 300 characters). Every active

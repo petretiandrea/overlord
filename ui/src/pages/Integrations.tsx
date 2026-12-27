@@ -3,14 +3,16 @@ import { ArrowLeft, CheckCircle2, Copy, ExternalLink, RefreshCw, Unplug } from "
 import { api } from "../api";
 import { Badge, Notice, PageHeader, Panel, Timeline } from "../components";
 import {
-  claudeSteps,
-  codexSteps,
+  deviceCodeSteps,
   githubSteps,
   linearSteps,
+  tokenSteps,
   type IntegrationSteps,
 } from "../integrationSteps";
+import { engineNames, fetchRuntimes, type Runtime } from "../runtimes";
 
 interface LoginJob {
+  runtime: string;
   state: "running" | "done" | "failed";
   output: string;
   deviceCode?: string;
@@ -23,27 +25,13 @@ interface LinearConfig {
   hasWebhookSecret: boolean;
 }
 
-interface ClaudeStatus {
-  configured: boolean;
-  source: "stored" | "environment" | null;
-  kind: "oauth" | null;
-  remedy: string | null;
-}
+/** Text between backticks is shown as code. */
+const withCode = (text: string) =>
+  text.split("`").map((part, index) => (index % 2 ? <code key={index}>{part}</code> : part));
 
-type CodexLogin = {
-  state: "active" | "in_use" | "login_required";
-  workId: string | null;
-};
 export function IntegrationsPage() {
-  const [codex, setCodex] = useState(false);
-  const [codexLogin, setCodexLogin] = useState<CodexLogin | null>(null);
-  const [claude, setClaude] = useState<ClaudeStatus>({
-    configured: false,
-    source: null,
-    kind: null,
-    remedy: null,
-  });
-  const [claudeSecret, setClaudeSecret] = useState("");
+  const [runtimes, setRuntimes] = useState<Runtime[]>([]);
+  const [token, setToken] = useState("");
   const [job, setJob] = useState<LoginJob | null>(null);
   const [github, setGithub] = useState<{ configured: boolean; slug?: string } | null>(null);
   const [githubProjects, setGithubProjects] = useState<
@@ -65,18 +53,14 @@ export function IntegrationsPage() {
 
   async function refresh() {
     try {
-      const [codexState, claudeState, loginJob, githubState, linearState, config] =
-        await Promise.all([
-          api<{ codex: boolean; login?: CodexLogin }>("/setup/status"),
-          api<ClaudeStatus>("/setup/claude"),
-          api<LoginJob | null>("/setup/job"),
-          api<{ configured: boolean; slug?: string }>("/github/app/status"),
-          api<{ organizations: string[] }>("/linear/status").catch(() => ({ organizations: [] })),
-          api<LinearConfig>("/linear/config"),
-        ]);
-      setCodex(codexState.codex);
-      setCodexLogin(codexState.login ?? null);
-      setClaude(claudeState);
+      const [engines, loginJob, githubState, linearState, config] = await Promise.all([
+        fetchRuntimes(),
+        api<LoginJob | null>("/runtime-login"),
+        api<{ configured: boolean; slug?: string }>("/github/app/status"),
+        api<{ organizations: string[] }>("/linear/status").catch(() => ({ organizations: [] })),
+        api<LinearConfig>("/linear/config"),
+      ]);
+      setRuntimes(engines);
       setJob(loginJob);
       setGithub(githubState);
       setLinear(linearState.organizations);
@@ -161,17 +145,24 @@ export function IntegrationsPage() {
     await openUrl(`/linear/manifest-url?publicUrl=${encodeURIComponent(publicUrl)}`);
   }
 
-  type FlowId = "codex" | "claude" | "github" | "linear";
-  const [open, setOpen] = useState<FlowId | null>(null);
+  // Engine flows are keyed by runtime id, prefixed so they cannot collide with the other integrations.
+  const [open, setOpen] = useState<string | null>(null);
   const [view, setView] = useState(0);
-  const codexConnected = codex && codexLogin?.state !== "login_required";
-  const flows: Record<FlowId, IntegrationSteps> = {
-    codex: codexSteps({
-      connected: codexConnected,
-      loginRunning: job?.state === "running",
-      codeShown: !!job?.deviceCode,
-    }),
-    claude: claudeSteps({ configured: claude.configured }),
+  const engineFlow = (runtime: Runtime) => `engine:${runtime.id}`;
+  const jobOf = (runtime: Runtime) => (job?.runtime === runtime.id ? job : null);
+  const flows: Record<string, IntegrationSteps> = {
+    ...Object.fromEntries(
+      runtimes.map((runtime) => [
+        engineFlow(runtime),
+        runtime.login.kind === "token"
+          ? tokenSteps({ connected: runtime.status.connected })
+          : deviceCodeSteps({
+              connected: runtime.status.connected,
+              loginRunning: jobOf(runtime)?.state === "running",
+              codeShown: !!jobOf(runtime)?.deviceCode,
+            }),
+      ]),
+    ),
     github: githubSteps({
       appCreated: !!github?.configured,
       accessVerified: githubProjects.some((project) => project.installed),
@@ -187,7 +178,7 @@ export function IntegrationsPage() {
     setView(derived);
   }, [open, derived]);
   const rows: {
-    id: FlowId;
+    id: string;
     name: string;
     what: string;
     group: string;
@@ -195,38 +186,18 @@ export function IntegrationsPage() {
     status: string;
     detail: string;
   }[] = [
-    {
-      id: "codex",
-      name: "Codex (ChatGPT)",
-      what: "Agent engine that uses your ChatGPT subscription.",
-      group: "Agent engines",
-      connected: codexConnected,
-      status:
-        codexLogin?.state === "login_required"
-          ? "Login required"
-          : codexConnected
-            ? "Connected"
-            : "Not connected",
-      detail:
-        codexLogin?.state === "in_use"
-          ? `In use by Work ${codexLogin.workId ?? ""}`
-          : codexConnected
-            ? "Login active"
-            : "",
-    },
-    {
-      id: "claude",
-      name: "Claude Code",
-      what: "Agent engine that uses your Claude subscription.",
-      group: "Agent engines",
-      connected: claude.configured,
-      status: claude.configured ? "Connected" : "Not connected",
-      detail: claude.configured
-        ? claude.source === "stored"
-          ? "Token saved from this page"
-          : "Token from the server environment"
-        : "",
-    },
+    ...runtimes.map((runtime) => {
+      const { connected, loginRequired, workId, detail } = runtime.status;
+      return {
+        id: engineFlow(runtime),
+        name: runtime.name,
+        what: `Agent engine that uses your ${runtime.subscription}.`,
+        group: "Agent engines",
+        connected,
+        status: loginRequired ? "Login required" : connected ? "Connected" : "Not connected",
+        detail: workId ? `In use by Work ${workId}` : (detail ?? ""),
+      };
+    }),
     {
       id: "github",
       name: "GitHub",
@@ -251,6 +222,13 @@ export function IntegrationsPage() {
     },
   ];
   const current = rows.find((row) => row.id === open);
+  const engine = runtimes.find((runtime) => engineFlow(runtime) === open);
+  const engineJob = engine ? jobOf(engine) : null;
+  const startLogin = (runtime: Runtime) =>
+    perform(async () => {
+      await api(`/runtimes/${runtime.id}/login`, { method: "POST" });
+      setMessage("Login started. Wait for the device code.");
+    });
   const reach = open ? Math.max(derived, view) : 0;
   const next = () => setView(view + 1);
 
@@ -258,7 +236,7 @@ export function IntegrationsPage() {
     <>
       <PageHeader
         title="Integrations"
-        description="The services Overlord uses: the agent engines (Codex, Claude Code), GitHub for code and Linear for tickets. Credentials stay on the server and are never shown."
+        description={`The services Overlord uses: the agent engines (${engineNames(runtimes, "and")}), GitHub for code and Linear for tickets. Credentials stay on the server and are never shown.`}
       />
       {error && <Notice tone="error">{error}</Notice>}
       {message && <Notice tone="success">{message}</Notice>}
@@ -309,14 +287,17 @@ export function IntegrationsPage() {
             onSelect={setView}
           />
           <div className="flow-body">
-            {open === "codex" && view === 0 && (
+            {engine?.login.kind === "device-code" && view === 0 && (
               <>
                 <h2>Start the login</h2>
                 <p>
-                  Overlord uses your ChatGPT subscription. The login is shared across Overlord
-                  workspaces, and Codex Works run one at a time.
+                  Overlord uses your {engine.subscription}. The login is shared across Overlord
+                  workspaces
+                  {engine.loginConcurrency === 1
+                    ? `, and ${engine.name} Works run one at a time.`
+                    : "."}
                 </p>
-                {codexLogin?.state === "login_required" && (
+                {engine.status.loginRequired && (
                   <Notice tone="error">
                     The saved login is no longer valid: start it again to renew it.
                   </Notice>
@@ -325,30 +306,25 @@ export function IntegrationsPage() {
                   <button
                     className="button button-primary"
                     disabled={busy || job?.state === "running"}
-                    onClick={() =>
-                      void perform(async () => {
-                        await api("/setup/login/codex", { method: "POST" });
-                        setMessage("Login started. Wait for the device code.");
-                      })
-                    }
+                    onClick={() => void startLogin(engine)}
                   >
-                    {codex ? "Renew login" : "Connect Codex"}
+                    Connect {engine.name}
                   </button>
-                  {job?.state === "running" && <small>Waiting for the code…</small>}
+                  {engineJob?.state === "running" && <small>Waiting for the code…</small>}
                 </div>
               </>
             )}
-            {open === "codex" && view === 1 && (
+            {engine?.login.kind === "device-code" && view === 1 && (
               <>
                 <h2>Enter the code</h2>
-                <p>Open the Codex page, sign in and type this one-time code.</p>
-                {job?.deviceCode && job.state === "running" && (
+                <p>Open the {engine.name} page, sign in and type this one-time code.</p>
+                {engineJob?.deviceCode && engineJob.state === "running" && (
                   <div className="device-code">
-                    <code>{job.deviceCode}</code>
+                    <code>{engineJob.deviceCode}</code>
                     <button
                       className="button"
                       aria-label="Copy code"
-                      onClick={() => void navigator.clipboard.writeText(job.deviceCode!)}
+                      onClick={() => void navigator.clipboard.writeText(engineJob.deviceCode!)}
                     >
                       <Copy size={16} />
                     </button>
@@ -357,68 +333,61 @@ export function IntegrationsPage() {
                 <div className="actions-row">
                   <a
                     className="button button-primary"
-                    href="https://auth.openai.com/codex/device"
+                    href={engine.login.url}
                     target="_blank"
                     rel="noopener noreferrer"
                   >
-                    Open Codex page <ExternalLink size={14} />
+                    Open {engine.name} page <ExternalLink size={14} />
                   </a>
-                  {job?.state === "running" && (
+                  {engineJob?.state === "running" && (
                     <button
                       className="button"
                       onClick={() =>
-                        void perform(async () => api("/setup/job", { method: "DELETE" }))
+                        void perform(async () => api("/runtime-login", { method: "DELETE" }))
                       }
                     >
                       Stop
                     </button>
                   )}
                 </div>
-                {job && (
+                {engineJob && (
                   <details className="subsection">
                     <summary>CLI output</summary>
-                    <pre>{job.output}</pre>
+                    <pre>{engineJob.output}</pre>
                   </details>
                 )}
               </>
             )}
-            {open === "codex" && view === 2 && (
+            {engine?.login.kind === "device-code" && view === 2 && (
               <>
                 <h2>Connected</h2>
                 <p className="connected-line">
                   <CheckCircle2 size={17} />{" "}
-                  {codexLogin?.state === "in_use"
-                    ? `In use by Work ${codexLogin.workId ?? ""}. Other Codex Works stay queued.`
+                  {engine.status.workId
+                    ? `In use by Work ${engine.status.workId}. Other ${engine.name} Works stay queued.`
                     : "Login active: free for the next execution."}
                 </p>
                 <div className="actions-row">
                   <button
                     className="button"
                     disabled={busy || job?.state === "running"}
-                    onClick={() =>
-                      void perform(async () => {
-                        await api("/setup/login/codex", { method: "POST" });
-                        setMessage("Login started. Wait for the device code.");
-                      })
-                    }
+                    onClick={() => void startLogin(engine)}
                   >
                     Renew login
                   </button>
                 </div>
               </>
             )}
-            {open === "claude" && view === 0 && (
+            {engine?.login.kind === "token" && view === 0 && (
               <>
                 <h2>Create a token</h2>
-                <p>Overlord uses your Claude subscription through a long-lived token.</p>
+                <p>Overlord uses your {engine.subscription} through a long-lived token.</p>
                 <ol className="plain-steps">
-                  <li>On your computer, install Claude Code and sign in with your account.</li>
-                  <li>
-                    Run <code>claude setup-token</code> in a terminal: it prints the token.
-                  </li>
-                  <li>Copy it, then continue.</li>
+                  {engine.login.steps.map((step) => (
+                    <li key={step}>{withCode(step)}</li>
+                  ))}
                 </ol>
-                {claude.remedy && <p className="helper">{claude.remedy}</p>}
+                {engine.status.remedy && <p className="helper">{engine.status.remedy}</p>}
                 <div className="actions-row">
                   <button className="button button-primary" onClick={next}>
                     I have the token
@@ -426,7 +395,7 @@ export function IntegrationsPage() {
                 </div>
               </>
             )}
-            {open === "claude" && view === 1 && (
+            {engine?.login.kind === "token" && view === 1 && (
               <>
                 <h2>Paste it</h2>
                 <form
@@ -434,14 +403,12 @@ export function IntegrationsPage() {
                   onSubmit={(event) => {
                     event.preventDefault();
                     void perform(async () => {
-                      setClaude(
-                        await api<ClaudeStatus>("/setup/claude", {
-                          method: "PUT",
-                          body: JSON.stringify({ kind: "oauth", value: claudeSecret }),
-                        }),
-                      );
-                      setClaudeSecret("");
-                      setMessage("Claude Code credential saved.");
+                      await api(`/runtimes/${engine.id}/credentials`, {
+                        method: "PUT",
+                        body: JSON.stringify({ value: token }),
+                      });
+                      setToken("");
+                      setMessage(`${engine.name} credential saved.`);
                     });
                   }}
                 >
@@ -451,8 +418,8 @@ export function IntegrationsPage() {
                       type="password"
                       autoComplete="off"
                       autoFocus
-                      value={claudeSecret}
-                      onChange={(event) => setClaudeSecret(event.target.value)}
+                      value={token}
+                      onChange={(event) => setToken(event.target.value)}
                       required
                     />
                   </label>
@@ -464,38 +431,33 @@ export function IntegrationsPage() {
                 </form>
               </>
             )}
-            {open === "claude" && view === 2 && (
+            {engine?.login.kind === "token" && view === 2 && (
               <>
                 <h2>Connected</h2>
                 <p className="connected-line">
-                  <CheckCircle2 size={17} /> Subscription token ·{" "}
-                  {claude.source === "stored"
-                    ? "saved from this page"
-                    : "read from the server environment"}
+                  <CheckCircle2 size={17} /> Subscription token
+                  {engine.status.detail ? ` · ${engine.status.detail}` : ""}
                 </p>
                 <p className="helper">
-                  A token saved here takes precedence over <code>CLAUDE_CODE_OAUTH_TOKEN</code> in
-                  the server environment. To use it, choose the Claude Code engine under{" "}
-                  <a href="/app/agents">Agents</a>.
+                  A token saved here takes precedence over one in the server environment. To use it,
+                  choose the {engine.name} engine under <a href="/app/agents">Agents</a>.
                 </p>
                 <div className="actions-row">
                   <button className="button" onClick={() => setView(1)}>
                     Replace the token
                   </button>
-                  {claude.source === "stored" && (
-                    <button
-                      className="button"
-                      disabled={busy}
-                      onClick={() =>
-                        void perform(async () => {
-                          setClaude(await api<ClaudeStatus>("/setup/claude", { method: "DELETE" }));
-                          setMessage("Credential removed.");
-                        })
-                      }
-                    >
-                      Remove
-                    </button>
-                  )}
+                  <button
+                    className="button"
+                    disabled={busy}
+                    onClick={() =>
+                      void perform(async () => {
+                        await api(`/runtimes/${engine.id}/credentials`, { method: "DELETE" });
+                        setMessage("Credential removed.");
+                      })
+                    }
+                  >
+                    Remove
+                  </button>
                 </div>
               </>
             )}

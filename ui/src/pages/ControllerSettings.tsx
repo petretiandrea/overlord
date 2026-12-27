@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, ApiError } from "../api";
 import { Badge, Empty, Notice, PageHeader, Panel } from "../components";
+import { useRuntimes } from "../runtimes";
 
 type Permission = "read" | "write";
 type PermissionSet = Partial<Record<string, Permission>>;
@@ -116,8 +117,6 @@ function Feedback({ settings }: { settings: ReturnType<typeof useSettings> }) {
 }
 
 const CREDENTIALS: [string, string][] = [
-  ["codex.login", "Use the ChatGPT login for Codex"],
-  ["claude.login", "Use the Claude login"],
   ["repository.write", "Push to the repository (git)"],
   ["github.write", "Use the GitHub App token (pull requests, issues)"],
   ["linear.write", "Write to Linear (comments, status)"],
@@ -213,6 +212,10 @@ export function SecuritySettings() {
   const settings = useSettings();
   const { view, busy, save } = settings;
   const [credentials, setCredentials] = useState<string[]>([]);
+  const logins = useRuntimes().map((runtime): [string, string] => [
+    runtime.credential,
+    `Use the ${runtime.name} login`,
+  ]);
   const [actions, setActions] = useState<string[]>([]);
   const [github, setGithub] = useState<GithubSettings>({ permissions: DEFAULT_PERMISSIONS });
   const [repository, setRepository] = useState("");
@@ -259,7 +262,11 @@ export function SecuritySettings() {
         }
       >
         <h3>Credentials</h3>
-        <Choice options={CREDENTIALS} selected={credentials} onChange={setCredentials} />
+        <Choice
+          options={[...logins, ...CREDENTIALS]}
+          selected={credentials}
+          onChange={setCredentials}
+        />
         <h3>Actions</h3>
         <Choice options={ACTIONS} selected={actions} onChange={setActions} />
       </Panel>

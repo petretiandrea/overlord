@@ -3,7 +3,9 @@ import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { ClaudeCredentials, claudeCredentialsHttp } from "../src/claude-credentials.js";
+import { ClaudeCredentials } from "@overlord/claude";
+import { runtimeHttp } from "../src/runtime-http.js";
+import { builtinRuntimes, createRuntimes } from "../src/runtimes.js";
 import { createOverlordServer } from "../src/server.js";
 import { fixture } from "./fixtures/engine.js";
 
@@ -69,37 +71,42 @@ test("a stored Claude credential wins over the environment and is never exposed"
 
 test("the console API reports status without ever returning the secret", async () => {
   const dir = await mkdtemp(join(tmpdir(), "claude-cred-"));
+  const inherited = process.env.CLAUDE_CODE_OAUTH_TOKEN;
+  delete process.env.CLAUDE_CODE_OAUTH_TOKEN;
   const f = await fixture();
   const server = createOverlordServer(f.store, { apiToken: "t" }, [
-    claudeCredentialsHttp(new ClaudeCredentials(dir, {})),
+    runtimeHttp(createRuntimes(builtinRuntimes, dir)),
   ]);
   await new Promise<void>((resolve) => server.server.listen(0, "127.0.0.1", resolve));
   const address = server.server.address();
   assert.ok(address && typeof address !== "string");
-  const call = async (method: string, body?: unknown) => {
-    const response = await fetch(`http://127.0.0.1:${address.port}/setup/claude`, {
+  const call = async (method: string, path: string, body?: unknown) => {
+    const response = await fetch(`http://127.0.0.1:${address.port}${path}`, {
       method,
       headers: { Authorization: "Bearer t", "Content-Type": "application/json" },
       body: body ? JSON.stringify(body) : undefined,
     });
     return { status: response.status, text: await response.text() };
   };
+  const credentials = "/runtimes/claude/credentials";
+  const claude = (text: string) =>
+    (JSON.parse(text) as { status: { connected: boolean; detail?: string } }).status;
   try {
     const secret = "sk-ant-oat-very-secret-token-1";
-    assert.equal(
-      (await call("GET")).text,
-      '{"configured":false,"source":null,"kind":null,"remedy":null}',
-    );
-    assert.equal((await call("PUT", { kind: "other", value: secret })).status, 400);
-    assert.equal((await call("PUT", { kind: "api_key", value: secret })).status, 400);
-    const saved = await call("PUT", { kind: "oauth", value: secret });
+    assert.equal((await call("PUT", credentials, {})).status, 400);
+    assert.equal((await call("PUT", credentials, { value: "short" })).status, 400);
+    assert.equal((await call("PUT", "/runtimes/nope/credentials", { value: secret })).status, 404);
+    assert.equal((await call("PUT", "/runtimes/codex/credentials", { value: secret })).status, 400);
+    const saved = await call("PUT", credentials, { value: secret });
     assert.equal(saved.status, 200);
+    assert.equal(claude(saved.text).connected, true);
     assert.ok(!saved.text.includes(secret));
-    assert.ok(!(await call("GET")).text.includes(secret));
-    assert.equal(JSON.parse((await call("DELETE")).text).configured, false);
+    assert.ok(!(await call("GET", "/runtimes")).text.includes(secret));
+    assert.equal(claude((await call("DELETE", credentials)).text).connected, false);
   } finally {
     await new Promise<void>((resolve) => server.server.close(() => resolve()));
     await server.close();
+    if (inherited !== undefined) process.env.CLAUDE_CODE_OAUTH_TOKEN = inherited;
     await rm(dir, { recursive: true, force: true });
   }
 });

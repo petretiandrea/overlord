@@ -19,19 +19,23 @@ export class SharedAgentCatalog implements AgentInstructions {
     private readonly database: SqliteDatabase,
     private readonly store: Pick<AgentStore, "listAgents">,
     private readonly configurationPath: string,
+    /** The runtime of an agent that selects none. */
+    private readonly defaultRuntime: string,
   ) {}
   definitions(): AgentDefinition[] {
     return this.store.listAgents().map((agent) =>
       this.database.connection
         .transaction(() => {
-          const settings: Record<string, string> = {};
-          if (agent.agentSelection?.model) settings.model = agent.agentSelection.model;
-          if (agent.agentSelection?.effort) settings.effort = agent.agentSelection.effort;
+          // Key order is part of the fingerprint: settings keep the order of the stored selection.
+          const { provider, ...selected } = agent.agentSelection ?? { provider: undefined };
+          const settings = Object.fromEntries(
+            Object.entries(selected).filter((entry): entry is [string, string] => !!entry[1]),
+          );
           const content = {
             id: agent.id,
             name: agent.name,
             enabled: agent.enabled,
-            runtime: agent.agentSelection?.provider ?? "codex",
+            runtime: provider ?? this.defaultRuntime,
             capabilities: ["terminal", "filesystem", "git"],
             settings,
             ...(agent.skills?.length && { skills: agent.skills }),

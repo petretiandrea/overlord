@@ -1,3 +1,4 @@
+import { builtinRuntimes } from "../src/runtimes.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { EnvironmentImages, ImageStatus } from "@overlord/core/application";
@@ -59,8 +60,8 @@ function deps(overrides: Partial<SpawnCheckDeps> = {}): SpawnCheckDeps {
       allowedCredentials: ["claude.login", "github.write", "repository.write"],
       allowedActions: ["github.cli"],
     }),
-    claudeConfigured: async () => true,
-    codexLoggedIn: async () => true,
+    runtimes: builtinRuntimes,
+    loggedIn: async () => true,
     githubConfigured: () => true,
     ...overrides,
   };
@@ -86,7 +87,7 @@ test("every problem comes out together, in one pass", async () => {
         configuration: { image: "x", privileged: true },
       }),
       execution: () => ({ allowedCredentials: [], allowedActions: [] }),
-      claudeConfigured: async () => false,
+      loggedIn: async () => false,
       githubConfigured: () => false,
     }),
     { environmentId: "env" },

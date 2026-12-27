@@ -26,7 +26,7 @@ async function fixture() {
     agentSelection: { provider: "codex", model: "gpt-6", effort: "high" },
     enabled: true,
   });
-  const catalog = onDatabase(database, (db) => new SharedAgentCatalog(db, store, path));
+  const catalog = onDatabase(database, (db) => new SharedAgentCatalog(db, store, path, "codex"));
   catalog.profiles = () => [{ coordinator: "developer", allowedAgents: [] }];
   const settings = orchestrationConfigSchema.parse({ ...config(), agents: catalog.definitions() });
   await writeFile(path, JSON.stringify({ ...settings, agents: [] }));

@@ -1,3 +1,4 @@
+import { builtinRuntimes } from "../src/runtimes.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { BackendCatalog } from "../src/backend-catalog.js";
@@ -96,8 +97,8 @@ const checkDeps = (overrides: Partial<SpawnCheckDeps> = {}): SpawnCheckDeps => (
   }),
   agents: () => [{ id: "a", name: "A", enabled: true, provider: "claude" }],
   execution: () => ({ allowedCredentials: ["claude.login"], allowedActions: [] }),
-  claudeConfigured: async () => true,
-  codexLoggedIn: async () => true,
+  runtimes: builtinRuntimes,
+  loggedIn: async () => true,
   githubConfigured: () => true,
   ...overrides,
 });
