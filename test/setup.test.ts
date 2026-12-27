@@ -5,8 +5,20 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import test from "node:test";
 import { createOverlordServer } from "../src/server.js";
-import { createSetupIntegration } from "../src/setup.js";
+import { CodexChatGptCredentials } from "@overlord/codex";
+import { runtimeHttp } from "../src/runtime-http.js";
+import { builtinRuntimes, createRuntimes } from "../src/runtimes.js";
 import { AgentStore } from "@overlord/core";
+
+async function codexStatus(base: string) {
+  const response = await fetch(`${base}/runtimes`, {
+    headers: { authorization: "Bearer admin" },
+  });
+  const { runtimes } = (await response.json()) as {
+    runtimes: { id: string; status: { connected: boolean } }[];
+  };
+  return runtimes.find((runtime) => runtime.id === "codex")!.status;
+}
 
 test("setup UI protects login controls and starts Codex device flow", async () => {
   const dir = mkdtempSync(join(tmpdir(), "overlord-setup-"));
@@ -27,7 +39,9 @@ test("setup UI protects login controls and starts Codex device flow", async () =
   const oldPath = process.env.PATH;
   process.env.PATH = `${bin}${delimiter}${oldPath}`;
   const store = onDatabase(join(dir, "state.db"), (db) => new AgentStore(db));
-  const app = createOverlordServer(store, { apiToken: "admin" }, [createSetupIntegration(dir)]);
+  const app = createOverlordServer(store, { apiToken: "admin" }, [
+    runtimeHttp(createRuntimes(builtinRuntimes, dir)),
+  ]);
 
   try {
     await new Promise<void>((resolve) => app.server.listen(0, "127.0.0.1", resolve));
@@ -41,19 +55,22 @@ test("setup UI protects login controls and starts Codex device flow", async () =
     const script = html.match(/src="([^"]+\.js)"/)?.[1];
     assert.ok(script);
     assert.equal((await fetch(`${base}${script}`)).status, 200);
-    assert.equal((await fetch(`${base}/setup/status`)).status, 401);
-    assert.equal((await fetch(`${base}/setup/login/codex`, { method: "POST" })).status, 401);
+    assert.equal((await fetch(`${base}/runtimes`)).status, 401);
+    assert.equal((await fetch(`${base}/runtimes/codex/login`, { method: "POST" })).status, 401);
 
     const headers = { authorization: "Bearer admin" };
-    const status = await fetch(`${base}/setup/status`, { headers });
-    assert.deepEqual(await status.json(), { codex: true });
+    assert.equal((await codexStatus(base)).connected, true);
     assert.equal(
-      (await fetch(`${base}/setup/login/codex`, { method: "POST", headers })).status,
+      (await fetch(`${base}/runtimes/claude/login`, { method: "POST", headers })).status,
+      404,
+    );
+    assert.equal(
+      (await fetch(`${base}/runtimes/codex/login`, { method: "POST", headers })).status,
       202,
     );
     let job: { state: string; output: string; deviceCode?: string } | null = null;
     for (let attempt = 0; attempt < 50; attempt += 1) {
-      job = (await (await fetch(`${base}/setup/job`, { headers })).json()) as typeof job;
+      job = (await (await fetch(`${base}/runtime-login`, { headers })).json()) as typeof job;
       if (job?.state === "done") break;
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
@@ -82,27 +99,26 @@ test("setup status reports the Codex login lease state and fails readiness when 
   const oldPath = process.env.PATH;
   process.env.PATH = `${bin}${delimiter}${oldPath}`;
   const store = onDatabase(join(dir, "state.db"), (db) => new AgentStore(db));
-  let login: { state: "active" | "in_use" | "login_required"; workId: string | null } = {
-    state: "in_use",
-    workId: "work-7",
-  };
+  let workId: string | null = "work-7";
   const app = createOverlordServer(store, { apiToken: "admin" }, [
-    createSetupIntegration(dir, async () => login),
+    runtimeHttp(createRuntimes(builtinRuntimes, dir), () => workId),
   ]);
   try {
     await new Promise<void>((resolve) => app.server.listen(0, "127.0.0.1", resolve));
     const address = app.server.address();
     if (!address || typeof address === "string") throw new Error("No TCP address");
-    const url = `http://127.0.0.1:${address.port}/setup/status`;
-    const headers = { authorization: "Bearer admin" };
-    assert.deepEqual(await (await fetch(url, { headers })).json(), {
-      codex: true,
-      login: { state: "in_use", workId: "work-7" },
+    const base = `http://127.0.0.1:${address.port}`;
+    assert.deepEqual(await codexStatus(base), {
+      connected: true,
+      loginRequired: false,
+      workId: "work-7",
     });
-    login = { state: "login_required", workId: null };
-    assert.deepEqual(await (await fetch(url, { headers })).json(), {
-      codex: false,
-      login: { state: "login_required", workId: null },
+    workId = null;
+    await new CodexChatGptCredentials(dir).markLoginRequired();
+    assert.deepEqual(await codexStatus(base), {
+      connected: false,
+      loginRequired: true,
+      workId: null,
     });
   } finally {
     await app.close();

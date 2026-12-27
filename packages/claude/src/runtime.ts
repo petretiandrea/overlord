@@ -1,6 +1,12 @@
 import {
   browserMcpServer,
   githubAccessScript,
+  prepareRuntimeScript,
+  redactor,
+  requireRuntimeTools,
+  runtimeFailure,
+  runtimeSettings,
+  sessionEnvironment,
   trustedAgentContext,
   workProgressContext,
   skillFiles,
@@ -8,54 +14,21 @@ import {
   type AgentRunRequest,
   type AgentRunResult,
   type AgentRuntime,
-  type Command,
+  type RuntimeCommand,
+  type RuntimeSession,
 } from "@overlord/core/application";
-import {
-  EnvironmentError,
-  ExecutionFailure,
-  SessionUnavailable,
-  type RuntimeActivity,
-} from "@overlord/core/domain";
+import { ExecutionFailure, SessionUnavailable, type RuntimeActivity } from "@overlord/core/domain";
 import { createHash } from "node:crypto";
+import { claudeDescriptor } from "./descriptor.js";
 
-export interface ClaudeRuntimeCredentials {
+export interface ClaudeRuntimeCredentials extends RuntimeSession {
   /** Exactly CLAUDE_CODE_OAUTH_TOKEN (ADR 0009: one login per agent). */
   env: Record<string, string>;
-  gitIdentity?: { name: string; email: string } | null;
-  tools?: {
-    url: string;
-    linearUrl?: string;
-    githubCredentialsUrl?: string;
-    toolNames?: readonly string[];
-    token: string;
-    release(): void;
-  };
 }
-export type RuntimeCommand = (
-  request: AgentRunRequest,
-  command: Command,
-  signal: AbortSignal,
-) => Promise<{ exitCode: number; output: string }>;
 
 const home = "/tmp/overlord-claude";
 const authKey = "CLAUDE_CODE_OAUTH_TOKEN";
 const sessionId = /^[A-Za-z0-9-]{1,128}$/;
-// Writes MCP config (private file: bearer token never appears in argv) and the gh/git helper.
-const prepareScript = String.raw`
-const fs=require('node:fs');let d='';
-process.stdin.on('data',x=>d+=x);
-process.stdin.on('end',()=>{
-  const p=JSON.parse(d);
-  for(const dir of [p.home,process.env.HOME])fs.mkdirSync(dir,{recursive:true,mode:448});
-  fs.writeFileSync(p.home+'/overlord-mcp.json',JSON.stringify({mcpServers:p.mcp}),{mode:384});
-  for(const f of p.skills||[]){const t=p.home+'/skills/'+f.path;fs.mkdirSync(t.slice(0,t.lastIndexOf('/')),{recursive:true,mode:448});fs.writeFileSync(t,f.content,{mode:384});}
-  if(p.script){
-    fs.mkdirSync(p.home+'/bin',{recursive:true,mode:448});
-    fs.writeFileSync(p.home+'/github-access.cjs',p.script,{mode:384});
-    fs.writeFileSync(p.home+'/bin/gh','#!/bin/sh\nexec node '+p.home+'/github-access.cjs "$@"\n',{mode:448});
-  }
-});`;
-
 interface StreamEvent {
   type?: string;
   subtype?: string;
@@ -147,11 +120,7 @@ export class ClaudeCodeRuntime implements AgentRuntime {
     let started = false;
     let stage = "credential loading";
     let releaseTools: (() => void) | undefined;
-    const redact = (value: string) =>
-      secrets.reduce(
-        (text, secret) => (secret ? text.split(secret).join("[REDACTED]") : text),
-        value,
-      );
+    const redact = redactor(() => secrets);
     try {
       signal.throwIfAborted();
       const credentials = await this.credentials(request);
@@ -164,46 +133,13 @@ export class ClaudeCodeRuntime implements AgentRuntime {
         );
       secrets = [token];
       if (credentials.tools) secrets.push(credentials.tools.token);
-      const environment: Record<string, string> = {
+      const environment = {
         ...credentials.env,
         CLAUDE_CONFIG_DIR: home,
-        HOME: "/tmp/overlord-home",
         DISABLE_AUTOUPDATER: "1",
         DISABLE_TELEMETRY: "1",
-        GIT_TERMINAL_PROMPT: "0",
-        GIT_CONFIG_COUNT: "1",
-        GIT_CONFIG_KEY_0: "safe.directory",
-        GIT_CONFIG_VALUE_0: "/workspace",
+        ...sessionEnvironment(home, credentials),
       };
-      if (credentials.gitIdentity) {
-        const { name, email } = credentials.gitIdentity;
-        if (
-          !/^[A-Za-z0-9-]+\[bot\]$/.test(name) ||
-          !/^[1-9]\d*\+/.test(email) ||
-          email !== email.split("+")[0] + "+" + name + "@users.noreply.github.com"
-        )
-          throw new ExecutionFailure("policy_denied", "Invalid GitHub App commit identity");
-        Object.assign(environment, {
-          GIT_AUTHOR_NAME: name,
-          GIT_AUTHOR_EMAIL: email,
-          GIT_COMMITTER_NAME: name,
-          GIT_COMMITTER_EMAIL: email,
-        });
-      }
-      if (credentials.tools) environment.OVERLORD_REPOSITORY_TOOLS_TOKEN = credentials.tools.token;
-      if (credentials.tools?.githubCredentialsUrl)
-        Object.assign(environment, {
-          OVERLORD_GITHUB_CREDENTIALS_URL: credentials.tools.githubCredentialsUrl,
-          OVERLORD_GITHUB_ACCESS: home + "/github-access.cjs",
-          PATH: home + "/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
-          GIT_CONFIG_COUNT: "4",
-          GIT_CONFIG_KEY_1: "credential.helper",
-          GIT_CONFIG_VALUE_1: "",
-          GIT_CONFIG_KEY_2: "credential.helper",
-          GIT_CONFIG_VALUE_2: "!node " + home + "/github-access.cjs credential",
-          GIT_CONFIG_KEY_3: "credential.useHttpPath",
-          GIT_CONFIG_VALUE_3: "true",
-        });
 
       stage = "workspace preparation";
       const mcp: Record<string, unknown> = {};
@@ -219,7 +155,7 @@ export class ClaudeCodeRuntime implements AgentRuntime {
         request,
         {
           executable: "node",
-          args: ["-e", prepareScript],
+          args: ["-e", prepareRuntimeScript],
           cwd: "/workspace",
           environment,
           input: JSON.stringify({
@@ -239,43 +175,18 @@ export class ClaudeCodeRuntime implements AgentRuntime {
         );
 
       stage = "CLI availability check";
-      const version = await this.execute(
+      await requireRuntimeTools(
+        this.execute,
         request,
-        { executable: "claude", args: ["--version"], cwd: "/workspace", environment },
+        environment,
+        {
+          executable: "claude",
+          missing:
+            "Environment image does not provide Claude Code CLI (rebuild the default execution image)",
+        },
         signal,
       );
-      if (version.exitCode !== 0)
-        throw new ExecutionFailure(
-          "unsupported_capability",
-          "Environment image does not provide Claude Code CLI (rebuild the default execution image)",
-        );
-
-      const browser = browserMcpServer(request);
-      if (browser) {
-        const present = await this.execute(
-          request,
-          {
-            executable: "sh",
-            args: ["-c", "command -v " + browser.command],
-            cwd: "/workspace",
-            environment,
-          },
-          signal,
-        );
-        if (present.exitCode !== 0)
-          throw new ExecutionFailure(
-            "unsupported_capability",
-            "Environment requests a browser but the image has no playwright-mcp (use the browser image)",
-          );
-      }
-      const settings = request.work.route.agent.settings ?? {};
-      if (Object.keys(settings).some((key) => key !== "model"))
-        throw new ExecutionFailure(
-          "unsupported_capability",
-          "Unsupported Claude Code agent settings",
-        );
-      if (settings.model && !/^[A-Za-z0-9._:/[\]-]{1,128}$/.test(settings.model))
-        throw new ExecutionFailure("policy_denied", "Invalid Claude Code model setting");
+      const settings = runtimeSettings(claudeDescriptor, request);
 
       const args = [
         "-p",
@@ -430,23 +341,13 @@ export class ClaudeCodeRuntime implements AgentRuntime {
         handle: nativeId ? { namespace: request.work.route.agent.runtime, value: nativeId } : null,
       };
     } catch (error) {
-      if (error instanceof ExecutionFailure) throw error;
-      const reason = redact(error instanceof Error ? error.message : "Unknown failure").slice(
-        0,
-        1500,
-      );
-      const denied =
-        error instanceof EnvironmentError &&
-        ["policy_denied", "unsupported_capability"].includes(error.code);
-      throw new ExecutionFailure(
-        denied
-          ? ((error as EnvironmentError).code as "policy_denied" | "unsupported_capability")
-          : started
-            ? "runtime"
-            : "infrastructure",
-        `Claude Code ${stage} failed: ${reason}`,
-        !denied && !started && !signal.aborted,
-      );
+      throw runtimeFailure(error, {
+        name: claudeDescriptor.name,
+        stage,
+        started,
+        aborted: signal.aborted,
+        redact,
+      });
     } finally {
       releaseTools?.();
       secrets = [];

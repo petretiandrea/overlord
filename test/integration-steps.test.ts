@@ -1,18 +1,32 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { claudeSteps, codexSteps, githubSteps, linearSteps } from "../ui/src/integrationSteps.js";
+import {
+  deviceCodeSteps,
+  githubSteps,
+  linearSteps,
+  tokenSteps,
+} from "../ui/src/integrationSteps.js";
 
-test("the Codex login moves from start, to the code, to connected", () => {
-  assert.equal(codexSteps({ connected: false, loginRunning: false, codeShown: false }).current, 0);
-  assert.equal(codexSteps({ connected: false, loginRunning: true, codeShown: false }).current, 0);
-  assert.equal(codexSteps({ connected: false, loginRunning: true, codeShown: true }).current, 1);
-  const connected = codexSteps({ connected: true, loginRunning: false, codeShown: false });
+test("a device-code login moves from start, to the code, to connected", () => {
+  assert.equal(
+    deviceCodeSteps({ connected: false, loginRunning: false, codeShown: false }).current,
+    0,
+  );
+  assert.equal(
+    deviceCodeSteps({ connected: false, loginRunning: true, codeShown: false }).current,
+    0,
+  );
+  assert.equal(
+    deviceCodeSteps({ connected: false, loginRunning: true, codeShown: true }).current,
+    1,
+  );
+  const connected = deviceCodeSteps({ connected: true, loginRunning: false, codeShown: false });
   assert.equal(connected.current, connected.labels.length, "every step is done");
 });
 
-test("Claude is one token away from connected", () => {
-  assert.equal(claudeSteps({ configured: false }).current, 0);
-  assert.equal(claudeSteps({ configured: true }).current, 3);
+test("a token login is one token away from connected", () => {
+  assert.equal(tokenSteps({ connected: false }).current, 0);
+  assert.equal(tokenSteps({ connected: true }).current, 3);
 });
 
 test("GitHub is connected only once access to a repository is verified", () => {

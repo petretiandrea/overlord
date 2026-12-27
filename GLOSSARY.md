@@ -52,6 +52,10 @@ _Avoid_: spawn check, preflight check
 The credential an agent uses to authenticate with its own vendor: ChatGPT login for Codex, OAuth token for Claude. Exactly one per agent.
 _Avoid_: API key, access token
 
+**Agent runtime** (engine in the console):
+The program that reasons and carries out a Task (Codex, Claude Code), registered with a descriptor of what it accepts and how it logs in.
+_Avoid_: runtime alone when a backend is meant, provider
+
 **Codex login lease**:
 The exclusive right, held by one Codex execution at a time, to use and refresh the ChatGPT login.
 _Avoid_: lock, mutex

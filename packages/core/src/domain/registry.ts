@@ -3,6 +3,8 @@
  * section 9). Pure: persistence, file import/export and HTTP sit on top.
  */
 
+import { runtimeSettingProblem, type RuntimeCatalog } from "./runtimes.js";
+
 export type RegistryKind = "agent" | "skill" | "tool";
 export type RegistryState = "draft" | "active" | "retired";
 
@@ -23,7 +25,8 @@ export interface RegistryAgent extends Versioned {
   kind: "agent";
   /** A free label such as "reviewer" or "implementer". */
   role: string;
-  runtime: "codex" | "claude";
+  /** A registered runtime id. */
+  runtime: string;
   model?: string;
   effort?: string;
   instructions: string;
@@ -172,9 +175,10 @@ function head(o: Record<string, unknown>, what: string) {
 
 /**
  * Validates a definition from untrusted input (a file or an API call). The result is always a new `draft`
- * at version 1; the store assigns the real version. Unknown fields are rejected so typos do not pass silently.
+ * at version 1; the store assigns the real version. An agent is valid only against the registered `runtimes`.
+ * Unknown fields are rejected so typos do not pass silently.
  */
-export function validateEntity(input: unknown): RegistryEntity {
+export function validateEntity(input: unknown, runtimes?: RuntimeCatalog): RegistryEntity {
   const o = obj(input, "definition");
   const allowed = (keys: string[]) => {
     for (const key of Object.keys(o))
@@ -197,15 +201,26 @@ export function validateEntity(input: unknown): RegistryEntity {
       "version",
       "state",
     ]);
-    if (o.runtime !== "codex" && o.runtime !== "claude")
-      throw new RegistryError("invalid", "Invalid runtime");
+    const runtime = runtimes?.find(o.runtime);
+    if (!runtime) throw new RegistryError("invalid", "Invalid runtime");
+    const settings = {
+      ...(o.model !== undefined && { model: str(o.model, "model") }),
+      ...(o.effort !== undefined && { effort: str(o.effort, "effort", 32) }),
+    };
+    const problem = runtimeSettingProblem(runtime, settings);
+    if (problem)
+      throw new RegistryError(
+        "invalid",
+        problem.reason === "invalid"
+          ? `Invalid ${problem.key}`
+          : `${runtime.name} has no ${problem.key} setting`,
+      );
     return {
       ...head(o, "agent"),
       kind: "agent",
       role: str(o.role, "role", 64),
-      runtime: o.runtime,
-      ...(o.model !== undefined && { model: str(o.model, "model") }),
-      ...(o.effort !== undefined && { effort: str(o.effort, "effort", 32) }),
+      runtime: runtime.id,
+      ...settings,
       instructions: str(o.instructions, "instructions", 100_000),
       capabilities: strings(o.capabilities, "capabilities"),
       skills: refs(o.skills, "skills"),
@@ -343,7 +358,7 @@ export function resolveAgent(
 export interface AgentQuery {
   role?: string;
   capability?: string;
-  runtime?: "codex" | "claude";
+  runtime?: string;
 }
 
 /** Active agents (latest active version of each id) matching every given criterion, sorted by id. */

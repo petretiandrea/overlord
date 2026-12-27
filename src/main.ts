@@ -1,4 +1,4 @@
-import { access, mkdir, readFile } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { resolve, join } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import {
@@ -8,7 +8,6 @@ import {
   WorkRepositories,
   WorkReconciler,
   type AgentRunRequest,
-  type AgentRuntime,
   type Command,
   type ExternalActionPublisher,
   type EnvironmentImages,
@@ -73,15 +72,11 @@ import { AgentStore, run } from "@overlord/core";
 import { oidcFromEnv } from "./oidc.js";
 import { createOverlordServer } from "./server.js";
 import { DockerExecutionBackend } from "@overlord/docker";
-import { ClaudeCodeRuntime } from "@overlord/claude";
-import { CodexChatGptCredentials, CodexRuntime } from "@overlord/codex";
-import { AgentLoginLease } from "@overlord/core/application";
 import { createTaskExecution, liveProfilePolicies } from "./task-execution.js";
 import { GitHubAppAuth, GitHubAppApiError, type GitHubPermissions } from "@overlord/github";
 import { LinearStore } from "@overlord/linear";
-import { createSetupIntegration } from "./setup.js";
-import { ClaudeCredentials, claudeCredentialsHttp } from "./claude-credentials.js";
-import { createAgentSettingsIntegration } from "./agent-settings.js";
+import { builtinRuntimes, createRuntimes } from "./runtimes.js";
+import { runtimeHttp } from "./runtime-http.js";
 import { probeSharedPaths, verifyRuntimeWorker } from "./runtime-preflight.js";
 import { createOrchestrationIntegration } from "./orchestration.js";
 import { orchestrationConfigSchema, type OrchestrationSettings } from "./orchestration-config.js";
@@ -92,9 +87,7 @@ await mkdir(dataDir, { recursive: true, mode: 0o700 });
 const workerDocker = await verifyRuntimeWorker(dataDir);
 const backendCatalog = new BackendCatalog();
 
-const codexCredentials = new CodexChatGptCredentials(dataDir);
-const codexLease = new AgentLoginLease("codex");
-const claudeCredentials = new ClaudeCredentials(dataDir);
+const runtimes = createRuntimes(builtinRuntimes, dataDir);
 const knowledge = new KnowledgeStore(dataDir);
 const githubAuth = new GitHubAppAuth(dataDir);
 await githubAuth.load();
@@ -122,7 +115,12 @@ let linearProvider!: LinearProvider;
 let providerHost!: ProviderHost;
 {
   const orchestrationPath = join(dataDir, "orchestration.json");
-  sharedAgents = new SharedAgentCatalog(database, store, orchestrationPath);
+  sharedAgents = new SharedAgentCatalog(
+    database,
+    store,
+    orchestrationPath,
+    builtinRuntimes.defaultId,
+  );
   profileStore = new SqliteProfileRepository(database);
   // The file only seeds the first start (ADR 0023): afterwards the saved settings are the truth.
   const seedFile = await readFile(orchestrationPath, "utf8").then(
@@ -147,7 +145,7 @@ let providerHost!: ProviderHost;
   {
     taskPlans = new SqliteTaskRepository(database);
     approvalStore = new SqliteApprovalRepository(database);
-    registryStore = new SqliteRegistryRepository(database);
+    registryStore = new SqliteRegistryRepository(database, builtinRuntimes);
     requirementStore = new SqliteRequirementRepository(
       database,
       () => "req-" + randomUUID().slice(0, 8),
@@ -459,35 +457,16 @@ let providerHost!: ProviderHost;
           throw error;
         }
       };
-      const runtime = new CodexRuntime(runOnBackend, async (request) => {
-        credentials.authorize("codex.login", settings.execution);
-        return {
-          authJson: await codexCredentials.fresh(),
-          writeBack: async (authJson) => {
-            await codexCredentials.writeBack(authJson);
-          },
-          authFailed: () => codexCredentials.markLoginRequired(),
-          gitIdentity: await botIdentity(),
-          tools: tools.issue(request.executionId),
-        };
-      });
-      const claudeRuntime = new ClaudeCodeRuntime(runOnBackend, async (request) => {
-        credentials.authorize("claude.login", settings.execution);
-        // Credential saved from the console (0600 file) or, as fallback, the controller environment.
-        return {
-          env: await claudeCredentials.env(),
-          gitIdentity: await botIdentity(),
-          tools: tools.issue(request.executionId),
-        };
-      });
       await providers.registerPublishers(providerHost);
       scheduler = new ExecutionScheduler(
         stores,
         resources,
-        new Map<string, AgentRuntime>([
-          ["codex", runtime],
-          ["claude", claudeRuntime],
-        ]),
+        runtimes.start({
+          execute: runOnBackend,
+          authorize: (credential) => credentials.authorize(credential, settings.execution),
+          gitIdentity: botIdentity,
+          tools: (executionId) => tools.issue(executionId),
+        }),
         publishers,
         new KnowledgeInstructions(
           new RegistryInstructions(sharedAgents!, registryStore),
@@ -500,7 +479,7 @@ let providerHost!: ProviderHost;
         settings.execution,
         undefined,
         undefined,
-        [codexLease],
+        runtimes.leases,
         createTaskExecution({
           plans: taskPlans,
           requirements: (workId) => requirementStore.list(workId),
@@ -590,7 +569,7 @@ const { server, executionServer, close } = createOverlordServer(
       close: async () => {},
     },
     { protectedRouter: profilesHttp(profileStore), close: async () => {} },
-    { protectedRouter: registryHttp(registryStore), close: async () => {} },
+    { protectedRouter: registryHttp(registryStore, builtinRuntimes), close: async () => {} },
     {
       protectedRouter: routingHttp(configuration, stores, scheduler, backendCatalog),
       health: () => ({
@@ -603,16 +582,10 @@ const { server, executionServer, close } = createOverlordServer(
     },
     orchestration!,
     tools,
-    createSetupIntegration(dataDir, async () => {
-      if ((await codexCredentials.status()) === "login_required")
-        return { state: "login_required", workId: null };
-      const { state, heldBy } = codexLease.status();
-      return {
-        state,
-        workId: heldBy ? (stores.executions.getExecution(heldBy)?.workId ?? null) : null,
-      };
+    runtimeHttp(runtimes, (runtime) => {
+      const heldBy = runtimes.leases.find((lease) => lease.runtime === runtime)?.status().heldBy;
+      return heldBy ? (stores.executions.getExecution(heldBy)?.workId ?? null) : null;
     }),
-    claudeCredentialsHttp(claudeCredentials),
     spawnCheckHttp({
       backends: backendCatalog,
       environment: (id) =>
@@ -622,19 +595,13 @@ const { server, executionServer, close } = createOverlordServer(
           id: agent.id,
           name: agent.name,
           enabled: agent.enabled,
-          provider: agent.agentSelection?.provider === "claude" ? "claude" : "codex",
+          provider: agent.agentSelection?.provider ?? builtinRuntimes.defaultId,
         })),
       execution: () => configuration.peek().execution,
-      claudeConfigured: async () => (await claudeCredentials.status()).configured,
-      codexLoggedIn: async () =>
-        (await codexCredentials.status()) === "active" &&
-        (await access(join(dataDir, "codex-home", "auth.json")).then(
-          () => true,
-          () => false,
-        )),
+      runtimes: builtinRuntimes,
+      loggedIn: async (runtime) => (await runtimes.instance(runtime)?.login.ready()) ?? false,
       githubConfigured: () => githubAuth.status().configured,
     }),
-    createAgentSettingsIntegration(dataDir),
     knowledgeHttp(knowledge),
     {
       ...automationHttp(configuration, () => providers.statuses(providerHost)),

@@ -613,15 +613,23 @@ export class ExecutionScheduler {
         this.startWorkTasks(work, plans, active, now),
       );
   }
-  /** False when the execution's Work cannot be read: the claim still serialises the login. */
-  private holdsCodexLogin(execution: ScheduledExecution): boolean {
+  /** Undefined when the execution's Work cannot be read: the claim still limits the login. */
+  private loginHeldBy(execution: ScheduledExecution): AgentLoginLease | undefined {
     try {
-      return this.leaseFor(execution)?.runtime === "codex";
+      return this.leaseFor(execution);
     } catch (error) {
       const ids = { workId: execution.workId, executionId: execution.id };
       this.tickFailed("read login holder", ids, error);
-      return false;
+      return undefined;
     }
+  }
+  private loginSlots(active: ScheduledExecution[]) {
+    const holders = active.map((execution) => this.loginHeldBy(execution));
+    return this.loginLeases.map((lease) => ({
+      runtime: lease.runtime,
+      free: lease.limit - holders.filter((holder) => holder === lease).length,
+      reason: lease.waitingReason,
+    }));
   }
   /** The active list is shared by all Works, so the global limit counts what this tick already queued. */
   private startWorkTasks(
@@ -652,7 +660,7 @@ export class ExecutionScheduler {
         maxParallelTasks: this.resources.runsTasksInParallel(work)
           ? (this.tasks?.maxParallel?.(work) ?? this.config.maxParallelTasks ?? 1)
           : 1,
-        codexLeaseHeld: active.some((entry) => this.holdsCodexLogin(entry)),
+        logins: this.loginSlots(active),
         runtimeOf: (task) => this.agentOf(work, task.id, true).runtime,
         budgetExceeded: exceeded,
       },

@@ -14,13 +14,17 @@ import {
   type RegistryTool,
   type ResolvedAgent,
 } from "../domain/registry.js";
+import type { RuntimeCatalog } from "../domain/runtimes.js";
 
 /**
  * Durable agent registry (ADR 0019). Versions are immutable: a save always creates the next draft version, a
  * state change touches only the state. An agent can be activated only when its references resolve.
  */
 export class SqliteRegistryRepository {
-  constructor(private readonly database: SqliteDatabase) {}
+  constructor(
+    private readonly database: SqliteDatabase,
+    private readonly runtimes: RuntimeCatalog,
+  ) {}
 
   /** Repositories the administrator saved to browse for skills ("owner/repo" or "owner/repo@ref"). */
   listSources(): string[] {
@@ -45,7 +49,7 @@ export class SqliteRegistryRepository {
 
   /** Validates the definition and stores it as the next draft version of its id. */
   create(input: unknown): RegistryEntity {
-    const parsed = validateEntity(input);
+    const parsed = validateEntity(input, this.runtimes);
     return this.database.connection
       .transaction(() => {
         const row = this.database.connection

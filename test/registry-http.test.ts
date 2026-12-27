@@ -1,3 +1,4 @@
+import { builtinRuntimes } from "../src/runtimes.js";
 import { onDatabase } from "./fixtures/sqlite.js";
 import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
@@ -35,10 +36,10 @@ test("definitions import from YAML, activate, export back and are found by role"
   const f = await fixture();
   const registry = onDatabase(
     join(mkdtempSync(join(tmpdir(), "overlord-rh-")), "r.db"),
-    (db) => new SqliteRegistryRepository(db),
+    (db) => new SqliteRegistryRepository(db, builtinRuntimes),
   );
   const server = createOverlordServer(f.store, { apiToken: "t" }, [
-    { protectedRouter: registryHttp(registry), close: async () => {} },
+    { protectedRouter: registryHttp(registry, builtinRuntimes), close: async () => {} },
   ]);
   await new Promise<void>((resolve) => server.server.listen(0, "127.0.0.1", resolve));
   const address = server.server.address();
@@ -126,10 +127,10 @@ test("an import with any invalid document stores nothing", async () => {
   const f = await fixture();
   const registry = onDatabase(
     join(mkdtempSync(join(tmpdir(), "overlord-rh2-")), "r.db"),
-    (db) => new SqliteRegistryRepository(db),
+    (db) => new SqliteRegistryRepository(db, builtinRuntimes),
   );
   const server = createOverlordServer(f.store, { apiToken: "t" }, [
-    { protectedRouter: registryHttp(registry), close: async () => {} },
+    { protectedRouter: registryHttp(registry, builtinRuntimes), close: async () => {} },
   ]);
   await new Promise<void>((resolve) => server.server.listen(0, "127.0.0.1", resolve));
   const address = server.server.address();

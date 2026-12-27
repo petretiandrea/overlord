@@ -7,7 +7,8 @@ export interface AgentProfile {
   enabled: boolean;
   /** Registry skill ids this agent follows; the newest active version of each is used when a Task starts. */
   skills?: string[];
-  agentSelection: { provider: "codex" | "claude"; model?: string; effort?: string } | null;
+  /** A registered runtime id and the settings that runtime declares; null means the default runtime. */
+  agentSelection: ({ provider: string } & Partial<Record<string, string>>) | null;
   createdAt: string;
   updatedAt: string;
 }

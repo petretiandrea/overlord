@@ -12,7 +12,7 @@ terms (Work, Agent, Execution backend, Blueprint, Readiness check...) and avoid 
 | --- | --- |
 | `packages/core` | Hexagonal core: `domain` (pure), `application` (use cases, ports, scheduler), `adapters` (SQLite, Git workspaces). No SDKs or I/O in domain/application. |
 | `packages/docker`, `ssh`, `kubernetes` | `ExecutionBackend` implementations (local Docker/DinD, Docker over SSH, native Kubernetes Pods). |
-| `packages/codex`, `claude`, `acp` | Agent runtimes and logins. |
+| `packages/codex`, `claude`, `acp` | Agent runtimes and logins, registered in `src/runtimes.ts` (ADR 0028). |
 | `packages/linear`, `github` | Linear OAuth/webhooks/publisher; GitHub App and PR publisher. |
 | `src/` | Composition root, HTTP API, admin config, spawn/readiness checks. Wires ports to adapters. |
 | `ui/` | React console (Vite). |
@@ -30,6 +30,8 @@ More: [package boundaries](docs/package-boundaries.md), [implemented design](doc
 
 - **Decide on capabilities, never on a backend key.** No `=== "docker"` or
   `instanceof DockerExecutionBackend` in core or `src/` (ADR 0007). Add a capability or a port instead.
+- **No runtime id outside its package and `src/runtimes.ts`.** Core, HTTP and console derive from the registered
+  descriptor (ADR 0028); `test/runtime-registration.test.ts` checks core.
 - **Every backend must pass the shared contract suite** (`ExecutionBackend`, run on Fake, Docker and
   Kubernetes/kind). A new backend behaviour needs a contract case first.
 - **Secrets:** per-execution variables go over exec stdin, never argv, env of the Pod spec or logs

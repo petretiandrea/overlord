@@ -1,3 +1,4 @@
+import { builtinRuntimes } from "../src/runtimes.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { EnvironmentBlueprint } from "@overlord/core/domain";
@@ -112,8 +113,8 @@ test("the spawn check shows the dry-run verdict of the backend for the environme
       environment: (id) => ({ id, backend: "kubernetes", blueprint, configuration: {} }),
       agents: () => [],
       execution: () => ({ allowedCredentials: [], allowedActions: [] }),
-      claudeConfigured: async () => true,
-      codexLoggedIn: async () => true,
+      runtimes: builtinRuntimes,
+      loggedIn: async () => true,
       githubConfigured: () => true,
     },
     { environmentId: "env" },

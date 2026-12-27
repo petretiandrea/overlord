@@ -1,5 +1,10 @@
 import express from "express";
-import type { EnvironmentBlueprint, ReadinessCheck } from "@overlord/core/domain";
+import {
+  loginCredential,
+  type EnvironmentBlueprint,
+  type ReadinessCheck,
+  type RuntimeCatalog,
+} from "@overlord/core/domain";
 import type { BackendCatalog } from "./backend-catalog.js";
 
 export type CheckStatus = ReadinessCheck["status"];
@@ -10,7 +15,6 @@ export interface SpawnCheckResult {
   checks: SpawnCheck[];
 }
 
-type Provider = "codex" | "claude";
 export interface SpawnCheckDeps {
   backends: BackendCatalog;
   environment(id: string): {
@@ -19,17 +23,15 @@ export interface SpawnCheckDeps {
     blueprint?: EnvironmentBlueprint;
     configuration: Record<string, unknown>;
   } | null;
-  agents(): { id: string; name: string; enabled: boolean; provider: Provider }[];
+  agents(): { id: string; name: string; enabled: boolean; provider: string }[];
+  runtimes: RuntimeCatalog;
   execution(): { allowedCredentials: string[]; allowedActions: string[] };
-  claudeConfigured(): Promise<boolean>;
-  codexLoggedIn(): Promise<boolean>;
+  /** Whether the runtime's login can authenticate an execution. */
+  loggedIn(runtime: string): Promise<boolean>;
   githubConfigured(): boolean;
   /** Where a failed background image build is reported. */
   onImageBuildError?(error: unknown): void;
 }
-
-const loginCredential: Record<Provider, string> = { codex: "codex.login", claude: "claude.login" };
-const providerName: Record<Provider, string> = { codex: "Codex", claude: "Claude Code" };
 
 /**
  * Everything an agent needs in order to start, checked before it starts, so problems come out
@@ -112,17 +114,28 @@ export async function spawnCheck(
   // 2. The agent credentials: allowed by policy, and actually present.
   const policy = deps.execution();
   for (const provider of providers) {
-    const name = providerName[provider];
-    if (!policy.allowedCredentials.includes(loginCredential[provider]))
+    const runtime = deps.runtimes.find(provider);
+    if (!runtime) {
+      add({
+        id: `engine-${provider}`,
+        label: "Engine",
+        status: "problem",
+        detail: `The engine "${provider}" is not available in this installation.`,
+        fix: "Choose another engine in Agents.",
+      });
+      continue;
+    }
+    const { name } = runtime;
+    const credential = loginCredential(provider);
+    if (!policy.allowedCredentials.includes(credential))
       add({
         id: `allowed-${provider}`,
         label: `${name} permission`,
         status: "problem",
-        detail: `The configuration does not allow access to ${name} (${loginCredential[provider]} is missing from execution.allowedCredentials).`,
+        detail: `The configuration does not allow access to ${name} (${credential} is missing from execution.allowedCredentials).`,
         fix: "Add it to the configuration and restart Overlord.",
       });
-    const present =
-      provider === "claude" ? await deps.claudeConfigured() : await deps.codexLoggedIn();
+    const present = await deps.loggedIn(provider);
     add({
       id: `login-${provider}`,
       label: `${name} login`,
@@ -143,7 +156,8 @@ export async function spawnCheck(
   // 3. The image: built, current, and carrying the tools the agent runs.
   const images = deps.backends.imagesOf(environment.backend);
   if (blueprintRequired && environment.blueprint && images) {
-    const tools = ["git", "gh", "node", ...providers];
+    const executables = providers.flatMap((id) => deps.runtimes.find(id)?.executable ?? []);
+    const tools = ["git", "gh", "node", ...executables];
     let image = await images.check(environment.blueprint, tools, signal);
     if (input.build && (image.state === "missing" || image.state === "stale")) {
       // Background: the build can take minutes and outlives this request.

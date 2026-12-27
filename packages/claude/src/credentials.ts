@@ -1,7 +1,5 @@
 import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import express from "express";
-import type { HttpExtension } from "./server.js";
 
 /** ADR 0009: one login per agent. Claude authenticates only with a subscription OAuth token. */
 export type ClaudeCredentialKind = "oauth";
@@ -72,28 +70,4 @@ export class ClaudeCredentials {
     const token = (await this.stored()) ?? this.environment[variable];
     return token ? { [variable]: token } : {};
   }
-}
-
-export function claudeCredentialsHttp(credentials: ClaudeCredentials): HttpExtension {
-  const protectedRouter = express.Router();
-  protectedRouter.get("/setup/claude", async (_req, res) => res.json(await credentials.status()));
-  protectedRouter.put("/setup/claude", async (req, res) => {
-    const kind = req.body?.kind;
-    if (kind !== "oauth" || typeof req.body?.value !== "string") {
-      res.status(400).json({ error: "kind (oauth) and value are required" });
-      return;
-    }
-    try {
-      await credentials.save(kind, req.body.value);
-    } catch (error) {
-      res.status(400).json({ error: error instanceof Error ? error.message : "Invalid" });
-      return;
-    }
-    res.json(await credentials.status());
-  });
-  protectedRouter.delete("/setup/claude", async (_req, res) => {
-    await credentials.clear();
-    res.json(await credentials.status());
-  });
-  return { protectedRouter, close: async () => {} };
 }

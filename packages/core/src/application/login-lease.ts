@@ -1,37 +1,40 @@
 export type AgentLoginState = "active" | "in_use";
 
 /**
- * Lease del login: exclusive right for one execution of a runtime at a time to use and renew the
- * agent login (ADR 0009). A capacity slot fixed at 1; independent of the compute backend.
+ * Login lease: the right for a limited number of executions of a runtime to use and renew the agent login
+ * at a time (ADR 0009). The limit comes from the runtime's descriptor; independent of the compute backend.
  */
 export class AgentLoginLease {
-  private holder: string | null = null;
+  private readonly holders = new Set<string>();
+  readonly limit: number;
+  /** Queue reason shown while no slot is free. */
+  readonly waitingReason: string;
   constructor(
-    /** Runtime id whose executions are serialized by this lease. */
+    /** Runtime id whose executions are limited by this lease. */
     readonly runtime: string,
-    /** Queue reason shown while another execution holds the lease. */
-    readonly waitingReason = "waiting for Codex login",
-  ) {}
+    options: { name?: string; limit?: number } = {},
+  ) {
+    this.limit = options.limit ?? 1;
+    this.waitingReason = `waiting for ${options.name ?? runtime} login`;
+  }
 
   available(): boolean {
-    return this.holder === null;
+    return this.holders.size < this.limit;
   }
   /** Free, or already held by this very execution (a takeover after a restart). */
   availableTo(executionId: string): boolean {
-    return this.holder === null || this.holder === executionId;
+    return this.holders.has(executionId) || this.available();
   }
   acquire(executionId: string): boolean {
-    if (this.holder !== null && this.holder !== executionId) return false;
-    this.holder = executionId;
+    if (!this.availableTo(executionId)) return false;
+    this.holders.add(executionId);
     return true;
   }
   release(executionId: string): void {
-    if (this.holder === executionId) this.holder = null;
+    this.holders.delete(executionId);
   }
   status(): { state: AgentLoginState; heldBy: string | null } {
-    return {
-      state: this.holder ? "in_use" : "active",
-      heldBy: this.holder,
-    };
+    const [first] = this.holders;
+    return { state: first ? "in_use" : "active", heldBy: first ?? null };
   }
 }

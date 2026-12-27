@@ -1,7 +1,12 @@
 import express from "express";
 import { z } from "zod";
 import { parseAllDocuments, stringify } from "yaml";
-import { RegistryError, validateEntity, type RegistryKind } from "@overlord/core/domain";
+import {
+  RegistryError,
+  validateEntity,
+  type RegistryKind,
+  type RuntimeCatalog,
+} from "@overlord/core/domain";
 import {
   SourceError,
   catalogOf,
@@ -34,6 +39,7 @@ export function registryHttp(
     SqliteRegistryRepository,
     "create" | "list" | "get" | "find" | "setState" | "listSources" | "addSource" | "removeSource"
   >,
+  runtimes: RuntimeCatalog,
   github: GithubFiles = fetchGithubFiles(),
 ) {
   const router = express.Router();
@@ -45,7 +51,7 @@ export function registryHttp(
 
   router.get("/registry/agents/find", (request, response) => {
     const runtime = request.query.runtime;
-    if (runtime !== undefined && runtime !== "codex" && runtime !== "claude")
+    if (runtime !== undefined && (typeof runtime !== "string" || !runtimes.find(runtime)))
       throw new RegistryError("invalid", "Invalid runtime");
     response.json({
       agents: registry.find({
@@ -119,7 +125,7 @@ export function registryHttp(
         );
       return value;
     };
-    values.forEach((value) => validateEntity(probe(value)));
+    values.forEach((value) => validateEntity(probe(value), runtimes));
     for (const value of values) created.push(registry.create(value));
     response.status(201).json({ created });
   });

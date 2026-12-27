@@ -52,7 +52,7 @@ const CONCEPTS: Record<string, Concept> = {
     name: "Agent",
     what: "An AI worker: an engine, instructions, skills and tools.",
     detail:
-      "An agent is an engine (Codex or Claude Code) with instructions and the skills and tools it may use. The coordinator leads a Work; specialists such as a reviewer take single Tasks when the plan says so.",
+      "An agent is an engine (the program that reasons and writes code) with instructions and the skills and tools it may use. The coordinator leads a Work; specialists such as a reviewer take single Tasks when the plan says so.",
     hits: [1, 2, 3, 5],
     why: "Agents write the requirements, the plan and the code.",
     href: "/app/agents",
@@ -139,7 +139,7 @@ export function HowItWorksPage() {
       <section className="panel">
         <h2>Where to start</h2>
         <p>
-          1. Connect Codex or Claude, GitHub and Linear under Integrations. 2. Create an agent under
+          1. Connect an engine, GitHub and Linear under Integrations. 2. Create an agent under
           Agents. 3. Create a Team that uses it under Teams. 4. Start a Work from the Board and
           watch it move across the columns. Environments, triggers, repositories and limits are
           under Settings.

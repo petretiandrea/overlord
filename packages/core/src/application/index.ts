@@ -12,3 +12,5 @@ export * from "./failure-log.js";
 export * from "./tool-detail.js";
 export * from "./persistence.js";
 export * from "./work-state.js";
+export * from "./runtime-setup.js";
+export * from "./runtime-registration.js";

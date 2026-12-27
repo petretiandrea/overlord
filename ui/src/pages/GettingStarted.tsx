@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { CheckCircle2, Circle } from "lucide-react";
 import type { OrchestrationConfig } from "@overlord/core/domain";
 import { api } from "../api";
+import { fetchRuntimes } from "../runtimes";
 import { Panel } from "../components";
 
 interface Step {
@@ -21,16 +22,15 @@ export function GettingStarted() {
     if (dismissed) return;
     const safe = <T,>(request: Promise<T>, fallback: T) => request.catch(() => fallback);
     void Promise.all([
-      safe(api<{ codex: boolean }>("/setup/status"), { codex: false }),
-      safe(api<{ configured: boolean }>("/setup/claude"), { configured: false }),
+      safe(fetchRuntimes(), []),
       safe(api<{ configured: boolean }>("/github/app/status"), { configured: false }),
       safe(api<{ configuration: OrchestrationConfig }>("/orchestration/configuration"), undefined),
-    ]).then(([codex, claude, github, config]) =>
+    ]).then(([runtimes, github, config]) =>
       setSteps([
         {
-          done: codex.codex || claude.configured,
+          done: runtimes.some((runtime) => runtime.status.connected),
           title: "Connect an engine for the agents",
-          detail: "Codex (ChatGPT subscription) or Claude Code (Claude subscription or API key).",
+          detail: runtimes.map((entry) => `${entry.name} (${entry.subscription})`).join(" or "),
           href: "/app/integrations",
           action: "Open Connections",
         },

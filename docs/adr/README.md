@@ -29,3 +29,4 @@ One short page per decision: context, decision, consequences. New decisions: a n
 - [0025 A finished Work's workspace is released: archived, then deleted](0025-rilascio-del-workspace.md)
 - [0026 The databases have a schema version and upgrade themselves at startup](0026-versione-schema-database.md)
 - [0027 One repository per aggregate, one connection, one unit of work](0027-repository-per-aggregato.md)
+- [0028 Agent runtimes are registered descriptors](0028-runtime-registrati.md)

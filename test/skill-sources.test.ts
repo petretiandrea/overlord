@@ -1,3 +1,4 @@
+import { builtinRuntimes } from "../src/runtimes.js";
 import { onDatabase } from "./fixtures/sqlite.js";
 import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
@@ -144,7 +145,7 @@ test("a repository without a marketplace offers every SKILL.md it has", async ()
 test("installing creates drafts with provenance and files, and never overwrites a different skill", async () => {
   const registry = onDatabase(
     join(mkdtempSync(join(tmpdir(), "overlord-ss-")), "r.db"),
-    (db) => new SqliteRegistryRepository(db),
+    (db) => new SqliteRegistryRepository(db, builtinRuntimes),
   );
   const github = fakeGithub(marketplaceRepo);
   const source = { repo: "mattpocock/skills" };
@@ -251,10 +252,13 @@ test("the admin API saves sources, shows the catalog and installs drafts", async
   const f = await fixture();
   const registry = onDatabase(
     join(mkdtempSync(join(tmpdir(), "overlord-ss-")), "r.db"),
-    (db) => new SqliteRegistryRepository(db),
+    (db) => new SqliteRegistryRepository(db, builtinRuntimes),
   );
   const server = createOverlordServer(f.store, { apiToken: "t" }, [
-    { protectedRouter: registryHttp(registry, fakeGithub(marketplaceRepo)), close: async () => {} },
+    {
+      protectedRouter: registryHttp(registry, builtinRuntimes, fakeGithub(marketplaceRepo)),
+      close: async () => {},
+    },
   ]);
   await new Promise<void>((resolve) => server.server.listen(0, "127.0.0.1", resolve));
   const address = server.server.address();

@@ -11,7 +11,7 @@ const EXAMPLES: Record<Collection, string> = {
 id: reviewer
 name: Code reviewer
 role: reviewer
-runtime: claude
+runtime: codex
 instructions: Review the diff for bugs and missing tests. Do not change code.
 capabilities: [review]`,
   skills: `kind: skill

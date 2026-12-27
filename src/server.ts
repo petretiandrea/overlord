@@ -3,15 +3,22 @@ import { timingSafeEqual } from "node:crypto";
 import { join } from "node:path";
 import express, { type ErrorRequestHandler, type Router } from "express";
 import { AgentStore } from "@overlord/core";
-import { EnvironmentError } from "@overlord/core/domain";
+import {
+  EnvironmentError,
+  runtimeSettingProblem,
+  type RuntimeCatalog,
+} from "@overlord/core/domain";
 import { z } from "zod";
 import { createOidcAuth, type OidcOptions } from "./oidc.js";
+import { builtinRuntimes } from "./runtimes.js";
 export interface ServerConfig {
   apiToken: string;
   /** When set, browsers can also sign in with OpenID Connect. */
   oidc?: OidcOptions;
   /** When set, execution routes live on a second listener (ADR 0010); the caller listens on it. */
   executionPort?: number;
+  /** The registered agent runtimes; the built-in ones when omitted. */
+  runtimes?: RuntimeCatalog;
 }
 export interface HttpExtension {
   beforeDeleteAgent?(id: string): void;
@@ -24,35 +31,46 @@ export interface HttpExtension {
   protectedRouter?: Router;
   close(): Promise<void>;
 }
-const profileSchema = z.strictObject({
-  name: z.string().trim().min(1).max(100),
-  instructions: z.string().max(20000).default(""),
-  enabled: z.boolean().default(true),
-  skills: z
-    .array(z.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/))
-    .max(50)
-    .default([]),
-  agentSelection: z
-    .strictObject({
-      provider: z.enum(["codex", "claude"]),
-      model: z
-        .string()
-        .regex(/^[A-Za-z0-9._:/-]{1,128}$/)
-        .optional(),
-      effort: z.enum(["low", "medium", "high", "xhigh"]).optional(),
-    })
-    .refine((value) => !(value.provider === "claude" && value.effort), {
-      message: "Effort not supported by Claude Code",
-    })
-    .nullable()
-    .default(null),
-});
+function profileSchema(runtimes: RuntimeCatalog) {
+  return z.strictObject({
+    name: z.string().trim().min(1).max(100),
+    instructions: z.string().max(20000).default(""),
+    enabled: z.boolean().default(true),
+    skills: z
+      .array(z.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/))
+      .max(50)
+      .default([]),
+    agentSelection: z
+      .object({ provider: z.string() })
+      .catchall(z.string())
+      .superRefine(({ provider, ...settings }, context) => {
+        const runtime = runtimes.find(provider);
+        if (!runtime) {
+          context.addIssue({ code: "custom", path: ["provider"], message: "Unknown engine" });
+          return;
+        }
+        const problem = runtimeSettingProblem(runtime, settings);
+        if (problem)
+          context.addIssue({
+            code: "custom",
+            path: [problem.key],
+            message:
+              problem.reason === "invalid"
+                ? `Invalid ${problem.key}`
+                : `${problem.key} not supported by ${runtime.name}`,
+          });
+      })
+      .nullable()
+      .default(null),
+  });
+}
 export function createOverlordServer(
   store: AgentStore,
   config: ServerConfig,
   extensions: HttpExtension[] = [],
 ): { server: Server; executionServer?: Server; close: () => Promise<void> } {
   if (!config.apiToken) throw new Error("OVERLORD_API_TOKEN required");
+  const schema = profileSchema(config.runtimes ?? builtinRuntimes);
   const app = express();
   const uiRoot = join(import.meta.dirname, "..", "dist", "ui");
   app.use("/assets", express.static(join(uiRoot, "assets"), { immutable: true, maxAge: "1y" }));
@@ -137,7 +155,7 @@ export function createOverlordServer(
         res.status(404).json({ error: "Agent not found" });
         return;
       }
-      const profile = profileSchema.parse(req.body);
+      const profile = schema.parse(req.body);
       res
         .status(id ? 200 : 201)
         .json(present(store.saveAgent({ ...profile, ...(id ? { id } : {}) })));

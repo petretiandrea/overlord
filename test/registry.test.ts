@@ -1,3 +1,4 @@
+import { builtinRuntimes } from "../src/runtimes.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
@@ -33,7 +34,7 @@ const at = <T extends { version: number; state: string }>(
 ) => ({ ...entity, version, state }) as T;
 
 test("an agent definition validates into a draft with latest as the default reference", () => {
-  const agent = validateEntity(agentDef()) as RegistryAgent;
+  const agent = validateEntity(agentDef(), builtinRuntimes) as RegistryAgent;
   assert.deepEqual([agent.kind, agent.version, agent.state], ["agent", 1, "draft"]);
   assert.deepEqual(agent.skills, [{ id: "checklist", version: "latest" }]);
   assert.deepEqual(agent.tools, [{ id: "github", version: 2 }]);
@@ -42,11 +43,13 @@ test("an agent definition validates into a draft with latest as the default refe
 test("invalid definitions are rejected, including unknown fields and bad references", () => {
   fails("invalid", () => validateEntity(null));
   fails("invalid", () => validateEntity({ kind: "robot" }));
-  fails("invalid", () => validateEntity(agentDef({ id: "Bad Id" })));
-  fails("invalid", () => validateEntity(agentDef({ runtime: "gpt" })));
-  fails("invalid", () => validateEntity(agentDef({ extra: 1 })));
-  fails("invalid", () => validateEntity(agentDef({ skills: [{ id: "x", version: 0 }] })));
-  fails("invalid", () => validateEntity(agentDef({ instructions: " " })));
+  fails("invalid", () => validateEntity(agentDef({ id: "Bad Id" }), builtinRuntimes));
+  fails("invalid", () => validateEntity(agentDef({ runtime: "gpt" }), builtinRuntimes));
+  fails("invalid", () => validateEntity(agentDef({ extra: 1 }), builtinRuntimes));
+  fails("invalid", () =>
+    validateEntity(agentDef({ skills: [{ id: "x", version: 0 }] }), builtinRuntimes),
+  );
+  fails("invalid", () => validateEntity(agentDef({ instructions: " " }), builtinRuntimes));
 });
 
 test("skills and tools validate; MCP servers need exactly one launcher and no secret values", () => {
@@ -150,7 +153,7 @@ test("latest active picks the newest active version only", () => {
 });
 
 test("references resolve at start: latest to the newest active, pinned versions must exist and not be drafts", () => {
-  const agent = validateEntity(agentDef()) as RegistryAgent;
+  const agent = validateEntity(agentDef(), builtinRuntimes) as RegistryAgent;
   const skill = validateEntity({
     kind: "skill",
     id: "checklist",
@@ -177,7 +180,7 @@ test("references resolve at start: latest to the newest active, pinned versions 
 });
 
 test("agents are found by role, capability and runtime among active versions", () => {
-  const base = validateEntity(agentDef()) as RegistryAgent;
+  const base = validateEntity(agentDef(), builtinRuntimes) as RegistryAgent;
   const agents = [
     at(base, 1, "retired"),
     at(base, 2, "active"),

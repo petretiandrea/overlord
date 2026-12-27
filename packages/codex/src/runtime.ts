@@ -1,43 +1,36 @@
 import {
   browserMcpServer,
   githubAccessScript,
+  prepareRuntimeScript,
+  redactor,
+  requireRuntimeTools,
+  runtimeFailure,
+  runtimeSettings,
+  sessionEnvironment,
   trustedAgentContext,
   workProgressContext,
   skillFiles,
   skillIndex,
-  installSkillsScript,
   type AgentRunRequest,
   type AgentRunResult,
   type AgentRuntime,
-  type Command,
+  type RuntimeCommand,
+  type RuntimeSession,
   toolDetail,
 } from "@overlord/core/application";
-import { EnvironmentError, ExecutionFailure, SessionUnavailable } from "@overlord/core/domain";
+import { ExecutionFailure, SessionUnavailable } from "@overlord/core/domain";
 import type { RuntimeActivity } from "@overlord/core/domain";
 import { createHash } from "node:crypto";
+import { codexDescriptor } from "./descriptor.js";
 
-export interface CodexRuntimeCredentials {
+export interface CodexRuntimeCredentials extends RuntimeSession {
   /** The controller's copy; it overwrites the environment's `auth.json` on every start. */
   authJson: string;
   /** Receives the environment's `auth.json` at the end of the run (success, error or cancel). */
   writeBack?(authJson: string): Promise<void>;
   /** The run hit an authentication error: the stored login needs a new device-code login. */
   authFailed?(): Promise<void>;
-  gitIdentity?: { name: string; email: string } | null;
-  tools?: {
-    url: string;
-    linearUrl?: string;
-    githubCredentialsUrl?: string;
-    toolNames?: readonly string[];
-    token: string;
-    release(): void;
-  };
 }
-export type RuntimeCommand = (
-  request: AgentRunRequest,
-  command: Command,
-  signal: AbortSignal,
-) => Promise<{ exitCode: number; output: string }>;
 const home = "/tmp/overlord-codex";
 const authError =
   /refresh_token_reused|refresh token[^\n]*(?:already used|expired|revoked|invalid)|log ?in again|not logged in|401 unauthorized|invalid_grant/i;
@@ -119,11 +112,7 @@ export class CodexRuntime implements AgentRuntime {
     let releaseTools: (() => void) | undefined;
     let loaded: CodexRuntimeCredentials | undefined;
     let installedLogin = false;
-    const redact = (value: string) =>
-      secrets.reduce(
-        (text, secret) => (secret ? text.split(secret).join("[REDACTED]") : text),
-        value,
-      );
+    const redact = redactor(() => secrets);
     try {
       signal.throwIfAborted();
       const credentials = await this.credentials(request);
@@ -143,43 +132,7 @@ export class CodexRuntime implements AgentRuntime {
       };
       collect(auth);
       if (credentials.tools) secrets.push(credentials.tools.token);
-      const environment: Record<string, string> = {
-        CODEX_HOME: home,
-        HOME: "/tmp/overlord-home",
-        GIT_TERMINAL_PROMPT: "0",
-        GIT_CONFIG_COUNT: "1",
-        GIT_CONFIG_KEY_0: "safe.directory",
-        GIT_CONFIG_VALUE_0: "/workspace",
-      };
-      if (credentials.gitIdentity) {
-        const { name, email } = credentials.gitIdentity;
-        if (
-          !/^[A-Za-z0-9-]+\[bot\]$/.test(name) ||
-          !/^[1-9]\d*\+/.test(email) ||
-          email !== email.split("+")[0] + "+" + name + "@users.noreply.github.com"
-        )
-          throw new ExecutionFailure("policy_denied", "Invalid GitHub App commit identity");
-        Object.assign(environment, {
-          GIT_AUTHOR_NAME: name,
-          GIT_AUTHOR_EMAIL: email,
-          GIT_COMMITTER_NAME: name,
-          GIT_COMMITTER_EMAIL: email,
-        });
-      }
-      if (credentials.tools) environment.OVERLORD_REPOSITORY_TOOLS_TOKEN = credentials.tools.token;
-      if (credentials.tools?.githubCredentialsUrl)
-        Object.assign(environment, {
-          OVERLORD_GITHUB_CREDENTIALS_URL: credentials.tools.githubCredentialsUrl,
-          OVERLORD_GITHUB_ACCESS: home + "/github-access.cjs",
-          PATH: home + "/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
-          GIT_CONFIG_COUNT: "4",
-          GIT_CONFIG_KEY_1: "credential.helper",
-          GIT_CONFIG_VALUE_1: "",
-          GIT_CONFIG_KEY_2: "credential.helper",
-          GIT_CONFIG_VALUE_2: "!node " + home + "/github-access.cjs credential",
-          GIT_CONFIG_KEY_3: "credential.useHttpPath",
-          GIT_CONFIG_VALUE_3: "true",
-        });
+      const environment = { CODEX_HOME: home, ...sessionEnvironment(home, credentials) };
       stage = "credential preparation";
       const setup = await this.execute(
         request,
@@ -195,54 +148,30 @@ export class CodexRuntime implements AgentRuntime {
       if (setup.exitCode !== 0)
         throw new ExecutionFailure("infrastructure", "Codex credential preparation failed", true);
       installedLogin = true;
-      if (credentials.tools?.githubCredentialsUrl) {
-        const installed = await this.execute(
+      const script = credentials.tools?.githubCredentialsUrl ? githubAccessScript : null;
+      if (script || request.skills?.length) {
+        const prepared = await this.execute(
           request,
           {
             executable: "node",
-            args: [
-              "-e",
-              "const fs=require('node:fs');let data='';process.stdin.on('data',x=>data+=x);process.stdin.on('end',()=>{const p=JSON.parse(data);fs.mkdirSync(p.home+'/bin',{recursive:true,mode:448});fs.writeFileSync(p.home+'/github-access.cjs',p.script,{mode:384});fs.writeFileSync(p.home+'/bin/gh','#!/bin/sh\\nexec node '+p.home+'/github-access.cjs \"$@\"\\n',{mode:448});});",
-            ],
+            args: ["-e", prepareRuntimeScript],
             cwd: "/workspace",
             environment,
-            input: JSON.stringify({ home, script: githubAccessScript }),
+            input: JSON.stringify({ home, script, skills: skillFiles(request.skills) }),
           },
           signal,
         );
-        if (installed.exitCode !== 0)
-          throw new ExecutionFailure(
-            "infrastructure",
-            "GitHub CLI credential helper installation failed",
-            true,
-          );
-      }
-      if (request.skills?.length) {
-        const installedSkills = await this.execute(
-          request,
-          {
-            executable: "node",
-            args: ["-e", installSkillsScript],
-            cwd: "/workspace",
-            environment,
-            input: JSON.stringify({ dir: home + "/skills", files: skillFiles(request.skills) }),
-          },
-          signal,
-        );
-        if (installedSkills.exitCode !== 0)
-          throw new ExecutionFailure("infrastructure", "Skill installation failed", true);
+        if (prepared.exitCode !== 0)
+          throw new ExecutionFailure("infrastructure", "Codex workspace preparation failed", true);
       }
       stage = "CLI availability check";
-      const version = await this.execute(
+      await requireRuntimeTools(
+        this.execute,
         request,
-        { executable: "codex", args: ["--version"], cwd: "/workspace", environment },
+        environment,
+        { executable: "codex", missing: "Environment image does not provide Codex CLI" },
         signal,
       );
-      if (version.exitCode !== 0)
-        throw new ExecutionFailure(
-          "unsupported_capability",
-          "Environment image does not provide Codex CLI",
-        );
       stage = "login check";
       const login = await this.execute(
         request,
@@ -254,31 +183,7 @@ export class CodexRuntime implements AgentRuntime {
         throw new ExecutionFailure("policy_denied", "Codex ChatGPT login unavailable");
       }
       const browser = browserMcpServer(request);
-      if (browser) {
-        const present = await this.execute(
-          request,
-          {
-            executable: "sh",
-            args: ["-c", "command -v " + browser.command],
-            cwd: "/workspace",
-            environment,
-          },
-          signal,
-        );
-        if (present.exitCode !== 0)
-          throw new ExecutionFailure(
-            "unsupported_capability",
-            "Environment requests a browser but the image has no playwright-mcp (use the browser image)",
-          );
-      }
-      const settings = request.work.route.agent.settings ?? {};
-      if (Object.keys(settings).some((key) => !["model", "effort"].includes(key)))
-        throw new ExecutionFailure("unsupported_capability", "Unsupported Codex agent settings");
-      if (
-        (settings.model && !/^[A-Za-z0-9._:/-]{1,128}$/.test(settings.model)) ||
-        (settings.effort && !["low", "medium", "high", "xhigh"].includes(settings.effort))
-      )
-        throw new ExecutionFailure("policy_denied", "Invalid Codex model/effort setting");
+      const settings = runtimeSettings(codexDescriptor, request);
       const trustedContext =
         trustedAgentContext(request, credentials.tools) +
         skillIndex(request.skills, home + "/skills");
@@ -478,23 +383,13 @@ export class CodexRuntime implements AgentRuntime {
         handle: nativeId ? { namespace: request.work.route.agent.runtime, value: nativeId } : null,
       };
     } catch (error) {
-      if (error instanceof ExecutionFailure) throw error;
-      const reason = redact(error instanceof Error ? error.message : "Unknown failure").slice(
-        0,
-        1500,
-      );
-      const denied =
-        error instanceof EnvironmentError &&
-        ["policy_denied", "unsupported_capability"].includes(error.code);
-      throw new ExecutionFailure(
-        denied
-          ? ((error as EnvironmentError).code as "policy_denied" | "unsupported_capability")
-          : started
-            ? "runtime"
-            : "infrastructure",
-        `Codex ${stage} failed: ${reason}`,
-        !denied && !started && !signal.aborted,
-      );
+      throw runtimeFailure(error, {
+        name: codexDescriptor.name,
+        stage,
+        started,
+        aborted: signal.aborted,
+        redact,
+      });
     } finally {
       if (installedLogin && loaded?.writeBack) {
         // The refreshed token must come back before the login lease is released (ADR 0009).
