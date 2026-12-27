@@ -181,7 +181,10 @@ rejected; the chart seed uses `egress` (or `orchestration.network`).
 
 ## Sizing `maxConcurrent`
 
-Every running Work is a Pod with `agents.resources` as requests **and** limits (Guaranteed QoS).
+Every running Work is a Pod with `agents.resources` as requests **and** limits (Guaranteed QoS). The one
+exception is CPU when `agents.resources.cpuLimit` is set above `cpus`: the Pod is scheduled and counted
+against the quota with `cpus`, and may burst up to `cpuLimit` while the node has idle CPU. That makes the Pod
+Burstable, so it is evicted before Guaranteed Pods under node memory pressure; memory stays equal.
 The controller does not read the Nodes and does not know the capacity: `maxConcurrent` is global and fixed.
 Choose `maxConcurrent × requests` below what the cluster can schedule (and below `agents.quota`, if
 on). The Helm NOTES print the CPU total.

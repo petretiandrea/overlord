@@ -393,7 +393,14 @@ test(
     assert.deepEqual(config.imagePullSecrets, ["regcred"]);
     assert.deepEqual(
       { ...config.resources },
-      { cpus: "2", memory: "4Gi", tmpSizeLimit: "1Gi", cacheSizeLimit: "4Gi", logMargin: "512Mi" },
+      {
+        cpus: "2",
+        cpuLimit: undefined,
+        memory: "4Gi",
+        tmpSizeLimit: "1Gi",
+        cacheSizeLimit: "4Gi",
+        logMargin: "512Mi",
+      },
     );
     assert.match(config.agentImage ?? "", /overlord-agent:/);
     // The parser rejects unknown keys, so equality of key sets proves nothing is dropped or invented.
@@ -561,5 +568,20 @@ test(
       ),
     );
     assert.deepEqual([...requiredAccess.map(accessName)].sort(), [...granted].sort());
+  },
+);
+
+test(
+  "chart: agents.resources.cpuLimit reaches kubernetes.json as a burst ceiling, and is absent by default",
+  { skip: !hasHelm },
+  () => {
+    const read = (...set: string[]) =>
+      parseKubernetesConfig(
+        JSON.parse(pick(docs(...set), "ConfigMap", "overlord-kubernetes")!.data["kubernetes.json"]),
+      ).resources;
+    assert.equal(read().cpuLimit, undefined);
+    const burst = read("agents.resources.cpus=500m", "agents.resources.cpuLimit=1");
+    assert.equal(burst.cpus, "500m");
+    assert.equal(burst.cpuLimit, "1");
   },
 );

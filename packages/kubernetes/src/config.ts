@@ -24,6 +24,8 @@ export interface KubernetesConfig {
   /** Default CPU and memory of an environment, overridden by the blueprint (ADR 0012). */
   resources: {
     cpus?: string;
+    /** Burst ceiling above `cpus`; absent keeps requests equal to limits. */
+    cpuLimit?: string;
     memory?: string;
     /** Sizes of the /tmp and /cache emptyDirs and of the log margin (ADR 0012, punto 2). */
     tmpSizeLimit?: string;
@@ -93,6 +95,7 @@ export function parseKubernetesConfig(raw: unknown): KubernetesConfig {
     fail("pvc.fsGroup must be a positive integer");
   const resources = section(root.resources, "resources", [
     "cpus",
+    "cpuLimit",
     "memory",
     "tmpSizeLimit",
     "cacheSizeLimit",
@@ -145,6 +148,15 @@ export function parseKubernetesConfig(raw: unknown): KubernetesConfig {
         cpuQuantity,
         "a CPU quantity such as 2, 0.5 or 500m",
       ),
+      cpuLimit:
+        resources.cpuLimit === "" || resources.cpuLimit === undefined
+          ? undefined
+          : text(
+              resources.cpuLimit,
+              "resources.cpuLimit",
+              cpuQuantity,
+              "a CPU quantity such as 2, 1 or 1500m",
+            ),
       memory: text(resources.memory, "resources.memory", memory, "a memory size such as 4g"),
       tmpSizeLimit: size("tmpSizeLimit"),
       cacheSizeLimit: size("cacheSizeLimit"),
@@ -210,6 +222,7 @@ export function createKubernetes(
       imagePullSecrets: config.imagePullSecrets,
       defaults: {
         cpus: config.resources.cpus,
+        cpuLimit: config.resources.cpuLimit,
         memory: config.resources.memory,
         storage: Object.fromEntries(
           Object.entries({

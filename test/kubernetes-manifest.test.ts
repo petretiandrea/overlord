@@ -166,3 +166,20 @@ test("buildPod: marks the Pod with its network mode for the chart's NetworkPolic
     "isolated",
   );
 });
+
+test("buildPod: a CPU burst ceiling raises only the CPU limit, never the request", () => {
+  const { requests, limits } = buildPod({ ...input, cpus: "500m", cpuLimit: "1" }).spec
+    .containers[0].resources;
+  assert.equal(requests.cpu, "500m");
+  assert.equal(limits.cpu, "1");
+  assert.equal(limits.memory, requests.memory);
+  assert.equal(limits["ephemeral-storage"], requests["ephemeral-storage"]);
+});
+
+test("buildPod: a ceiling that is not above the request is ignored", () => {
+  for (const cpuLimit of ["500m", "0.25", "250m"]) {
+    const { requests, limits } = buildPod({ ...input, cpus: "500m", cpuLimit }).spec.containers[0]
+      .resources;
+    assert.deepEqual(requests, limits);
+  }
+});

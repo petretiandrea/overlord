@@ -45,7 +45,12 @@ export interface KubernetesBackendOptions {
   /** Stable credentials of the Work (ADR 0010): become the Secret mounted with envFrom. */
   workSecret?: (spec: EnvironmentSpec) => Record<string, string>;
   /** Resources of a Pod whose blueprint does not say (chart `agents.resources`, ADR 0012). */
-  defaults?: { cpus?: string; memory?: string; storage?: Partial<EphemeralStorage> };
+  defaults?: {
+    cpus?: string;
+    cpuLimit?: string;
+    memory?: string;
+    storage?: Partial<EphemeralStorage>;
+  };
   /**
    * The chart generates NetworkPolicies (`networkPolicy.enabled`, ADR 0011). Without them
    * `isolated` cannot be enforced and is refused. Default false.
@@ -345,6 +350,7 @@ export class KubernetesExecutionBackend implements ExecutionBackend {
         fsGroup: this.options.fsGroup,
         network: definition.network,
         cpus: definition.cpus ?? this.options.defaults?.cpus,
+        cpuLimit: this.options.defaults?.cpuLimit,
         memory: definition.memory ?? this.options.defaults?.memory,
         storage: this.options.defaults?.storage,
         secretName: hasSecret ? name : undefined,

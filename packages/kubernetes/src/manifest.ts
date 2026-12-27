@@ -96,6 +96,8 @@ export interface PodSpecInput {
   secretName?: string;
   imagePullSecrets?: readonly string[];
   cpus?: string;
+  /** Burst ceiling: when above `cpus` the Pod may use up to it while the node has idle CPU. */
+  cpuLimit?: string;
   memory?: string;
   /** Sizes of the emptyDir volumes and the log margin; they add up to the ephemeral storage. */
   storage?: Partial<EphemeralStorage>;
@@ -135,15 +137,23 @@ function memoryQuantity(memory: string): string {
   return `${match[1]}${match[2].toLowerCase() === "g" ? "Gi" : "Mi"}`;
 }
 
+/** Millicores of a CPU quantity such as "2", "0.5" or "500m". */
+export function milliCpu(quantity: string): number {
+  return quantity.endsWith("m") ? Number.parseFloat(quantity) : Number.parseFloat(quantity) * 1000;
+}
+
 export function buildPod(input: PodSpecInput): PodManifest {
   const { instance } = input;
   const expires = Date.parse(instance.expiresAt);
   const deadline = Math.max(1, Math.ceil((expires - (input.now ?? Date.now())) / 1000));
   const env = { ...(input.cache ? cacheEnvironment : {}), ...input.env, HOME: "/home/overlord" };
   const storage = { ...defaultStorage, ...input.storage };
-  // Guaranteed QoS: requests equal limits (ADR 0012). Filling the disk evicts only this Pod.
+  // Requests equal limits (Guaranteed QoS, ADR 0012), except for an optional CPU burst ceiling: the Pod is
+  // scheduled and counted against the quota with `cpus` and may use up to `cpuLimit` while the node is idle.
+  // Memory and ephemeral storage stay equal, so filling the disk evicts only this Pod.
+  const cpu = input.cpus || defaultCpus;
   const limits: Record<string, string> = {
-    cpu: input.cpus || defaultCpus,
+    cpu: input.cpuLimit && milliCpu(input.cpuLimit) > milliCpu(cpu) ? input.cpuLimit : cpu,
     memory: memoryQuantity(input.memory || defaultMemory),
     "ephemeral-storage": `${storage.tmpMi + (input.cache ? storage.cacheMi : 0) + storage.marginMi}Mi`,
   };
@@ -201,7 +211,7 @@ export function buildPod(input: PodSpecInput): PodManifest {
           workingDir: "/workspace",
           env: Object.entries(env).map(([name, value]) => ({ name, value })),
           ...(input.secretName ? { envFrom: [{ secretRef: { name: input.secretName } }] } : {}),
-          resources: { requests: { ...limits }, limits },
+          resources: { requests: { ...limits, cpu }, limits },
           securityContext: { allowPrivilegeEscalation: false, capabilities: { drop: ["ALL"] } },
           volumeMounts: mounts,
         },
