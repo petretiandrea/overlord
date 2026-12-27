@@ -314,6 +314,15 @@ let providerHost!: ProviderHost;
         settings.workspaceRetention.archiveAfterMs,
         settings.workspaceRetention.releaseAfterMs,
       ),
+      // A backend is in use when an environment is configured on it, or while it still holds live compute.
+      (backend) =>
+        settings.environments.some((environment) => environment.backend === backend) ||
+        environmentRepository
+          .listEnvironments()
+          .some(
+            (record) =>
+              record.instance.backend === backend && record.instance.state !== "terminated",
+          ),
     );
     const checkouts = new GitCheckouts(
       (executionId, command, signal) => {
