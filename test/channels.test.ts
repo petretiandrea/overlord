@@ -8,9 +8,6 @@ import { createOverlordServer } from "../src/server.js";
 import { fixture } from "./fixtures/engine.js";
 
 const channel = {
-  agentId: "developer",
-  environmentId: "docker",
-  workspaceId: "empty",
   allowedUsers: ["alice", "U123"],
   allowedRepositories: ["acme/backend"],
 };
@@ -22,7 +19,7 @@ test("GitHub issues and Slack mentions start Work only for allowed users", async
     githubWebhookHttp(
       [
         new GitHubIssueIntake(
-          (request) => f.service.create(request),
+          (event) => f.service.ingest(event, event.input),
           () => f.settings.execution,
         ),
       ],
@@ -32,7 +29,7 @@ test("GitHub issues and Slack mentions start Work only for allowed users", async
       signingSecret: "sl",
       botToken: "xoxb-test",
       config: () => f.settings.execution.channels?.slack,
-      create: (request) => f.service.create(request),
+      ingest: (event) => f.service.ingest(event, event.input),
       post: async (_token, _channel, thread, text) => void posted.push(thread + ":" + text),
     }),
   ]);
@@ -110,8 +107,17 @@ test("GitHub issues and Slack mentions start Work only for allowed users", async
       "g3",
       comment("Alice", "/overlord fix the crash"),
     );
-    assert.equal(created.reason, "created");
+    assert.equal(created.reason, "queued");
     const work = f.repository.works.getWork(created.workId)!;
+    assert.equal(work.route.profileId, "alpha", "the Intake rule chose the Team");
+    assert.equal(work.route.ruleId, "github");
+    assert.deepEqual(work.resource, {
+      provider: "github",
+      type: "issue",
+      id: "acme/backend#5",
+      display: "acme/backend#5",
+      title: "Crash",
+    });
     assert.deepEqual(work.route.repositoryHints, ["https://github.com/acme/backend.git"]);
     assert.match(
       f.repository.works.listInputs(work.id)[0].input,
@@ -130,7 +136,19 @@ test("GitHub issues and Slack mentions start Work only for allowed users", async
       sender: { login: "alice", type: "User" },
       issue,
     });
-    assert.equal(labeled.reason, "created");
+    assert.equal(labeled.workId, work.id);
+    // A second comment on the same issue continues the Work, even after it was completed.
+    const stored = f.repository.works.getWork(work.id)!;
+    stored.status = "completed";
+    stored.closedAt = new Date(Date.now() - 1000).toISOString();
+    f.repository.works.saveWorkState(stored);
+    const again = await github("issue_comment", "g5", comment("alice", "/overlord add a test"));
+    assert.equal(again.workId, work.id);
+    assert.notEqual(f.repository.works.getWork(work.id)!.status, "completed");
+    assert.equal(f.repository.works.listInputs(work.id).length, 3, "the redelivery added nothing");
+    // The console's follow-up works on a channel Work too.
+    await f.service.followUp(work.id, "and document it", "console-1");
+    assert.equal(f.repository.works.listInputs(work.id).length, 4);
 
     // Slack: bad signature, stale timestamp, handshake, disallowed and allowed users.
     assert.equal((await slack({ type: "url_verification", challenge: "c" }, false)).status, 401);
@@ -151,11 +169,74 @@ test("GitHub issues and Slack mentions start Work only for allowed users", async
     });
     assert.equal((await (await slack(mention("U999"))).json()).status, "ignored");
     const ok = await (await slack(mention("U123"))).json();
-    assert.equal(ok.status, "created");
+    assert.equal(ok.status, "queued");
     assert.match(f.repository.works.listInputs(ok.workId)[0].input, /^update the docs/);
     assert.deepEqual(posted, ["1.1:Picked up (Work " + ok.workId + ")."]);
+    // Another mention in the thread continues its Work; Slack redelivering it says and adds nothing.
+    const inThread = {
+      ...mention("U123"),
+      event_id: "Ev2",
+      event: { ...mention("U123").event, ts: "2.2", thread_ts: "1.1" },
+    };
+    assert.equal((await (await slack(inThread)).json()).workId, ok.workId);
+    await slack(inThread);
+    assert.equal(posted.length, 2);
+    assert.equal(f.repository.works.listInputs(ok.workId).length, 2);
+    const elsewhere = { ...mention("U123"), event_id: "Ev3" };
+    elsewhere.event.ts = "3.3";
+    assert.notEqual((await (await slack(elsewhere)).json()).workId, ok.workId);
     assert.equal(verifySlackSignature(Buffer.from("x"), "abc", "v0=0", "sl"), false);
     assert.equal(defaultExecutionConfig.channels, undefined);
+  } finally {
+    await server.close();
+    await f.close();
+  }
+});
+
+test("a channel request without an Intake rule is parked, and the thread is told", async () => {
+  const f = await fixture();
+  const posted: string[] = [];
+  await f.configuration.updateRouting(
+    (settings) => void (settings.intakeRules = []),
+    (await f.configuration.load()).revision,
+  );
+  const server = createOverlordServer(f.store, { apiToken: "t" }, [
+    slackHttp({
+      signingSecret: "sl",
+      botToken: "xoxb-test",
+      config: () => ({ allowedUsers: ["U123"] }),
+      ingest: (event) => f.service.ingest(event, event.input),
+      post: async (_token, _channel, _thread, text) => void posted.push(text),
+    }),
+  ]);
+  await new Promise<void>((resolve) => server.server.listen(0, "127.0.0.1", resolve));
+  const address = server.server.address();
+  assert.ok(address && typeof address !== "string");
+  try {
+    const body = JSON.stringify({
+      type: "event_callback",
+      event_id: "Ev1",
+      event: { type: "app_mention", user: "U123", text: "hello", channel: "C1", ts: "1.1" },
+    });
+    const timestamp = String(Math.floor(Date.now() / 1000));
+    const response = await fetch(`http://127.0.0.1:${address.port}/slack/events`, {
+      method: "POST",
+      headers: {
+        "x-slack-request-timestamp": timestamp,
+        "x-slack-signature":
+          "v0=" +
+          createHmac("sha256", "sl")
+            .update("v0:" + timestamp + ":" + body)
+            .digest("hex"),
+      },
+      body,
+    });
+    assert.deepEqual(await response.json(), {
+      status: "ignored",
+      reason: "No intake rule matches the event",
+    });
+    assert.match(posted[0], /^Not started: No intake rule/);
+    assert.equal(f.repository.inbox.countUnroutableEvents(), 1);
   } finally {
     await server.close();
     await f.close();

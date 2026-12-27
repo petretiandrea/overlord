@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { WebhookFilter, WebhookSourceConfig, ScheduleConfig } from "@overlord/core/domain";
-import type { ChannelConfig, OrchestrationConfig, ReplyConfig } from "@overlord/core/domain";
-import { api, type AgentDefinition } from "../api";
+import type { ChannelConfig, ReplyConfig } from "@overlord/core/domain";
+import { api } from "../api";
 import { Badge, Empty, Notice, PageHeader, Panel } from "../components";
 
 interface ProviderStatus {
@@ -140,24 +140,14 @@ function ReplyFields({
 
 export function AutomationPage() {
   const [data, setData] = useState<Automation>();
-  const [agents, setAgents] = useState<AgentDefinition[]>([]);
-  const [environments, setEnvironments] = useState<string[]>([]);
   const [tab, setTab] = useState<Tab>("providers");
   const [error, setError] = useState("");
   const [saved, setSaved] = useState("");
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    void Promise.all([
-      api<Automation>("/automation"),
-      api<AgentDefinition[]>("/agents"),
-      api<{ configuration: OrchestrationConfig }>("/orchestration/configuration"),
-    ])
-      .then(([automation, found, config]) => {
-        setData(automation);
-        setAgents(found.filter((agent) => agent.enabled));
-        setEnvironments(config.configuration.environments.map((env) => env.id));
-      })
+    void api<Automation>("/automation")
+      .then(setData)
       .catch((e) => setError(String(e)));
   }, []);
 
@@ -196,7 +186,7 @@ export function AutomationPage() {
       <PageHeader
         eyebrow="AUTO-START"
         title="Automations"
-        description="What starts a Work on its own and where the reply goes: webhooks, schedules and channels. Each one runs under a Team. Rules for Linear tickets are under Intake rules. Changes take effect immediately, with no restart."
+        description="What starts a Work on its own and where the reply goes: webhooks, schedules and channels. Intake rules choose the Team that runs each one. Changes take effect immediately, with no restart."
       />
       <div className="actions-row" role="tablist">
         {(
@@ -228,8 +218,6 @@ export function AutomationPage() {
       {tab === "webhooks" && (
         <Webhooks
           items={data.webhooks}
-          agents={agents}
-          environments={environments}
           busy={busy}
           onSave={(webhooks, message) => save({ webhooks }, message)}
         />
@@ -237,8 +225,6 @@ export function AutomationPage() {
       {tab === "schedules" && (
         <Schedules
           items={data.schedules}
-          agents={agents}
-          environments={environments}
           busy={busy}
           statuses={data.providers.find((p) => p.id === "schedules")?.activity ?? []}
           onSave={(schedules, message) => save({ schedules }, message)}
@@ -247,8 +233,6 @@ export function AutomationPage() {
       {tab === "channels" && (
         <Channels
           channels={data.channels}
-          agents={agents}
-          environments={environments}
           busy={busy}
           onSave={(channels) => save({ channels }, "Channels saved.")}
         />
@@ -296,109 +280,20 @@ function Providers({ providers }: { providers: ProviderStatus[] }) {
   );
 }
 
-interface Pickers {
-  agents: AgentDefinition[];
-  environments: string[];
-  busy: boolean;
-}
-
-function Pickers({
-  agentId,
-  environmentId,
-  profileId,
-  agents,
-  environments,
-  onChange,
-}: {
-  agentId: string;
-  environmentId: string;
-  profileId?: string;
-  agents: AgentDefinition[];
-  environments: string[];
-  onChange: (change: { agentId?: string; environmentId?: string; profileId?: string }) => void;
-}) {
-  const [profiles, setProfiles] = useState<
-    { id: string; name: string; coordinator: string; defaultEnvironment: string }[]
-  >([]);
-  useEffect(() => {
-    void api<{ configuration: OrchestrationConfig }>("/orchestration/configuration")
-      .then((value) => setProfiles(value.configuration.profiles))
-      .catch(() => setProfiles([]));
-  }, []);
-  return (
-    <>
-      <label>
-        Team
-        <select
-          value={profileId ?? ""}
-          onChange={(e) => {
-            const next = profiles.find((entry) => entry.id === e.target.value);
-            onChange(
-              next
-                ? {
-                    profileId: next.id,
-                    agentId: next.coordinator,
-                    environmentId: next.defaultEnvironment,
-                  }
-                : { profileId: undefined },
-            );
-          }}
-        >
-          <option value="">None: one agent, default approvals</option>
-          {profiles.map((profile) => (
-            <option key={profile.id} value={profile.id}>
-              {profile.name}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label>
-        Agent
-        <select required value={agentId} onChange={(e) => onChange({ agentId: e.target.value })}>
-          <option value="">Choose…</option>
-          {agents.map((agent) => (
-            <option key={agent.id} value={agent.id}>
-              {agent.name}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label>
-        Environment
-        <select
-          required
-          value={environmentId}
-          onChange={(e) => onChange({ environmentId: e.target.value })}
-        >
-          <option value="">Choose…</option>
-          {environments.map((id) => (
-            <option key={id} value={id}>
-              {id}
-            </option>
-          ))}
-        </select>
-      </label>
-    </>
-  );
-}
-
 const blankWebhook = (): WebhookSourceConfig => ({
   id: "",
   secretEnv: "",
   signatureHeader: "x-signature-256",
   filters: [],
   template: "",
-  agentId: "",
-  environmentId: "",
 });
 
 function Webhooks({
   items,
-  agents,
-  environments,
   busy,
   onSave,
-}: Pickers & {
+}: {
+  busy: boolean;
   items: WebhookSourceConfig[];
   onSave: (items: WebhookSourceConfig[], message: string) => Promise<void>;
 }) {
@@ -457,6 +352,7 @@ function Webhooks({
             events: form.events?.length ? form.events : undefined,
             eventPath: form.eventPath || undefined,
             idempotencyPath: form.idempotencyPath || undefined,
+            resourcePath: form.resourcePath || undefined,
             timestampPath: form.timestampPath || undefined,
             toleranceSeconds: form.timestampPath ? form.toleranceSeconds : undefined,
           };
@@ -515,6 +411,13 @@ function Webhooks({
           <textarea value={filters} onChange={(e) => setFilters(e.target.value)} />
         </label>
         <label>
+          Resource path (deliveries with the same value continue one Work; empty = one Work each)
+          <input
+            value={form.resourcePath ?? ""}
+            onChange={(e) => setForm({ ...form, resourcePath: e.target.value })}
+          />
+        </label>
+        <label>
           Task (use <code>{"{{path.in.payload}}"}</code>)
           <textarea
             required
@@ -548,14 +451,6 @@ function Webhooks({
             />
           </label>
         )}
-        <Pickers
-          agentId={form.agentId}
-          environmentId={form.environmentId}
-          profileId={form.profileId}
-          agents={agents}
-          environments={environments}
-          onChange={(change) => setForm({ ...form, ...change })}
-        />
         <ReplyFields value={form.reply} onChange={(reply) => setForm({ ...form, reply })} />
         <div className="actions-row">
           <button className="button button-primary" disabled={busy}>
@@ -592,18 +487,15 @@ const blankSchedule = (): ScheduleConfig => ({
   cron: "0 9 * * 1",
   prompt: "",
   enabled: true,
-  agentId: "",
-  environmentId: "",
 });
 
 function Schedules({
   items,
-  agents,
-  environments,
   busy,
   statuses,
   onSave,
-}: Pickers & {
+}: {
+  busy: boolean;
   items: ScheduleConfig[];
   statuses: ProviderStatus["activity"];
   onSave: (items: ScheduleConfig[], message: string) => Promise<void>;
@@ -697,14 +589,6 @@ function Schedules({
             }
           />
         </label>
-        <Pickers
-          agentId={form.agentId}
-          environmentId={form.environmentId}
-          profileId={form.profileId}
-          agents={agents}
-          environments={environments}
-          onChange={(change) => setForm({ ...form, ...change })}
-        />
         <ReplyFields value={form.reply} onChange={(reply) => setForm({ ...form, reply })} />
         <label>
           <input
@@ -744,19 +628,16 @@ function Schedules({
 }
 
 const blankChannel = (): ChannelConfig => ({
-  agentId: "",
-  environmentId: "",
   allowedUsers: [],
   reply: true,
 });
 
 function Channels({
   channels,
-  agents,
-  environments,
   busy,
   onSave,
-}: Pickers & {
+}: {
+  busy: boolean;
   channels: Automation["channels"];
   onSave: (channels: Automation["channels"]) => Promise<void>;
 }) {
@@ -777,14 +658,6 @@ function Channels({
         </label>
         {channel && (
           <div className="form-grid">
-            <Pickers
-              agentId={channel.agentId}
-              environmentId={channel.environmentId}
-              profileId={channel.profileId}
-              agents={agents}
-              environments={environments}
-              onChange={(change) => set(name, { ...channel, ...change })}
-            />
             <label>
               {users} (one per line; empty = nobody can start Works)
               <textarea

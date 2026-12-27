@@ -24,6 +24,7 @@ const path = (value: string) => encodeURIComponent(value);
 const ENVIRONMENTS_PAGE = 50;
 export function OrchestrationPage({ view }: { view: "profiles" | "rules" | "environments" }) {
   const [catalog, setCatalog] = useState<Envelope>();
+  const [channels, setChannels] = useState<{ id: string; label: string }[]>([]);
   const [works, setWorks] = useState<Work[]>([]);
   const [environments, setEnvironments] = useState<EnvironmentRecord[]>([]);
   const [environmentCount, setEnvironmentCount] = useState(ENVIRONMENTS_PAGE);
@@ -44,6 +45,23 @@ export function OrchestrationPage({ view }: { view: "profiles" | "rules" | "envi
     setCatalog(next);
     setWorks(rows.items);
     setUnassigned(pending.items);
+    if (view === "rules") {
+      // The entry channels are integrations too, though none is saved in the settings.
+      const automation = await api<{ webhooks: { id: string }[]; schedules: { id: string }[] }>(
+        "/automation",
+      );
+      setChannels([
+        { id: "github", label: "GitHub issues" },
+        { id: "slack", label: "Slack mentions" },
+        { id: "webhook", label: "Every webhook" },
+        ...automation.webhooks.map(({ id }) => ({ id: "webhook:" + id, label: "Webhook " + id })),
+        { id: "schedule", label: "Every schedule" },
+        ...automation.schedules.map(({ id }) => ({
+          id: "schedule:" + id,
+          label: "Schedule " + id,
+        })),
+      ]);
+    }
     const optional = async <T,>(url: string, count?: number) => {
       try {
         return await list<T>(url, count);
@@ -196,6 +214,7 @@ export function OrchestrationPage({ view }: { view: "profiles" | "rules" | "envi
                     id: entry.id,
                     label: entry.id,
                   })),
+                  ...channels,
                 ]}
                 onSaved={refresh}
               />

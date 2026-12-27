@@ -94,7 +94,7 @@ export function githubProvider(
                     plans: host.plans,
                     maxCorrections: (work) => host.maxCorrections?.(work),
                   }),
-                  new GitHubIssueIntake(host.createWork, host.execution),
+                  new GitHubIssueIntake(host.ingest, host.execution),
                 ],
                 secret,
               ),
@@ -142,7 +142,7 @@ export function slackProvider(): Provider {
         signingSecret,
         botToken: host.secret("SLACK_BOT_TOKEN"),
         config: () => host.execution().channels?.slack,
-        create: host.createWork,
+        ingest: host.ingest,
       });
     },
   };
@@ -176,7 +176,7 @@ export function webhookProvider(): Provider {
       webhookSourcesHttp({
         sources: () => host.execution().webhooks ?? [],
         secret: host.secret,
-        create: host.createWork,
+        ingest: host.ingest,
         onDelivery: (id, result) => void seen.set(id, { at: new Date().toISOString(), result }),
       }),
   };
@@ -205,7 +205,7 @@ export function scheduleProvider(): Provider {
       };
     },
     start: (host) => {
-      poller = new SchedulePoller(() => host.execution().schedules ?? [], host.createWork);
+      poller = new SchedulePoller(() => host.execution().schedules ?? [], host.ingest);
       return poller.start();
     },
   };

@@ -101,24 +101,39 @@ An agent's `agentSelection` is `{ provider, ...settings }`, validated against th
 
 ## Entry channels
 
-Configuration in `execution.channels`; an empty `allowedUsers` denies everyone.
+Configuration in `execution.channels`; an empty `allowedUsers` denies everyone. A channel holds only who may ask
+and whether the answer goes back to them (`reply`, default true).
 
 ```json
 "channels": {
-  "github": { "agentId": "developer", "environmentId": "docker", "allowedUsers": ["alice"],
-              "allowedRepositories": ["acme/backend"] },
-  "slack":  { "agentId": "developer", "environmentId": "docker", "allowedUsers": ["U0123ABCD"] }
+  "github": { "allowedUsers": ["alice"], "allowedRepositories": ["acme/backend"] },
+  "slack":  { "allowedUsers": ["U0123ABCD"] }
 }
 ```
 
 - **GitHub issue**: a `/overlord <request>` comment on an issue (not on a PR) or the `overlord`
-  label starts a Work with the issue's title and text; it uses the same webhook as above. The
-  result is reported by the agent with `gh issue comment`.
-- **Slack**: `SLACK_SIGNING_SECRET` (required) and `SLACK_BOT_TOKEN` (optional, for the
-  acknowledgement reply). Events API → `https://<host>/slack/events`, event `app_mention`. The signature and the
-  5-minute window are verified. Overlord replies only with "Request received"; the final
-  result is **not** yet published to Slack.
-- Every event has an idempotency key: redeliveries do not duplicate Works.
+  label; it uses the same webhook as above. One issue is one Work.
+- **Slack**: `SLACK_SIGNING_SECRET` (required) and `SLACK_BOT_TOKEN` (optional, for the acknowledgement and the
+  answer in the thread). Events API → `https://<host>/slack/events`, event `app_mention`. The signature and the
+  5-minute window are verified. One thread is one Work.
+- A later request on the same issue or thread continues its Work, reopening it if it was closed.
+- Every delivery has an idempotency key: redeliveries add nothing.
+
+### Which Team runs a request
+
+Every channel, webhook and schedule is routed by [Intake rules](adr/0017-profilo-e-regola-di-ingresso.md), like
+Linear. Without a matching rule nothing starts: the request is listed under Intake rules, from where it can be
+reprocessed.
+
+| Source        | `integrationId`                        | Attributes a rule can match              | Resource (one Work each)             |
+| ------------- | ---------------------------------------- | ---------------------------------------- | ------------------------------------ |
+| GitHub issue  | `github`                                 | `repository` (lower-cased `owner/name`)    | the issue                            |
+| Slack mention | `slack`                                  | `channel` (channel id)                    | the thread                           |
+| Webhook       | `webhook:<id>`, or `webhook` for all     | `source`, `event` (when `eventPath` is set) | `resourcePath`, else each delivery   |
+| Schedule      | `schedule:<id>`, or `schedule` for all   | `schedule`                                 | each run                             |
+
+`trigger` (`github.issue`, `slack.mention`, `webhook`, `schedule`) is an attribute of all of them.
+`POST /work` uses no rule: it names the Team (`profileId`), agent and environment itself.
 
 ## Controller settings (admin token)
 

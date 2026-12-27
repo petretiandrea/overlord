@@ -95,6 +95,10 @@
     "./adapters/git-checkouts": {
       "types": "./dist/adapters/git-checkouts.d.ts",
       "default": "./dist/adapters/git-checkouts.js"
+    },
+    "./adapters/sqlite-schema": {
+      "types": "./dist/adapters/sqlite-schema.d.ts",
+      "default": "./dist/adapters/sqlite-schema.js"
     }
   },
   "dependencies": {

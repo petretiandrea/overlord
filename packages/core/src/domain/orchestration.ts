@@ -23,6 +23,13 @@ export interface TriggerEvent {
   context: Readonly<Record<string, string>>;
   input: string;
   intent?: "input" | "cancel" | "reopen";
+  /** Repositories the request itself names; added to those of the Intake rule when the Work is routed. */
+  repositoryHints?: readonly string[];
+  /**
+   * Set by a channel that answers on its own destination: the Work posts the result there, or nowhere when
+   * null, and never comments on its resource. Absent leaves the Profile and the integration to decide.
+   */
+  reply?: WorkReply | null;
 }
 
 export interface AgentDefinition {
@@ -219,14 +226,21 @@ export class DeterministicRoutingPolicy implements RoutingPolicy {
   resolve(event: TriggerEvent, config: OrchestrationConfig): RouteDecision {
     const decision = resolveIntake(event, config.intakeRules, config.profiles);
     if (decision.outcome !== "routed") return decision;
-    return snapshotProfile(
+    const routed = snapshotProfile(
       decision.profile,
       config,
       decision.reason,
       decision.rule,
       config.integrations.find((integration) => integration.id === event.integrationId)
         ?.answerInPlace,
+      [...(decision.rule.repositoryHints ?? []), ...(event.repositoryHints ?? [])],
     );
+    if (routed.outcome === "routed" && event.reply !== undefined)
+      routed.route.policies.postExecution = structuredClone({
+        comment: false,
+        ...(event.reply && { reply: event.reply }),
+      });
+    return routed;
   }
 }
 

@@ -82,7 +82,7 @@ const CONCEPTS: Record<string, Concept> = {
     name: "Trigger",
     what: "What starts a Work on its own: Linear, webhooks, schedules.",
     detail:
-      "Intake rules decide which Linear events start a Work and with which Team. Signed webhooks and schedules start Works too. Without a trigger you start Works by hand.",
+      "Intake rules decide which requests (Linear, GitHub issues, Slack, webhooks, schedules) start a Work and with which Team. Without a trigger you start Works by hand.",
     hits: [0],
     why: "A trigger turns an event into a Work, under a Team.",
     href: "/app/settings?tab=triggers",

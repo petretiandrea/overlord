@@ -63,11 +63,11 @@ _Avoid_: lock, mutex
 ## Work
 
 **Work**:
-The stable unit of work tied to one external resource (an issue or a project comment thread, or a manual start); it keeps its files and context across turns.
+The stable unit of work tied to one external resource (an issue, a chat thread or a project comment thread, or a manual start); it keeps its files and context across turns.
 _Avoid_: job, task
 
 **TriggerEvent**:
-The normalised form of anything that asks Overlord to act: a tracker webhook, a console start, a schedule, a PR follow-up.
+The normalised form of anything that asks Overlord to act: a tracker webhook, a chat mention, a console start, a schedule, a PR follow-up.
 _Avoid_: webhook, message
 
 **Task**:

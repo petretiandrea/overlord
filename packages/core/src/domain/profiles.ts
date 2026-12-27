@@ -303,7 +303,7 @@ export type IntakeDecision =
  * A rule names an integration exactly (`linear:<workspace id>`) or a whole provider (`linear`, every workspace
  * of it). Events carry the exact one, so a provider name without the workspace must still match.
  */
-const integrationMatches = (ruleIntegration: string, eventIntegration: string) =>
+export const integrationMatches = (ruleIntegration: string, eventIntegration: string) =>
   ruleIntegration === eventIntegration || eventIntegration.startsWith(ruleIntegration + ":");
 
 const specificity = (rule: IntakeRule) => (rule.match.project ? 2 : rule.match.team ? 1 : 0);
@@ -427,7 +427,9 @@ export function snapshotProfile(
       workspace,
       environment,
       policies,
-      repositoryHints: rule?.repositoryHints ?? [],
+      repositoryHints: [
+        ...new Map(repositories.map((entry) => [repositoryName(entry), entry])).values(),
+      ],
       reason,
     }),
   };

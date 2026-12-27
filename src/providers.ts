@@ -3,7 +3,7 @@ import type { PullRequestStores } from "./pr-follow.js";
 import type { ExecutionConfig, Work } from "@overlord/core/domain";
 import type { SqliteTaskRepository } from "@overlord/core/adapters/sqlite-tasks";
 import type { ApprovalRequest } from "./approval-commands.js";
-import type { CreateWork } from "./channels.js";
+import type { Ingest } from "./channel-events.js";
 import type { HttpExtension } from "./server.js";
 import type { UnifiedWorkService } from "./unified-work.js";
 
@@ -27,8 +27,8 @@ export interface ProviderStatus {
 export interface ProviderHost {
   /** Active execution policy (re-read on every call so edits apply without restart). */
   execution(): ExecutionConfig;
-  /** Starts a Work (a new conversation) from an external event. */
-  createWork: CreateWork;
+  /** Routes an external request: it starts a Work, or continues the one of its resource. */
+  ingest: Ingest;
   /** The Work service, for providers that map their own events onto Work (e.g. Linear). */
   work(): UnifiedWorkService;
   /** Adds a turn to an existing Work. */

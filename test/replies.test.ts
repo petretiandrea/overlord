@@ -6,6 +6,7 @@ import {
   defaultExecutionConfig,
   type ExternalAction,
   type ScheduledExecution,
+  type TriggerEvent,
   type Work,
 } from "@overlord/core/domain";
 import { GitHubIssueReplyPublisher } from "@overlord/github";
@@ -151,16 +152,16 @@ test("GitHub replies are idempotent through a hidden marker", async () => {
 });
 
 test("a GitHub issue request replies on the issue unless the channel turns it off", async () => {
-  const created: { reply?: unknown; prompt: string }[] = [];
+  const created: TriggerEvent[] = [];
   const intake = (reply?: boolean) =>
     new GitHubIssueIntake(
-      async (request) => {
-        created.push(request);
-        return { id: "w" };
+      async (event) => {
+        created.push(event);
+        return { duplicate: false, record: { event, status: "routed", workId: "w", reason: "" } };
       },
       () => ({
         ...defaultExecutionConfig,
-        channels: { github: { agentId: "a", environmentId: "e", allowedUsers: ["alice"], reply } },
+        channels: { github: { allowedUsers: ["alice"], reply } },
       }),
     );
   const payload = {
@@ -173,9 +174,9 @@ test("a GitHub issue request replies on the issue unless the channel turns it of
   await intake().handle("issue_comment", "d1", payload);
   await intake(false).handle("issue_comment", "d2", payload);
   assert.deepEqual(created[0].reply, githubReply("acme/api", 7));
-  assert.equal(created[1].reply, undefined);
+  assert.equal(created[1].reply, null);
   assert.match(
-    created[1].prompt,
+    created[1].input,
     /gh issue comment/,
     "without auto reply the agent is told to comment",
   );

@@ -164,7 +164,7 @@ let providerHost!: ProviderHost;
     };
     providerHost = {
       execution: () => activeSettings.execution,
-      createWork: (request) => work.create(request),
+      ingest: (event) => work.ingest(event, event.input),
       followUp: (id, prompt, key) => work.followUp(id, prompt, key),
       work: () => work,
       stores,

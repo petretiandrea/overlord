@@ -7,6 +7,8 @@ import { test, type TestContext } from "node:test";
 import Database from "better-sqlite3";
 import { AgentStore } from "@overlord/core";
 import { migrate, type Migration } from "@overlord/core/adapters/sqlite-migrations";
+import { EXECUTION_MIGRATIONS } from "@overlord/core/adapters/sqlite-schema";
+import { validateProfile } from "@overlord/core/domain";
 import { SqliteTaskRepository } from "@overlord/core/adapters/sqlite-tasks";
 import { LinearStore } from "@overlord/linear";
 
@@ -75,7 +77,7 @@ test("an unversioned execution database is upgraded without losing data", async 
   plans.close();
 
   const after = inspect(path);
-  assert.equal(after.version, 2);
+  assert.equal(after.version, 3);
   assert.deepEqual(
     before.objects.filter((name) => !after.objects.includes(name)),
     [],
@@ -106,6 +108,62 @@ test("an unversioned Linear state database is upgraded without losing data", asy
     version: 2,
     objects: [...before.objects, "linear_webhook_inbox_pending"].sort(),
   });
+});
+
+test("saved channels, webhooks and schedules keep running through Teams and Intake rules", async (t) => {
+  const path = join(await temporary(t), "execution.db");
+  const [baseline, liveQueries] = EXECUTION_MIGRATIONS;
+  const db = new Database(path);
+  t.after(() => db.close());
+  migrate(db, [baseline, liveQueries]);
+  const route = { agentId: "developer", environmentId: "go" };
+  const preset = {
+    id: "backend",
+    version: 2,
+    name: "Backend",
+    autonomy: { pr: "ask" },
+    allowedAgents: ["reviewer"],
+    coordinator: "developer",
+    defaultEnvironment: "go",
+  };
+  db.prepare("INSERT INTO orchestration_profiles VALUES ('backend', 2, ?)").run(
+    JSON.stringify(preset),
+  );
+  db.prepare("INSERT INTO settings_sections VALUES ('execution', 1, ?, '')").run(
+    JSON.stringify({
+      maxFollowUps: 7,
+      channels: { github: { ...route, allowedUsers: ["alice"] }, slack: { ...route } },
+      webhooks: [{ id: "sentry", ...route, environmentId: "python", workspaceId: "empty" }],
+      schedules: [{ id: "weekly", ...route, profileId: "backend" }],
+    }),
+  );
+
+  migrate(db, EXECUTION_MIGRATIONS);
+
+  const records = (table: string) =>
+    (db.prepare(`SELECT record FROM ${table} ORDER BY id, version`).pluck().all() as string[]).map(
+      (record) => JSON.parse(record) as Record<string, unknown>,
+    );
+  assert.deepEqual(
+    records("orchestration_intake_rules").map((rule) => [rule.integrationId, rule.profileId]),
+    [
+      ["github", "intake-github"],
+      ["schedule:weekly", "backend"],
+      ["slack", "intake-github"],
+      ["webhook:sentry", "intake-webhook-sentry"],
+    ].sort((a, b) => a[0].localeCompare(b[0])),
+  );
+  const teams = records("orchestration_profiles");
+  assert.deepEqual(teams[0], preset, "a Team that already says the same is used as it is");
+  const webhook = teams.find((team) => team.id === "intake-webhook-sentry")!;
+  assert.equal(validateProfile(webhook).defaultEnvironment, "python");
+  assert.equal(webhook.maxFeedbackCorrections, 7);
+  const saved = db
+    .prepare("SELECT value FROM settings_sections WHERE section='execution'")
+    .pluck()
+    .get() as string;
+  assert.doesNotMatch(saved, /agentId|environmentId|workspaceId|profileId/);
+  assert.match(saved, /alice/);
 });
 
 const create: Migration = (db) => db.exec("CREATE TABLE notes (id TEXT)");

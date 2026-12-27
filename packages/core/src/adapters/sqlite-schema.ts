@@ -183,5 +183,92 @@ const liveQueries: Migration = (db) => {
   }
 };
 
+/**
+ * Version 3: channels, webhooks and schedules stop naming an agent and environment, and are routed by Intake
+ * rules. What each saved source named becomes a Team and a rule, so it keeps running the same way.
+ */
+const channelRouting: Migration = (db) => {
+  const stored = db
+    .prepare("SELECT value FROM settings_sections WHERE section='execution'")
+    .pluck()
+    .get() as string | undefined;
+  if (!stored) return;
+  type Source = Record<string, unknown> & { id?: string };
+  const execution = JSON.parse(stored) as {
+    maxFollowUps?: number;
+    channels?: { github?: Source; slack?: Source };
+    webhooks?: Source[];
+    schedules?: Source[];
+  };
+  const latest = (table: string, id: string) => {
+    const record = db
+      .prepare(`SELECT record FROM ${table} WHERE id=? ORDER BY version DESC LIMIT 1`)
+      .pluck()
+      .get(id) as string | undefined;
+    return record ? (JSON.parse(record) as Record<string, unknown>) : undefined;
+  };
+  const insert = (table: string, record: { id: string; version: number }) =>
+    db
+      .prepare(`INSERT INTO ${table}(id,version,record) VALUES (?,?,?)`)
+      .run(record.id, record.version, JSON.stringify(record));
+  const freeId = (table: string, base: string) => {
+    let id = base;
+    for (let n = 2; latest(table, id); n++) id = `${base}-${n}`;
+    return id;
+  };
+  const teams = new Map<string, string>();
+  const adopt = (source: Source, name: string, integrationId: string) => {
+    const { agentId, environmentId, profileId } = source;
+    delete source.agentId;
+    delete source.environmentId;
+    delete source.workspaceId;
+    delete source.profileId;
+    if (typeof agentId !== "string" || typeof environmentId !== "string") return;
+    const preset =
+      typeof profileId === "string" ? latest("orchestration_profiles", profileId) : undefined;
+    const key = JSON.stringify([preset?.id, agentId, environmentId]);
+    let team = teams.get(key);
+    if (!team) {
+      if (preset?.coordinator === agentId && preset.defaultEnvironment === environmentId)
+        team = preset.id as string;
+      else {
+        team = freeId("orchestration_profiles", `intake-${name}`);
+        insert("orchestration_profiles", {
+          autonomy: {},
+          allowedAgents: [],
+          ...(execution.maxFollowUps !== undefined && {
+            maxFeedbackCorrections: execution.maxFollowUps,
+          }),
+          ...preset,
+          id: team,
+          version: 1,
+          name: `Intake: ${name}`,
+          coordinator: agentId,
+          defaultEnvironment: environmentId,
+        } as { id: string; version: number });
+      }
+      teams.set(key, team);
+    }
+    insert("orchestration_intake_rules", {
+      id: freeId("orchestration_intake_rules", name),
+      version: 1,
+      enabled: true,
+      integrationId,
+      match: {},
+      priority: 0,
+      profileId: team,
+    } as { id: string; version: number });
+  };
+  if (execution.channels?.github) adopt(execution.channels.github, "github", "github");
+  if (execution.channels?.slack) adopt(execution.channels.slack, "slack", "slack");
+  for (const source of execution.webhooks ?? [])
+    adopt(source, `webhook-${source.id}`, `webhook:${source.id}`);
+  for (const source of execution.schedules ?? [])
+    adopt(source, `schedule-${source.id}`, `schedule:${source.id}`);
+  db.prepare("UPDATE settings_sections SET value=? WHERE section='execution'").run(
+    JSON.stringify(execution),
+  );
+};
+
 /** Schema of `execution.db`, shared by every store that opens it. */
-export const EXECUTION_MIGRATIONS: readonly Migration[] = [baseline, liveQueries];
+export const EXECUTION_MIGRATIONS: readonly Migration[] = [baseline, liveQueries, channelRouting];
