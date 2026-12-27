@@ -157,12 +157,21 @@ test("Codex streams public progress, excludes reasoning/tool data and forwards n
     },
     {
       type: "item.started",
-      item: { id: "tool", type: "command_execution", command: "secret command" },
+      item: {
+        id: "tool",
+        type: "command_execution",
+        command: "API_KEY=abc123 npm test runtime-secret-token",
+      },
     },
     {
       type: "item.completed",
       item: { id: "tool", type: "command_execution", aggregated_output: "secret result" },
     },
+    {
+      type: "item.started",
+      item: { id: "mcp", type: "mcp_tool_call", server: "linear", tool: "get_issue" },
+    },
+    { type: "item.started", item: { id: "other", type: "file_change" } },
     { type: "item.completed", item: { id: "final", type: "agent_message", text: "Done" } },
     { type: "turn.completed" },
   ]);
@@ -178,7 +187,20 @@ test("Codex streams public progress, excludes reasoning/tool data and forwards n
   assert.equal(activity.filter((event) => event.kind === "message" && !event.forward).length, 2);
   assert.doesNotMatch(
     JSON.stringify(activity),
-    /Private reasoning|secret command|secret result|runtime-secret-token/,
+    /Private reasoning|abc123|secret result|runtime-secret-token/,
+  );
+  // This backend reports lines both as they come and in its final output, hence the first three.
+  assert.deepEqual(
+    activity
+      .flatMap((event) =>
+        event.kind === "tool" && event.status === "running" ? [[event.label, event.detail]] : [],
+      )
+      .slice(0, 3),
+    [
+      ["Terminal", "API_KEY=[REDACTED] npm test [REDACTED]"],
+      ["Connected tool", "linear.get_issue"],
+      ["Agent tool", undefined],
+    ],
   );
 });
 

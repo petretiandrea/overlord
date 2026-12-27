@@ -124,6 +124,40 @@ test("Claude Code runtime runs a turn, reports activity, stores handle and redac
   );
 });
 
+test("Claude Code runtime says what a tool works on, without secrets", async () => {
+  const uses: [string, object | undefined][] = [
+    ["Bash", { command: `npm test\n  --token=abc123 ${token}` }],
+    ["Read", { file_path: `/workspace/${"deep/".repeat(40)}a.ts` }],
+    ["Edit", { file_path: "src/b.ts" }],
+    ["Write", { file_path: "src/c.ts" }],
+    ["mcp__linear__get_issue", { id: "SBR-1" }],
+    ["Grep", { pattern: "x" }],
+    ["Bash", undefined],
+  ];
+  const activity: RuntimeActivity[] = [];
+  await runtime([
+    {
+      type: "assistant",
+      message: {
+        id: "m1",
+        content: uses.map(([name, input], i) => ({ type: "tool_use", id: `t${i}`, name, input })),
+      },
+    },
+    happy.at(-1)!,
+  ]).start(request(), signal(), (entry) => activity.push(entry));
+  const details = activity.map((entry) => (entry.kind === "tool" ? entry.detail : null));
+  assert.equal(details[0], "npm test --token=[REDACTED] [REDACTED]");
+  assert.equal(details[1]!.length, 120);
+  assert.ok(details[1]!.startsWith("…") && details[1]!.endsWith("/a.ts"));
+  assert.deepEqual(details.slice(2), [
+    "src/b.ts",
+    "src/c.ts",
+    "mcp__linear__get_issue",
+    undefined,
+    undefined,
+  ]);
+});
+
 test("Claude Code runtime resumes native sessions and maps missing sessions to SessionUnavailable", async () => {
   const resumed = request();
   resumed.session.handle = { namespace: "claude", value: sessionValue };

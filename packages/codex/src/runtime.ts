@@ -10,6 +10,7 @@ import {
   type AgentRunResult,
   type AgentRuntime,
   type Command,
+  toolDetail,
 } from "@overlord/core/application";
 import { EnvironmentError, ExecutionFailure, SessionUnavailable } from "@overlord/core/domain";
 import type { RuntimeActivity } from "@overlord/core/domain";
@@ -382,7 +383,16 @@ export class CodexRuntime implements AgentRuntime {
           pendingMessage = undefined;
           if (typeof event.summary === "string") output = event.summary;
         }
-        const item = event.item as { id?: string; type?: string; text?: string } | undefined;
+        const item = event.item as
+          | {
+              id?: string;
+              type?: string;
+              text?: string;
+              command?: unknown;
+              server?: unknown;
+              tool?: unknown;
+            }
+          | undefined;
         if (
           item?.type &&
           !["agent_message", "reasoning"].includes(item.type) &&
@@ -398,6 +408,14 @@ export class CodexRuntime implements AgentRuntime {
                 : item.type === "mcp_tool_call"
                   ? "Connected tool"
                   : "Agent tool",
+            detail: toolDetail(
+              item.type === "command_execution"
+                ? item.command
+                : item.type === "mcp_tool_call" && typeof item.tool === "string"
+                  ? [item.server, item.tool].filter((part) => typeof part === "string").join(".")
+                  : undefined,
+              secrets,
+            ),
             status: event.type === "item.started" ? "running" : "completed",
           });
         }
