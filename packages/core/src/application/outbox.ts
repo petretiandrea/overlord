@@ -43,7 +43,10 @@ export interface OutboxStores {
   uow: UnitOfWork;
   works: Pick<WorkRepository, "getWork">;
   executions: Pick<ExecutionRepository, "getExecution">;
-  outbox: Pick<OutboxRepository, "listOutbox" | "saveOutbox" | "renewOutbox" | "withOutboxClaim">;
+  outbox: Pick<
+    OutboxRepository,
+    "listOutbox" | "listOutboxByStatus" | "saveOutbox" | "renewOutbox" | "withOutboxClaim"
+  >;
 }
 
 export interface OutboxDeps {
@@ -206,13 +209,8 @@ export class OutboxDelivery {
   /** A record that cannot be recovered is reported and does not stop the others. */
   recover(failed: (record: OutboxRecord, error: unknown) => void): void {
     this.stores.uow.transaction(() => {
-      for (const record of this.stores.outbox.listOutbox()) {
-        if (
-          record.status !== "sending" ||
-          !record.lease ||
-          Date.parse(record.lease.expiresAt) > this.clock()
-        )
-          continue;
+      for (const record of this.stores.outbox.listOutboxByStatus("sending")) {
+        if (!record.lease || Date.parse(record.lease.expiresAt) > this.clock()) continue;
         try {
           const safe =
             this.publishers.get(record.action.integrationId)?.deliveryGuarantee === "idempotent";

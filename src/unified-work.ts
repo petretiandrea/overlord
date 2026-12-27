@@ -1,3 +1,4 @@
+import { pageRequest, sendPage, workStatuses } from "./pagination.js";
 import { createHash, randomUUID } from "node:crypto";
 import express from "express";
 import { z } from "zod";
@@ -21,7 +22,6 @@ import {
   sumUsage,
   EnvironmentError,
   repositoryName,
-  type InboundEventRecord,
   type IntakeRule,
   type Profile,
   type TriggerEvent,
@@ -69,10 +69,10 @@ export type ToolchainDetector = (repositories: string[]) => Promise<DetectedTool
 /** Intake, manual Works and the console's read side. */
 export type UnifiedWorkStores = IngestionStores &
   StopWorkStores & {
-    works: Pick<WorkRepository, "getWork" | "listWorks" | "listInputs">;
+    works: Pick<WorkRepository, "getWork" | "pageWorks" | "listInputs">;
     sessions: Pick<SessionRepository, "getExecutionSession">;
-    inbox: Pick<InboxRepository, "savePayload" | "listEvents">;
-    executions: Pick<ExecutionRepository, "listExecutions">;
+    inbox: Pick<InboxRepository, "savePayload" | "getEvent" | "pageUnassignedEvents">;
+    executions: Pick<ExecutionRepository, "listExecutions" | "usageByAgent">;
     outbox: Pick<OutboxRepository, "listOutbox">;
   };
 
@@ -326,24 +326,12 @@ export function unifiedWorkHttp(
   const router = express.Router();
   // Reprocessing a request that still has no rule records it again, so the same ticket can appear many times:
   // the list shows the newest record of each resource.
-  router.get("/routing/unassigned", (_request, response) => {
-    const newest = new Map<string, InboundEventRecord>();
-    for (const record of service.stores.inbox.listEvents()) {
-      if (
-        record.status !== "unroutable" ||
-        service.stores.works.findWork(record.event.integrationId, record.event.resource)
-      )
-        continue;
-      const key = JSON.stringify([record.event.integrationId, record.event.resource]);
-      const seen = newest.get(key);
-      if (!seen || seen.event.receivedAt <= record.event.receivedAt) newest.set(key, record);
-    }
-    response.json([...newest.values()]);
+  router.get("/routing/unassigned", (request, response) => {
+    const page = service.stores.inbox.pageUnassignedEvents(pageRequest(request.query));
+    sendPage(response, page, page.items);
   });
   router.post("/routing/events/:id/retry", async (request, response) => {
-    const record = service.stores.inbox
-      .listEvents()
-      .find((entry) => entry.event.id === String(request.params.id));
+    const record = service.stores.inbox.getEvent(String(request.params.id));
     if (!record || record.status !== "unroutable")
       throw new EnvironmentError("not_found", "Request not found among entries without a rule");
     const existing = service.stores.works.findWork(
@@ -367,67 +355,56 @@ export function unifiedWorkHttp(
       throw new EnvironmentError("conflict", result.record.reason);
     response.status(202).json(result);
   });
-  router.get("/work", (_request, response) =>
-    response.json(
-      service.stores.works
-        .listWorks()
-        .map((work) => {
-          const inputs = service.stores.works.listInputs(work.id);
-          const consumed = service.stores.sessions.getExecutionSession(work.id).consumedThrough;
-          return {
-            ...work,
-            title:
-              work.resource.title ??
-              work.resource.display ??
-              inputs[0]?.input.split("\n")[0].slice(0, 140) ??
-              work.resource.id,
-            executions: service.stores.executions.listExecutions(work.id).length,
-            pendingInputs: inputs.filter((input) => input.sequence > consumed).length,
-          };
-        })
-        .reverse(),
-    ),
-  );
+  router.get("/work", (request, response) => {
+    const page = service.stores.works.pageWorks(
+      pageRequest(request.query),
+      workStatuses(request.query),
+    );
+    sendPage(
+      response,
+      page,
+      page.items.map((work) => {
+        const inputs = service.stores.works.listInputs(work.id);
+        const consumed = service.stores.sessions.getExecutionSession(work.id).consumedThrough;
+        return {
+          ...work,
+          title:
+            work.resource.title ??
+            work.resource.display ??
+            inputs[0]?.input.split("\n")[0].slice(0, 140) ??
+            work.resource.id,
+          executions: service.stores.executions.listExecutions(work.id).length,
+          pendingInputs: inputs.filter((input) => input.sequence > consumed).length,
+        };
+      }),
+    );
+  });
   router.post("/work", async (request, response) =>
     response.status(202).json(await service.create(request.body)),
   );
-  router.get("/usage", (_request, response) => {
-    const byAgent = new Map<string, ReturnType<typeof sumUsage> & { agent: string }>();
-    const works = service.stores.works.listWorks().map((work) => {
-      const executions = service.stores.executions.listExecutions(work.id);
-      const usage = sumUsage(executions);
-      const agent = work.route.agent.id;
-      const current = byAgent.get(agent) ?? { agent, ...sumUsage([]) };
-      for (const key of [
-        "executions",
-        "inputTokens",
-        "outputTokens",
-        "costUsd",
-        "durationMs",
-      ] as const)
-        current[key] += usage[key];
-      byAgent.set(agent, current);
-      return {
-        id: work.id,
-        title: work.resource.title ?? work.resource.display ?? work.resource.id,
-        status: work.status,
-        agent,
-        ...usage,
-      };
-    });
-    response.json({
-      total: works.reduce(
-        (sum, work) => ({
-          executions: sum.executions + work.executions,
-          inputTokens: sum.inputTokens + work.inputTokens,
-          outputTokens: sum.outputTokens + work.outputTokens,
-          costUsd: sum.costUsd + work.costUsd,
-          durationMs: sum.durationMs + work.durationMs,
+  // The totals cover every Work; the per-Work breakdown is paginated.
+  router.get("/usage", (request, response) => {
+    const page = service.stores.works.pageWorks(pageRequest(request.query));
+    const agents = service.stores.executions.usageByAgent();
+    sendPage(response, page, {
+      total: agents.reduce(
+        (sum, agent) => ({
+          executions: sum.executions + agent.executions,
+          inputTokens: sum.inputTokens + agent.inputTokens,
+          outputTokens: sum.outputTokens + agent.outputTokens,
+          costUsd: sum.costUsd + agent.costUsd,
+          durationMs: sum.durationMs + agent.durationMs,
         }),
         sumUsage([]),
       ),
-      agents: [...byAgent.values()],
-      works: works.reverse(),
+      agents,
+      works: page.items.map((work) => ({
+        id: work.id,
+        title: work.resource.title ?? work.resource.display ?? work.resource.id,
+        status: work.status,
+        agent: work.route.agent.id,
+        ...sumUsage(service.stores.executions.listExecutions(work.id)),
+      })),
     });
   });
   const detail = (work: Work) => ({
@@ -542,7 +519,10 @@ export function unifiedWorkHttp(
     );
     response.status(202).json({ queued: true });
   });
-  router.get("/workspaces", (_request, response) => response.json(resources.workspaceInventory()));
+  router.get("/workspaces", (request, response) => {
+    const page = resources.pageWorkspaceInventory(pageRequest(request.query));
+    sendPage(response, page, page.items);
+  });
   const errors: express.ErrorRequestHandler = (error, _request, response, next) => {
     if (error instanceof EnvironmentError)
       response

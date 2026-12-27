@@ -593,16 +593,12 @@ const { server, executionServer, close } = createOverlordServer(
     { protectedRouter: registryHttp(registryStore), close: async () => {} },
     {
       protectedRouter: routingHttp(configuration, stores, scheduler, backendCatalog),
-      health: () => {
-        const executions = stores.executions.listExecutions();
-        const count = (status: string) => executions.filter((e) => e.status === status).length;
-        return {
-          queued: count("queued"),
-          provisioning: count("provisioning"),
-          running: count("running"),
-          unroutable: stores.inbox.listEvents().filter((e) => e.status === "unroutable").length,
-        };
-      },
+      health: () => ({
+        queued: stores.executions.countExecutionsByStatus("queued"),
+        provisioning: stores.executions.countExecutionsByStatus("provisioning"),
+        running: stores.executions.countExecutionsByStatus("running"),
+        unroutable: stores.inbox.countUnroutableEvents(),
+      }),
       close: async () => {},
     },
     orchestration!,
@@ -646,9 +642,7 @@ const { server, executionServer, close } = createOverlordServer(
     settingsHttp(configuration, {
       busy: () =>
         scheduler.activeJobs() +
-        stores.executions
-          .listExecutions()
-          .filter((entry) => ["queued", "provisioning", "running"].includes(entry.status)).length,
+        stores.executions.listExecutionsByStatus(["queued", "provisioning", "running"]).length,
       restart: () => process.exit(0),
     }),
     ...providerRoutes,
@@ -673,7 +667,7 @@ const stopProviders = providers.start(providerHost);
 function planView(): PlanViewOptions {
   return {
     work: (id) => stores.works.getWork(id) ?? undefined,
-    works: () => stores.works.listWorks(),
+    works: (page, statuses) => stores.works.pageWorks(page, statuses),
     plan: (workId) => taskPlans.getPlan(workId),
     requirements: (workId) => requirementStore.list(workId),
     planMode: (entry) => stepMode("plan", liveProfilePolicies(profileStore, entry)?.autonomy),
@@ -702,10 +696,7 @@ function planView(): PlanViewOptions {
 }
 
 const reminders = new ApprovalReminders({
-  openWorks: () =>
-    stores.works
-      .listWorks()
-      .filter((entry) => ["open", "in_progress", "waiting"].includes(entry.status)),
+  openWorks: () => stores.works.listWorks(["open", "in_progress", "waiting"]),
   plan: (workId) => taskPlans.getPlan(workId),
   planMode: (entry) => stepMode("plan", liveProfilePolicies(profileStore, entry)?.autonomy),
   planDecision: (workId, revision) => approvalStore.find(workId, "plan", undefined, revision),
@@ -744,10 +735,7 @@ reminderTimer.unref();
 
 // What a tracker shows on the Work's conversation: the plan, the question when a step needs the owner, a sign of life.
 const statusSync = new WorkStatusSync({
-  openWorks: () =>
-    stores.works
-      .listWorks()
-      .filter((entry) => ["open", "in_progress", "waiting"].includes(entry.status)),
+  openWorks: () => stores.works.listWorks(["open", "in_progress", "waiting"]),
   plan: (workId) => taskPlans.getPlan(workId),
   awaiting: (entry) => awaitingSteps(planView(), entry),
   executions: (workId) => stores.executions.listExecutions(workId),

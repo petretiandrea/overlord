@@ -1,6 +1,7 @@
 import { EnvironmentError } from "../domain/environment-policy.js";
 import type { OutboxRecord } from "../domain/execution-policy.js";
-import type { OutboxRepository } from "../application/persistence.js";
+import type { OutboxRepository, Page, PageRequest } from "../application/persistence.js";
+import { pageRows } from "./sqlite-page.js";
 import type { SqliteDatabase } from "./sqlite-database.js";
 
 export class SqliteOutboxRepository implements OutboxRepository {
@@ -17,6 +18,27 @@ export class SqliteOutboxRepository implements OutboxRepository {
             .all(workId)
     ) as { record: string }[];
     return rows.map((row) => JSON.parse(row.record) as OutboxRecord);
+  }
+  getOutbox(id: string): OutboxRecord | null {
+    const row = this.database.connection
+      .prepare("SELECT record FROM orchestration_outbox WHERE id=?")
+      .get(id) as { record: string } | undefined;
+    return row ? (JSON.parse(row.record) as OutboxRecord) : null;
+  }
+  listOutboxByStatus(status: OutboxRecord["status"]): OutboxRecord[] {
+    const rows = this.database.connection
+      .prepare("SELECT record FROM orchestration_outbox WHERE status=? ORDER BY +rowid")
+      .all(status) as { record: string }[];
+    return rows.map((row) => JSON.parse(row.record) as OutboxRecord);
+  }
+  pageOutbox(page: PageRequest): Page<OutboxRecord> {
+    return pageRows(
+      this.database,
+      "SELECT rowid AS cursor, record FROM orchestration_outbox WHERE 1",
+      "orchestration_outbox",
+      page,
+      (row: { record: string }) => JSON.parse(row.record) as OutboxRecord,
+    );
   }
   saveOutbox(record: OutboxRecord): void {
     const result = this.database.connection
@@ -55,7 +77,7 @@ export class SqliteOutboxRepository implements OutboxRepository {
   }
   renewOutbox(id: string, owner: string, now: number, until: number): boolean {
     return this.withOutboxClaim(id, owner, now, () => {
-      const record = this.listOutbox().find((entry) => entry.action.id === id)!;
+      const record = this.getOutbox(id)!;
       record.lease = { owner, expiresAt: new Date(until).toISOString() };
       this.saveOutbox(record);
     });

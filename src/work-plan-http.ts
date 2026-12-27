@@ -1,3 +1,5 @@
+import { pageRequest, sendPage, workStatuses } from "./pagination.js";
+import type { Page, PageRequest } from "@overlord/core/application";
 import express from "express";
 import type { AwaitingStep } from "./approval-commands.js";
 import { requirementsRevision } from "./task-execution.js";
@@ -30,7 +32,7 @@ export interface PlanViewOptions {
   publishMode?: (work: Work) => AutonomyMode;
   publishDecision?: (workId: string) => ApprovalEvent | undefined;
   /** Every Work, for the Board; absent when the Board is not served. */
-  works?: () => readonly Work[];
+  works?: (page: PageRequest, statuses?: Work["status"][]) => Page<Work>;
   /** The owner's change to a requirement (edit, waive, reopen, mark done); returns the Work's requirements. */
   /** The owner's retry of a failed Task or one in conflict. */
   retryTask?: (workId: string, taskId: string) => void;
@@ -117,9 +119,14 @@ export function boardEntry(options: PlanViewOptions, work: Work) {
 
 export function workPlanHttp(options: PlanViewOptions) {
   const router = express.Router();
-  router.get("/board", (_request, response) => {
+  router.get("/board", (request, response) => {
     if (!options.works) throw new EnvironmentError("not_found", "The Board is not available");
-    response.json(options.works().map((work) => boardEntry(options, work)));
+    const page = options.works(pageRequest(request.query), workStatuses(request.query));
+    sendPage(
+      response,
+      page,
+      page.items.map((work) => boardEntry(options, work)),
+    );
   });
   router.get("/work/:id/plan", (request, response) => {
     const work = options.work(String(request.params.id));

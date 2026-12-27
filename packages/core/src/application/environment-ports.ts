@@ -6,6 +6,8 @@ import type {
 } from "../domain/environment-policy.js";
 import type { EnvironmentInstance, WorkspaceInstance } from "../domain/execution.js";
 
+import type { Page, PageRequest } from "./persistence.js";
+
 export interface EnvironmentLease {
   workId: string;
   /** The Task the operation is for; absent means the Work's own (implicit) Task. */
@@ -25,6 +27,12 @@ export interface EnvironmentRepository {
   listPersistentScopes(): PersistentScope[];
   deletePersistentScope(scope: PersistentScope, lease: EnvironmentLease, now: number): void;
   listEnvironments(workId?: string): EnvironmentRecord[];
+  /** Environments that are not terminated, or that still have an allocation in progress. */
+  listUnsettledEnvironments(): EnvironmentRecord[];
+  pageEnvironments(page: PageRequest): Page<EnvironmentRecord>;
+  listWorkspaceInstances(): WorkspaceInstance[];
+  pageWorkspaceInstances(page: PageRequest): Page<WorkspaceInstance>;
+  pagePersistentScopes(page: PageRequest): Page<PersistentScope>;
   getEnvironment(id: string): EnvironmentRecord | null;
   saveEnvironment(record: EnvironmentRecord, lease: EnvironmentLease, now: number): void;
   getAllocation(executionId: string): Allocation | null;
@@ -45,7 +53,7 @@ export interface EnvironmentRepository {
 /** What the environment service reads and writes. */
 export interface EnvironmentStores {
   uow: UnitOfWork;
-  works: Pick<WorkRepository, "getWork" | "listWorks">;
+  works: Pick<WorkRepository, "getWork">;
   environments: EnvironmentRepository;
 }
 

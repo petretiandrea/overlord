@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { WorkspaceInstance, WorkspaceDefinition } from "@overlord/core/domain";
-import { api } from "../api";
+import { api, list } from "../api";
 import { Badge, Empty, Notice, PageHeader, Panel } from "../components";
 type Row = {
   workId: string;
@@ -25,7 +25,8 @@ export function WorkspacesPage() {
     isolation: "per_work",
   });
   async function refresh() {
-    setRows(await api<Row[]>("/workspaces"));
+    // All of them: "free space of all closed Works" acts on the whole list.
+    setRows((await list<Row>("/workspaces")).items);
     setCatalog(
       (await api<{ configuration: NonNullable<typeof catalog> }>("/orchestration/configuration"))
         .configuration,

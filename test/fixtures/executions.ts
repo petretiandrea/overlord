@@ -1,5 +1,6 @@
 import {
   ExecutionFailure,
+  sumUsage,
   type ExecutionSession,
   type OutboxRecord,
   type ScheduledExecution,
@@ -8,10 +9,12 @@ import type {
   AgentRunRequest,
   AgentRunResult,
   AgentRuntime,
+  AgentUsage,
   ExecutionRepository,
   OutboxRepository,
+  PageRequest,
 } from "@overlord/core/application";
-import { MemoryEnvironmentRepository } from "./environments.js";
+import { memoryPage, MemoryEnvironmentRepository } from "./environments.js";
 import type { WorkMigrationRecord } from "@overlord/core/domain";
 import type { Work, WorkInput } from "@overlord/core/domain";
 
@@ -43,8 +46,45 @@ export class MemoryExecutionRepository
       throw error;
     }
   }
-  listWorks() {
-    return structuredClone([...this.works.values()]);
+  override listWorks(statuses?: readonly Work["status"][]) {
+    return super.listWorks().filter((work) => !statuses || statuses.includes(work.status));
+  }
+  pageWorks(page: PageRequest, statuses?: readonly Work["status"][]) {
+    return memoryPage(this.listWorks(statuses), page);
+  }
+  listWorksToFinalize() {
+    return this.listWorks(["completed", "canceled"]).filter(
+      (work) => this.sessions.get(work.id)!.status !== "closed",
+    );
+  }
+  listExecutionsByStatus(statuses: readonly ScheduledExecution["status"][]) {
+    return this.listExecutions().filter((execution) => statuses.includes(execution.status));
+  }
+  countExecutionsByStatus(status: ScheduledExecution["status"]) {
+    return this.listExecutionsByStatus([status]).length;
+  }
+  pageExecutions(page: PageRequest) {
+    return memoryPage(this.listExecutions(), page);
+  }
+  usageByAgent(): AgentUsage[] {
+    const agents = new Set(this.listWorks().map((work) => work.route.agent.id));
+    return [...agents].map((agent) => ({
+      agent,
+      ...sumUsage(
+        this.listExecutions().filter(
+          (execution) => this.works.get(execution.workId)?.route.agent.id === agent,
+        ),
+      ),
+    }));
+  }
+  getOutbox(id: string) {
+    return structuredClone(this.outbox.get(id) ?? null);
+  }
+  listOutboxByStatus(status: OutboxRecord["status"]) {
+    return this.listOutbox().filter((record) => record.status === status);
+  }
+  pageOutbox(page: PageRequest) {
+    return memoryPage(this.listOutbox(), page);
   }
   listInputs(workId: string) {
     return structuredClone(

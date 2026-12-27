@@ -1,7 +1,8 @@
 import { EnvironmentError } from "../domain/environment-policy.js";
 import type { WorkMigrationRecord } from "../domain/execution-policy.js";
 import type { ExternalResourceRef, Work, WorkInput } from "../domain/orchestration.js";
-import type { WorkRepository } from "../application/persistence.js";
+import type { Page, PageRequest, WorkRepository } from "../application/persistence.js";
+import { pageRows, placeholders } from "./sqlite-page.js";
 import type { SqliteDatabase } from "./sqlite-database.js";
 
 export class SqliteWorkRepository implements WorkRepository {
@@ -19,8 +20,33 @@ export class SqliteWorkRepository implements WorkRepository {
   getWork(id: string): Work | null {
     return this.read<Work>("SELECT snapshot AS record FROM orchestration_works WHERE id=?", id);
   }
-  listWorks(): Work[] {
-    return this.all<Work>("SELECT snapshot AS record FROM orchestration_works ORDER BY rowid");
+  listWorks(statuses?: readonly Work["status"][]): Work[] {
+    if (!statuses)
+      return this.all<Work>("SELECT snapshot AS record FROM orchestration_works ORDER BY rowid");
+    // `+rowid` keeps SQLite on the status index instead of walking every Work to skip the sort.
+    return this.all<Work>(
+      `SELECT snapshot AS record FROM orchestration_works WHERE status IN (${placeholders(statuses)}) ORDER BY +rowid`,
+      ...statuses,
+    );
+  }
+  pageWorks(page: PageRequest, statuses?: readonly Work["status"][]): Page<Work> {
+    return pageRows(
+      this.database,
+      "SELECT rowid AS cursor, snapshot AS record FROM orchestration_works WHERE " +
+        (statuses ? `status IN (${placeholders(statuses)})` : "1"),
+      "orchestration_works",
+      page,
+      (row: { record: string }) => JSON.parse(row.record) as Work,
+      ...(statuses ?? []),
+    );
+  }
+  listWorksToFinalize(): Work[] {
+    // Driven by the unclosed sessions, which are few; the closed Works are the ones that pile up.
+    return this.all<Work>(
+      `SELECT w.snapshot AS record FROM orchestration_sessions s INDEXED BY orchestration_sessions_unclosed
+       CROSS JOIN orchestration_works w ON w.id=s.work_id
+       WHERE s.status <> 'closed' AND +w.status IN ('completed','canceled') ORDER BY +w.rowid`,
+    );
   }
   insertWork(work: Work): void {
     this.database.connection

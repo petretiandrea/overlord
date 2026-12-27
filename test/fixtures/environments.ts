@@ -1,3 +1,4 @@
+import type { PageRequest } from "@overlord/core/application";
 import { randomUUID } from "node:crypto";
 import type { PersistentScope } from "@overlord/core/domain";
 import {
@@ -148,6 +149,12 @@ export class FakeWorkspaces implements WorkspaceManager {
   }
 }
 
+/** Newest first, with the 1-based insertion position as cursor. */
+export function memoryPage<T>(items: T[], { limit, before = items.length + 1 }: PageRequest) {
+  const older = items.slice(0, before - 1).reverse();
+  return { items: older.slice(0, limit), next: older.length > limit ? before - limit : null };
+}
+
 export class MemoryEnvironmentRepository implements EnvironmentRepository {
   readonly works = new Map<string, Work>();
   readonly workspaces = new Map<string, WorkspaceInstance>();
@@ -188,6 +195,27 @@ export class MemoryEnvironmentRepository implements EnvironmentRepository {
   }
   listWorks() {
     return structuredClone([...this.works.values()]);
+  }
+  listUnsettledEnvironments() {
+    return this.listEnvironments().filter(
+      (record) =>
+        record.instance.state !== "terminated" ||
+        this.allocationsForEnvironment(record.instance.id).some((allocation) =>
+          ["allocating", "active"].includes(allocation.status),
+        ),
+    );
+  }
+  pageEnvironments(page: PageRequest) {
+    return memoryPage(this.listEnvironments(), page);
+  }
+  listWorkspaceInstances() {
+    return structuredClone([...this.workspaces.values()]);
+  }
+  pageWorkspaceInstances(page: PageRequest) {
+    return memoryPage(this.listWorkspaceInstances(), page);
+  }
+  pagePersistentScopes(page: PageRequest) {
+    return memoryPage(this.listPersistentScopes(), page);
   }
   claimPersistentScope(scope: PersistentScope) {
     const key = JSON.stringify([scope.tenantId, scope.principalId, scope.key]);

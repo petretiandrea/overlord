@@ -27,6 +27,7 @@ import type {
   EnvironmentStores,
   ReconciliationReport,
 } from "./environment-ports.js";
+import type { PageRequest } from "./persistence.js";
 
 /** Manages compute and durable workspaces; does not schedule or invoke agents. */
 export class EnvironmentService {
@@ -56,24 +57,37 @@ export class EnvironmentService {
     return this.stores.environments.listPersistentScopes();
   }
   workspaceInventory() {
-    return this.stores.works.listWorks().flatMap((work) => {
-      const workspace = this.stores.environments.getWorkspaceInstance(work.id);
-      return workspace
-        ? [
-            {
-              workId: work.id,
-              workStatus: work.status,
-              workspace,
-              retention: this.retention.decide(
-                work,
-                workspace,
-                this.list(work.id).some((record) => record.instance.state !== "terminated"),
-                this.clock(),
-              ),
-            },
-          ]
-        : [];
-    });
+    // Only existing workspaces: a released one is forgotten, and a Work without one has nothing to report.
+    return this.stores.environments
+      .listWorkspaceInstances()
+      .flatMap((item) => this.inventory(item));
+  }
+  pageWorkspaceInventory(page: PageRequest) {
+    const { items, next } = this.stores.environments.pageWorkspaceInstances(page);
+    return { items: items.flatMap((item) => this.inventory(item)), next };
+  }
+  pageEnvironments(page: PageRequest) {
+    return this.stores.environments.pageEnvironments(page);
+  }
+  pageScopes(page: PageRequest) {
+    return this.stores.environments.pagePersistentScopes(page);
+  }
+  private inventory(workspace: WorkspaceInstance) {
+    const work = this.stores.works.getWork(workspace.workId);
+    if (!work) return [];
+    return [
+      {
+        workId: work.id,
+        workStatus: work.status,
+        workspace,
+        retention: this.retention.decide(
+          work,
+          workspace,
+          this.list(work.id).some((record) => record.instance.state !== "terminated"),
+          this.clock(),
+        ),
+      },
+    ];
   }
   auditLog(workId: string) {
     return this.stores.environments.listEnvironmentAudit(workId);
@@ -820,7 +834,7 @@ export class EnvironmentService {
 
   private async reconcileAll(signal: AbortSignal): Promise<ReconciliationReport> {
     const report: ReconciliationReport = { terminated: [], orphans: [], errors: [] };
-    for (const record of this.stores.environments.listEnvironments())
+    for (const record of this.stores.environments.listUnsettledEnvironments())
       await this.reconcileEnvironment(record, report, signal);
     await this.destroyOrphans(report, signal);
     return report;

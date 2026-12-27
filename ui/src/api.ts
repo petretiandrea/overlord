@@ -37,6 +37,33 @@ export function authHeaders(): Record<string, string> {
 }
 
 export async function api<T>(path: string, options: RequestInit = {}): Promise<T> {
+  return (await request<T>(path, options)).data;
+}
+
+/** One page of a list endpoint and, unless it is the last, the cursor of the next. */
+export async function page<T>(path: string, cursor?: string | null) {
+  const url = cursor ? `${path}${path.includes("?") ? "&" : "?"}cursor=${cursor}` : path;
+  const { data, response } = await request<T>(url);
+  return { data, next: response.headers.get("X-Next-Cursor") };
+}
+
+/** The newest records of a list, following its pages until there are `count` of them or no more. */
+export async function list<T>(path: string, count = Infinity) {
+  const items: T[] = [];
+  let cursor: string | null = null;
+  do {
+    const limit = Math.min(500, count - items.length);
+    const result: { data: T[]; next: string | null } = await page<T[]>(
+      `${path}${path.includes("?") ? "&" : "?"}limit=${limit}`,
+      cursor,
+    );
+    items.push(...result.data);
+    cursor = result.next;
+  } while (cursor && items.length < count);
+  return { items, more: cursor !== null };
+}
+
+async function request<T>(path: string, options: RequestInit = {}) {
   const response = await fetch(path, {
     ...options,
     headers: {
@@ -50,7 +77,7 @@ export async function api<T>(path: string, options: RequestInit = {}): Promise<T
     const detail = data && typeof data === "object" && "error" in data ? String(data.error) : "";
     throw new ApiError(detail || `HTTP ${response.status}`, response.status);
   }
-  return data as T;
+  return { data: data as T, response };
 }
 
 export function date(value: string): string {

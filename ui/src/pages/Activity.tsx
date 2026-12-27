@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { Work, OrchestrationConfig } from "@overlord/core/domain";
-import { api, stream, type BackendInfo } from "../api";
+import { api, list, stream, type BackendInfo } from "../api";
 import { Notice, PageHeader, Panel } from "../components";
 import type { BoardEntry } from "../board";
 import { Board } from "./Board";
@@ -9,11 +9,15 @@ import { GettingStarted } from "./GettingStarted";
 
 type Row = Work & { title: string; executions: number; pendingInputs: number };
 const fromUrl = () => new URLSearchParams(location.search).get("work") ?? "";
+/** Closed Works pile up: the Done column loads this many at a time. */
+const DONE_PAGE = 8;
 const matchesBackend = (backends: BackendInfo[], provider: string | undefined, backend: string) =>
   (provider ?? "directory") ===
   (backends.find((entry) => entry.key === backend)?.workspaceProvider ?? backend);
 export function ActivityPage({ board }: { board: readonly BoardEntry[] }) {
   const [rows, setRows] = useState<Row[]>([]),
+    [done, setDone] = useState<{ board: BoardEntry[]; more: boolean }>({ board: [], more: false }),
+    [doneCount, setDoneCount] = useState(DONE_PAGE),
     [catalog, setCatalog] = useState<OrchestrationConfig>(),
     [backends, setBackends] = useState<BackendInfo[]>([]);
   const [selected, setSelected] = useState(fromUrl),
@@ -33,14 +37,17 @@ export function ActivityPage({ board }: { board: readonly BoardEntry[] }) {
   const currentSelection = useRef(selected);
   currentSelection.current = selected;
   async function refresh() {
-    const [works, envelope, status, registered] = await Promise.all([
-      api<Row[]>("/work"),
+    const [works, closed, closedBoard, envelope, status, registered] = await Promise.all([
+      list<Row>("/work?state=open"),
+      list<Row>("/work?state=closed", doneCount),
+      list<BoardEntry>("/board?state=closed", doneCount),
       api<{ configuration: OrchestrationConfig }>("/orchestration/configuration"),
       api<{ enabled: boolean }>("/engine/status"),
       api<BackendInfo[]>("/backends"),
     ]);
     setBackends(registered);
-    setRows(works);
+    setRows([...works.items, ...closed.items]);
+    setDone({ board: closedBoard.items, more: closed.more });
     setLoaded(true);
     setCatalog(envelope.configuration);
     setEnabled(status.enabled);
@@ -85,7 +92,7 @@ export function ActivityPage({ board }: { board: readonly BoardEntry[] }) {
       mounted = false;
       clearInterval(timer);
     };
-  }, []);
+  }, [doneCount]);
   useEffect(() => {
     setDetail(undefined);
     if (!selected) return;
@@ -198,7 +205,14 @@ export function ActivityPage({ board }: { board: readonly BoardEntry[] }) {
         <section className="work-content" aria-label="Selected Work">
           {!selected ? (
             !showForm ? (
-              <Board cards={cards} board={board} onOpen={select} />
+              <Board
+                cards={cards}
+                board={[...board, ...done.board]}
+                onOpen={select}
+                onMoreDone={
+                  done.more ? () => setDoneCount((count) => count + DONE_PAGE) : undefined
+                }
+              />
             ) : (
               <Panel title="What do you want to achieve?">
                 <details className="work-setup">

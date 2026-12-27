@@ -12,8 +12,8 @@ export interface EngineControl {
 export function routingHttp(
   configuration: DatabaseConfigurationStore,
   stores: {
-    executions: Pick<ExecutionRepository, "listExecutions">;
-    inbox: Pick<InboxRepository, "listEvents">;
+    executions: Pick<ExecutionRepository, "countExecutionsByStatus">;
+    inbox: Pick<InboxRepository, "countUnroutableEvents">;
   },
   control?: EngineControl,
   backends?: BackendCatalog,
@@ -95,10 +95,11 @@ export function routingHttp(
       draining: control?.isDraining() ?? false,
       active: control?.activeJobs() ?? 0,
       enabled: config.execution.enabled,
-      pending: stores.executions
-        .listExecutions()
-        .filter((entry) => ["queued", "provisioning", "running"].includes(entry.status)).length,
-      unroutable: stores.inbox.listEvents().filter((entry) => entry.status === "unroutable").length,
+      pending: (["queued", "provisioning", "running"] as const).reduce(
+        (sum, status) => sum + stores.executions.countExecutionsByStatus(status),
+        0,
+      ),
+      unroutable: stores.inbox.countUnroutableEvents(),
     });
   });
   const errors: express.ErrorRequestHandler = (error, _request, response, next) => {

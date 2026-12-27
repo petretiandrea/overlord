@@ -404,7 +404,7 @@ test("GET /board lists every Work with what waits for the owner", async () => {
     {
       protectedRouter: workPlanHttp({
         work: (id) => f.repository.works.getWork(id) ?? undefined,
-        works: () => f.repository.works.listWorks(),
+        works: (page, statuses) => f.repository.works.pageWorks(page, statuses),
         plan: (workId) => ({ ...plan, workId }),
         requirements: () => [],
         planMode: () => "approve",

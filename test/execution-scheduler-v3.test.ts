@@ -634,6 +634,8 @@ function planFixture(f: ReturnType<typeof fixture>, tasks: Task[]) {
   let plan: TaskPlan = { workId: f.work.id, revision: 1, tasks };
   const store: TaskPlanStore = {
     getPlan: () => structuredClone(plan),
+    worksWithRunningTasks: () =>
+      plan.tasks.some((entry) => entry.status === "running") ? [plan.workId] : [],
     moveTask: (_workId, taskId, to, now) => (plan = transitionTask(plan, taskId, to, now)),
   };
   return { store, current: () => plan };
