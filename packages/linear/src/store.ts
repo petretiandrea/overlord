@@ -1,16 +1,23 @@
 import Database from "better-sqlite3";
+import { migrate, type Migration } from "@overlord/core/adapters/sqlite-migrations";
+
+/** Schema of `state.db` (ADR 0026). Version 1 also adopts the unversioned databases of 1.43. */
+const STATE_MIGRATIONS: readonly Migration[] = [
+  (db) =>
+    db.exec(`
+ CREATE TABLE IF NOT EXISTS credentials(organization_id TEXT PRIMARY KEY,access_token TEXT NOT NULL,refresh_token TEXT,expires_at INTEGER);
+ CREATE TABLE IF NOT EXISTS linear_webhook_inbox(delivery_id TEXT PRIMARY KEY,payload TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'pending',attempts INTEGER NOT NULL DEFAULT 0,next_attempt_at INTEGER NOT NULL DEFAULT 0,created_at TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS linear_work_sessions(session_id TEXT PRIMARY KEY,organization_id TEXT NOT NULL,issue_id TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS linear_execution_replies(id TEXT PRIMARY KEY,fingerprint TEXT NOT NULL,delivered INTEGER NOT NULL DEFAULT 0);
+ `),
+];
 export class LinearStore {
   private readonly db: Database.Database;
   constructor(path: string) {
     this.db = new Database(path);
     this.db.pragma("journal_mode = WAL");
     this.db.pragma("busy_timeout = 5000");
-    this.db.exec(`
- CREATE TABLE IF NOT EXISTS credentials(organization_id TEXT PRIMARY KEY,access_token TEXT NOT NULL,refresh_token TEXT,expires_at INTEGER);
- CREATE TABLE IF NOT EXISTS linear_webhook_inbox(delivery_id TEXT PRIMARY KEY,payload TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'pending',attempts INTEGER NOT NULL DEFAULT 0,next_attempt_at INTEGER NOT NULL DEFAULT 0,created_at TEXT NOT NULL);
- CREATE TABLE IF NOT EXISTS linear_work_sessions(session_id TEXT PRIMARY KEY,organization_id TEXT NOT NULL,issue_id TEXT NOT NULL);
- CREATE TABLE IF NOT EXISTS linear_execution_replies(id TEXT PRIMARY KEY,fingerprint TEXT NOT NULL,delivered INTEGER NOT NULL DEFAULT 0);
- `);
+    migrate(this.db, STATE_MIGRATIONS);
   }
   close() {
     this.db.close();
@@ -119,9 +126,6 @@ export class LinearStore {
     return row?.session_id ?? null;
   }
   claimExecutionReply(id: string, fingerprint: string): "new" | "delivered" | "uncertain" {
-    this.db.exec(
-      "CREATE TABLE IF NOT EXISTS linear_execution_replies (id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, delivered INTEGER NOT NULL DEFAULT 0)",
-    );
     const result = this.db
       .prepare("INSERT OR IGNORE INTO linear_execution_replies(id,fingerprint) VALUES (?,?)")
       .run(id, fingerprint);

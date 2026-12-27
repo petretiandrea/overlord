@@ -1,4 +1,6 @@
 import Database from "better-sqlite3";
+import { migrate } from "./sqlite-migrations.js";
+import { EXECUTION_MIGRATIONS } from "./sqlite-schema.js";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
@@ -24,12 +26,7 @@ export class SharedAgentCatalog implements AgentInstructions {
     this.db = new Database(databasePath);
     this.db.pragma("journal_mode = WAL");
     this.db.pragma("busy_timeout = 5000");
-    this.db.exec(`
-      CREATE TABLE IF NOT EXISTS shared_agent_versions (
-        agent_id TEXT NOT NULL, version INTEGER NOT NULL, fingerprint TEXT NOT NULL,
-        definition TEXT NOT NULL, instructions TEXT NOT NULL, PRIMARY KEY(agent_id,version)
-      );
-    `);
+    migrate(this.db, EXECUTION_MIGRATIONS);
   }
   definitions(): AgentDefinition[] {
     return this.store.listAgents().map((agent) =>
@@ -96,18 +93,13 @@ export class SharedAgentCatalog implements AgentInstructions {
     const profiles = (this.profiles?.() ?? []).filter(
       (profile) => profile.coordinator === id || profile.allowedAgents.includes(id),
     ).length;
-    const hasWorks = this.db
-      .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='orchestration_works'")
-      .get();
-    const works = hasWorks
-      ? (
-          this.db
-            .prepare(
-              "SELECT count(*) AS count FROM orchestration_works WHERE json_extract(snapshot,'$.route.agent.id')=?",
-            )
-            .get(id) as { count: number }
-        ).count
-      : 0;
+    const works = (
+      this.db
+        .prepare(
+          "SELECT count(*) AS count FROM orchestration_works WHERE json_extract(snapshot,'$.route.agent.id')=?",
+        )
+        .get(id) as { count: number }
+    ).count;
     return { profiles, works };
   }
   assertCanDelete(id: string) {

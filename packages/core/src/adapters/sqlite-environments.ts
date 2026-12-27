@@ -12,38 +12,6 @@ export class SqliteEnvironmentRepository
   extends SqliteIngestionRepository
   implements EnvironmentRepository
 {
-  constructor(path: string) {
-    super(path);
-    this.db.exec(`
-      CREATE TABLE IF NOT EXISTS orchestration_environment_leases (
-        work_id TEXT NOT NULL, task_id TEXT NOT NULL DEFAULT '', owner TEXT NOT NULL, expires_at INTEGER NOT NULL,
-        PRIMARY KEY (work_id, task_id)
-      );
-      CREATE TABLE IF NOT EXISTS orchestration_workspace_instances (
-        id TEXT PRIMARY KEY, work_id TEXT NOT NULL UNIQUE REFERENCES orchestration_works(id), record TEXT NOT NULL
-      );
-      CREATE TABLE IF NOT EXISTS orchestration_environments (
-        id TEXT PRIMARY KEY, work_id TEXT NOT NULL REFERENCES orchestration_works(id), record TEXT NOT NULL
-      );
-      CREATE TABLE IF NOT EXISTS orchestration_allocations (
-        execution_id TEXT PRIMARY KEY, work_id TEXT NOT NULL REFERENCES orchestration_works(id),
-        environment_id TEXT NOT NULL REFERENCES orchestration_environments(id), status TEXT NOT NULL,
-        task_id TEXT NOT NULL DEFAULT ''
-      );
-      CREATE UNIQUE INDEX IF NOT EXISTS orchestration_one_active_allocation_per_task
-        ON orchestration_allocations(work_id, task_id) WHERE status IN ('allocating','active');
-      CREATE TABLE IF NOT EXISTS orchestration_environment_audit (
-        id INTEGER PRIMARY KEY AUTOINCREMENT, work_id TEXT NOT NULL, instance_id TEXT,
-        action TEXT NOT NULL, reason TEXT NOT NULL, at TEXT NOT NULL
-      );
-      CREATE TABLE IF NOT EXISTS orchestration_persistent_scopes (
-        tenant_id TEXT NOT NULL, principal_id TEXT NOT NULL, scope_key TEXT NOT NULL,
-        work_id TEXT NOT NULL REFERENCES orchestration_works(id), record TEXT NOT NULL,
-        PRIMARY KEY(tenant_id,principal_id,scope_key)
-      );
-    `);
-  }
-
   acquireEnvironmentLease(lease: EnvironmentLease, now: number, until: number): boolean {
     return (
       this.db

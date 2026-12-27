@@ -1,4 +1,6 @@
 import Database from "better-sqlite3";
+import { migrate } from "./sqlite-migrations.js";
+import { EXECUTION_MIGRATIONS } from "./sqlite-schema.js";
 import {
   RegistryError,
   findAgents,
@@ -26,15 +28,7 @@ export class SqliteRegistryRepository {
     this.db = new Database(path);
     this.db.pragma("journal_mode = WAL");
     this.db.pragma("busy_timeout = 5000");
-    this.db.exec(`
-      CREATE TABLE IF NOT EXISTS registry_entities (
-        kind TEXT NOT NULL, id TEXT NOT NULL, version INTEGER NOT NULL, state TEXT NOT NULL,
-        record TEXT NOT NULL, PRIMARY KEY (kind, id, version)
-      );
-      CREATE TABLE IF NOT EXISTS registry_sources (
-        source TEXT PRIMARY KEY, added_at TEXT NOT NULL
-      );
-    `);
+    migrate(this.db, EXECUTION_MIGRATIONS);
   }
 
   /** Repositories the administrator saved to browse for skills ("owner/repo" or "owner/repo@ref"). */

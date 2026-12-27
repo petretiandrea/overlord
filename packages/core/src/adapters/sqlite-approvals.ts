@@ -1,4 +1,6 @@
 import Database from "better-sqlite3";
+import { migrate } from "./sqlite-migrations.js";
+import { EXECUTION_MIGRATIONS } from "./sqlite-schema.js";
 import {
   approvalKey,
   type ApprovalEvent,
@@ -17,17 +19,7 @@ export class SqliteApprovalRepository {
     this.db = new Database(path);
     this.db.pragma("journal_mode = WAL");
     this.db.pragma("busy_timeout = 5000");
-    this.db.exec(`
-      CREATE TABLE IF NOT EXISTS orchestration_approvals (
-        key TEXT PRIMARY KEY, work_id TEXT NOT NULL, step TEXT NOT NULL, at TEXT NOT NULL, record TEXT NOT NULL
-      );
-      CREATE INDEX IF NOT EXISTS orchestration_approvals_work ON orchestration_approvals(work_id, step, at);
-      CREATE TABLE IF NOT EXISTS orchestration_approval_reminders (
-        work_id TEXT NOT NULL, step TEXT NOT NULL, revision INTEGER NOT NULL,
-        waiting_since INTEGER NOT NULL, last_reminder_at INTEGER,
-        PRIMARY KEY (work_id, step, revision)
-      );
-    `);
+    migrate(this.db, EXECUTION_MIGRATIONS);
   }
 
   /** Returns the decision in force: the new one, or the earlier one when this was a repeat. */

@@ -1,4 +1,6 @@
 import Database from "better-sqlite3";
+import { migrate } from "./sqlite-migrations.js";
+import { EXECUTION_MIGRATIONS } from "./sqlite-schema.js";
 import {
   PlanError,
   applyPlanOperations,
@@ -22,16 +24,7 @@ export class SqliteTaskRepository {
     this.db = new Database(path);
     this.db.pragma("journal_mode = WAL");
     this.db.pragma("busy_timeout = 5000");
-    this.db.exec(`
-      CREATE TABLE IF NOT EXISTS orchestration_plans (
-        work_id TEXT PRIMARY KEY, revision INTEGER NOT NULL, updated_at TEXT NOT NULL
-      );
-      CREATE TABLE IF NOT EXISTS orchestration_tasks (
-        work_id TEXT NOT NULL, id TEXT NOT NULL, position INTEGER NOT NULL, status TEXT NOT NULL,
-        record TEXT NOT NULL, PRIMARY KEY (work_id, id)
-      );
-      CREATE INDEX IF NOT EXISTS orchestration_tasks_status ON orchestration_tasks(work_id, status);
-    `);
+    migrate(this.db, EXECUTION_MIGRATIONS);
   }
 
   /** An empty plan at revision 0 when the Work has none yet. */

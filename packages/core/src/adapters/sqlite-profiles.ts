@@ -1,4 +1,6 @@
 import Database from "better-sqlite3";
+import { migrate } from "./sqlite-migrations.js";
+import { EXECUTION_MIGRATIONS } from "./sqlite-schema.js";
 import { validateProfile, type IntakeRule, type Profile } from "../domain/profiles.js";
 
 /**
@@ -13,14 +15,7 @@ export class SqliteProfileRepository {
     this.db = new Database(path);
     this.db.pragma("journal_mode = WAL");
     this.db.pragma("busy_timeout = 5000");
-    this.db.exec(`
-      CREATE TABLE IF NOT EXISTS orchestration_profiles (
-        id TEXT NOT NULL, version INTEGER NOT NULL, record TEXT NOT NULL, PRIMARY KEY (id, version)
-      );
-      CREATE TABLE IF NOT EXISTS orchestration_intake_rules (
-        id TEXT NOT NULL, version INTEGER NOT NULL, record TEXT NOT NULL, PRIMARY KEY (id, version)
-      );
-    `);
+    migrate(this.db, EXECUTION_MIGRATIONS);
   }
 
   /** Saves the Profile as the next version of its id and returns it. */

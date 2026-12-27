@@ -13,34 +13,6 @@ export class SqliteExecutionRepository
   extends SqliteEnvironmentRepository
   implements ExecutionRepository
 {
-  constructor(path: string) {
-    super(path);
-    this.db.exec(`
-      CREATE TABLE IF NOT EXISTS orchestration_executions (
-        id TEXT PRIMARY KEY, work_id TEXT NOT NULL REFERENCES orchestration_works(id),
-        status TEXT NOT NULL, available_at INTEGER NOT NULL, lease_owner TEXT, lease_until INTEGER,
-        record TEXT NOT NULL, task_id TEXT NOT NULL DEFAULT ''
-      );
-      -- One pending execution per Work and Task; executions without a Task share the empty Task, so they stay serial.
-      CREATE UNIQUE INDEX IF NOT EXISTS orchestration_one_pending_per_task
-        ON orchestration_executions(work_id, task_id) WHERE status IN ('queued','provisioning','running');
-      CREATE INDEX IF NOT EXISTS orchestration_execution_queue ON orchestration_executions(status,available_at);
-      -- Sessions of explicit Tasks; the Work's own session (orchestration_sessions) serves the implicit Task.
-      CREATE TABLE IF NOT EXISTS orchestration_task_sessions (
-        work_id TEXT NOT NULL REFERENCES orchestration_works(id), task_id TEXT NOT NULL,
-        id TEXT NOT NULL UNIQUE, record TEXT NOT NULL, PRIMARY KEY (work_id, task_id)
-      );
-      CREATE TABLE IF NOT EXISTS orchestration_outbox (
-        id TEXT PRIMARY KEY, work_id TEXT NOT NULL REFERENCES orchestration_works(id),
-        idempotency_key TEXT NOT NULL UNIQUE, status TEXT NOT NULL, available_at INTEGER NOT NULL,
-        lease_owner TEXT, lease_until INTEGER, record TEXT NOT NULL
-      );
-      CREATE INDEX IF NOT EXISTS orchestration_outbox_queue ON orchestration_outbox(status,available_at);
-      CREATE TABLE IF NOT EXISTS orchestration_work_migrations (
-        id INTEGER PRIMARY KEY AUTOINCREMENT, work_id TEXT NOT NULL REFERENCES orchestration_works(id), record TEXT NOT NULL
-      );
-    `);
-  }
   getExecutionSession(workId: string): ExecutionSession {
     const session = this.getSession(workId);
     if (!session) throw new EnvironmentError("not_found", "Work session not found");

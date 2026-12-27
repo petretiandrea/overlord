@@ -16,6 +16,10 @@
       "types": "./dist/application/index.d.ts",
       "default": "./dist/application/index.js"
     },
+    "./adapters/sqlite-migrations": {
+      "types": "./dist/adapters/sqlite-migrations.d.ts",
+      "default": "./dist/adapters/sqlite-migrations.js"
+    },
     "./adapters/sqlite-ingestion": {
       "types": "./dist/adapters/sqlite-ingestion.d.ts",
       "default": "./dist/adapters/sqlite-ingestion.js"
