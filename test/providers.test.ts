@@ -305,8 +305,6 @@ test("configuration validates schedules", () => {
 
 test("automation settings change live while the rest of execution stays frozen", async () => {
   const f = await fixture();
-  const adopted: unknown[] = [];
-  f.configuration.onChange = (next) => void adopted.push(next.execution.webhooks);
   const server = createOverlordServer(f.store, { apiToken: "t" }, [
     automationHttp(f.configuration, () => [
       { id: "x", label: "X", configured: true, checks: [], endpoints: [], activity: [] },
@@ -346,7 +344,7 @@ test("automation settings change live while the rest of execution stays frozen",
     assert.equal(saved.body.revision, before.body.revision + 1);
     assert.equal(saved.body.webhooks[0].id, "linear-triage");
     assert.equal(saved.body.schedules[0].enabled, true, "defaults are applied");
-    assert.equal(adopted.length, 1, "running components are told");
+    assert.equal(f.configuration.execution().webhooks.length, 1, "in force without a restart");
     // The next load still accepts the file: only automation keys differ from startup.
     assert.equal((await f.configuration.load()).execution.webhooks.length, 1);
 

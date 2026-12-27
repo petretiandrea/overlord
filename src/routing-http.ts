@@ -89,12 +89,12 @@ export function routingHttp(
       response.json({ draining: control.isDraining(), active: control.activeJobs() });
     });
   router.get("/engine/status", async (_request, response) => {
-    const config = await configuration.load();
+    await configuration.load();
     response.json({
       engine: "v2",
       draining: control?.isDraining() ?? false,
       active: control?.activeJobs() ?? 0,
-      enabled: config.execution.enabled,
+      enabled: configuration.execution().enabled,
       pending: (["queued", "provisioning", "running"] as const).reduce(
         (sum, status) => sum + stores.executions.countExecutionsByStatus(status),
         0,

@@ -17,8 +17,8 @@ import {
 } from "./orchestration-config.js";
 
 /**
- * Keys of `execution` that are read each time they are used, so a change applies at once to the next
- * execution (ADR 0023). The others are read once when the controller starts and apply after a restart.
+ * Keys of `execution` that are read each time they are used, so a change applies without a restart
+ * (ADR 0023). The others are read once when the controller starts and apply after a restart.
  */
 export const liveExecutionKeys = [
   "allowedActions",
@@ -27,6 +27,13 @@ export const liveExecutionKeys = [
   "maxFollowUps",
   "feedbackOwners",
   "budget",
+  "maxConcurrent",
+  "leaseMs",
+  "runTimeoutMs",
+  "maxAttempts",
+  "retryBaseMs",
+  "contextMaxChars",
+  "detectToolchains",
   ...automationKeys,
 ] as const;
 
@@ -41,9 +48,11 @@ export const editableSections = [
 ] as const;
 export type EditableSection = (typeof editableSections)[number];
 
-/** Sections that are built once at start: a change is saved at once and applied after a restart. */
+/**
+ * Sections that are built once at start: a change is saved at once and applied after a restart.
+ * `environmentManagement` is not one of them: nothing uses it beyond validating a write.
+ */
 const startupSections = [
-  "environmentManagement",
   "workspaceRetention",
   "backends",
   "sshBackends",
@@ -68,6 +77,24 @@ export interface ConfigurationStore {
   ): Promise<OrchestrationSettings>;
 }
 
+type ExecutionSettings = OrchestrationSettings["execution"];
+
+function deepFreeze<T>(value: T): T {
+  if (value && typeof value === "object") {
+    Object.values(value).forEach(deepFreeze);
+    Object.freeze(value);
+  }
+  return value;
+}
+
+/** The execution settings in force: the live keys as saved now, the others as the controller started. */
+function inForce(started: ExecutionSettings, saved: ExecutionSettings): ExecutionSettings {
+  const result: Record<string, unknown> = { ...started };
+  // Copied one by one so that an optional key removed from the saved settings (a budget) goes away too.
+  for (const key of liveExecutionKeys) result[key] = saved[key];
+  return deepFreeze(structuredClone(result)) as ExecutionSettings;
+}
+
 type Routes = () => { profiles: Profile[]; intakeRules: IntakeRule[] };
 
 /**
@@ -76,9 +103,8 @@ type Routes = () => { profiles: Profile[]; intakeRules: IntakeRule[] };
  */
 export class DatabaseConfigurationStore implements ConfigurationStore {
   private current!: OrchestrationSettings;
+  private effective!: ExecutionSettings;
   private readonly started: OrchestrationSettings;
-  /** Called after a change was saved, so running components can adopt the live-editable parts. */
-  onChange?: (settings: OrchestrationSettings) => void;
 
   private constructor(
     private readonly repository: Pick<
@@ -89,8 +115,9 @@ export class DatabaseConfigurationStore implements ConfigurationStore {
     /** Profiles and Intake rules live in their own versioned store; every read sees their latest versions. */
     private readonly routes?: Routes,
   ) {
-    this.current = this.read();
-    this.started = structuredClone(this.current);
+    const settings = this.read();
+    this.started = structuredClone(settings);
+    this.adopt(settings);
   }
 
   /**
@@ -122,12 +149,18 @@ export class DatabaseConfigurationStore implements ConfigurationStore {
   startup() {
     return structuredClone(this.started);
   }
+  /**
+   * The one place running components take `execution` from: call it at each use, never keep the
+   * result. A change replaces the object instead of editing it, so it is frozen.
+   */
+  execution(): ExecutionSettings {
+    return this.effective;
+  }
   peek() {
     return structuredClone(this.current);
   }
   async load() {
-    this.current = this.read();
-    return this.current;
+    return this.adopt(this.read());
   }
   audit(limit?: number): SettingsAuditEntry[] {
     return this.repository.audit(limit);
@@ -191,9 +224,13 @@ export class DatabaseConfigurationStore implements ConfigurationStore {
       ),
     );
     this.repository.apply(changes, { expectedRevision });
-    this.current = this.read();
-    this.onChange?.(this.current);
-    return this.current;
+    return this.adopt(this.read());
+  }
+
+  private adopt(settings: OrchestrationSettings) {
+    this.current = settings;
+    this.effective = inForce(this.started.execution, settings.execution);
+    return settings;
   }
 
   private securityView(settings: Record<string, unknown>) {

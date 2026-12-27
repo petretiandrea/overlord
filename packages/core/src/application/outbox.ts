@@ -54,7 +54,8 @@ export interface OutboxDeps {
   resources: EnvironmentService;
   publishers: ReadonlyMap<string, ExternalActionPublisher>;
   policies: { approval: ApprovalPolicy; postExecution: PostExecutionPolicy };
-  config: ExecutionConfig;
+  /** Read at each use: a revoked action must be denied from the next delivery. */
+  config: () => ExecutionConfig;
   clock: () => number;
   newId: () => string;
   shutdown: AbortSignal;
@@ -67,7 +68,7 @@ export class OutboxDelivery {
   private readonly resources: EnvironmentService;
   private readonly publishers: ReadonlyMap<string, ExternalActionPublisher>;
   private readonly policies: OutboxDeps["policies"];
-  private readonly config: ExecutionConfig;
+  private readonly config: () => ExecutionConfig;
   private readonly clock: () => number;
   private readonly newId: () => string;
   private readonly shutdown: { signal: AbortSignal };
@@ -115,7 +116,7 @@ export class OutboxDelivery {
       this.policies.approval.authorize(
         action,
         work,
-        this.config,
+        this.config(),
         this.resources.workspace(work.id),
       );
       if (!this.publishers.get(action.integrationId)?.supports(action.kind))
@@ -144,7 +145,7 @@ export class OutboxDelivery {
         status: "sending",
         attempt: 1,
         availableAt: this.clock(),
-        lease: { owner, expiresAt: new Date(this.clock() + this.config.leaseMs).toISOString() },
+        lease: { owner, expiresAt: new Date(this.clock() + this.config().leaseMs).toISOString() },
         error: null,
       };
       this.stores.outbox.saveOutbox(next);
@@ -188,7 +189,7 @@ export class OutboxDelivery {
           error: null,
         };
         try {
-          this.policies.approval.authorize(action, work, this.config, workspace);
+          this.policies.approval.authorize(action, work, this.config(), workspace);
           if (!this.publishers.get(action.integrationId)?.supports(action.kind))
             throw new ExecutionFailure(
               "unsupported_capability",
@@ -228,6 +229,8 @@ export class OutboxDelivery {
   }
   async deliver(record: OutboxRecord, owner: string, callerSignal?: AbortSignal): Promise<void> {
     const controller = new AbortController();
+    // Fixed for this delivery: the heartbeat interval and the lease it renews have to agree.
+    const { leaseMs } = this.config();
     const signal = AbortSignal.any([
       controller.signal,
       this.shutdown.signal,
@@ -242,7 +245,7 @@ export class OutboxDelivery {
               record.action.id,
               owner,
               this.clock(),
-              this.clock() + this.config.leaseMs,
+              this.clock() + leaseMs,
             )
           )
             controller.abort();
@@ -250,7 +253,7 @@ export class OutboxDelivery {
           controller.abort();
         }
       },
-      Math.max(100, Math.floor(this.config.leaseMs / 3)),
+      Math.max(100, Math.floor(leaseMs / 3)),
     );
     const publisher = this.publishers.get(record.action.integrationId);
     try {
@@ -258,7 +261,7 @@ export class OutboxDelivery {
       this.policies.approval.authorize(
         record.action,
         work,
-        this.config,
+        this.config(),
         this.resources.workspace(work.id),
       );
       if (!publisher?.supports(record.action.kind))
@@ -275,7 +278,7 @@ export class OutboxDelivery {
       this.stores.outbox.withOutboxClaim(record.action.id, owner, this.clock(), () => {
         const retryable =
           publisher?.deliveryGuarantee === "idempotent" &&
-          record.attempt < this.config.maxAttempts &&
+          record.attempt < this.config().maxAttempts &&
           !(
             error instanceof ExecutionFailure &&
             ["policy_denied", "unsupported_capability"].includes(error.failureClass)
@@ -286,7 +289,7 @@ export class OutboxDelivery {
             ? "needs_attention"
             : "failed";
         record.availableAt =
-          this.clock() + Math.min(60000, this.config.retryBaseMs * 2 ** record.attempt);
+          this.clock() + Math.min(60000, this.config().retryBaseMs * 2 ** record.attempt);
         record.lease = null;
         record.error = "Outbound action delivery failed; inspect delivery state";
         this.stores.outbox.saveOutbox(record);

@@ -140,7 +140,7 @@ The **Automations** page (side menu) shows and edits all this without touching t
   one line at a time (`path = value`, `!=`, `~` regex, `contains`, `exists`/`missing`).
 - **Channels**: Slack and GitHub (allowed users and repositories, reply where asked).
 
-**Changes take effect immediately, with no restart**, but only for these three sections (`channels`, `webhooks`,
-`schedules`). The rest of `execution` (permissions, credentials, budgets...) and the secrets still require a restart,
-on purpose: whoever has the API token can change _who_ starts Works and _from where_, not what they can do.
+**Changes take effect immediately, with no restart.** This page and its API can change only these three sections
+(`channels`, `webhooks`, `schedules`): who starts Works and from where. What a Work may do (permissions, credentials,
+budgets) is changed in Settings, and secrets are environment variables, read when the controller starts.
 API: `GET/PUT /automation` (with `expectedRevision`, like the other definitions).

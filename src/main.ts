@@ -41,7 +41,7 @@ import { automationHttp } from "./automation-http.js";
 import { WorkspaceRegistry } from "@overlord/core/adapters/workspace-registry";
 import { SshTransport, SshWorkspaces } from "@overlord/ssh";
 import { createKubernetes, parseKubernetesConfig } from "@overlord/kubernetes";
-import { DatabaseConfigurationStore, liveExecutionKeys } from "./orchestration-config-store.js";
+import { DatabaseConfigurationStore } from "./orchestration-config-store.js";
 import { settingsHttp } from "./settings-http.js";
 import { SqliteDatabase } from "@overlord/core/adapters/sqlite-database";
 import { sqliteStores } from "@overlord/core/adapters/sqlite-stores";
@@ -79,7 +79,7 @@ import { builtinRuntimes, createRuntimes } from "./runtimes.js";
 import { runtimeHttp } from "./runtime-http.js";
 import { probeSharedPaths, verifyRuntimeWorker } from "./runtime-preflight.js";
 import { createOrchestrationIntegration } from "./orchestration.js";
-import { orchestrationConfigSchema, type OrchestrationSettings } from "./orchestration-config.js";
+import { orchestrationConfigSchema } from "./orchestration-config.js";
 
 const dataDir = resolve(process.env.OVERLORD_DATA_DIR ?? ".overlord");
 
@@ -109,7 +109,8 @@ let configuration!: DatabaseConfigurationStore;
 let tools!: ReturnType<typeof repositoryTools>;
 const publishers = new Map<string, ExternalActionPublisher>();
 const linearStore = new LinearStore(join(dataDir, "state.db"));
-let activeSettings!: OrchestrationSettings;
+/** `execution` as in force now; `settings` below is what the controller started from. */
+const execution = () => configuration.execution();
 const providers = new ProviderRegistry();
 let linearProvider!: LinearProvider;
 let providerHost!: ProviderHost;
@@ -139,7 +140,6 @@ let providerHost!: ProviderHost;
     () => ({ profiles: profileStore.listProfiles(), intakeRules: profileStore.listRules() }),
   );
   const settings = configuration.startup();
-  activeSettings = settings;
   ensureGeneralTeam(profileStore, settings.environments);
   sharedAgents.profiles = () => profileStore.listProfiles();
   {
@@ -157,13 +157,8 @@ let providerHost!: ProviderHost;
       .register(slackProvider())
       .register(webhookProvider())
       .register(scheduleProvider());
-    // Who may start Work and from where changes live: the same objects the components hold.
-    configuration.onChange = (next) => {
-      for (const key of liveExecutionKeys)
-        (settings.execution as Record<string, unknown>)[key] = next.execution[key];
-    };
     providerHost = {
-      execution: () => activeSettings.execution,
+      execution,
       ingest: (event) => work.ingest(event, event.input),
       followUp: (id, prompt, key) => work.followUp(id, prompt, key),
       work: () => work,
@@ -323,7 +318,7 @@ let providerHost!: ProviderHost;
         return resources.execute(execution.workId, executionId, command, signal);
       },
       async (repository) => {
-        new ScopedCredentials().authorize("repository.write", settings.execution);
+        new ScopedCredentials().authorize("repository.write", execution());
         // Clone and publication checks only read the repository.
         return githubAuth.lease(repository, { permissions: { contents: "read" } });
       },
@@ -359,7 +354,7 @@ let providerHost!: ProviderHost;
         resources,
         () => scheduler,
         async (work) => {
-          new ScopedCredentials().authorize("linear.read", settings.execution);
+          new ScopedCredentials().authorize("linear.read", execution());
           if (work.resource.provider !== "linear" || !work.integrationId.startsWith("linear:"))
             throw new ExecutionFailure("policy_denied", "Linear issue context required");
           return linearProvider.integration.executionClient(
@@ -383,12 +378,12 @@ let providerHost!: ProviderHost;
         available: (work) =>
           work.resource.provider === "linear" &&
           work.integrationId.startsWith("linear:") &&
-          activeSettings.execution.allowedCredentials.includes("linear.read"),
+          execution().allowedCredentials.includes("linear.read"),
         forward: (work, init) => {
-          new ScopedCredentials().authorize("linear.read", activeSettings.execution);
+          new ScopedCredentials().authorize("linear.read", execution());
           const readOnly =
-            !activeSettings.execution.allowedCredentials.includes("linear.write") ||
-            !activeSettings.execution.allowedActions.includes("linear.mcp");
+            !execution().allowedCredentials.includes("linear.write") ||
+            !execution().allowedActions.includes("linear.mcp");
           return linearProvider.integration.executionMcpRequest(
             work.integrationId.slice("linear:".length),
             init,
@@ -398,11 +393,11 @@ let providerHost!: ProviderHost;
       },
       {
         available: () =>
-          activeSettings.execution.allowedCredentials.includes("github.write") &&
-          activeSettings.execution.allowedCredentials.includes("repository.write") &&
-          activeSettings.execution.allowedActions.includes("github.cli"),
+          execution().allowedCredentials.includes("github.write") &&
+          execution().allowedCredentials.includes("repository.write") &&
+          execution().allowedActions.includes("github.cli"),
         issue: (repository) => {
-          const github = activeSettings.execution.github;
+          const github = execution().github;
           const name = repository.replace(/^https:\/\/github.com\//, "").replace(/\.git$/, "");
           const override = Object.entries(github?.repositories ?? {}).find(
             ([key]) => key.toLowerCase() === name.toLowerCase(),
@@ -463,7 +458,7 @@ let providerHost!: ProviderHost;
         resources,
         runtimes.start({
           execute: runOnBackend,
-          authorize: (credential) => credentials.authorize(credential, settings.execution),
+          authorize: (credential) => credentials.authorize(credential, execution()),
           gitIdentity: botIdentity,
           tools: (executionId) => tools.issue(executionId),
         }),
@@ -472,11 +467,11 @@ let providerHost!: ProviderHost;
           new RegistryInstructions(sharedAgents!, registryStore),
           knowledge,
           stores.works,
-          () => activeSettings.execution,
+          execution,
           () => registryPlaybooks(registryStore),
         ),
         randomUUID,
-        settings.execution,
+        execution,
         undefined,
         undefined,
         runtimes.leases,
@@ -528,7 +523,7 @@ const work = new UnifiedWorkService(
   ),
   backendCatalog,
 );
-if (activeSettings.execution.enabled) {
+if (execution().enabled) {
   const environments = configuration.peek().environments;
   // Prebuild (and refresh stale) environment images so the first Work does not wait for a build.
   for (const environment of environments) {
@@ -707,7 +702,7 @@ const statusSync = new WorkStatusSync({
   awaiting: (entry) => awaitingSteps(planView(), entry),
   executions: (workId) => stores.executions.listExecutions(workId),
   publisher: (integrationId) => publishers.get(integrationId),
-  enabled: () => activeSettings.execution.allowedCredentials.includes("linear.write"),
+  enabled: () => execution().allowedCredentials.includes("linear.write"),
 });
 const statusTimer = setInterval(() => void statusSync.tick().catch(() => {}), 15 * 1000);
 statusTimer.unref();

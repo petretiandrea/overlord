@@ -1,0 +1,131 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
+import { openStores } from "./fixtures/sqlite.js";
+import { fixture } from "./fixtures/engine.js";
+
+interface Controller {
+  child: ReturnType<typeof spawn>;
+  call(method: string, path: string, body?: unknown): Promise<Response>;
+}
+
+const freePort = () =>
+  new Promise<number>((resolve) => {
+    const server = createServer().listen(0, "127.0.0.1", () => {
+      const { port } = server.address() as { port: number };
+      server.close(() => resolve(port));
+    });
+  });
+
+/**
+ * Stops the controller: it exits by itself when asked to restart, which also works where signals are refused. The
+ * kill is for a controller that never answered.
+ */
+async function stop({ child, call }: Controller) {
+  if (child.exitCode !== null) return;
+  const exited = new Promise((resolve) => child.once("exit", resolve));
+  const asked = await call("POST", "/settings/restart").then(
+    (response) => response.status === 202,
+    () => false,
+  );
+  if (!asked) child.kill("SIGKILL");
+  await exited;
+}
+
+/**
+ * The composition root itself: `allowedActions` revoked through the API must bind the outbox of the running
+ * controller, which unit tests wiring their own scheduler cannot show.
+ */
+test("an action revoked in the console is denied by the running controller", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "overlord-live-"));
+  const f = await fixture();
+  let controller: Controller | undefined;
+  try {
+    const settings = structuredClone(f.settings);
+    settings.agents[0].runtime = "codex";
+    await writeFile(join(directory, "orchestration.json"), JSON.stringify(settings));
+    // A closed-over Work with two failed deliveries, as left by an earlier run of the controller.
+    const work = await f.service.create({
+      prompt: "Research requested",
+      agentId: "developer",
+      workspaceId: "empty",
+      environmentId: "docker",
+      idempotencyKey: "live",
+    });
+    const stores = openStores(join(directory, "execution.db"));
+    stores.works.insertWork({ ...work, status: "waiting" });
+    for (const id of ["before", "after"])
+      stores.outbox.saveOutbox({
+        action: {
+          id,
+          integrationId: work.integrationId,
+          workId: work.id,
+          executionId: "earlier",
+          kind: "resource.comment",
+          target: {
+            provider: work.resource.provider,
+            type: work.resource.type,
+            id: work.resource.id,
+          },
+          idempotencyKey: id,
+          attributes: { body: "Result" },
+        },
+        status: "failed",
+        attempt: 1,
+        availableAt: Date.now(),
+        lease: null,
+        error: "failed",
+      });
+    stores.close();
+
+    const port = await freePort();
+    let log = "";
+    const child = spawn(process.execPath, ["--import", "tsx", "src/main.ts"], {
+      env: {
+        PATH: process.env.PATH,
+        OVERLORD_DATA_DIR: directory,
+        OVERLORD_API_TOKEN: "t",
+        PORT: String(port),
+      },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    child.stdout!.on("data", (chunk) => (log += chunk));
+    child.stderr!.on("data", (chunk) => (log += chunk));
+    const call = (method: string, path: string, body?: unknown) =>
+      fetch(`http://127.0.0.1:${port}${path}`, {
+        method,
+        headers: { authorization: "Bearer t", "content-type": "application/json" },
+        body: body ? JSON.stringify(body) : undefined,
+      });
+    controller = { child, call };
+    let up = false;
+    for (let attempt = 0; attempt < 300 && !up && child.exitCode === null; attempt += 1) {
+      up = await call("GET", "/settings").then(
+        (response) => response.ok,
+        () => false,
+      );
+      if (!up) await delay(100);
+    }
+    assert.ok(up, log);
+
+    assert.equal((await call("POST", "/orchestration/outbox/before/retry")).status, 202, log);
+    const view = (await (await call("GET", "/settings")).json()) as { revision: number };
+    const saved = await call("PUT", "/settings/execution", {
+      expectedRevision: view.revision,
+      value: { allowedActions: [] },
+    });
+    assert.deepEqual(((await saved.json()) as { pendingRestart: string[] }).pendingRestart, []);
+    const denied = await call("POST", "/orchestration/outbox/after/retry");
+    assert.equal(denied.status, 400);
+    assert.match(((await denied.json()) as { error: string }).error, /not authorized/);
+  } finally {
+    if (controller) await stop(controller);
+    await f.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
