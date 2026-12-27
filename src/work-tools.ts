@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
+import type { ExecutionRepository, UnitOfWork, WorkRepository } from "@overlord/core/application";
 import type { EnvironmentService, ExecutionScheduler } from "@overlord/core/application";
-import type { SqliteExecutionRepository } from "@overlord/core/adapters/sqlite-executions";
 import {
   ExecutionFailure,
   PlanError,
@@ -15,6 +15,7 @@ import type { SqliteTaskRepository } from "@overlord/core/adapters/sqlite-tasks"
 import type { SqliteRequirementRepository } from "@overlord/core/adapters/sqlite-requirements";
 import type { LinearClient } from "@overlord/linear";
 import type { EnvironmentChecks } from "./checks.js";
+import { updateRequirementAndFlag } from "./requirement-update.js";
 import type { KnowledgeStore } from "./knowledge.js";
 
 export interface ExecutionTool {
@@ -115,10 +116,16 @@ const verificationTool: ExecutionTool = {
 };
 type IssueClient = Pick<LinearClient, "getIssue">;
 
+export interface WorkToolStores {
+  uow: UnitOfWork;
+  works: Pick<WorkRepository, "getWork" | "saveWorkState">;
+  executions: Pick<ExecutionRepository, "getExecution">;
+}
+
 /** Context comes from execution grant, never an issue ID or provider token supplied by model. */
 export class WorkTools {
   constructor(
-    private readonly repository: SqliteExecutionRepository,
+    private readonly stores: WorkToolStores,
     private readonly resources: EnvironmentService,
     private readonly scheduler: () => ExecutionScheduler,
     private readonly linear: (work: Work) => Promise<IssueClient>,
@@ -131,8 +138,14 @@ export class WorkTools {
       checkoutId: string,
       signal: AbortSignal,
     ) => Promise<RepositoryCheckout>,
-    private readonly plans?: SqliteTaskRepository,
-    private readonly requirements?: SqliteRequirementRepository,
+    private readonly plans?: Pick<
+      SqliteTaskRepository,
+      "getPlan" | "editPlan" | "flagForRequirement"
+    >,
+    private readonly requirements?: Pick<
+      SqliteRequirementRepository,
+      "list" | "propose" | "update"
+    >,
     /** Why an edit may not assign these agents to Tasks (registry and Profile), or null. */
     private readonly agentProblem?: (operations: PlanOperation[], work: Work) => string | null,
     /** Why the `pr` step may not run for this Work now (ADR 0016), or null. */
@@ -156,8 +169,8 @@ export class WorkTools {
     );
   }
   private work(id: string) {
-    const execution = this.repository.getExecution(id);
-    const work = execution && this.repository.getWork(execution.workId);
+    const execution = this.stores.executions.getExecution(id);
+    const work = execution && this.stores.works.getWork(execution.workId);
     if (
       !work ||
       work.status !== "in_progress" ||
@@ -225,7 +238,8 @@ export class WorkTools {
         throw new Error("Invalid checkRefs");
       const now = new Date().toISOString();
       try {
-        const list = this.requirements!.update(
+        const list = updateRequirementAndFlag(
+          { uow: this.stores.uow, requirements: this.requirements!, plans: this.plans },
           work.id,
           id!,
           {
@@ -237,8 +251,6 @@ export class WorkTools {
           "agent",
           now,
         );
-        // A changed requirement flags the Tasks that serve it; nothing is blocked.
-        this.plans?.flagForRequirement(work.id, id!, now);
         return { ok: true, requirements: list, warnings: requirementWarnings(list) };
       } catch (error) {
         if (error instanceof RequirementError)
@@ -283,7 +295,7 @@ export class WorkTools {
         summary = field("summary", true, 4000)!;
       if (!["passed", "failed", "not_run"].includes(status))
         throw new Error("Invalid verification status");
-      return this.repository.transaction(() => {
+      return this.stores.uow.transaction(() => {
         signal.throwIfAborted();
         const fresh = this.work(executionId);
         const id = hash(JSON.stringify({ executionId, command, status, summary }));
@@ -298,7 +310,7 @@ export class WorkTools {
           recordedAt: new Date().toISOString(),
         };
         (fresh.verifications ??= []).push(check);
-        this.repository.saveWorkState(fresh);
+        this.stores.works.saveWorkState(fresh);
         return check;
       });
     }
@@ -368,7 +380,7 @@ export class WorkTools {
       if (!receipt.url) throw new Error("PR delivery missing confirmed URL");
       const pr = /github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)/.exec(receipt.url);
       if (pr)
-        this.repository.transaction(() => {
+        this.stores.uow.transaction(() => {
           const fresh = this.work(executionId);
           const known = fresh.pullRequests ?? [];
           if (!known.some((item) => item.url === receipt.url))
@@ -380,7 +392,7 @@ export class WorkTools {
                 number: Number(pr[2]),
               },
             ];
-          this.repository.saveWorkState(fresh);
+          this.stores.works.saveWorkState(fresh);
         });
       if (issue) {
         try {

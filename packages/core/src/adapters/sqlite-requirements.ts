@@ -1,6 +1,4 @@
-import Database from "better-sqlite3";
-import { migrate } from "./sqlite-migrations.js";
-import { EXECUTION_MIGRATIONS } from "./sqlite-schema.js";
+import type { SqliteDatabase } from "./sqlite-database.js";
 import {
   proposeRequirements,
   updateRequirement,
@@ -12,20 +10,13 @@ import {
 
 /** Durable requirements per Work. Every change is one immediate transaction. */
 export class SqliteRequirementRepository {
-  private readonly db: Database.Database;
-
   constructor(
-    path: string,
+    private readonly database: SqliteDatabase,
     private readonly newId: () => string,
-  ) {
-    this.db = new Database(path);
-    this.db.pragma("journal_mode = WAL");
-    this.db.pragma("busy_timeout = 5000");
-    migrate(this.db, EXECUTION_MIGRATIONS);
-  }
+  ) {}
 
   list(workId: string): Requirement[] {
-    const rows = this.db
+    const rows = this.database.connection
       .prepare("SELECT record FROM orchestration_requirements WHERE work_id=? ORDER BY position")
       .all(workId) as { record: string }[];
     return rows.map((row) => JSON.parse(row.record) as Requirement);
@@ -33,7 +24,7 @@ export class SqliteRequirementRepository {
 
   /** Replaces the open proposal; done and waived requirements are kept. */
   propose(workId: string, drafts: readonly RequirementDraft[], now: string): Requirement[] {
-    return this.db
+    return this.database.connection
       .transaction(() => {
         const next = proposeRequirements(this.list(workId), workId, drafts, now, this.newId);
         this.write(workId, next);
@@ -49,7 +40,7 @@ export class SqliteRequirementRepository {
     actor: RequirementActor,
     now: string,
   ): Requirement[] {
-    return this.db
+    return this.database.connection
       .transaction(() => {
         const next = updateRequirement(this.list(workId), id, update, actor, now);
         this.write(workId, next);
@@ -59,16 +50,14 @@ export class SqliteRequirementRepository {
   }
 
   private write(workId: string, requirements: readonly Requirement[]): void {
-    this.db.prepare("DELETE FROM orchestration_requirements WHERE work_id=?").run(workId);
-    const insert = this.db.prepare(
+    this.database.connection
+      .prepare("DELETE FROM orchestration_requirements WHERE work_id=?")
+      .run(workId);
+    const insert = this.database.connection.prepare(
       "INSERT INTO orchestration_requirements(work_id,id,position,record) VALUES (?,?,?,?)",
     );
     requirements.forEach((requirement, index) =>
       insert.run(workId, requirement.id, index, JSON.stringify(requirement)),
     );
-  }
-
-  close(): void {
-    this.db.close();
   }
 }

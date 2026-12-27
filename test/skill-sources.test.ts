@@ -1,3 +1,4 @@
+import { onDatabase } from "./fixtures/sqlite.js";
 import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -141,8 +142,9 @@ test("a repository without a marketplace offers every SKILL.md it has", async ()
 });
 
 test("installing creates drafts with provenance and files, and never overwrites a different skill", async () => {
-  const registry = new SqliteRegistryRepository(
+  const registry = onDatabase(
     join(mkdtempSync(join(tmpdir(), "overlord-ss-")), "r.db"),
+    (db) => new SqliteRegistryRepository(db),
   );
   const github = fakeGithub(marketplaceRepo);
   const source = { repo: "mattpocock/skills" };
@@ -247,8 +249,9 @@ test("the real fetcher reads two fixed GitHub hosts, never follows redirects and
 
 test("the admin API saves sources, shows the catalog and installs drafts", async () => {
   const f = await fixture();
-  const registry = new SqliteRegistryRepository(
+  const registry = onDatabase(
     join(mkdtempSync(join(tmpdir(), "overlord-ss-")), "r.db"),
+    (db) => new SqliteRegistryRepository(db),
   );
   const server = createOverlordServer(f.store, { apiToken: "t" }, [
     { protectedRouter: registryHttp(registry, fakeGithub(marketplaceRepo)), close: async () => {} },

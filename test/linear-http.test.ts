@@ -1,3 +1,4 @@
+import { onDatabase } from "./fixtures/sqlite.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createHmac } from "node:crypto";
@@ -85,7 +86,7 @@ test("official MCP authenticates as installed App, refreshes token and restricts
 test("Linear accepts signed fresh payload durably, deduplicates and exposes no mapping API", async () => {
   const directory = await mkdtemp(join(tmpdir(), "overlord-linear-http-"));
   const db = join(directory, "state.db");
-  const agents = new AgentStore(join(directory, "execution.db"));
+  const agents = onDatabase(join(directory, "execution.db"), (db) => new AgentStore(db));
   const ledger = new LinearStore(db);
   let calls = 0;
   const intake: LinearIntake = {
@@ -209,7 +210,7 @@ test("OAuth registration persists credentials and notifies only core intake", as
 
 test("Linear app settings expose connection state without secrets or model labels", async () => {
   const directory = await mkdtemp(join(tmpdir(), "overlord-linear-settings-"));
-  const agents = new AgentStore(join(directory, "execution.db"));
+  const agents = onDatabase(join(directory, "execution.db"), (db) => new AgentStore(db));
   const managed = await createManagedLinearIntegration(join(directory, "state.db"), directory, {
     async installed() {},
     cancel() {},

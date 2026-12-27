@@ -1,3 +1,4 @@
+import { onDatabase, openStores } from "./sqlite.js";
 import { randomUUID } from "node:crypto";
 import { mkdtemp, writeFile, rm } from "node:fs/promises";
 import { join } from "node:path";
@@ -8,7 +9,6 @@ import {
   ExecutionScheduler,
   type ExternalActionPublisher,
 } from "@overlord/core/application";
-import { SqliteExecutionRepository } from "@overlord/core/adapters/sqlite-executions";
 import { DirectoryWorkspaces } from "@overlord/core/adapters/directory-workspaces";
 import { DockerExecutionBackend } from "@overlord/docker";
 import { LinearStore } from "@overlord/linear";
@@ -58,9 +58,9 @@ export async function fixture(executionOverrides: Record<string, unknown> = {}) 
     },
   });
   await writeFile(path, JSON.stringify(settings));
-  const configuration = DatabaseConfigurationStore.open(database, settings);
-  const repository = new SqliteExecutionRepository(database);
-  const store = new AgentStore(database);
+  const configuration = onDatabase(database, (db) => DatabaseConfigurationStore.open(db, settings));
+  const repository = openStores(database);
+  const store = onDatabase(database, (db) => new AgentStore(db));
   const linearStore = new LinearStore(join(directory, "state.db"));
   const files = new DirectoryWorkspaces(join(directory, "files"), join(directory, "archives"));
   const resources = new EnvironmentService(

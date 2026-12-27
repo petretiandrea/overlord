@@ -87,28 +87,31 @@ test("notes, agent memory and playbooks reach later Works as trusted-vs-unverifi
     const instructions = await new KnowledgeInstructions(
       { load: async () => "BASE" },
       store,
-      f.repository,
+      f.repository.works,
       () => f.settings.execution,
       playbooks,
-    ).load(f.repository.getWork(work.id)!, AbortSignal.timeout(1000));
+    ).load(f.repository.works.getWork(work.id)!, AbortSignal.timeout(1000));
     assert.match(instructions, /^BASE/);
     // Playbooks are no longer pasted into the prompt: they are on-demand skills.
     assert.doesNotMatch(instructions, /failing test first/);
     const loader = new KnowledgeInstructions(
       { load: async () => "BASE" },
       store,
-      f.repository,
+      f.repository.works,
       () => f.settings.execution,
       playbooks,
     );
-    const skills = await loader.skills(f.repository.getWork(work.id)!, AbortSignal.timeout(1000));
+    const skills = await loader.skills(
+      f.repository.works.getWork(work.id)!,
+      AbortSignal.timeout(1000),
+    );
     assert.deepEqual(
       skills.map((s) => [s.id, s.relevant]),
       [["bugfix", true]],
     );
     assert.match(skills[0].body, /failing test first/);
     const unrelated = await loader.skills(
-      f.repository.getWork(first.id)!,
+      f.repository.works.getWork(first.id)!,
       AbortSignal.timeout(1000),
     );
     assert.equal(unrelated[0].relevant, false, "listed, but not flagged for an unrelated request");
@@ -119,10 +122,10 @@ test("notes, agent memory and playbooks reach later Works as trusted-vs-unverifi
     const other = await new KnowledgeInstructions(
       { load: async () => "BASE" },
       store,
-      f.repository,
+      f.repository.works,
       () => f.settings.execution,
       playbooks,
-    ).load(f.repository.getWork(first.id)!, AbortSignal.timeout(1000));
+    ).load(f.repository.works.getWork(first.id)!, AbortSignal.timeout(1000));
     assert.doesNotMatch(other, /pnpm|docker compose/);
     assert.doesNotMatch(other, /Playbook/);
 

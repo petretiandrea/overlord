@@ -1,3 +1,4 @@
+import { memoryStores } from "./fixtures/memory.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { randomUUID } from "node:crypto";
@@ -22,7 +23,7 @@ function fixture(publisher: ExternalActionPublisher, allow = true) {
   const intake = new MemoryIngestionRepository();
   const settings = config();
   profileRuntime(settings, { postExecution: { comment: true } });
-  new IngestEvent(intake, settings, randomUUID).execute(event());
+  new IngestEvent(memoryStores(intake), settings, randomUUID).execute(event());
   const work = intake.works[0];
   const repository = new MemoryExecutionRepository();
   repository.works.set(work.id, work);
@@ -36,7 +37,7 @@ function fixture(publisher: ExternalActionPublisher, allow = true) {
   const runtime = new FakeRuntime(),
     workspaces = new FakeWorkspaces();
   const resources = new EnvironmentService(
-    repository,
+    memoryStores(repository),
     new Map([["compute-x", new FakeBackend()]]),
     workspaces,
     randomUUID,
@@ -44,7 +45,7 @@ function fixture(publisher: ExternalActionPublisher, allow = true) {
     () => now,
   );
   const scheduler = new ExecutionScheduler(
-    repository,
+    memoryStores(repository),
     resources,
     new Map([["runtime-x", runtime]]),
     new Map([["main", publisher]]),

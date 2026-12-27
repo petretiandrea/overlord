@@ -1,6 +1,6 @@
 import express from "express";
+import type { ExecutionRepository, InboxRepository } from "@overlord/core/application";
 import { EnvironmentError } from "@overlord/core/domain";
-import type { SqliteExecutionRepository } from "@overlord/core/adapters/sqlite-executions";
 import type { BackendCatalog } from "./backend-catalog.js";
 import type { DatabaseConfigurationStore } from "./orchestration-config-store.js";
 
@@ -11,7 +11,10 @@ export interface EngineControl {
 }
 export function routingHttp(
   configuration: DatabaseConfigurationStore,
-  repository: SqliteExecutionRepository,
+  stores: {
+    executions: Pick<ExecutionRepository, "listExecutions">;
+    inbox: Pick<InboxRepository, "listEvents">;
+  },
   control?: EngineControl,
   backends?: BackendCatalog,
 ) {
@@ -92,10 +95,10 @@ export function routingHttp(
       draining: control?.isDraining() ?? false,
       active: control?.activeJobs() ?? 0,
       enabled: config.execution.enabled,
-      pending: repository
+      pending: stores.executions
         .listExecutions()
         .filter((entry) => ["queued", "provisioning", "running"].includes(entry.status)).length,
-      unroutable: repository.listEvents().filter((entry) => entry.status === "unroutable").length,
+      unroutable: stores.inbox.listEvents().filter((entry) => entry.status === "unroutable").length,
     });
   });
   const errors: express.ErrorRequestHandler = (error, _request, response, next) => {

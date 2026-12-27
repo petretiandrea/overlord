@@ -1,3 +1,4 @@
+import { memoryStores } from "./fixtures/memory.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { randomUUID } from "node:crypto";
@@ -14,7 +15,7 @@ function request(settings?: Record<string, string>): AgentRunRequest {
   const raw = config();
   raw.agents[0].runtime = "claude";
   if (settings) raw.agents[0].settings = settings;
-  new IngestEvent(repository, raw, randomUUID).execute(event());
+  new IngestEvent(memoryStores(repository), raw, randomUUID).execute(event());
   const work = repository.works[0];
   return {
     executionId: randomUUID(),

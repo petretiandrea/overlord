@@ -1,3 +1,4 @@
+import { onDatabase } from "./fixtures/sqlite.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdtempSync } from "node:fs";
@@ -20,8 +21,9 @@ const review = (login: string, association: string, body: string) => ({
 
 async function setup(config: Partial<ExecutionConfig> = {}) {
   const f = await fixture();
-  const plans = new SqliteTaskRepository(
+  const plans = onDatabase(
     join(mkdtempSync(join(tmpdir(), "overlord-prf-")), "p.db"),
+    (db) => new SqliteTaskRepository(db),
   );
   let n = 0;
   const follower = new PullRequestFollower(
@@ -39,7 +41,7 @@ async function setup(config: Partial<ExecutionConfig> = {}) {
   });
   await f.scheduler.tick();
   await f.scheduler.drain();
-  const stored = f.repository.getWork(work.id)!;
+  const stored = f.repository.works.getWork(work.id)!;
   stored.pullRequests = [
     {
       url: "https://github.com/acme/backend/pull/7",
@@ -47,7 +49,7 @@ async function setup(config: Partial<ExecutionConfig> = {}) {
       number: 7,
     },
   ];
-  f.repository.saveWorkState(stored);
+  f.repository.works.saveWorkState(stored);
   return { f, plans, follower, work };
 }
 
@@ -63,13 +65,13 @@ test("feedback from a repository member becomes a correction Task and a follow-u
   assert.equal(tasks.length, 1);
   assert.deepEqual([tasks[0].kind, tasks[0].status], ["correction", "ready"]);
   assert.match(tasks[0].notes, /Rename foo/);
-  assert.match(f.repository.listInputs(work.id).at(-1)!.input, /Rename foo/);
+  assert.match(f.repository.works.listInputs(work.id).at(-1)!.input, /Rename foo/);
   plans.close();
 });
 
 test("a stranger's comment starts nothing and creates no Task", async () => {
   const { f, plans, follower, work } = await setup();
-  const before = f.repository.listInputs(work.id).length;
+  const before = f.repository.works.listInputs(work.id).length;
   const result = await follower.handle(
     "pull_request_review",
     "d1",
@@ -77,7 +79,7 @@ test("a stranger's comment starts nothing and creates no Task", async () => {
   );
   assert.deepEqual([result.status, result.reason], ["ignored", "untrusted sender"]);
   assert.equal(plans.getPlan(work.id).tasks.length, 0);
-  assert.equal(f.repository.listInputs(work.id).length, before);
+  assert.equal(f.repository.works.listInputs(work.id).length, before);
   plans.close();
 });
 
@@ -114,7 +116,7 @@ test("at the correction cap the Work needs attention instead of silently ignorin
   const result = await late.handle("pull_request_review", "d2", review("rev", "MEMBER", "two"));
   assert.equal(result.status, "ignored");
   assert.match(result.reason!, /limit reached/);
-  assert.equal(f.repository.getWork(work.id)!.status, "needs_attention");
+  assert.equal(f.repository.works.getWork(work.id)!.status, "needs_attention");
   plans.close();
 });
 
@@ -157,6 +159,6 @@ test("the correction cap comes from the Work's Profile when it has one", async (
     review("rev", "MEMBER", "two"),
   );
   assert.equal(late.status, "ignored", "the Profile's cap of 1 wins over the config's 5");
-  assert.equal(f.repository.getWork(work.id)!.status, "needs_attention");
+  assert.equal(f.repository.works.getWork(work.id)!.status, "needs_attention");
   plans.close();
 });

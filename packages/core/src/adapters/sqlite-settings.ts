@@ -1,6 +1,4 @@
-import Database from "better-sqlite3";
-import { migrate } from "./sqlite-migrations.js";
-import { EXECUTION_MIGRATIONS } from "./sqlite-schema.js";
+import type { SqliteDatabase } from "./sqlite-database.js";
 import { isDeepStrictEqual } from "node:util";
 import { EnvironmentError } from "../domain/environment-policy.js";
 
@@ -22,19 +20,14 @@ export interface SettingsAuditEntry {
  * and leaves a line in the audit log with what the section held before and after.
  */
 export class SqliteSettingsRepository {
-  private readonly db: Database.Database;
-
-  constructor(path: string) {
-    this.db = new Database(path);
-    this.db.pragma("journal_mode = WAL");
-    this.db.pragma("busy_timeout = 5000");
-    migrate(this.db, EXECUTION_MIGRATIONS);
-  }
+  constructor(private readonly database: SqliteDatabase) {}
 
   isEmpty(): boolean {
     return (
       (
-        this.db.prepare("SELECT count(*) AS count FROM settings_sections").get() as {
+        this.database.connection
+          .prepare("SELECT count(*) AS count FROM settings_sections")
+          .get() as {
           count: number;
         }
       ).count === 0
@@ -42,13 +35,16 @@ export class SqliteSettingsRepository {
   }
 
   revision(): number {
-    const row = this.db.prepare("SELECT value FROM settings_meta WHERE key='revision'").get() as
-      { value: string } | undefined;
+    const row = this.database.connection
+      .prepare("SELECT value FROM settings_meta WHERE key='revision'")
+      .get() as { value: string } | undefined;
     return row ? Number(row.value) : 0;
   }
 
   sections(): Record<string, unknown> {
-    const rows = this.db.prepare("SELECT section, value FROM settings_sections").all() as {
+    const rows = this.database.connection
+      .prepare("SELECT section, value FROM settings_sections")
+      .all() as {
       section: string;
       value: string;
     }[];
@@ -57,10 +53,10 @@ export class SqliteSettingsRepository {
 
   /** Writes every section and the revision once, on the first start. Does nothing when there is data. */
   seed(sections: Record<string, unknown>, revision: number, now = new Date().toISOString()) {
-    return this.db
+    return this.database.connection
       .transaction(() => {
         if (!this.isEmpty()) return false;
-        const insert = this.db.prepare(
+        const insert = this.database.connection.prepare(
           "INSERT INTO settings_sections (section, version, value, updated_at) VALUES (?, 1, ?, ?)",
         );
         for (const [section, value] of Object.entries(sections))
@@ -80,7 +76,7 @@ export class SqliteSettingsRepository {
     options: { expectedRevision?: number; now?: string } = {},
   ): number {
     const now = options.now ?? new Date().toISOString();
-    return this.db
+    return this.database.connection
       .transaction(() => {
         const revision = this.revision();
         if (options.expectedRevision !== undefined && options.expectedRevision !== revision)
@@ -96,18 +92,20 @@ export class SqliteSettingsRepository {
         const next = revision + 1;
         const versions = new Map(
           (
-            this.db.prepare("SELECT section, version FROM settings_sections").all() as {
+            this.database.connection
+              .prepare("SELECT section, version FROM settings_sections")
+              .all() as {
               section: string;
               version: number;
             }[]
           ).map((row) => [row.section, row.version]),
         );
-        const write = this.db.prepare(
+        const write = this.database.connection.prepare(
           `INSERT INTO settings_sections (section, version, value, updated_at) VALUES (?, ?, ?, ?)
            ON CONFLICT(section) DO UPDATE SET version=excluded.version, value=excluded.value,
              updated_at=excluded.updated_at`,
         );
-        const audit = this.db.prepare(
+        const audit = this.database.connection.prepare(
           "INSERT INTO settings_audit (section, version, revision, before, after, at) VALUES (?, ?, ?, ?, ?, ?)",
         );
         for (const [section, value] of changed) {
@@ -130,7 +128,7 @@ export class SqliteSettingsRepository {
 
   /** The latest changes first. */
   audit(limit = 50): SettingsAuditEntry[] {
-    const rows = this.db
+    const rows = this.database.connection
       .prepare(
         "SELECT id, section, version, revision, before, after, at FROM settings_audit ORDER BY id DESC LIMIT ?",
       )
@@ -150,12 +148,8 @@ export class SqliteSettingsRepository {
     }));
   }
 
-  close() {
-    this.db.close();
-  }
-
   private setRevision(revision: number) {
-    this.db
+    this.database.connection
       .prepare(
         "INSERT INTO settings_meta (key, value) VALUES ('revision', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
       )

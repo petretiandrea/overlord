@@ -1,3 +1,4 @@
+import { onDatabase, openStores } from "./fixtures/sqlite.js";
 import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -5,7 +6,6 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import Database from "better-sqlite3";
 import { AgentStore } from "@overlord/core";
-import { SqliteExecutionRepository } from "@overlord/core/adapters/sqlite-executions";
 import { migrate, type Migration } from "@overlord/core/adapters/sqlite-migrations";
 import { SqliteTaskRepository } from "@overlord/core/adapters/sqlite-tasks";
 import { LinearStore } from "@overlord/linear";
@@ -51,11 +51,11 @@ test("an unversioned execution database is upgraded without losing data", async 
   const before = inspect(path);
   assert.equal(before.version, 0);
 
-  const agents = new AgentStore(path);
-  const executions = new SqliteExecutionRepository(path);
-  const plans = new SqliteTaskRepository(path);
+  const agents = onDatabase(path, (db) => new AgentStore(db));
+  const executions = openStores(path);
+  const plans = onDatabase(path, (db) => new SqliteTaskRepository(db));
   assert.equal(agents.getAgent("default")?.name, "Mine");
-  assert.deepEqual(executions.getWork("w1"), work);
+  assert.deepEqual(executions.works.getWork("w1"), work);
   assert.deepEqual(plans.getPlan("w1"), { workId: "w1", revision: 3, tasks: [task] });
   agents.close();
   executions.close();
@@ -63,7 +63,7 @@ test("an unversioned execution database is upgraded without losing data", async 
 
   assert.deepEqual(inspect(path), { version: 1, objects: before.objects });
   const fresh = join(directory, "fresh.db");
-  new AgentStore(fresh).close();
+  onDatabase(fresh, (db) => new AgentStore(db)).close();
   assert.deepEqual(inspect(fresh), inspect(path));
 });
 

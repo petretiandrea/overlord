@@ -1,5 +1,5 @@
 import type { EnvironmentService } from "./environments.js";
-import type { ExecutionRepository } from "./scheduler.js";
+import type { ExecutionRepository, WorkRepository } from "./persistence.js";
 import type { RepositorySource, RepositoryCheckout } from "../domain/execution.js";
 import type { Work } from "../domain/orchestration.js";
 import { EnvironmentError } from "../domain/environment-policy.js";
@@ -33,10 +33,15 @@ export interface CheckoutOperations {
     { status: "merged"; head: string } | { status: "conflict"; paths: string[]; reason?: string }
   >;
 }
+export interface CheckoutStores {
+  works: Pick<WorkRepository, "getWork">;
+  executions: Pick<ExecutionRepository, "getExecution">;
+}
+
 /** Work owns checkouts; neither agent nor workspace definition owns repositories. */
 export class WorkRepositories {
   constructor(
-    private readonly repository: ExecutionRepository,
+    private readonly stores: CheckoutStores,
     private readonly resources: EnvironmentService,
     private readonly access: RepositoryAccess,
     private readonly operations: CheckoutOperations,
@@ -52,8 +57,8 @@ export class WorkRepositories {
     return this.resources.workspace(workId)?.repositories ?? [];
   }
   private work(executionId: string) {
-    const execution = this.repository.getExecution(executionId);
-    const work = execution && this.repository.getWork(execution.workId);
+    const execution = this.stores.executions.getExecution(executionId);
+    const work = execution && this.stores.works.getWork(execution.workId);
     if (
       !execution ||
       execution.status !== "running" ||

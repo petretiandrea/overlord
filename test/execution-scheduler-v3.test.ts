@@ -1,3 +1,4 @@
+import { memoryStores } from "./fixtures/memory.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { randomUUID } from "node:crypto";
@@ -44,7 +45,7 @@ function fixture(
   profileRuntime(settings, {
     environmentLifecycle: { ...defaultPolicySet.environmentLifecycle, mode },
   });
-  new IngestEvent(source, settings, randomUUID).execute(event());
+  new IngestEvent(memoryStores(source), settings, randomUUID).execute(event());
   const repository = new MemoryExecutionRepository();
   const work = source.works[0];
   repository.works.set(work.id, structuredClone(work));
@@ -59,7 +60,7 @@ function fixture(
   const workspaces = new FakeWorkspaces();
   const runtime = new FakeRuntime();
   const resources = new EnvironmentService(
-    repository,
+    memoryStores(repository),
     new Map([["compute-x", backend]]),
     workspaces,
     randomUUID,
@@ -73,7 +74,7 @@ function fixture(
     ...overrides,
   };
   const scheduler = new ExecutionScheduler(
-    repository,
+    memoryStores(repository),
     resources,
     new Map([["runtime-x", runtime]]),
     new Map(),
@@ -664,7 +665,7 @@ function withPlan(
   const f = fixture("per_work", overrides);
   const plan = planFixture(f, tasks);
   const scheduler = new ExecutionScheduler(
-    f.repository,
+    memoryStores(f.repository),
     f.resources,
     new Map([
       ["runtime-x", f.runtime],
@@ -1076,7 +1077,7 @@ test("a Task agent is prepared in its environment and its prompt carries the wor
   const contexts: string[] = [];
   const f: ReturnType<typeof withPlan> = withPlan([task("a", "ready")]);
   const scheduler = new ExecutionScheduler(
-    f.repository,
+    memoryStores(f.repository),
     f.resources,
     new Map([["runtime-x", f.runtime]]),
     new Map(),
@@ -1145,7 +1146,7 @@ test("a plan that may not start yet runs no Task until it may", async () => {
   let allowed = false;
   const f: ReturnType<typeof withPlan> = withPlan([task("a", "ready")]);
   const scheduler = new ExecutionScheduler(
-    f.repository,
+    memoryStores(f.repository),
     f.resources,
     new Map([["runtime-x", f.runtime]]),
     new Map(),

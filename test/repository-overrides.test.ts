@@ -1,3 +1,4 @@
+import { openStores } from "./fixtures/sqlite.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import express from "express";
@@ -12,7 +13,6 @@ import {
   IngestEvent,
   WorkRepositories,
 } from "@overlord/core/application";
-import { SqliteExecutionRepository } from "@overlord/core/adapters/sqlite-executions";
 import {
   defaultExecutionConfig,
   snapshotProfile,
@@ -123,7 +123,7 @@ test("the reference repositories choose the environment; overrides that disagree
 
 test("publish: off on a repository blocks its credentials, push and PR but not another repository's", async () => {
   const directory = await mkdtemp(join(tmpdir(), "overlord-overrides-"));
-  const repository = new SqliteExecutionRepository(join(directory, "execution.db"));
+  const repository = openStores(join(directory, "execution.db"));
   const hash = (value: string) => createHash("sha256").update(value).digest("hex");
   const resources = new EnvironmentService(
     repository,
@@ -272,9 +272,9 @@ test("publish: off on a repository blocks its credentials, push and PR but not a
   try {
     await scheduler.tick();
     await scheduler.drain();
-    const [execution] = repository.listExecutions();
+    const [execution] = repository.executions.listExecutions();
     assert.equal(execution.status, "succeeded", execution.failure?.message);
-    assert.equal(repository.listOutbox().length, 1);
+    assert.equal(repository.outbox.listOutbox().length, 1);
   } finally {
     await tools.close();
     server.close();
@@ -285,7 +285,7 @@ test("publish: off on a repository blocks its credentials, push and PR but not a
 
 test("a manual start refuses an environment that a reference repository does not accept", async () => {
   const directory = await mkdtemp(join(tmpdir(), "overlord-overrides-"));
-  const repository = new SqliteExecutionRepository(join(directory, "execution.db"));
+  const repository = openStores(join(directory, "execution.db"));
   const settings = config();
   settings.integrations = [
     {

@@ -24,7 +24,7 @@ export * from "./environment-ports.js";
 import type {
   AllocatedEnvironment,
   EnvironmentLease,
-  EnvironmentRepository,
+  EnvironmentStores,
   ReconciliationReport,
 } from "./environment-ports.js";
 
@@ -33,7 +33,7 @@ export class EnvironmentService {
   private readonly active = new Set<Promise<unknown>>();
   private readonly shutdown = new AbortController();
   constructor(
-    private readonly repository: EnvironmentRepository,
+    private readonly stores: EnvironmentStores,
     private readonly backends: ReadonlyMap<string, ExecutionBackend>,
     private readonly workspaces: WorkspaceManager,
     private readonly newId: () => string,
@@ -47,17 +47,17 @@ export class EnvironmentService {
   ) {}
 
   list(workId?: string) {
-    return this.repository.listEnvironments(workId);
+    return this.stores.environments.listEnvironments(workId);
   }
   workspace(workId: string) {
-    return this.repository.getWorkspaceInstance(workId);
+    return this.stores.environments.getWorkspaceInstance(workId);
   }
   scopes() {
-    return this.repository.listPersistentScopes();
+    return this.stores.environments.listPersistentScopes();
   }
   workspaceInventory() {
-    return this.repository.listWorks().flatMap((work) => {
-      const workspace = this.repository.getWorkspaceInstance(work.id);
+    return this.stores.works.listWorks().flatMap((work) => {
+      const workspace = this.stores.environments.getWorkspaceInstance(work.id);
       return workspace
         ? [
             {
@@ -76,13 +76,13 @@ export class EnvironmentService {
     });
   }
   auditLog(workId: string) {
-    return this.repository.listEnvironmentAudit(workId);
+    return this.stores.environments.listEnvironmentAudit(workId);
   }
   withConfigurationLock<T>(workId: string, operation: (lease: EnvironmentLease) => T): T {
     this.shutdown.signal.throwIfAborted();
     const lease = { workId, owner: this.newId() };
     if (
-      !this.repository.acquireEnvironmentLease(
+      !this.stores.environments.acquireEnvironmentLease(
         lease,
         this.clock(),
         this.clock() + this.timeouts.limits().leaseMs,
@@ -92,13 +92,13 @@ export class EnvironmentService {
     try {
       return operation(lease);
     } finally {
-      this.repository.releaseEnvironmentLease(lease);
+      this.stores.environments.releaseEnvironmentLease(lease);
     }
   }
 
   /** The Work's own environments (not a Task's); with `free`, only those no allocation is using. */
   private workEnvironments(workId: string, free: boolean): EnvironmentRecord[] {
-    return this.repository
+    return this.stores.environments
       .listEnvironments(workId)
       .filter(
         (record) =>
@@ -106,7 +106,7 @@ export class EnvironmentService {
       );
   }
   private inUse(record: EnvironmentRecord): boolean {
-    return this.repository
+    return this.stores.environments
       .allocationsForEnvironment(record.instance.id)
       .some((allocation) => ["active", "allocating"].includes(allocation.status));
   }
@@ -134,7 +134,7 @@ export class EnvironmentService {
     change: (workspace: WorkspaceInstance, signal: AbortSignal, save: () => void) => Promise<void>,
   ) {
     return this.locked(workId, signal, async (lease, operationSignal) => {
-      const workspace = this.repository.getWorkspaceInstance(workId);
+      const workspace = this.stores.environments.getWorkspaceInstance(workId);
       if (!workspace || workspace.state === "archived")
         throw new EnvironmentError("conflict", "Workspace not ready");
       const identity = JSON.stringify([
@@ -157,7 +157,7 @@ export class EnvironmentService {
           ]) !== identity
         )
           throw new EnvironmentError("policy_denied", "Workspace identity cannot change");
-        this.repository.updateWorkspaceInstance(workspace, lease, this.clock());
+        this.stores.environments.updateWorkspaceInstance(workspace, lease, this.clock());
       };
       await change(workspace, operationSignal, save);
       save();
@@ -170,10 +170,10 @@ export class EnvironmentService {
     command: import("./execution-ports.js").Command,
     signal: AbortSignal,
   ) {
-    const allocation = this.repository.getAllocation(executionId);
+    const allocation = this.stores.environments.getAllocation(executionId);
     if (!allocation || allocation.workId !== workId || allocation.status !== "active")
       throw new EnvironmentError("policy_denied", "Active execution allocation required");
-    const record = this.repository.getEnvironment(allocation.environmentId);
+    const record = this.stores.environments.getEnvironment(allocation.environmentId);
     if (!record || record.workId !== workId || record.instance.state === "terminated")
       throw new EnvironmentError("policy_denied", "Execution environment unavailable");
     return this.backend(record.instance.backend).exec(record.instance, command, signal);
@@ -191,7 +191,7 @@ export class EnvironmentService {
       workId,
       signal,
       async (lease, operationSignal) => {
-        const work = this.repository.getWork(workId);
+        const work = this.stores.works.getWork(workId);
         if (!work) throw new EnvironmentError("not_found", "Work not found");
         if (!["open", "in_progress", "waiting"].includes(work.status))
           throw new EnvironmentError("policy_denied", "Work is terminal");
@@ -201,7 +201,7 @@ export class EnvironmentService {
         const scope = allocationScope(work, executionId);
         if (
           scope.kind === "persistent" &&
-          !this.repository.claimPersistentScope({
+          !this.stores.environments.claimPersistentScope({
             key: scope.key,
             principalId: scope.principalId!,
             tenantId: scope.tenantId,
@@ -213,7 +213,7 @@ export class EnvironmentService {
             "policy_denied",
             "Persistent scope is owned by another Work; cross-work reuse denied",
           );
-        const prior = this.repository.getAllocation(executionId);
+        const prior = this.stores.environments.getAllocation(executionId);
         if (prior) {
           if (
             prior.workId !== workId ||
@@ -224,8 +224,8 @@ export class EnvironmentService {
               "conflict",
               "Execution allocation is not active for this Work",
             );
-          const record = this.repository.getEnvironment(prior.environmentId)!;
-          let workspace = this.repository.getWorkspaceInstance(workId)!;
+          const record = this.stores.environments.getEnvironment(prior.environmentId)!;
+          let workspace = this.stores.environments.getWorkspaceInstance(workId)!;
           if (!workspace)
             throw new EnvironmentError(
               "policy_denied",
@@ -241,7 +241,7 @@ export class EnvironmentService {
               const next = await this.workspaces.restore(work, current, workSignal);
               if (next) {
                 this.validateRestored(current, next);
-                this.repository.updateWorkspaceInstance(next, workLease, this.clock());
+                this.stores.environments.updateWorkspaceInstance(next, workLease, this.clock());
               }
               return next;
             },
@@ -266,7 +266,7 @@ export class EnvironmentService {
             );
           return { allocation: prior, environment: record.instance, workspace };
         }
-        const records = this.repository
+        const records = this.stores.environments
           .listEnvironments(workId)
           .filter(
             (record) =>
@@ -274,10 +274,10 @@ export class EnvironmentService {
           );
         // One execution at a time per Task (and per Work); a Task never blocks the Work's own execution.
         if (
-          this.repository
+          this.stores.environments
             .listEnvironments(workId)
             .some((record) =>
-              this.repository
+              this.stores.environments
                 .allocationsForEnvironment(record.instance.id)
                 .some(
                   (allocation) =>
@@ -294,11 +294,11 @@ export class EnvironmentService {
           lease,
           operationSignal,
           async (workLease, workSignal) => {
-            let current = this.repository.getWorkspaceInstance(workId);
+            let current = this.stores.environments.getWorkspaceInstance(workId);
             const materialization = this.materialization.decide(work, current);
             if (materialization.action === "reject")
               throw new EnvironmentError("policy_denied", materialization.reason);
-            this.repository.auditEnvironment(
+            this.stores.environments.auditEnvironment(
               workId,
               null,
               `workspace.${materialization.action}`,
@@ -309,12 +309,12 @@ export class EnvironmentService {
               const restored = await this.workspaces.restore(work, current, workSignal);
               if (restored) {
                 this.validateRestored(current, restored);
-                this.repository.updateWorkspaceInstance(restored, workLease, this.clock());
+                this.stores.environments.updateWorkspaceInstance(restored, workLease, this.clock());
                 current = restored;
               }
             } else {
               current = await this.workspaces.materialize(work, work.route.workspace, workSignal);
-              this.repository.saveWorkspaceInstance(current, workLease, this.clock());
+              this.stores.environments.saveWorkspaceInstance(current, workLease, this.clock());
             }
             return current!;
           },
@@ -407,12 +407,12 @@ export class EnvironmentService {
           environmentId: record.instance.id,
           status: "allocating",
         };
-        this.repository.transaction(() => {
+        this.stores.uow.transaction(() => {
           // Another operation holds a different lease, so a lent environment is checked again where it is taken.
           if (lent.includes(record) && !joint && this.inUse(record))
             throw new EnvironmentError("conflict", "Work environment is in use");
           this.save(record, lease);
-          this.repository.saveAllocation(allocation, lease, this.clock());
+          this.stores.environments.saveAllocation(allocation, lease, this.clock());
           this.audit(record, decision.action, decision.reason);
         });
         try {
@@ -451,14 +451,14 @@ export class EnvironmentService {
           record.idleSince = null;
           record.error = null;
           allocation.status = "active";
-          this.repository.transaction(() => {
+          this.stores.uow.transaction(() => {
             this.save(record, lease);
-            this.repository.saveAllocation(allocation, lease, this.clock());
+            this.stores.environments.saveAllocation(allocation, lease, this.clock());
           });
           return { allocation, environment: record.instance, workspace };
         } catch (error) {
           allocation.status = "failed";
-          this.repository.saveAllocation(allocation, lease, this.clock());
+          this.stores.environments.saveAllocation(allocation, lease, this.clock());
           record.error = "Allocation failed; cleanup required";
           await this.terminate(
             record,
@@ -474,15 +474,15 @@ export class EnvironmentService {
   }
 
   release(executionId: string, signal: AbortSignal): Promise<void> {
-    const allocation = this.repository.getAllocation(executionId);
+    const allocation = this.stores.environments.getAllocation(executionId);
     if (!allocation)
       return Promise.reject(new EnvironmentError("not_found", "Allocation not found"));
     return this.locked(
       allocation.workId,
       signal,
       async (lease, operationSignal) => {
-        const current = this.repository.getAllocation(executionId)!;
-        const record = this.repository.getEnvironment(current.environmentId)!;
+        const current = this.stores.environments.getAllocation(executionId)!;
+        const record = this.stores.environments.getEnvironment(current.environmentId)!;
         if (current.status === "released") {
           if (record.instance.state === "terminating")
             await this.terminate(record, lease, operationSignal, "Retrying release cleanup");
@@ -493,14 +493,14 @@ export class EnvironmentService {
         current.status = "released";
         if (record.instance.scope.kind === "execution") {
           record.instance.state = "terminating";
-          this.repository.transaction(() => {
+          this.stores.uow.transaction(() => {
             this.save(record, lease);
-            this.repository.saveAllocation(current, lease, this.clock());
+            this.stores.environments.saveAllocation(current, lease, this.clock());
           });
           await this.terminate(record, lease, operationSignal, "Execution released");
         } else {
           // Another execution may still be running in the same environment; it goes idle with the last one.
-          const stillUsed = this.repository
+          const stillUsed = this.stores.environments
             .allocationsForEnvironment(record.instance.id)
             .some(
               (entry) =>
@@ -508,19 +508,19 @@ export class EnvironmentService {
                 ["active", "allocating"].includes(entry.status),
             );
           if (stillUsed) {
-            this.repository.saveAllocation(current, lease, this.clock());
+            this.stores.environments.saveAllocation(current, lease, this.clock());
             this.audit(record, "release", "Execution released; the environment is still in use");
             return;
           }
           record.instance.state = "idle";
           record.idleSince = new Date(this.clock()).toISOString();
-          this.repository.transaction(() => {
+          this.stores.uow.transaction(() => {
             this.save(record, lease);
-            this.repository.saveAllocation(current, lease, this.clock());
+            this.stores.environments.saveAllocation(current, lease, this.clock());
           });
           const cleanup = this.cleanup.decide(
             record,
-            this.repository.getWork(record.workId),
+            this.stores.works.getWork(record.workId),
             this.clock(),
           );
           if (cleanup.terminate)
@@ -536,17 +536,17 @@ export class EnvironmentService {
   }
 
   abortAllocation(executionId: string, signal: AbortSignal): Promise<void> {
-    const allocation = this.repository.getAllocation(executionId);
+    const allocation = this.stores.environments.getAllocation(executionId);
     if (!allocation) return Promise.resolve();
     return this.locked(
       allocation.workId,
       signal,
       async (lease, operationSignal) => {
-        const record = this.repository.getEnvironment(allocation.environmentId);
+        const record = this.stores.environments.getEnvironment(allocation.environmentId);
         // Stopping the compute would stop the executions that share it; only this one is let go.
         const shared =
           record &&
-          this.repository
+          this.stores.environments
             .allocationsForEnvironment(record.instance.id)
             .some(
               (entry) =>
@@ -554,9 +554,9 @@ export class EnvironmentService {
                 ["active", "allocating"].includes(entry.status),
             );
         if (shared) {
-          const current = this.repository.getAllocation(executionId)!;
+          const current = this.stores.environments.getAllocation(executionId)!;
           current.status = "released";
-          this.repository.saveAllocation(current, lease, this.clock());
+          this.stores.environments.saveAllocation(current, lease, this.clock());
           return;
         }
         if (record && record.instance.state !== "terminated")
@@ -575,7 +575,7 @@ export class EnvironmentService {
     // durable workspace.
     const taskIds = [
       ...new Set(
-        this.repository
+        this.stores.environments
           .listEnvironments(workId)
           .flatMap((record) => (record.taskId ? [record.taskId] : [])),
       ),
@@ -585,9 +585,9 @@ export class EnvironmentService {
         workId,
         signal,
         async (lease, operationSignal) => {
-          const work = this.repository.getWork(workId);
+          const work = this.stores.works.getWork(workId);
           if (!work || !["completed", "canceled"].includes(work.status)) return;
-          for (const record of this.repository.listEnvironments(workId))
+          for (const record of this.stores.environments.listEnvironments(workId))
             if (
               record.taskId === taskId &&
               record.instance.state !== "terminated" &&
@@ -603,9 +603,9 @@ export class EnvironmentService {
         taskId,
       );
     return this.locked(workId, signal, async (_lease, operationSignal) => {
-      const work = this.repository.getWork(workId);
+      const work = this.stores.works.getWork(workId);
       if (!work || !["completed", "canceled"].includes(work.status)) return;
-      for (const record of this.repository.listEnvironments(workId)) {
+      for (const record of this.stores.environments.listEnvironments(workId)) {
         if (
           !record.taskId &&
           record.instance.state !== "terminated" &&
@@ -618,23 +618,23 @@ export class EnvironmentService {
             "Work closed; finalize durable workspace",
           );
       }
-      if (this.repository.getWorkspaceInstance(workId))
+      if (this.stores.environments.getWorkspaceInstance(workId))
         await this.workspaces.finalize(work, operationSignal);
     });
   }
 
   terminateEnvironment(id: string, signal: AbortSignal, force = false): Promise<void> {
-    const record = this.repository.getEnvironment(id);
+    const record = this.stores.environments.getEnvironment(id);
     if (!record) return Promise.reject(new EnvironmentError("not_found", "Environment not found"));
     return this.locked(
       record.workId,
       signal,
       async (lease, operationSignal) => {
-        const current = this.repository.getEnvironment(id)!;
+        const current = this.stores.environments.getEnvironment(id)!;
         if (current.instance.state === "terminated") return;
         if (
           !force &&
-          this.repository
+          this.stores.environments
             .allocationsForEnvironment(id)
             .some((allocation) => ["active", "allocating"].includes(allocation.status))
         )
@@ -661,8 +661,8 @@ export class EnvironmentService {
     );
     if (!scope) throw new EnvironmentError("not_found", "Persistent scope not found");
     this.withConfigurationLock(scope.workId, (lease) =>
-      this.repository.transaction(() => {
-        const work = this.repository.getWork(scope.workId);
+      this.stores.uow.transaction(() => {
+        const work = this.stores.works.getWork(scope.workId);
         if (
           !work ||
           !["completed", "canceled"].includes(work.status) ||
@@ -673,8 +673,8 @@ export class EnvironmentService {
             "Close Work and terminate compute before releasing scope ownership",
           );
         // withConfigurationLock owns the only Work lease; deletion additionally matches full identity.
-        this.repository.deletePersistentScope(scope, lease, this.clock());
-        this.repository.auditEnvironment(
+        this.stores.environments.deletePersistentScope(scope, lease, this.clock());
+        this.stores.environments.auditEnvironment(
           scope.workId,
           null,
           "scope.release",
@@ -690,8 +690,8 @@ export class EnvironmentService {
     manual = false,
   ): Promise<WorkspaceInstance> {
     return this.locked(workId, signal, async (lease, operationSignal) => {
-      const work = this.repository.getWork(workId);
-      const workspace = this.repository.getWorkspaceInstance(workId);
+      const work = this.stores.works.getWork(workId);
+      const workspace = this.stores.environments.getWorkspaceInstance(workId);
       if (!work || !workspace) throw new EnvironmentError("not_found", "Workspace not found");
       const live = this.list(workId).some((record) => record.instance.state !== "terminated");
       if (!["completed", "canceled"].includes(work.status) || live)
@@ -716,8 +716,8 @@ export class EnvironmentService {
         !archived.artifactRef
       )
         throw new EnvironmentError("infrastructure", "Workspace archive identity mismatch");
-      this.repository.updateWorkspaceInstance(archived, lease, this.clock());
-      this.repository.auditEnvironment(
+      this.stores.environments.updateWorkspaceInstance(archived, lease, this.clock());
+      this.stores.environments.auditEnvironment(
         workId,
         null,
         "workspace.archive",
@@ -730,8 +730,8 @@ export class EnvironmentService {
   /** Frees the storage of an archived workspace and forgets it; a reopened Work gets a new one. */
   releaseWorkspace(workId: string, signal: AbortSignal, manual = false): Promise<void> {
     return this.locked(workId, signal, async (lease, operationSignal) => {
-      const work = this.repository.getWork(workId);
-      const workspace = this.repository.getWorkspaceInstance(workId);
+      const work = this.stores.works.getWork(workId);
+      const workspace = this.stores.environments.getWorkspaceInstance(workId);
       if (!work || !workspace) throw new EnvironmentError("not_found", "Workspace not found");
       const live = this.list(workId).some((record) => record.instance.state !== "terminated");
       if (!["completed", "canceled"].includes(work.status) || live)
@@ -750,8 +750,8 @@ export class EnvironmentService {
           "Workspace provider cannot release storage",
         );
       await this.workspaces.release(work, workspace, operationSignal);
-      this.repository.deleteWorkspaceInstance(workspace, lease, this.clock());
-      this.repository.auditEnvironment(
+      this.stores.environments.deleteWorkspaceInstance(workspace, lease, this.clock());
+      this.stores.environments.auditEnvironment(
         workId,
         null,
         "workspace.release",
@@ -779,7 +779,7 @@ export class EnvironmentService {
       }
     if (this.workspaces.release)
       for (const item of this.workspaceInventory()) {
-        const work = this.repository.getWork(item.workId);
+        const work = this.stores.works.getWork(item.workId);
         if (!work) continue;
         const live = this.list(item.workId).some(
           (record) => record.instance.state !== "terminated",
@@ -809,7 +809,7 @@ export class EnvironmentService {
 
   private async reconcileAll(signal: AbortSignal): Promise<ReconciliationReport> {
     const report: ReconciliationReport = { terminated: [], orphans: [], errors: [] };
-    for (const record of this.repository.listEnvironments())
+    for (const record of this.stores.environments.listEnvironments())
       await this.reconcileEnvironment(record, report, signal);
     await this.destroyOrphans(report, signal);
     return report;
@@ -823,7 +823,7 @@ export class EnvironmentService {
   ): Promise<void> {
     if (
       record.instance.state === "terminated" &&
-      !this.repository
+      !this.stores.environments
         .allocationsForEnvironment(record.instance.id)
         .some((allocation) => ["active", "allocating"].includes(allocation.status))
     )
@@ -833,7 +833,7 @@ export class EnvironmentService {
         record.workId,
         signal,
         async (lease, operationSignal) => {
-          const current = this.repository.getEnvironment(record.instance.id)!;
+          const current = this.stores.environments.getEnvironment(record.instance.id)!;
           if (current.instance.state === "terminated") {
             this.failAllocations(current, lease);
             return;
@@ -844,12 +844,12 @@ export class EnvironmentService {
           );
           const decision = this.cleanup.decide(
             current,
-            this.repository.getWork(current.workId),
+            this.stores.works.getWork(current.workId),
             this.clock(),
           );
           const releasedExecution =
             (current.instance.scope.kind === "execution" || current.instance.state === "busy") &&
-            !this.repository
+            !this.stores.environments
               .allocationsForEnvironment(current.instance.id)
               .some((allocation) => ["active", "allocating"].includes(allocation.status));
           if (
@@ -897,10 +897,10 @@ export class EnvironmentService {
       try {
         for (const instance of await backend.listManaged(signal)) {
           // Re-read after provider I/O: provisioning always commits its record before creating compute.
-          const record = this.repository.getEnvironment(instance.id);
+          const record = this.stores.environments.getEnvironment(instance.id);
           if (!record || record.instance.state === "terminated") {
             await backend.destroy(instance, signal);
-            this.repository.auditEnvironment(
+            this.stores.environments.auditEnvironment(
               record?.workId ?? "",
               instance.id,
               "orphan.terminate",
@@ -912,7 +912,7 @@ export class EnvironmentService {
         }
       } catch (error) {
         const reason = "Managed resource inventory/cleanup failed; retry required";
-        this.repository.auditEnvironment(
+        this.stores.environments.auditEnvironment(
           "",
           null,
           "inventory.failed",
@@ -944,7 +944,7 @@ export class EnvironmentService {
       await this.backend(record.instance.backend).destroy(record.instance, signal);
       record.instance.state = "terminated";
       record.error = null;
-      this.repository.transaction(() => {
+      this.stores.uow.transaction(() => {
         this.save(record, lease);
         this.failAllocations(record, lease);
       });
@@ -956,11 +956,13 @@ export class EnvironmentService {
   }
 
   private failAllocations(record: EnvironmentRecord, lease: EnvironmentLease): void {
-    this.repository.transaction(() => {
-      for (const allocation of this.repository.allocationsForEnvironment(record.instance.id)) {
+    this.stores.uow.transaction(() => {
+      for (const allocation of this.stores.environments.allocationsForEnvironment(
+        record.instance.id,
+      )) {
         if (["allocating", "active"].includes(allocation.status)) {
           allocation.status = "failed";
-          this.repository.saveAllocation(allocation, lease, this.clock());
+          this.stores.environments.saveAllocation(allocation, lease, this.clock());
         }
       }
     });
@@ -1002,10 +1004,10 @@ export class EnvironmentService {
 
   private save(record: EnvironmentRecord, lease: EnvironmentLease) {
     record.updatedAt = new Date(this.clock()).toISOString();
-    this.repository.saveEnvironment(record, lease, this.clock());
+    this.stores.environments.saveEnvironment(record, lease, this.clock());
   }
   private audit(record: EnvironmentRecord, action: string, reason: string) {
-    this.repository.auditEnvironment(
+    this.stores.environments.auditEnvironment(
       record.workId,
       record.instance.id,
       action,
@@ -1066,12 +1068,24 @@ export class EnvironmentService {
       signal.throwIfAborted();
       const lease: EnvironmentLease = { workId, ...(taskId && { taskId }), owner: this.newId() };
       const duration = this.timeouts.limits().leaseMs;
-      if (!this.repository.acquireEnvironmentLease(lease, this.clock(), this.clock() + duration))
+      if (
+        !this.stores.environments.acquireEnvironmentLease(
+          lease,
+          this.clock(),
+          this.clock() + duration,
+        )
+      )
         throw new EnvironmentError("conflict", "Work environment operation already in progress");
       const lost = new AbortController();
       const renewal = setInterval(() => {
         try {
-          if (!this.repository.renewEnvironmentLease(lease, this.clock(), this.clock() + duration))
+          if (
+            !this.stores.environments.renewEnvironmentLease(
+              lease,
+              this.clock(),
+              this.clock() + duration,
+            )
+          )
             lost.abort(new EnvironmentError("conflict", "Environment operation lease lost"));
         } catch {
           lost.abort(
@@ -1088,12 +1102,18 @@ export class EnvironmentService {
         ]);
         const result = await operation(lease, operationSignal);
         operationSignal.throwIfAborted();
-        if (!this.repository.renewEnvironmentLease(lease, this.clock(), this.clock() + duration))
+        if (
+          !this.stores.environments.renewEnvironmentLease(
+            lease,
+            this.clock(),
+            this.clock() + duration,
+          )
+        )
           throw new EnvironmentError("conflict", "Environment operation lease lost");
         return result;
       } finally {
         clearInterval(renewal);
-        this.repository.releaseEnvironmentLease(lease);
+        this.stores.environments.releaseEnvironmentLease(lease);
       }
     })();
     return this.track(task);

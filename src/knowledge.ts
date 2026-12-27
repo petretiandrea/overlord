@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { WorkRepository } from "@overlord/core/application";
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import express from "express";
@@ -11,7 +12,6 @@ import {
   type Playbook,
   type Work,
 } from "@overlord/core/domain";
-import type { SqliteExecutionRepository } from "@overlord/core/adapters/sqlite-executions";
 import type { HttpExtension } from "./server.js";
 
 export interface KnowledgeNote extends MemoryNote {
@@ -121,14 +121,14 @@ export class KnowledgeInstructions implements AgentInstructions {
   constructor(
     private readonly base: AgentInstructions,
     private readonly store: KnowledgeStore,
-    private readonly repository: SqliteExecutionRepository,
+    private readonly works: Pick<WorkRepository, "listInputs">,
     private readonly config: () => ExecutionConfig,
     /** The playbooks that apply now: skills of the registry that have a `match`. */
     private readonly playbooks: () => readonly Playbook[] = () => [],
   ) {}
   async skills(work: Work, signal: AbortSignal): Promise<AgentSkill[]> {
     signal.throwIfAborted();
-    const first = this.repository.listInputs(work.id)[0]?.input ?? "";
+    const first = this.works.listInputs(work.id)[0]?.input ?? "";
     // The agent's own skills come first: a playbook with the same id never replaces an assigned skill.
     const own = (await this.base.skills?.(work, signal)) ?? [];
     const taken = new Set(own.map((skill) => skill.id));
@@ -139,7 +139,7 @@ export class KnowledgeInstructions implements AgentInstructions {
   }
   async load(work: Work, signal: AbortSignal): Promise<string> {
     const instructions = await this.base.load(work, signal);
-    const first = this.repository.listInputs(work.id)[0]?.input ?? "";
+    const first = this.works.listInputs(work.id)[0]?.input ?? "";
     const found = knowledgeFor(work, first, this.store.list(), this.playbooks(), {
       maxChars: notesBudget(this.config().contextMaxChars),
     });

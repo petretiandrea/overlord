@@ -1,6 +1,6 @@
 import type { ExternalActionPublisher } from "@overlord/core/application";
+import type { PullRequestStores } from "./pr-follow.js";
 import type { ExecutionConfig, Work } from "@overlord/core/domain";
-import type { SqliteExecutionRepository } from "@overlord/core/adapters/sqlite-executions";
 import type { SqliteTaskRepository } from "@overlord/core/adapters/sqlite-tasks";
 import type { ApprovalRequest } from "./approval-commands.js";
 import type { CreateWork } from "./channels.js";
@@ -33,9 +33,9 @@ export interface ProviderHost {
   work(): UnifiedWorkService;
   /** Adds a turn to an existing Work. */
   followUp(workId: string, prompt: string, key: string): Promise<unknown>;
-  repository: SqliteExecutionRepository;
+  stores: PullRequestStores;
   /** Task plans: feedback on a PR becomes correction Tasks there. */
-  plans: SqliteTaskRepository;
+  plans: Pick<SqliteTaskRepository, "getPlan" | "savePlan">;
   /** Correction Tasks a Work may get from feedback, from its Profile. */
   maxCorrections?(work: Work): number | undefined;
   /** Records an approval written as a command in a tracker or chat (`/approve`, `/reject`). */

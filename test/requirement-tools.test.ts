@@ -1,3 +1,4 @@
+import { onDatabase } from "./fixtures/sqlite.js";
 import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -20,8 +21,11 @@ test("an agent drafts requirements, links them to Tasks and closes one with evid
   const f = await fixture();
   const file = join(mkdtempSync(join(tmpdir(), "overlord-reqtools-")), "r.db");
   let n = 0;
-  const plans = new SqliteTaskRepository(file);
-  const requirements = new SqliteRequirementRepository(file, () => `r${++n}`);
+  const plans = onDatabase(file, (db) => new SqliteTaskRepository(db));
+  const requirements = onDatabase(
+    file,
+    (db) => new SqliteRequirementRepository(db, () => `r${++n}`),
+  );
   const tools = new WorkTools(
     f.repository,
     { workspace: () => undefined } as unknown as EnvironmentService,

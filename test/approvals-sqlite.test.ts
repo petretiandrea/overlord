@@ -1,3 +1,4 @@
+import { onDatabase } from "./fixtures/sqlite.js";
 import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -18,7 +19,7 @@ const grant = (overrides: Partial<ApprovalEvent> = {}): ApprovalEvent => ({
 });
 
 test("a decision is recorded once; a repeat or a contradiction returns the first", () => {
-  const repo = new SqliteApprovalRepository(path());
+  const repo = onDatabase(path(), (db) => new SqliteApprovalRepository(db));
   const first = repo.record(grant());
   assert.equal(first.recorded, true);
   const again = repo.record(grant({ actor: "linear:user" }));
@@ -31,7 +32,7 @@ test("a decision is recorded once; a repeat or a contradiction returns the first
 });
 
 test("a new revision, step or target is a new decision", () => {
-  const repo = new SqliteApprovalRepository(path());
+  const repo = onDatabase(path(), (db) => new SqliteApprovalRepository(db));
   repo.record(grant());
   assert.equal(
     repo.record(grant({ revision: 2, type: "approval.rejected", note: "smaller" })).recorded,
@@ -49,13 +50,13 @@ test("a new revision, step or target is a new decision", () => {
 
 test("decisions survive a restart and two connections agree on the first", () => {
   const file = path();
-  const one = new SqliteApprovalRepository(file);
-  const two = new SqliteApprovalRepository(file);
+  const one = onDatabase(file, (db) => new SqliteApprovalRepository(db));
+  const two = onDatabase(file, (db) => new SqliteApprovalRepository(db));
   one.record(grant());
   assert.equal(two.record(grant({ type: "approval.rejected" })).event.type, "approval.granted");
   one.close();
   two.close();
-  const reopened = new SqliteApprovalRepository(file);
+  const reopened = onDatabase(file, (db) => new SqliteApprovalRepository(db));
   assert.equal(reopened.find("w1", "plan", undefined, 1)?.type, "approval.granted");
   reopened.close();
 });

@@ -18,7 +18,12 @@ const ruleRequest = z.strictObject({
 });
 
 /** Admin API for Profiles and Intake rules (ADR 0017). Every PUT creates the next version. */
-export function profilesHttp(profiles: SqliteProfileRepository) {
+export function profilesHttp(
+  profiles: Pick<
+    SqliteProfileRepository,
+    "listProfiles" | "getProfile" | "saveProfile" | "listRules" | "saveRule"
+  >,
+) {
   const router = express.Router();
   router.get("/profiles", (_request, response) =>
     response.json({ profiles: profiles.listProfiles() }),

@@ -18,8 +18,10 @@ test("smoke: HTTP request runs to completion, resumes after failure, and /health
     {
       protectedRouter: routingHttp(f.configuration, f.repository, undefined, f.backends),
       health: () => ({
-        queued: f.repository.listExecutions().filter((e) => e.status === "queued").length,
-        running: f.repository.listExecutions().filter((e) => e.status === "running").length,
+        queued: f.repository.executions.listExecutions().filter((e) => e.status === "queued")
+          .length,
+        running: f.repository.executions.listExecutions().filter((e) => e.status === "running")
+          .length,
       }),
       close: async () => {},
     },

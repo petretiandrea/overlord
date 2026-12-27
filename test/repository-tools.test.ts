@@ -1,3 +1,4 @@
+import { openStores } from "./fixtures/sqlite.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import express from "express";
@@ -12,7 +13,6 @@ import {
   IngestEvent,
   WorkRepositories,
 } from "@overlord/core/application";
-import { SqliteExecutionRepository } from "@overlord/core/adapters/sqlite-executions";
 import { defaultExecutionConfig, ExplicitExternalWrites } from "@overlord/core/domain";
 import { repositoryTools } from "../src/repository-tools.js";
 import { WorkTools } from "../src/work-tools.js";
@@ -22,7 +22,7 @@ import { FakeRuntime } from "./fixtures/executions.js";
 
 test("scoped MCP attaches multiple repositories and creates separate authorized PRs on request", async () => {
   const directory = await mkdtemp(join(tmpdir(), "overlord-tools-"));
-  const repository = new SqliteExecutionRepository(join(directory, "execution.db"));
+  const repository = openStores(join(directory, "execution.db"));
   const resources = new EnvironmentService(
     repository,
     new Map([["compute-x", new FakeBackend()]]),
@@ -204,20 +204,20 @@ test("scoped MCP attaches multiple repositories and creates separate authorized 
     await scheduler.tick();
     await scheduler.drain();
     assert.equal(
-      repository.listExecutions()[0].status,
+      repository.executions.listExecutions()[0].status,
       "succeeded",
-      repository.listExecutions()[0].failure?.message,
+      repository.executions.listExecutions()[0].failure?.message,
     );
     assert.equal((await rpc("tools/list")).status, 401);
-    const intents = repository.listOutbox();
+    const intents = repository.outbox.listOutbox();
     assert.equal(intents.length, 2);
     assert.equal(new Set(intents.map((entry) => entry.action.idempotencyKey)).size, 2);
-    assert.equal(repository.getWorkspaceInstance(workId)?.repositories?.length, 2);
+    assert.equal(repository.environments.getWorkspaceInstance(workId)?.repositories?.length, 2);
     const policy = new ExplicitExternalWrites();
     for (const intent of intents)
       policy.authorize(
         intent.action,
-        repository.getWork(workId)!,
+        repository.works.getWork(workId)!,
         { ...structuredClone(defaultExecutionConfig), allowedActions: ["pull_request.ensure"] },
         resources.workspace(workId),
       );
@@ -231,7 +231,7 @@ test("scoped MCP attaches multiple repositories and creates separate authorized 
               repository: "https://github.com/other/escape.git",
             },
           },
-          repository.getWork(workId)!,
+          repository.works.getWork(workId)!,
           { ...structuredClone(defaultExecutionConfig), allowedActions: ["pull_request.ensure"] },
           resources.workspace(workId),
         ),
@@ -251,7 +251,7 @@ test("scoped MCP attaches multiple repositories and creates separate authorized 
 
 test("official Linear MCP works alongside durable plan and linked PR tools", async () => {
   const directory = await mkdtemp(join(tmpdir(), "overlord-work-tools-"));
-  const repository = new SqliteExecutionRepository(join(directory, "execution.db"));
+  const repository = openStores(join(directory, "execution.db"));
   const resources = new EnvironmentService(
     repository,
     new Map([["compute-x", new FakeBackend()]]),
@@ -333,7 +333,7 @@ test("official Linear MCP works alongside durable plan and linked PR tools", asy
     },
   );
   const issue = {
-    id: repository.getWork(workId)!.resource.id,
+    id: repository.works.getWork(workId)!.resource.id,
     identifier: "OVL-1",
     title: "Task",
     description: "Task description",
@@ -563,17 +563,17 @@ test("official Linear MCP works alongside durable plan and linked PR tools", asy
     await scheduler.tick();
     await scheduler.drain();
     assert.equal(
-      repository.listExecutions()[0].status,
+      repository.executions.listExecutions()[0].status,
       "succeeded",
-      repository.listExecutions()[0].error ?? undefined,
+      repository.executions.listExecutions()[0].error ?? undefined,
     );
-    assert.equal(repository.getWork(workId)?.status, "waiting");
-    const restarted = new SqliteExecutionRepository(join(directory, "execution.db"));
-    assert.equal(restarted.getWork(workId)?.verifications?.length, 2);
+    assert.equal(repository.works.getWork(workId)?.status, "waiting");
+    const restarted = openStores(join(directory, "execution.db"));
+    assert.equal(restarted.works.getWork(workId)?.verifications?.length, 2);
     restarted.close();
     await assert.rejects(
       workTools.call(
-        repository.listExecutions()[0].id,
+        repository.executions.listExecutions()[0].id,
         "record_verification",
         { command: "late", status: "passed", summary: "Recorded after the execution ended" },
         AbortSignal.timeout(1000),
@@ -581,12 +581,13 @@ test("official Linear MCP works alongside durable plan and linked PR tools", asy
       /Active execution required/,
     );
     assert.equal(
-      repository.listOutbox().filter((record) => record.action.kind === "pull_request.ensure")
-        .length,
+      repository.outbox
+        .listOutbox()
+        .filter((record) => record.action.kind === "pull_request.ensure").length,
       1,
     );
     assert.equal(
-      repository.listOutbox().find((record) => record.action.kind === "pull_request.ensure")
+      repository.outbox.listOutbox().find((record) => record.action.kind === "pull_request.ensure")
         ?.status,
       "succeeded",
     );

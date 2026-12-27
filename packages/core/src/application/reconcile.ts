@@ -1,7 +1,12 @@
 import type { ExternalAction, OutboxRecord } from "../domain/index.js";
 import { EnvironmentError } from "../domain/environment-policy.js";
 import type { ExternalActionPublisher } from "./execution-ports.js";
-import type { ExecutionRepository } from "./scheduler.js";
+import type {
+  ExecutionRepository,
+  OutboxRepository,
+  UnitOfWork,
+  WorkRepository,
+} from "./persistence.js";
 
 export interface ReconcileItem {
   actionId: string;
@@ -19,6 +24,13 @@ export interface ReconcileReport {
 const activeStates = ["queued", "provisioning", "running"];
 const unsettled = ["failed", "needs_attention"];
 
+export interface ReconcilerStores {
+  uow: UnitOfWork;
+  works: Pick<WorkRepository, "getWork" | "saveWorkState">;
+  executions: Pick<ExecutionRepository, "listExecutions">;
+  outbox: Pick<OutboxRepository, "listOutbox" | "saveOutbox">;
+}
+
 /**
  * Compares recorded outbound deliveries with the real provider state (read-only lookups) and
  * settles uncertain records: delivered → succeeded with receipt, verified absent → requeued,
@@ -26,18 +38,22 @@ const unsettled = ["failed", "needs_attention"];
  */
 export class WorkReconciler {
   constructor(
-    private readonly repository: ExecutionRepository,
+    private readonly stores: ReconcilerStores,
     private readonly publishers: Map<string, ExternalActionPublisher>,
     private readonly clock: () => number = Date.now,
   ) {}
 
   async reconcile(workId: string, signal: AbortSignal): Promise<ReconcileReport> {
-    const work = this.repository.getWork(workId);
+    const work = this.stores.works.getWork(workId);
     if (!work) throw new EnvironmentError("not_found", "Work not found");
-    if (this.repository.listExecutions(workId).some((entry) => activeStates.includes(entry.status)))
+    if (
+      this.stores.executions
+        .listExecutions(workId)
+        .some((entry) => activeStates.includes(entry.status))
+    )
       throw new EnvironmentError("conflict", "Work still has an active execution");
     const items: ReconcileItem[] = [];
-    const candidates = this.repository
+    const candidates = this.stores.outbox
       .listOutbox(workId)
       .filter((record) => unsettled.includes(record.status));
     for (const record of candidates) {
@@ -66,9 +82,9 @@ export class WorkReconciler {
   ): ReconcileItem {
     const base = { actionId: action.id, kind: action.kind };
     if (verdict.state === "unknown") return { ...base, outcome: "unknown", detail: unknownDetail };
-    return this.repository.transaction(() => {
+    return this.stores.uow.transaction(() => {
       // Re-read: only settle if nothing changed while the provider was queried.
-      const record = this.repository
+      const record = this.stores.outbox
         .listOutbox(action.workId)
         .find((e) => e.action.id === action.id);
       if (!record || !unsettled.includes(record.status) || record.status !== original.status)
@@ -82,7 +98,7 @@ export class WorkReconciler {
         record.receipt = verdict.receipt ?? record.receipt;
         record.lease = null;
         record.error = null;
-        this.repository.saveOutbox(record);
+        this.stores.outbox.saveOutbox(record);
         return {
           ...base,
           outcome: "delivered",
@@ -94,24 +110,24 @@ export class WorkReconciler {
       record.availableAt = this.clock();
       record.lease = null;
       record.error = "Verified absent on the provider; resend queued";
-      this.repository.saveOutbox(record);
+      this.stores.outbox.saveOutbox(record);
       return { ...base, outcome: "requeued", detail: "Absent on the provider: resent" } as const;
     });
   }
 
   /** A Work parked only because of deliveries returns to waiting once all are settled. */
   private reopenIfSettled(workId: string): boolean {
-    return this.repository.transaction(() => {
-      const work = this.repository.getWork(workId)!;
+    return this.stores.uow.transaction(() => {
+      const work = this.stores.works.getWork(workId)!;
       if (!["failed", "needs_attention"].includes(work.status)) return false;
-      const executions = this.repository.listExecutions(workId);
+      const executions = this.stores.executions.listExecutions(workId);
       if (executions.some((entry) => activeStates.includes(entry.status))) return false;
       if (executions.at(-1)?.status !== "succeeded") return false;
-      const outbox = this.repository.listOutbox(workId);
+      const outbox = this.stores.outbox.listOutbox(workId);
       if (outbox.some((entry) => unsettled.includes(entry.status))) return false;
       work.status = "waiting";
       work.closedAt = null;
-      this.repository.saveWorkState(work);
+      this.stores.works.saveWorkState(work);
       return true;
     });
   }

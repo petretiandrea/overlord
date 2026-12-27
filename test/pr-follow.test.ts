@@ -1,3 +1,4 @@
+import { onDatabase } from "./fixtures/sqlite.js";
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { mkdtempSync } from "node:fs";
@@ -13,8 +14,9 @@ import { fixture } from "./fixtures/engine.js";
 test("PR review and failed CI reopen the work through the webhook; bots and unrelated PRs do not", async () => {
   const f = await fixture();
   const secret = "s3cret";
-  const plans = new SqliteTaskRepository(
+  const plans = onDatabase(
     join(mkdtempSync(join(tmpdir(), "overlord-prf-")), "p.db"),
+    (db) => new SqliteTaskRepository(db),
   );
   const follower = new PullRequestFollower(
     f.repository,
@@ -51,7 +53,7 @@ test("PR review and failed CI reopen the work through the webhook; bots and unre
     });
     await f.scheduler.tick();
     await f.scheduler.drain();
-    const stored = f.repository.getWork(work.id)!;
+    const stored = f.repository.works.getWork(work.id)!;
     stored.pullRequests = [
       {
         url: "https://github.com/acme/backend/pull/7",
@@ -59,7 +61,7 @@ test("PR review and failed CI reopen the work through the webhook; bots and unre
         number: 7,
       },
     ];
-    f.repository.saveWorkState(stored);
+    f.repository.works.saveWorkState(stored);
     const repository = { full_name: "Acme/Backend" };
     const human = { login: "rev", type: "User" };
 
@@ -80,7 +82,7 @@ test("PR review and failed CI reopen the work through the webhook; bots and unre
       })
     ).json();
     assert.equal(review.status, "followed");
-    assert.match(f.repository.listInputs(work.id).at(-1)!.input, /Rename foo/);
+    assert.match(f.repository.works.listInputs(work.id).at(-1)!.input, /Rename foo/);
 
     // Bot comments and unrelated PRs never wake the agent.
     for (const [event, payload] of [
@@ -134,7 +136,7 @@ test("PR review and failed CI reopen the work through the webhook; bots and unre
       })
     ).json();
     assert.equal(ci.status, "followed");
-    assert.match(f.repository.listInputs(work.id).at(-1)!.input, /CI failed[\s\S]*2 failing/);
+    assert.match(f.repository.works.listInputs(work.id).at(-1)!.input, /CI failed[\s\S]*2 failing/);
   } finally {
     plans.close();
     await server.close();

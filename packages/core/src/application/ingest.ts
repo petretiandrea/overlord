@@ -3,31 +3,28 @@ import {
   ParkUnroutablePolicy,
   PerExternalResourcePolicy,
   SubscribedTriggerPolicy,
-  type ExternalResourceRef,
   type InboundEventRecord,
   type OrchestrationConfig,
   type RoutingFailurePolicy,
   type RoutingPolicy,
-  type Session,
   type TriggerEligibilityPolicy,
   type TriggerEvent,
   type Work,
   type WorkCreationPolicy,
-  type WorkInput,
 } from "../domain/orchestration.js";
+import type {
+  InboxRepository,
+  SessionRepository,
+  UnitOfWork,
+  WorkRepository,
+} from "./persistence.js";
 
-/** All methods inside transaction are atomic, including inbox, work, session and input writes. */
-export interface IngestionRepository {
-  transaction<T>(operation: () => T): T;
-  findEvent(
-    integrationId: string,
-    provider: string,
-    providerEventId: string,
-  ): InboundEventRecord | null;
-  saveEvent(record: InboundEventRecord): void;
-  findWork(integrationId: string, resource: ExternalResourceRef): Work | null;
-  saveWork(work: Work, session: Session): void;
-  appendInput(input: Omit<WorkInput, "sequence">): WorkInput;
+/** The unit of work makes the inbox, Work, session and input writes of one event atomic. */
+export interface IngestionStores {
+  uow: UnitOfWork;
+  inbox: Pick<InboxRepository, "findEvent" | "saveEvent">;
+  works: Pick<WorkRepository, "findWork" | "insertWork" | "appendInput">;
+  sessions: Pick<SessionRepository, "insertSession">;
 }
 
 export interface IngestionResult {
@@ -46,7 +43,7 @@ export class IngestEvent {
   private config: OrchestrationConfig;
 
   constructor(
-    private readonly repository: IngestionRepository,
+    private readonly stores: IngestionStores,
     config: OrchestrationConfig,
     private readonly newId: () => string,
     private readonly policies: IngestionPolicies = {
@@ -78,8 +75,8 @@ export class IngestEvent {
       !Number.isFinite(Date.parse(event.receivedAt))
     )
       throw new Error("Invalid normalized trigger event");
-    return this.repository.transaction(() => {
-      const previous = this.repository.findEvent(
+    return this.stores.uow.transaction(() => {
+      const previous = this.stores.inbox.findEvent(
         event.integrationId,
         event.provider,
         event.providerEventId,
@@ -88,9 +85,9 @@ export class IngestEvent {
       const integration = this.config.integrations.find((item) => item.id === event.integrationId);
       const ineligible = this.policies.eligibility.decide(event, integration);
       const record = this.resolve(event, ineligible);
-      this.repository.saveEvent(record);
+      this.stores.inbox.saveEvent(record);
       if (record.status === "routed" && record.workId && event.intent !== "cancel")
-        this.repository.appendInput({
+        this.stores.works.appendInput({
           id: this.newId(),
           workId: record.workId,
           eventId: event.id,
@@ -105,7 +102,7 @@ export class IngestEvent {
     // Existing Work snapshots remain pinned even after explicit configuration updates.
     if (ineligible) return { event, status: "ignored", workId: null, reason: ineligible };
     const integration = this.config.integrations.find((item) => item.id === event.integrationId)!;
-    let existing = this.repository.findWork(event.integrationId, event.resource);
+    let existing = this.stores.works.findWork(event.integrationId, event.resource);
     if (event.intent === "cancel") {
       if (!existing || !this.workControl)
         return {
@@ -142,7 +139,7 @@ export class IngestEvent {
       this.workControl?.reopenWork
     ) {
       this.workControl.reopenWork(existing.id);
-      existing = this.repository.findWork(event.integrationId, event.resource);
+      existing = this.stores.works.findWork(event.integrationId, event.resource);
     }
     const denied = this.policies.creation.decide(event, integration, existing);
     if (denied) return { event, status: "ignored", workId: existing?.id ?? null, reason: denied };
@@ -164,7 +161,8 @@ export class IngestEvent {
       status: "open",
       createdAt: event.receivedAt,
     };
-    this.repository.saveWork(work, {
+    this.stores.works.insertWork(work);
+    this.stores.sessions.insertSession({
       id: this.newId(),
       workId: work.id,
       runtime: work.route.agent.runtime,

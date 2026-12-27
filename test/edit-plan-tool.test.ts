@@ -1,3 +1,4 @@
+import { onDatabase } from "./fixtures/sqlite.js";
 import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -11,8 +12,9 @@ import { fixture } from "./fixtures/engine.js";
 
 test("edit_plan edits the Task plan with compare-and-set and reports a stale revision as data", async () => {
   const f = await fixture();
-  const plans = new SqliteTaskRepository(
+  const plans = onDatabase(
     join(mkdtempSync(join(tmpdir(), "overlord-plan-")), "p.db"),
+    (db) => new SqliteTaskRepository(db),
   );
   const tools = new WorkTools(
     f.repository,
@@ -97,8 +99,9 @@ test("operations are validated strictly", () => {
 
 test("edit_plan refuses an agent the registry or the Profile does not allow, as data, and changes nothing", async () => {
   const f = await fixture();
-  const plans = new SqliteTaskRepository(
+  const plans = onDatabase(
     join(mkdtempSync(join(tmpdir(), "overlord-plan-")), "p.db"),
+    (db) => new SqliteTaskRepository(db),
   );
   const tools = new WorkTools(
     f.repository,

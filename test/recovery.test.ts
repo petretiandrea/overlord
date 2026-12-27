@@ -1,3 +1,4 @@
+import { memoryStores } from "./fixtures/memory.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { mkdtemp, mkdir, writeFile, readFile, rm } from "node:fs/promises";
@@ -33,7 +34,7 @@ async function checkoutFixture() {
   const settings = config();
   settings.workspaces[0].provider = "directory";
   const repository = new MemoryIngestionRepository();
-  new IngestEvent(repository, settings, () => "work").execute(event());
+  new IngestEvent(memoryStores(repository), settings, () => "work").execute(event());
   const work = repository.works[0];
   const manager = new DirectoryWorkspaces(join(root, "workspaces"), join(root, "archives"));
   const workspace = await manager.materialize(work, work.route.workspace, signal);
@@ -152,7 +153,7 @@ test("diagnoseRecovery reports only safe, existing recovery actions", async () =
       environmentId: "docker",
       idempotencyKey: "recover-1",
     });
-    const stored = f.repository.getWork(work.id)!;
+    const stored = f.repository.works.getWork(work.id)!;
     const base = { work: stored, executions: [], outbox: [], workspace: null };
     assert.deepEqual(diagnoseRecovery(base), []);
     stored.status = "needs_attention";
@@ -196,8 +197,8 @@ test("reconciler settles uncertain deliveries from real provider state and never
     });
     await f.scheduler.tick();
     await f.scheduler.drain();
-    const work = f.repository.getWork(created.id)!;
-    const execution = f.repository.listExecutions(work.id).at(-1)!;
+    const work = f.repository.works.getWork(created.id)!;
+    const execution = f.repository.executions.listExecutions(work.id).at(-1)!;
     assert.equal(execution.status, "succeeded");
     const record = (id: string, status: "needs_attention" | "failed") => ({
       action: {
@@ -222,9 +223,9 @@ test("reconciler settles uncertain deliveries from real provider state and never
       ["unknown", "failed"],
       ["throws", "needs_attention"],
     ] as const)
-      f.repository.saveOutbox(record(id, status));
+      f.repository.outbox.saveOutbox(record(id, status));
     work.status = "needs_attention";
-    f.repository.saveWorkState(work);
+    f.repository.works.saveWorkState(work);
     const verdicts: Record<string, () => Promise<never> | object> = {
       delivered: () => ({
         state: "delivered",
@@ -259,7 +260,7 @@ test("reconciler settles uncertain deliveries from real provider state and never
       throws: "unknown",
     });
     const stored = Object.fromEntries(
-      f.repository.listOutbox(work.id).map((r) => [r.action.id, r]),
+      f.repository.outbox.listOutbox(work.id).map((r) => [r.action.id, r]),
     );
     assert.equal(stored.delivered.status, "succeeded");
     assert.equal(stored.delivered.receipt?.url, "https://github.com/a/b/pull/7");
@@ -269,7 +270,7 @@ test("reconciler settles uncertain deliveries from real provider state and never
     assert.equal(stored.throws.status, "needs_attention");
     // Unverified records remain, so the Work stays parked for a human.
     assert.equal(report.workReopened, false);
-    assert.equal(f.repository.getWork(work.id)!.status, "needs_attention");
+    assert.equal(f.repository.works.getWork(work.id)!.status, "needs_attention");
 
     // Once every record is settled, the Work returns to waiting.
     for (const id of ["unknown", "throws"]) verdicts[id] = () => ({ state: "delivered" });
@@ -277,7 +278,7 @@ test("reconciler settles uncertain deliveries from real provider state and never
     assert.equal(second.items.length, 2);
     // `absent` is pending (queued for resend), not unsettled: nothing blocks the reopen.
     assert.equal(second.workReopened, true);
-    assert.equal(f.repository.getWork(work.id)!.status, "waiting");
+    assert.equal(f.repository.works.getWork(work.id)!.status, "waiting");
   } finally {
     await f.close();
   }

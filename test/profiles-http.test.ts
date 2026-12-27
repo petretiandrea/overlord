@@ -1,3 +1,4 @@
+import { onDatabase } from "./fixtures/sqlite.js";
 import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -10,8 +11,9 @@ import { fixture } from "./fixtures/engine.js";
 
 test("profiles and intake rules are managed over HTTP and every PUT is a new version", async () => {
   const f = await fixture();
-  const profiles = new SqliteProfileRepository(
+  const profiles = onDatabase(
     join(mkdtempSync(join(tmpdir(), "overlord-ph-")), "p.db"),
+    (db) => new SqliteProfileRepository(db),
   );
   const server = createOverlordServer(f.store, { apiToken: "t" }, [
     { protectedRouter: profilesHttp(profiles), close: async () => {} },

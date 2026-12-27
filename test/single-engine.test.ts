@@ -30,9 +30,9 @@ for (const status of ["failed", "needs_attention"] as const)
       };
       await f.scheduler.tick();
       await f.scheduler.drain();
-      const failed = f.repository.getWork(work.id)!;
+      const failed = f.repository.works.getWork(work.id)!;
       failed.status = status;
-      f.repository.saveWorkState(failed);
+      f.repository.works.saveWorkState(failed);
       f.runtime.run = async () => ({ output: "fixed", handle: null });
       await f.service.followUp(work.id, "Retry with corrected CI", "corrected-ci");
       await f.service.followUp(work.id, "Retry with corrected CI", "corrected-ci");
@@ -43,7 +43,7 @@ for (const status of ["failed", "needs_attention"] as const)
       assert.equal(f.runtime.calls.length, 2);
       assert.match(f.runtime.calls[1].request.context, /Research requested/);
       assert.match(f.runtime.calls[1].request.context, /Retry with corrected CI/);
-      assert.equal(f.repository.getExecutionSession(work.id).consumedThrough, 2);
+      assert.equal(f.repository.sessions.getExecutionSession(work.id).consumedThrough, 2);
     } finally {
       await f.close();
     }
@@ -66,7 +66,7 @@ test("manual Work needs objective, agent and environment; storage resolves autom
       f.service.create({ ...request, outcome: "pull-request" }),
       /Invalid Work request/,
     );
-    assert.equal(f.repository.listWorks().length, 1);
+    assert.equal(f.repository.works.listWorks().length, 1);
   } finally {
     await f.close();
   }
@@ -81,7 +81,7 @@ test("manual and signed-normalized Linear use one durable scheduler, pin routes 
     await assert.rejects(f.service.create({ ...manual, prompt: "Changed" }), /already used/);
     await f.service.followUp(first.id, "Continue research", "follow-one");
     await f.service.followUp(first.id, "Continue research", "follow-one");
-    assert.equal(f.repository.listInputs(first.id).length, 2);
+    assert.equal(f.repository.works.listInputs(first.id).length, 2);
     f.linearStore.saveCredential("org", "fixture", null, null);
     const bridge = createLinearIntake(f.service, f.linearStore, f.publishers);
     adapter = new LinearAdapter(
@@ -134,13 +134,13 @@ test("manual and signed-normalized Linear use one durable scheduler, pin routes 
       }) as unknown as Awaited<ReturnType<LinearAdapter["executionClient"]>>;
     await bridge.ingest(payload, "delivery-one", adapter);
     await bridge.ingest(payload, "delivery-one", adapter);
-    const issue = f.repository.findWork("linear:org", {
+    const issue = f.repository.works.findWork("linear:org", {
       provider: "linear",
       type: "issue",
       id: "issue",
     })!;
     assert.ok(issue);
-    assert.equal(f.repository.listInputs(issue.id).length, 1);
+    assert.equal(f.repository.works.listInputs(issue.id).length, 1);
     await bridge.ingest(
       {
         type: "AppUserNotification",
@@ -155,7 +155,7 @@ test("manual and signed-normalized Linear use one durable scheduler, pin routes 
       "delivery-mention",
       adapter,
     );
-    assert.equal(f.repository.listWorks().length, 3);
+    assert.equal(f.repository.works.listWorks().length, 3);
     await f.configuration.updateRouting(
       (settings) => {
         settings.intakeRules[0].priority = 71;
@@ -163,7 +163,7 @@ test("manual and signed-normalized Linear use one durable scheduler, pin routes 
       (await f.configuration.load()).revision,
     );
     await f.service.followUp(issue.id, "Follow-up", "follow-linear");
-    assert.equal(f.repository.getWork(issue.id)?.route.profileVersion, 1);
+    assert.equal(f.repository.works.getWork(issue.id)?.route.profileVersion, 1);
     for (let i = 0; i < 6; i++) {
       await f.scheduler.tick();
       await f.scheduler.drain();
@@ -176,7 +176,7 @@ test("manual and signed-normalized Linear use one durable scheduler, pin routes 
       "activity:thought",
       "project-comment",
     ]);
-    assert.ok(f.repository.listWorks().every((work) => work.status === "waiting"));
+    assert.ok(f.repository.works.listWorks().every((work) => work.status === "waiting"));
     const workspace = f.resources.workspace(first.id)!;
     await writeFile(join(workspace.location, "dirty.txt"), "preserved");
     const archived = await f.files.archive(first, workspace, AbortSignal.timeout(5000));
@@ -194,7 +194,7 @@ test("manual and signed-normalized Linear use one durable scheduler, pin routes 
       "stop",
       adapter,
     );
-    assert.equal(f.repository.getWork(issue.id)?.status, "canceled");
+    assert.equal(f.repository.works.getWork(issue.id)?.status, "canceled");
   } finally {
     await adapter?.close();
     await f.close();
@@ -305,7 +305,8 @@ test("single-engine HTTP requires auth, retires old routes and stores manual inp
       200,
     );
     assert.equal(
-      f.repository.listInputs(f.repository.findWork("linear:org", missing.resource)!.id).length,
+      f.repository.works.listInputs(f.repository.works.findWork("linear:org", missing.resource)!.id)
+        .length,
       1,
     );
   } finally {
@@ -426,7 +427,7 @@ test("Linear inbox commits before bridge processing and never calls previous wor
       await delay(20);
     assert.equal(called, 1);
     assert.equal(f.linearStore.hasPendingWebhooks(), false);
-    assert.equal(f.repository.listWorks().length, 1);
+    assert.equal(f.repository.works.listWorks().length, 1);
   } finally {
     await adapter.close();
     await f.close();
@@ -442,7 +443,7 @@ test("new OAuth organization becomes rule input before first work event", async 
     const updated = await f.configuration.load();
     assert.equal(updated.integrations.filter((entry) => entry.id === "linear:new-org").length, 1);
     assert.equal(updated.revision, 2);
-    assert.equal(f.repository.listWorks().length, 0);
+    assert.equal(f.repository.works.listWorks().length, 0);
   } finally {
     await f.close();
   }
@@ -499,11 +500,11 @@ test("Linear session links exact Work; failed link retries without duplicating i
   };
   try {
     await assert.rejects(bridge.ingest(payload, "first", adapter), /Temporary provider failure/);
-    const work = f.repository.listWorks()[0];
-    assert.equal(f.repository.listInputs(work.id).length, 1);
+    const work = f.repository.works.listWorks()[0];
+    assert.equal(f.repository.works.listInputs(work.id).length, 1);
     await bridge.ingest(payload, "first", adapter);
-    assert.equal(f.repository.listWorks().length, 1);
-    assert.equal(f.repository.listInputs(work.id).length, 1);
+    assert.equal(f.repository.works.listWorks().length, 1);
+    assert.equal(f.repository.works.listInputs(work.id).length, 1);
     assert.equal(activities, 1);
     assert.equal(links.length, 2);
     assert.deepEqual(links[1], {
@@ -583,12 +584,12 @@ test("fresh Linear prompt resumes same closed Work; stale deliveries and duplica
     await bridge.ingest(payload("first"), "first-delivery", adapter);
     await f.scheduler.tick();
     await f.scheduler.drain();
-    const work = f.repository.listWorks()[0];
+    const work = f.repository.works.listWorks()[0];
     assert.equal(f.runtime.calls.length, 1);
     f.scheduler.closeWork(work.id);
     await f.scheduler.tick();
     await f.scheduler.drain();
-    assert.equal(f.repository.getExecutionSession(work.id).status, "closed");
+    assert.equal(f.repository.sessions.getExecutionSession(work.id).status, "closed");
     await bridge.ingest(
       { ...payload("first", "prompted"), webhookTimestamp: Date.parse(work.createdAt) - 1000 },
       "late-prompt",
@@ -596,29 +597,29 @@ test("fresh Linear prompt resumes same closed Work; stale deliveries and duplica
     );
     assert.equal(replies.at(-1)?.type, "error");
     assert.match(replies.at(-1)!.body, /before the Work was closed|new message/);
-    assert.equal(f.repository.getWork(work.id)?.status, "completed");
-    assert.equal(f.repository.listInputs(work.id).length, 1);
+    assert.equal(f.repository.works.getWork(work.id)?.status, "completed");
+    assert.equal(f.repository.works.listInputs(work.id).length, 1);
     await bridge.ingest(payload("first", "prompted"), "second-delivery", adapter);
     await bridge.ingest(payload("first", "prompted"), "second-delivery", adapter);
-    assert.equal(f.repository.listWorks().length, 1);
-    assert.equal(f.repository.getWork(work.id)?.status, "waiting");
-    assert.equal(f.repository.getWork(work.id)?.closedAt, null);
-    assert.deepEqual(f.repository.getWork(work.id)?.route, work.route);
-    assert.equal(f.repository.getExecutionSession(work.id).consumedThrough, 1);
-    assert.equal(f.repository.listInputs(work.id).length, 2);
+    assert.equal(f.repository.works.listWorks().length, 1);
+    assert.equal(f.repository.works.getWork(work.id)?.status, "waiting");
+    assert.equal(f.repository.works.getWork(work.id)?.closedAt, null);
+    assert.deepEqual(f.repository.works.getWork(work.id)?.route, work.route);
+    assert.equal(f.repository.sessions.getExecutionSession(work.id).consumedThrough, 1);
+    assert.equal(f.repository.works.listInputs(work.id).length, 2);
     assert.equal(replies.length, 3);
     assert.equal(replies.at(-1)?.type, "thought");
     assert.equal(replies.at(-1)?.sessionId, "first");
     await f.scheduler.tick();
     await f.scheduler.drain();
     assert.equal(f.runtime.calls.length, 2);
-    assert.equal(f.repository.getExecutionSession(work.id).consumedThrough, 2);
+    assert.equal(f.repository.sessions.getExecutionSession(work.id).consumedThrough, 2);
     f.scheduler.cancelWork(work.id);
     await f.scheduler.tick();
     await f.scheduler.drain();
     // A duplicate webhook cannot reopen again after later cancellation.
     await bridge.ingest(payload("first", "prompted"), "second-delivery", adapter);
-    assert.equal(f.repository.getWork(work.id)?.status, "canceled");
+    assert.equal(f.repository.works.getWork(work.id)?.status, "canceled");
     const current = await f.configuration.load();
     await f.configuration.updateRouting((settings) => {
       settings.intakeRules[0].enabled = false;
@@ -644,7 +645,7 @@ test("fresh Linear prompt resumes same closed Work; stale deliveries and duplica
     );
     assert.equal(replies.at(-1)?.type, "error");
     assert.match(replies.at(-1)!.body, /No intake rule|Check Rules/);
-    assert.equal(f.repository.listWorks().length, 1);
+    assert.equal(f.repository.works.listWorks().length, 1);
   } finally {
     await adapter.close();
     await f.close();

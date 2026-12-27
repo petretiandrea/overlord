@@ -3,7 +3,15 @@ import express from "express";
 import { z } from "zod";
 import {
   IngestEvent,
+  stopWork,
   type EnvironmentService,
+  type ExecutionRepository,
+  type InboxRepository,
+  type IngestionStores,
+  type OutboxRepository,
+  type SessionRepository,
+  type StopWorkStores,
+  type WorkRepository,
   type ExecutionScheduler,
   type WorkReconciler,
 } from "@overlord/core/application";
@@ -20,7 +28,6 @@ import {
   type Work,
   type PolicySet,
 } from "@overlord/core/domain";
-import type { SqliteExecutionRepository } from "@overlord/core/adapters/sqlite-executions";
 import { BackendCatalog, providerOf } from "./backend-catalog.js";
 import type { ConfigurationStore } from "./orchestration-config-store.js";
 import {
@@ -59,9 +66,19 @@ type LoadedConfig = Awaited<ReturnType<ConfigurationStore["load"]>>;
 /** Which toolchains the given GitHub repositories (`owner/name`) ask for; never throws. */
 export type ToolchainDetector = (repositories: string[]) => Promise<DetectedToolchain[]>;
 
+/** Intake, manual Works and the console's read side. */
+export type UnifiedWorkStores = IngestionStores &
+  StopWorkStores & {
+    works: Pick<WorkRepository, "getWork" | "listWorks" | "listInputs">;
+    sessions: Pick<SessionRepository, "getExecutionSession">;
+    inbox: Pick<InboxRepository, "savePayload" | "listEvents">;
+    executions: Pick<ExecutionRepository, "listExecutions">;
+    outbox: Pick<OutboxRepository, "listOutbox">;
+  };
+
 export class UnifiedWorkService {
   constructor(
-    readonly repository: SqliteExecutionRepository,
+    readonly stores: UnifiedWorkStores,
     readonly configuration: ConfigurationStore,
     private readonly scheduler?: ExecutionScheduler,
     private readonly detectToolchains?: ToolchainDetector,
@@ -105,7 +122,7 @@ export class UnifiedWorkService {
   async ingest(event: TriggerEvent, raw: string) {
     let settings = await this.configuration.load();
     // Only a new Work picks its image; an existing one keeps the environment it was created with.
-    if (!this.repository.findWork(event.integrationId, event.resource))
+    if (!this.stores.works.findWork(event.integrationId, event.resource))
       settings = await this.withToolchains(
         settings,
         [event.input, event.resource.title ?? ""],
@@ -113,13 +130,11 @@ export class UnifiedWorkService {
           .filter((rule) => rule.integrationId === event.integrationId)
           .flatMap((rule) => rule.repositoryHints ?? []),
       );
-    return this.repository.transaction(() => {
-      this.repository.savePayload(event.payloadRef, raw);
-      return new IngestEvent(this.repository, settings, randomUUID, undefined, {
+    return this.stores.uow.transaction(() => {
+      this.stores.inbox.savePayload(event.payloadRef, raw);
+      return new IngestEvent(this.stores, settings, randomUUID, undefined, {
         cancelWork: (id) =>
-          this.scheduler
-            ? this.scheduler.cancelWork(id)
-            : this.repository.requestWorkStop(id, "canceled"),
+          this.scheduler ? this.scheduler.cancelWork(id) : stopWork(this.stores, id, "canceled"),
         reopenWork: this.scheduler ? (id) => this.scheduler!.retryWork(id) : undefined,
       }).execute(event);
     });
@@ -217,10 +232,10 @@ export class UnifiedWorkService {
     );
     event.resource.title = input.prompt.split("\n")[0].slice(0, 140);
     const routed = await this.withToolchains(config, [input.prompt], input.repositoryHints ?? []);
-    const result = this.repository.transaction(() => {
-      const existing = this.repository.findWork("manual", event.resource);
+    const result = this.stores.uow.transaction(() => {
+      const existing = this.stores.works.findWork("manual", event.resource);
       if (existing) {
-        const first = this.repository.listInputs(existing.id)[0];
+        const first = this.stores.works.listInputs(existing.id)[0];
         if (
           first?.input !== input.prompt.trim() ||
           existing.route.agent.id !== agent.id ||
@@ -236,19 +251,19 @@ export class UnifiedWorkService {
             "Idempotency key already used with a different request",
           );
       }
-      this.repository.savePayload(event.payloadRef, input.prompt);
+      this.stores.inbox.savePayload(event.payloadRef, input.prompt);
       return new IngestEvent(
-        this.repository,
+        this.stores,
         { ...routed, workspaces: [workspace], profiles: [profile], intakeRules: [rule] },
         randomUUID,
       ).execute(event);
     });
     if (!result.record.workId || result.record.status !== "routed")
       throw new EnvironmentError("policy_denied", result.record.reason);
-    return this.repository.getWork(result.record.workId)!;
+    return this.stores.works.getWork(result.record.workId)!;
   }
   async followUp(id: string, prompt: string, key: string = randomUUID()) {
-    const work = this.repository.getWork(id);
+    const work = this.stores.works.getWork(id);
     if (!work) throw new EnvironmentError("not_found", "Work not found");
     if (!prompt?.trim() || prompt.length > 100000)
       throw new EnvironmentError("policy_denied", "Request required, at most 100000 characters");
@@ -268,12 +283,12 @@ export class UnifiedWorkService {
     return result;
   }
   cancelResource(integrationId: string, issueId: string) {
-    const work = this.repository.findWork(integrationId, {
+    const work = this.stores.works.findWork(integrationId, {
       provider: "linear",
       type: "issue",
       id: issueId,
     });
-    if (work) this.repository.requestWorkStop(work.id, "canceled");
+    if (work) stopWork(this.stores, work.id, "canceled");
   }
   private event(
     integrationId: string,
@@ -313,10 +328,10 @@ export function unifiedWorkHttp(
   // the list shows the newest record of each resource.
   router.get("/routing/unassigned", (_request, response) => {
     const newest = new Map<string, InboundEventRecord>();
-    for (const record of service.repository.listEvents()) {
+    for (const record of service.stores.inbox.listEvents()) {
       if (
         record.status !== "unroutable" ||
-        service.repository.findWork(record.event.integrationId, record.event.resource)
+        service.stores.works.findWork(record.event.integrationId, record.event.resource)
       )
         continue;
       const key = JSON.stringify([record.event.integrationId, record.event.resource]);
@@ -326,12 +341,15 @@ export function unifiedWorkHttp(
     response.json([...newest.values()]);
   });
   router.post("/routing/events/:id/retry", async (request, response) => {
-    const record = service.repository
+    const record = service.stores.inbox
       .listEvents()
       .find((entry) => entry.event.id === String(request.params.id));
     if (!record || record.status !== "unroutable")
       throw new EnvironmentError("not_found", "Request not found among entries without a rule");
-    const existing = service.repository.findWork(record.event.integrationId, record.event.resource);
+    const existing = service.stores.works.findWork(
+      record.event.integrationId,
+      record.event.resource,
+    );
     if (existing) {
       response.json({ workId: existing.id });
       return;
@@ -351,11 +369,11 @@ export function unifiedWorkHttp(
   });
   router.get("/work", (_request, response) =>
     response.json(
-      service.repository
+      service.stores.works
         .listWorks()
         .map((work) => {
-          const inputs = service.repository.listInputs(work.id);
-          const consumed = service.repository.getExecutionSession(work.id).consumedThrough;
+          const inputs = service.stores.works.listInputs(work.id);
+          const consumed = service.stores.sessions.getExecutionSession(work.id).consumedThrough;
           return {
             ...work,
             title:
@@ -363,7 +381,7 @@ export function unifiedWorkHttp(
               work.resource.display ??
               inputs[0]?.input.split("\n")[0].slice(0, 140) ??
               work.resource.id,
-            executions: service.repository.listExecutions(work.id).length,
+            executions: service.stores.executions.listExecutions(work.id).length,
             pendingInputs: inputs.filter((input) => input.sequence > consumed).length,
           };
         })
@@ -375,8 +393,8 @@ export function unifiedWorkHttp(
   );
   router.get("/usage", (_request, response) => {
     const byAgent = new Map<string, ReturnType<typeof sumUsage> & { agent: string }>();
-    const works = service.repository.listWorks().map((work) => {
-      const executions = service.repository.listExecutions(work.id);
+    const works = service.stores.works.listWorks().map((work) => {
+      const executions = service.stores.executions.listExecutions(work.id);
       const usage = sumUsage(executions);
       const agent = work.route.agent.id;
       const current = byAgent.get(agent) ?? { agent, ...sumUsage([]) };
@@ -414,21 +432,21 @@ export function unifiedWorkHttp(
   });
   const detail = (work: Work) => ({
     work,
-    inputs: service.repository.listInputs(work.id),
-    session: service.repository.getExecutionSession(work.id),
-    executions: service.repository.listExecutions(work.id),
-    outbox: service.repository.listOutbox(work.id),
+    inputs: service.stores.works.listInputs(work.id),
+    session: service.stores.sessions.getExecutionSession(work.id),
+    executions: service.stores.executions.listExecutions(work.id),
+    outbox: service.stores.outbox.listOutbox(work.id),
     workspace: resources.workspace(work.id),
     environments: resources.list(work.id),
     recovery: diagnoseRecovery({
       work,
-      executions: service.repository.listExecutions(work.id),
-      outbox: service.repository.listOutbox(work.id),
+      executions: service.stores.executions.listExecutions(work.id),
+      outbox: service.stores.outbox.listOutbox(work.id),
       workspace: resources.workspace(work.id),
     }),
   });
   router.get("/work/:id", (request, response) => {
-    const work = service.repository.getWork(String(request.params.id));
+    const work = service.stores.works.getWork(String(request.params.id));
     if (!work) {
       response.status(404).json({ error: "Work not found" });
       return;
@@ -438,7 +456,7 @@ export function unifiedWorkHttp(
   // Server-sent events: pushes the full detail whenever it changes (activity, plan, status).
   router.get("/work/:id/events", (request, response) => {
     const id = String(request.params.id);
-    if (!service.repository.getWork(id)) {
+    if (!service.stores.works.getWork(id)) {
       response.status(404).json({ error: "Work not found" });
       return;
     }
@@ -449,7 +467,7 @@ export function unifiedWorkHttp(
     });
     let last = "";
     const send = () => {
-      const work = service.repository.getWork(id);
+      const work = service.stores.works.getWork(id);
       if (!work) return;
       const body = JSON.stringify(detail(work));
       if (body === last) return;
@@ -467,8 +485,9 @@ export function unifiedWorkHttp(
   // Read-only diff of the live workspace; only possible while an execution holds the environment.
   router.get("/work/:id/diff", async (request, response) => {
     const id = String(request.params.id);
-    if (!service.repository.getWork(id)) throw new EnvironmentError("not_found", "Work not found");
-    const running = service.repository
+    if (!service.stores.works.getWork(id))
+      throw new EnvironmentError("not_found", "Work not found");
+    const running = service.stores.executions
       .listExecutions(id)
       .find((execution) => execution.status === "running");
     const checkouts = (resources.workspace(id)?.repositories ?? []).filter(

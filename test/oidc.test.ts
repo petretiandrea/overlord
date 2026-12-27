@@ -1,3 +1,4 @@
+import { onDatabase } from "./fixtures/sqlite.js";
 import assert from "node:assert/strict";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -72,7 +73,7 @@ async function fakeProvider() {
 async function fixture(overrides: Partial<OidcOptions> = {}) {
   const provider = await fakeProvider();
   const dir = mkdtempSync(join(tmpdir(), "overlord-oidc-"));
-  const store = new AgentStore(join(dir, "state.db"));
+  const store = onDatabase(join(dir, "state.db"), (db) => new AgentStore(db));
   // The redirect URL is what a browser would use; the test maps it onto the random port.
   const redirectUrl = "http://localhost:3000/auth/callback";
   const app = createOverlordServer(store, {
@@ -202,7 +203,7 @@ test("OIDC callback rejects a foreign state and never redirects off the console"
 
 test("without OIDC there are no sign-in routes", async () => {
   const dir = mkdtempSync(join(tmpdir(), "overlord-oidc-"));
-  const store = new AgentStore(join(dir, "state.db"));
+  const store = onDatabase(join(dir, "state.db"), (db) => new AgentStore(db));
   const app = createOverlordServer(store, { apiToken: "admin" });
   try {
     const base = await listen(app.server);

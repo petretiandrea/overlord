@@ -3,6 +3,7 @@ import { join, resolve } from "node:path";
 import { orchestrationConfigSchema } from "../dist/orchestration-config.js";
 import { AgentStore } from "@overlord/core";
 import { SharedAgentCatalog } from "@overlord/core/adapters/shared-agents";
+import { SqliteDatabase } from "@overlord/core/adapters/sqlite-database";
 
 // Seed once into writable persistent storage. UI changes survive image rebuilds/restarts.
 export async function bootstrapOrchestration(dataDir, seed) {
@@ -16,7 +17,7 @@ export async function bootstrapOrchestration(dataDir, seed) {
     if (error.code !== "ENOENT") throw error;
   }
   if (!exists) {
-    const database = join(dataDir, "execution.db");
+    const database = new SqliteDatabase(join(dataDir, "execution.db"));
     const profiles = new AgentStore(database);
     const catalog = new SharedAgentCatalog(database, profiles, target);
     let settings;
@@ -25,8 +26,7 @@ export async function bootstrapOrchestration(dataDir, seed) {
       if (raw.agents?.length) throw new Error("Manage agents through canonical catalog");
       settings = orchestrationConfigSchema.parse({ ...raw, agents: catalog.definitions() });
     } finally {
-      catalog.close();
-      profiles.close();
+      database.close();
     }
     try {
       await writeFile(target, `${JSON.stringify({ ...settings, agents: [] }, null, 2)}\n`, {

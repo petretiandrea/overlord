@@ -25,10 +25,9 @@ import { AgentLoginLease } from "./login-lease.js";
 import { createFailureLogger, type FailureIds, type FailureLogger } from "./failure-log.js";
 import { CapacityUnavailable, EnvironmentError } from "../domain/environment-policy.js";
 import { SessionUnavailable, budgetExceeded, type WorkBudget } from "../domain/execution-policy.js";
-import type { WorkMigrationRecord } from "../domain/execution-policy.js";
 import type { OrchestrationConfig } from "../domain/orchestration.js";
 import { snapshotProfile } from "../domain/profiles.js";
-import type { AgentDefinition, Work, WorkInput } from "../domain/orchestration.js";
+import type { AgentDefinition, Work } from "../domain/orchestration.js";
 import { blockedByFailure, selectTasksToStart } from "../domain/tasks.js";
 import type { Task, TaskPlan, TaskStatus } from "../domain/tasks.js";
 import type { TaskWorktree } from "../domain/task-prompt.js";
@@ -43,40 +42,27 @@ import type {
 } from "./execution-ports.js";
 import type { EnvironmentService } from "./environments.js";
 import { OutboxDelivery, bounded } from "./outbox.js";
+import type {
+  ExecutionRepository,
+  OutboxRepository,
+  SessionRepository,
+  UnitOfWork,
+  WorkRepository,
+} from "./persistence.js";
+import { claimExecution, stopWork } from "./work-state.js";
 
-export interface ExecutionRepository {
-  transaction<T>(operation: () => T): T;
-  listWorks(): Work[];
-  getWork(id: string): Work | null;
-  listInputs(workId: string): WorkInput[];
-  getExecutionSession(workId: string): ExecutionSession;
-  saveExecutionSession(session: ExecutionSession): void;
-  /** The session of a Task; without a Task id, the Work's own session. */
-  getTaskSession(workId: string, taskId?: string): ExecutionSession;
-  saveTaskSession(session: ExecutionSession, taskId?: string): void;
-  saveWorkState(work: Work): void;
-  recordMigration(record: WorkMigrationRecord): void;
-  listMigrations(workId: string): WorkMigrationRecord[];
-  listExecutions(workId?: string): ScheduledExecution[];
-  getExecution(id: string): ScheduledExecution | null;
-  insertExecution(execution: ScheduledExecution): void;
-  saveExecution(execution: ScheduledExecution): void;
-  claimExecution(
-    owner: string,
-    now: number,
-    until: number,
-    capacity: number,
-    expired: boolean,
-    eligible?: (execution: ScheduledExecution) => boolean,
-  ): ScheduledExecution | null;
-  renewExecution(id: string, owner: string, now: number, until: number): boolean;
-  withExecutionClaim(id: string, owner: string, now: number, operation: () => void): boolean;
-  requestWorkStop(workId: string, status: "canceled" | "completed"): void;
-  listOutbox(workId?: string): OutboxRecord[];
-  saveOutbox(record: OutboxRecord): void;
-  claimOutbox(owner: string, now: number, until: number): OutboxRecord | null;
-  renewOutbox(id: string, owner: string, now: number, until: number): boolean;
-  withOutboxClaim(id: string, owner: string, now: number, operation: () => void): boolean;
+export interface SchedulerStores {
+  uow: UnitOfWork;
+  works: Pick<
+    WorkRepository,
+    "getWork" | "listWorks" | "listInputs" | "saveWorkState" | "recordMigration" | "listMigrations"
+  >;
+  sessions: Pick<
+    SessionRepository,
+    "getExecutionSession" | "saveExecutionSession" | "getTaskSession" | "saveTaskSession"
+  >;
+  executions: ExecutionRepository;
+  outbox: OutboxRepository;
 }
 export interface AgentInstructions {
   load(work: Work, signal: AbortSignal): Promise<string>;
@@ -164,7 +150,7 @@ export class ExecutionScheduler {
   readonly config: ExecutionConfig;
   private readonly outboxDelivery: OutboxDelivery;
   constructor(
-    private readonly repository: ExecutionRepository,
+    private readonly stores: SchedulerStores,
     private readonly resources: EnvironmentService,
     private readonly runtimes: ReadonlyMap<string, AgentRuntime>,
     private readonly publishers: ReadonlyMap<string, ExternalActionPublisher>,
@@ -187,7 +173,7 @@ export class ExecutionScheduler {
   ) {
     this.config = structuredClone(config);
     this.outboxDelivery = new OutboxDelivery({
-      repository: this.repository,
+      stores: this.stores,
       resources: this.resources,
       publishers: this.publishers,
       policies: this.policies,
@@ -208,19 +194,19 @@ export class ExecutionScheduler {
         return {
           runtime: lease.runtime,
           state,
-          workId: heldBy ? (this.repository.getExecution(heldBy)?.workId ?? null) : null,
+          workId: heldBy ? (this.stores.executions.getExecution(heldBy)?.workId ?? null) : null,
         };
       }),
     };
   }
   private leaseFor(execution: ScheduledExecution): AgentLoginLease | undefined {
-    const work = this.repository.getWork(execution.workId);
+    const work = this.stores.works.getWork(execution.workId);
     const runtime = work && this.agentOf(work, execution.taskId, true).runtime;
     return this.loginLeases.find((lease) => lease.runtime === runtime);
   }
   /** Queued executions that need a held login lease stay queued, with a visible reason. */
   private markLeaseWaits(): void {
-    for (const execution of this.repository.listExecutions()) {
+    for (const execution of this.stores.executions.listExecutions()) {
       if (execution.status !== "queued") continue;
       const ids = { workId: execution.workId, executionId: execution.id };
       this.isolated("mark login wait", ids, () => {
@@ -228,7 +214,7 @@ export class ExecutionScheduler {
         const reason = lease && !lease.available() ? lease.waitingReason : null;
         if (reason ? execution.decision !== reason : execution.decision === lease?.waitingReason) {
           execution.decision = reason;
-          this.repository.saveExecution(execution);
+          this.stores.executions.saveExecution(execution);
         }
       });
     }
@@ -259,12 +245,15 @@ export class ExecutionScheduler {
     for (;;) {
       let candidate: ScheduledExecution | undefined;
       try {
-        return this.repository.claimExecution(
-          owner,
-          this.clock(),
-          this.clock() + this.config.leaseMs,
-          this.config.maxConcurrent,
-          expired,
+        return claimExecution(
+          this.stores,
+          {
+            owner,
+            now: this.clock(),
+            until: this.clock() + this.config.leaseMs,
+            capacity: this.config.maxConcurrent,
+            expired,
+          },
           (execution) => {
             if (skipped.has(execution.workId)) return false;
             candidate = execution;
@@ -280,10 +269,10 @@ export class ExecutionScheduler {
     }
   }
   executions(workId?: string) {
-    return this.repository.listExecutions(workId);
+    return this.stores.executions.listExecutions(workId);
   }
   outbox(workId?: string) {
-    return this.repository.listOutbox(workId);
+    return this.stores.outbox.listOutbox(workId);
   }
   /** Agent-requested actions share approval, publishers and durable receipts with automatic delivery. */
   performAction(
@@ -297,15 +286,15 @@ export class ExecutionScheduler {
     return this.outboxDelivery.perform(executionId, request, signal);
   }
   cancelWork(workId: string) {
-    this.repository.requestWorkStop(workId, "canceled");
+    stopWork(this.stores, workId, "canceled");
   }
   migrations(workId: string) {
-    return this.repository.listMigrations(workId);
+    return this.stores.works.listMigrations(workId);
   }
   migrateWork(workId: string, profileId: string, config: OrchestrationConfig): void {
     this.resources.withConfigurationLock(workId, () =>
-      this.repository.transaction(() => {
-        const work = this.repository.getWork(workId);
+      this.stores.uow.transaction(() => {
+        const work = this.stores.works.getWork(workId);
         if (!work) throw new EnvironmentError("not_found", "Work not found");
         if (
           config.integrations.find((integration) => integration.id === work.integrationId)
@@ -313,7 +302,7 @@ export class ExecutionScheduler {
         )
           throw new EnvironmentError("policy_denied", "Work integration provider mismatch");
         if (
-          this.repository
+          this.stores.executions
             .listExecutions(workId)
             .some((execution) => activeStates.includes(execution.status)) ||
           this.resources
@@ -351,15 +340,15 @@ export class ExecutionScheduler {
         const previous = structuredClone(work.route);
         work.route = { ...decision.route, repositoryHints: previous.repositoryHints };
         if (["failed", "needs_attention"].includes(work.status)) work.status = "waiting";
-        const session = this.repository.getExecutionSession(workId);
+        const session = this.stores.sessions.getExecutionSession(workId);
         session.runtime = work.route.agent.runtime;
         session.instructionsSnapshot = null;
         session.handle = null;
         session.handleEnvironmentId = null;
         session.status = "interrupted";
-        this.repository.saveWorkState(work);
-        this.repository.saveExecutionSession(session);
-        this.repository.recordMigration({
+        this.stores.works.saveWorkState(work);
+        this.stores.sessions.saveExecutionSession(session);
+        this.stores.works.recordMigration({
           workId,
           from: previous,
           to: work.route,
@@ -369,27 +358,27 @@ export class ExecutionScheduler {
     );
   }
   closeWork(workId: string) {
-    this.repository.requestWorkStop(workId, "completed");
+    stopWork(this.stores, workId, "completed");
   }
   retryWork(workId: string): void {
     this.resources.withConfigurationLock(workId, () =>
-      this.repository.transaction(() => {
-        const work = this.repository.getWork(workId);
+      this.stores.uow.transaction(() => {
+        const work = this.stores.works.getWork(workId);
         if (!work) throw new EnvironmentError("not_found", "Work not found");
-        const executions = this.repository.listExecutions(workId);
+        const executions = this.stores.executions.listExecutions(workId);
         if (executions.some((execution) => activeStates.includes(execution.status)))
           throw new EnvironmentError("conflict", "Work still has an active execution");
         if (openStates.includes(work.status))
           throw new EnvironmentError("conflict", "Work is already open");
         work.status = "waiting";
         work.closedAt = null;
-        this.repository.saveWorkState(work);
-        const session = this.repository.getExecutionSession(workId);
+        this.stores.works.saveWorkState(work);
+        const session = this.stores.sessions.getExecutionSession(workId);
         session.status = "interrupted";
         session.handle = null;
         session.handleEnvironmentId = null;
         session.batchPendingOnRetry = true;
-        this.repository.saveExecutionSession(session);
+        this.stores.sessions.saveExecutionSession(session);
       }),
     );
   }
@@ -400,31 +389,33 @@ export class ExecutionScheduler {
   retryTask(workId: string, taskId: string): void {
     const plans = this.tasks?.plans;
     if (!plans) throw new EnvironmentError("conflict", "This Work does not run Tasks");
-    const work = this.repository.getWork(workId);
-    if (!work) throw new EnvironmentError("not_found", "Work not found");
-    if (["completed", "canceled"].includes(work.status))
-      throw new EnvironmentError("conflict", "Work is closed");
-    const task = plans.getPlan(workId).tasks.find((entry) => entry.id === taskId);
-    if (!task) throw new EnvironmentError("not_found", "Task not found");
-    if (task.status !== "failed" && task.status !== "conflict")
-      throw new EnvironmentError(
-        "conflict",
-        "Only a failed Task or one in conflict can be retried",
-      );
-    plans.moveTask(workId, taskId, "ready", new Date(this.clock()).toISOString());
-    if (!openStates.includes(work.status)) {
-      work.status = "waiting";
-      work.closedAt = null;
-      this.repository.saveWorkState(work);
-    }
+    this.stores.uow.transaction(() => {
+      const work = this.stores.works.getWork(workId);
+      if (!work) throw new EnvironmentError("not_found", "Work not found");
+      if (["completed", "canceled"].includes(work.status))
+        throw new EnvironmentError("conflict", "Work is closed");
+      const task = plans.getPlan(workId).tasks.find((entry) => entry.id === taskId);
+      if (!task) throw new EnvironmentError("not_found", "Task not found");
+      if (task.status !== "failed" && task.status !== "conflict")
+        throw new EnvironmentError(
+          "conflict",
+          "Only a failed Task or one in conflict can be retried",
+        );
+      plans.moveTask(workId, taskId, "ready", new Date(this.clock()).toISOString());
+      if (!openStates.includes(work.status)) {
+        work.status = "waiting";
+        work.closedAt = null;
+        this.stores.works.saveWorkState(work);
+      }
+    });
   }
   retryAction(id: string): void {
-    this.repository.transaction(() => {
-      const record = this.repository.listOutbox().find((entry) => entry.action.id === id);
+    this.stores.uow.transaction(() => {
+      const record = this.stores.outbox.listOutbox().find((entry) => entry.action.id === id);
       if (!record) throw new EnvironmentError("not_found", "Action not found");
       if (!["failed", "needs_attention"].includes(record.status))
         throw new EnvironmentError("conflict", "Action is not available for manual retry");
-      const work = this.repository.getWork(record.action.workId)!;
+      const work = this.stores.works.getWork(record.action.workId)!;
       this.policies.approval.authorize(
         record.action,
         work,
@@ -435,7 +426,7 @@ export class ExecutionScheduler {
       record.availableAt = this.clock();
       record.lease = null;
       record.error = null;
-      this.repository.saveOutbox(record);
+      this.stores.outbox.saveOutbox(record);
     });
   }
 
@@ -485,7 +476,7 @@ export class ExecutionScheduler {
         }
         let action: OutboxRecord | null = null;
         try {
-          action = this.repository.claimOutbox(
+          action = this.stores.outbox.claimOutbox(
             owner,
             this.clock(),
             this.clock() + this.config.leaseMs,
@@ -501,14 +492,14 @@ export class ExecutionScheduler {
       }
       this.markLeaseWaits();
       // Failed archival/finalization must not starve runnable executions or deliveries.
-      for (const work of this.repository.listWorks()) {
+      for (const work of this.stores.works.listWorks()) {
         if (this.jobs.size >= this.config.maxConcurrent) break;
         this.isolated("finalize closed Work", { workId: work.id }, () => {
           if (
             ["completed", "canceled"].includes(work.status) &&
-            this.repository.getExecutionSession(work.id).status !== "closed" &&
+            this.stores.sessions.getExecutionSession(work.id).status !== "closed" &&
             !this.finalizing.has(work.id) &&
-            !this.repository
+            !this.stores.executions
               .listExecutions(work.id)
               .some((execution) => activeStates.includes(execution.status))
           ) {
@@ -526,31 +517,31 @@ export class ExecutionScheduler {
 
   /** The session an execution runs in: its Task's, or the Work's own when it has no Task. */
   private sessionOf(execution: ScheduledExecution): ExecutionSession {
-    return this.repository.getTaskSession(execution.workId, execution.taskId);
+    return this.stores.sessions.getTaskSession(execution.workId, execution.taskId);
   }
   private saveSessionOf(session: ExecutionSession, execution: ScheduledExecution): void {
-    this.repository.saveTaskSession(session, execution.taskId);
+    this.stores.sessions.saveTaskSession(session, execution.taskId);
   }
 
   private enqueueInputs(): void {
-    for (const { id } of this.repository.listWorks())
+    for (const { id } of this.stores.works.listWorks())
       this.isolated("enqueue input", { workId: id }, () =>
-        this.repository.transaction(() => this.enqueueInput(this.repository.getWork(id)!)),
+        this.stores.uow.transaction(() => this.enqueueInput(this.stores.works.getWork(id)!)),
       );
   }
   private enqueueInput(work: Work): void {
     if (!openStates.includes(work.status)) return;
-    const history = this.repository.listExecutions(work.id);
+    const history = this.stores.executions.listExecutions(work.id);
     if (history.some((execution) => !execution.taskId && activeStates.includes(execution.status)))
       return;
-    const session = this.repository.getExecutionSession(work.id);
-    const pending = this.repository
+    const session = this.stores.sessions.getExecutionSession(work.id);
+    const pending = this.stores.works
       .listInputs(work.id)
       .filter((input) => input.sequence > session.consumedThrough);
     const input = session.batchPendingOnRetry ? pending.at(-1) : pending[0];
     if (!input) return;
     session.batchPendingOnRetry = false;
-    this.repository.saveExecutionSession(session);
+    this.stores.sessions.saveExecutionSession(session);
     const attempt =
       Math.max(
         0,
@@ -558,7 +549,7 @@ export class ExecutionScheduler {
           .filter((execution) => execution.inputWatermark === input.sequence)
           .map((execution) => execution.attempt),
       ) + 1;
-    this.repository.insertExecution(
+    this.stores.executions.insertExecution(
       this.queued(work.id, session.id, input.sequence, attempt, this.clock()),
     );
   }
@@ -569,13 +560,13 @@ export class ExecutionScheduler {
   private reconcileTasks(): void {
     const plans = this.tasks?.plans;
     if (!plans) return;
-    for (const work of this.repository.listWorks())
+    for (const work of this.stores.works.listWorks())
       this.isolated("reconcile Tasks", { workId: work.id }, () => this.reconcileWork(work, plans));
   }
   private reconcileWork(work: Work, plans: TaskPlanStore): void {
     for (const task of plans.getPlan(work.id).tasks) {
       if (task.status !== "running") continue;
-      const history = this.repository
+      const history = this.stores.executions
         .listExecutions(work.id)
         .filter((execution) => execution.taskId === task.id);
       const last = history.at(-1);
@@ -587,7 +578,7 @@ export class ExecutionScheduler {
         const unknown = !last.taskOutcome && Boolean(this.tasks?.integrate);
         if (unknown) {
           last.error ??= "Integration result not recorded; retry the Task";
-          this.repository.saveExecution(last);
+          this.stores.executions.saveExecution(last);
         }
         this.settleTask(last, "done", unknown ? "failed" : last.taskOutcome);
       }
@@ -595,17 +586,17 @@ export class ExecutionScheduler {
   }
   /**
    * Creates one queued execution for each ready Task the limits allow (design v3 section 7). Without a plan store
-   * nothing happens. Idempotent: a Task that already has an active execution is skipped, so a failure between the
-   * insert and the status move heals on the next tick.
+   * nothing happens. Idempotent: a Task that already has an active execution is skipped. The execution and the
+   * Task's move to `running` commit together.
    */
   private startTasks(): void {
     const plans = this.tasks?.plans;
     if (!plans || this.draining) return;
     const now = new Date(this.clock()).toISOString();
-    const active = this.repository
+    const active = this.stores.executions
       .listExecutions()
       .filter((execution) => activeStates.includes(execution.status));
-    for (const work of this.repository.listWorks())
+    for (const work of this.stores.works.listWorks())
       this.isolated("start Tasks", { workId: work.id }, () =>
         this.startWorkTasks(work, plans, active, now),
       );
@@ -636,7 +627,10 @@ export class ExecutionScheduler {
         .filter((execution) => execution.workId === work.id && execution.taskId)
         .map((execution) => execution.taskId),
     );
-    const exceeded = budgetExceeded(this.budgetOf(work), this.repository.listExecutions(work.id));
+    const exceeded = budgetExceeded(
+      this.budgetOf(work),
+      this.stores.executions.listExecutions(work.id),
+    );
     const decision = selectTasksToStart(
       { ...plan, tasks: plan.tasks.filter((task) => !taken.has(task.id)) },
       {
@@ -654,16 +648,18 @@ export class ExecutionScheduler {
     // A spent budget starts nothing; once the running Tasks are done the Work waits for the owner.
     if (decision.needsAttention && taken.size === 0 && work.status !== "needs_attention") {
       work.status = "needs_attention";
-      this.repository.saveWorkState(work);
+      this.stores.works.saveWorkState(work);
     }
-    const sequence = this.repository.listInputs(work.id).at(-1)?.sequence ?? 0;
+    const sequence = this.stores.works.listInputs(work.id).at(-1)?.sequence ?? 0;
     for (const task of decision.start) {
-      const session = this.repository.getTaskSession(work.id, task.id);
+      const session = this.stores.sessions.getTaskSession(work.id, task.id);
       const execution = this.queued(work.id, session.id, sequence, task.attempts + 1, this.clock());
       execution.taskId = task.id;
-      this.repository.insertExecution(execution);
+      this.stores.uow.transaction(() => {
+        this.stores.executions.insertExecution(execution);
+        plans.moveTask(work.id, task.id, "running", now);
+      });
       active.push(execution);
-      plans.moveTask(work.id, task.id, "running", now);
     }
   }
   /** A Task's context is its own prompt; any other execution gets the Work's input history. */
@@ -681,8 +677,8 @@ export class ExecutionScheduler {
       if (task) return { text: this.tasks.context(work, task, plan, worktrees), omitted: null };
     }
     return this.policies.context.build(
-      this.repository.listInputs(work.id),
-      this.repository.listExecutions(work.id),
+      this.stores.works.listInputs(work.id),
+      this.stores.executions.listExecutions(work.id),
       execution.inputWatermark,
       this.config.contextMaxChars,
       resuming,
@@ -728,25 +724,29 @@ export class ExecutionScheduler {
     integrated?: "done" | "failed" | "conflict",
   ): void {
     const plans = this.tasks?.plans;
-    if (!plans || !execution.taskId) return;
+    const taskId = execution.taskId;
+    if (!plans || !taskId) return;
     try {
-      const final = outcome === "done" ? (integrated ?? "done") : outcome;
-      const now = new Date(this.clock()).toISOString();
-      const plan = plans.moveTask(execution.workId, execution.taskId, final, now);
-      // A Task that finishes last also settles the Work when an earlier Task failed or conflicted.
-      if (final === "done" && !blockedByFailure(plan)) return;
-      const work = this.repository.getWork(execution.workId);
-      if (!work || !openStates.includes(work.status)) return;
-      const moving = plan.tasks.some(
-        (task) => task.status === "running" || task.status === "ready",
-      );
-      if (!moving && work.status !== "needs_attention") {
-        work.status = "needs_attention";
-        this.repository.saveWorkState(work);
-      } else if (moving && ["failed", "needs_attention"].includes(work.status)) {
-        work.status = "waiting";
-        this.repository.saveWorkState(work);
-      }
+      // The Task and the Work status that follows from it change together.
+      this.stores.uow.transaction(() => {
+        const final = outcome === "done" ? (integrated ?? "done") : outcome;
+        const now = new Date(this.clock()).toISOString();
+        const plan = plans.moveTask(execution.workId, taskId, final, now);
+        // A Task that finishes last also settles the Work when an earlier Task failed or conflicted.
+        if (final === "done" && !blockedByFailure(plan)) return;
+        const work = this.stores.works.getWork(execution.workId);
+        if (!work || !openStates.includes(work.status)) return;
+        const moving = plan.tasks.some(
+          (task) => task.status === "running" || task.status === "ready",
+        );
+        if (!moving && work.status !== "needs_attention") {
+          work.status = "needs_attention";
+          this.stores.works.saveWorkState(work);
+        } else if (moving && ["failed", "needs_attention"].includes(work.status)) {
+          work.status = "waiting";
+          this.stores.works.saveWorkState(work);
+        }
+      });
     } catch (error) {
       const ids = { workId: execution.workId, executionId: execution.id };
       this.failures.failure("settle Task", ids, error);
@@ -760,7 +760,7 @@ export class ExecutionScheduler {
   private async integrate(execution: ScheduledExecution): Promise<"done" | "failed" | "conflict"> {
     const integrate = this.tasks?.integrate;
     if (!integrate || !execution.taskId) return "done";
-    const work = this.repository.getWork(execution.workId);
+    const work = this.stores.works.getWork(execution.workId);
     const task = this.tasks?.plans
       .getPlan(execution.workId)
       .tasks.find((candidate) => candidate.id === execution.taskId);
@@ -777,10 +777,10 @@ export class ExecutionScheduler {
             AbortSignal.any([this.shutdown.signal, AbortSignal.timeout(120000)]),
           );
           if (result.outcome === "merged") return "done";
-          const finished = this.repository.getExecution(execution.id);
+          const finished = this.stores.executions.getExecution(execution.id);
           if (finished) {
             finished.error = `Integration conflict: ${result.message}`.slice(0, 2000);
-            this.repository.saveExecution(finished);
+            this.stores.executions.saveExecution(finished);
           }
           return "conflict";
         } catch {
@@ -844,24 +844,29 @@ export class ExecutionScheduler {
   ): (event: RuntimeActivity) => void {
     return (event) => {
       let source: Work | undefined;
-      const accepted = this.repository.withExecutionClaim(execution.id, owner, this.clock(), () => {
-        const current = this.repository.getExecution(execution.id)!;
-        const work = this.repository.getWork(current.workId);
-        if (!work || work.status !== "in_progress" || current.cancelRequested) return;
-        source = work;
-        const snapshot = (current.activity ??= {
-          updatedAt: new Date(this.clock()).toISOString(),
-          messages: [],
-        });
-        snapshot.updatedAt = new Date(this.clock()).toISOString();
-        if (event.kind === "tool") snapshot.tool = { label: event.label, status: event.status };
-        else if (!snapshot.messages.some((message) => message.id === event.id))
-          snapshot.messages = [
-            ...snapshot.messages,
-            { id: event.id, text: event.text, at: snapshot.updatedAt },
-          ].slice(-30);
-        this.repository.saveExecution(current);
-      });
+      const accepted = this.stores.executions.withExecutionClaim(
+        execution.id,
+        owner,
+        this.clock(),
+        () => {
+          const current = this.stores.executions.getExecution(execution.id)!;
+          const work = this.stores.works.getWork(current.workId);
+          if (!work || work.status !== "in_progress" || current.cancelRequested) return;
+          source = work;
+          const snapshot = (current.activity ??= {
+            updatedAt: new Date(this.clock()).toISOString(),
+            messages: [],
+          });
+          snapshot.updatedAt = new Date(this.clock()).toISOString();
+          if (event.kind === "tool") snapshot.tool = { label: event.label, status: event.status };
+          else if (!snapshot.messages.some((message) => message.id === event.id))
+            snapshot.messages = [
+              ...snapshot.messages,
+              { id: event.id, text: event.text, at: snapshot.updatedAt },
+            ].slice(-30);
+          this.stores.executions.saveExecution(current);
+        },
+      );
       if (
         accepted &&
         source &&
@@ -872,7 +877,14 @@ export class ExecutionScheduler {
         const work = source;
         run.progressTail = run.progressTail
           .then(async () => {
-            if (!this.repository.withExecutionClaim(execution.id, owner, this.clock(), () => {}))
+            if (
+              !this.stores.executions.withExecutionClaim(
+                execution.id,
+                owner,
+                this.clock(),
+                () => {},
+              )
+            )
               return;
             await this.performAction(
               execution.id,
@@ -906,10 +918,10 @@ export class ExecutionScheduler {
     return setInterval(
       () => {
         try {
-          const current = this.repository.getExecution(execution.id);
-          const work = this.repository.getWork(execution.workId);
+          const current = this.stores.executions.getExecution(execution.id);
+          const work = this.stores.works.getWork(execution.workId);
           if (
-            !this.repository.renewExecution(
+            !this.stores.executions.renewExecution(
               execution.id,
               owner,
               this.clock(),
@@ -959,16 +971,16 @@ export class ExecutionScheduler {
       request.context = rebuilt.text;
       signal.throwIfAborted();
       if (
-        !this.repository.withExecutionClaim(execution.id, owner, this.clock(), () => {
-          const current = this.repository.getExecution(execution.id)!;
+        !this.stores.executions.withExecutionClaim(execution.id, owner, this.clock(), () => {
+          const current = this.stores.executions.getExecution(execution.id)!;
           if (
             current.cancelRequested ||
-            !openStates.includes(this.repository.getWork(work.id)!.status)
+            !openStates.includes(this.stores.works.getWork(work.id)!.status)
           )
             throw new ExecutionFailure("policy_denied", "Execution canceled before rehydration");
           current.continuity = "rehydrate";
           current.decision = `Native handle rejected; rehydrate inputs through ${execution.inputWatermark}${historyNote(rebuilt)}`;
-          this.repository.saveExecution(current);
+          this.stores.executions.saveExecution(current);
         })
       )
         throw new ExecutionFailure("runtime", "Execution lease lost before rehydration");
@@ -989,9 +1001,9 @@ export class ExecutionScheduler {
     run: ExecutionRun;
   }): void {
     const { execution, owner, work, result, run } = done;
-    this.repository.withExecutionClaim(execution.id, owner, this.clock(), () => {
-      const current = this.repository.getExecution(execution.id)!;
-      const freshWork = this.repository.getWork(work.id)!;
+    this.stores.executions.withExecutionClaim(execution.id, owner, this.clock(), () => {
+      const current = this.stores.executions.getExecution(execution.id)!;
+      const freshWork = this.stores.works.getWork(work.id)!;
       const session = this.sessionOf(execution);
       if (current.cancelRequested || !openStates.includes(freshWork.status)) {
         run.allocated = true;
@@ -1023,9 +1035,9 @@ export class ExecutionScheduler {
       }
       current.finishedAt = new Date(this.clock()).toISOString();
       current.lease = null;
-      this.repository.saveExecution(current);
+      this.stores.executions.saveExecution(current);
       this.saveSessionOf(session, execution);
-      this.repository.saveWorkState(freshWork);
+      this.stores.works.saveWorkState(freshWork);
       if (current.status === "succeeded") run.settle = "done";
     });
   }
@@ -1074,9 +1086,9 @@ export class ExecutionScheduler {
               "Execution failed; review required",
               !run.invoked,
             );
-    this.repository.withExecutionClaim(execution.id, owner, this.clock(), () => {
-      const current = this.repository.getExecution(execution.id)!;
-      const work = this.repository.getWork(current.workId)!;
+    this.stores.executions.withExecutionClaim(execution.id, owner, this.clock(), () => {
+      const current = this.stores.executions.getExecution(execution.id)!;
+      const work = this.stores.works.getWork(current.workId)!;
       const session = this.sessionOf(execution);
       run.stopped = current.cancelRequested || !openStates.includes(work.status);
       current.status = run.stopped ? "canceled" : timeout.aborted ? "timed_out" : "failed";
@@ -1087,7 +1099,7 @@ export class ExecutionScheduler {
       session.status = "interrupted";
       session.handle = null;
       session.handleEnvironmentId = null;
-      this.repository.saveExecution(current);
+      this.stores.executions.saveExecution(current);
       this.saveSessionOf(session, execution);
       if (!run.stopped) {
         const delay =
@@ -1102,7 +1114,7 @@ export class ExecutionScheduler {
         else if (!execution.taskId)
           work.status =
             run.invoked || recovering || run.cleanupFailed ? "needs_attention" : "failed";
-        this.repository.saveWorkState(work);
+        this.stores.works.saveWorkState(work);
         if (delay !== null) {
           const retry = this.queued(
             work.id,
@@ -1112,12 +1124,12 @@ export class ExecutionScheduler {
             this.clock() + delay,
           );
           if (execution.taskId) retry.taskId = execution.taskId;
-          this.repository.insertExecution(retry);
+          this.stores.executions.insertExecution(retry);
         } else {
           run.settle = "failed";
           this.enqueuePostExecution(work, current, this.resources.workspace(work.id));
-          this.repository.saveExecution(current);
-          this.repository.saveWorkState(work);
+          this.stores.executions.saveExecution(current);
+          this.stores.works.saveWorkState(work);
         }
       }
     });
@@ -1140,7 +1152,7 @@ export class ExecutionScheduler {
     };
     signal.addEventListener("abort", abortRuntime, { once: true });
     try {
-      const stored = this.repository.getWork(execution.workId)!;
+      const stored = this.stores.works.getWork(execution.workId)!;
       // The Task's own agent applies to this run only: the stored Work keeps the agent it was routed with.
       const work: Work = {
         ...stored,
@@ -1162,7 +1174,7 @@ export class ExecutionScheduler {
       this.policies.network.authorize(work, runtime.capabilities(), this.config);
       const exceeded = budgetExceeded(
         this.budgetOf(work),
-        this.repository.listExecutions(work.id).filter((entry) => entry.id !== execution.id),
+        this.stores.executions.listExecutions(work.id).filter((entry) => entry.id !== execution.id),
       );
       if (exceeded)
         throw new ExecutionFailure("policy_denied", "Work budget exceeded: " + exceeded);
@@ -1171,7 +1183,7 @@ export class ExecutionScheduler {
       if (session.instructionsSnapshot === null) {
         const snapshot = await this.bounded(this.instructions.load(work, signal), signal);
         if (
-          !this.repository.withExecutionClaim(execution.id, owner, this.clock(), () => {
+          !this.stores.executions.withExecutionClaim(execution.id, owner, this.clock(), () => {
             session = this.sessionOf(execution);
             session.instructionsSnapshot ??= snapshot;
             this.saveSessionOf(session, execution);
@@ -1241,11 +1253,11 @@ export class ExecutionScheduler {
       );
       request.context = context.text;
       if (
-        !this.repository.withExecutionClaim(execution.id, owner, this.clock(), () => {
-          const current = this.repository.getExecution(execution.id)!;
+        !this.stores.executions.withExecutionClaim(execution.id, owner, this.clock(), () => {
+          const current = this.stores.executions.getExecution(execution.id)!;
           if (
             current.cancelRequested ||
-            !openStates.includes(this.repository.getWork(work.id)!.status)
+            !openStates.includes(this.stores.works.getWork(work.id)!.status)
           )
             throw new ExecutionFailure(
               "policy_denied",
@@ -1255,7 +1267,7 @@ export class ExecutionScheduler {
           current.environmentInstanceId = prepared.environment.id;
           current.continuity = continuity;
           current.decision = `${continuity}; input=${execution.inputWatermark}; context_chars=${context.text.length}${historyNote(context)}`;
-          this.repository.saveExecution(current);
+          this.stores.executions.saveExecution(current);
         })
       )
         throw new ExecutionFailure(
@@ -1310,7 +1322,7 @@ export class ExecutionScheduler {
           .catch(() => {
             this.lastError = "Stale execution cleanup requires reconciliation";
           });
-      const work = this.repository.getWork(execution.workId);
+      const work = this.stores.works.getWork(execution.workId);
       if (work && ["completed", "canceled"].includes(work.status))
         await this.resources.finalizeWork(work.id, AbortSignal.timeout(120000)).catch(() => {
           this.lastError = "Workspace finalization requires retry";
@@ -1332,13 +1344,13 @@ export class ExecutionScheduler {
         workId,
         AbortSignal.any([this.shutdown.signal, AbortSignal.timeout(120000)]),
       );
-      this.repository.transaction(() => {
-        if (["completed", "canceled"].includes(this.repository.getWork(workId)!.status)) {
-          const session = this.repository.getExecutionSession(workId);
+      this.stores.uow.transaction(() => {
+        if (["completed", "canceled"].includes(this.stores.works.getWork(workId)!.status)) {
+          const session = this.stores.sessions.getExecutionSession(workId);
           session.status = "closed";
           session.handle = null;
           session.handleEnvironmentId = null;
-          this.repository.saveExecutionSession(session);
+          this.stores.sessions.saveExecutionSession(session);
         }
       });
     } finally {

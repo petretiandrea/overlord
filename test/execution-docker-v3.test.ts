@@ -1,3 +1,4 @@
+import { memoryStores } from "./fixtures/memory.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { mkdtemp, mkdir, writeFile, rm, chmod, realpath } from "node:fs/promises";
@@ -50,7 +51,7 @@ process.stdin.on('end', () => {
       });
       imageBuilt = true;
       const intake = new MemoryIngestionRepository();
-      new IngestEvent(intake, config(), randomUUID).execute(event());
+      new IngestEvent(memoryStores(intake), config(), randomUUID).execute(event());
       const work = intake.works[0];
       const workspace = {
         id: "workspace",

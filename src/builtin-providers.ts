@@ -90,7 +90,7 @@ export function githubProvider(
           ? [
               githubWebhookHttp(
                 [
-                  new PullRequestFollower(host.repository, host.followUp, host.execution, {
+                  new PullRequestFollower(host.stores, host.followUp, host.execution, {
                     plans: host.plans,
                     maxCorrections: (work) => host.maxCorrections?.(work),
                   }),

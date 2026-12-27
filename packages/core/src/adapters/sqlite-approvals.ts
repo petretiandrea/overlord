@@ -1,6 +1,4 @@
-import Database from "better-sqlite3";
-import { migrate } from "./sqlite-migrations.js";
-import { EXECUTION_MIGRATIONS } from "./sqlite-schema.js";
+import type { SqliteDatabase } from "./sqlite-database.js";
 import {
   approvalKey,
   type ApprovalEvent,
@@ -13,26 +11,19 @@ import {
  * recorded wins and a repeat of the same thing is ignored, so console, Linear and chat adapters can race.
  */
 export class SqliteApprovalRepository {
-  private readonly db: Database.Database;
-
-  constructor(path: string) {
-    this.db = new Database(path);
-    this.db.pragma("journal_mode = WAL");
-    this.db.pragma("busy_timeout = 5000");
-    migrate(this.db, EXECUTION_MIGRATIONS);
-  }
+  constructor(private readonly database: SqliteDatabase) {}
 
   /** Returns the decision in force: the new one, or the earlier one when this was a repeat. */
   record(event: ApprovalEvent): { event: ApprovalEvent; recorded: boolean } {
-    return this.db
+    return this.database.connection
       .transaction(() => {
         const key = approvalKey(event);
-        const existing = this.db
+        const existing = this.database.connection
           .prepare("SELECT record FROM orchestration_approvals WHERE key=?")
           .get(key) as { record: string } | undefined;
         if (existing)
           return { event: JSON.parse(existing.record) as ApprovalEvent, recorded: false };
-        this.db
+        this.database.connection
           .prepare(
             "INSERT INTO orchestration_approvals(key,work_id,step,at,record) VALUES (?,?,?,?,?)",
           )
@@ -49,14 +40,14 @@ export class SqliteApprovalRepository {
     target?: string,
     revision?: number,
   ): ApprovalEvent | undefined {
-    const row = this.db
+    const row = this.database.connection
       .prepare("SELECT record FROM orchestration_approvals WHERE key=?")
       .get(approvalKey({ workId, step, target, revision })) as { record: string } | undefined;
     return row ? (JSON.parse(row.record) as ApprovalEvent) : undefined;
   }
 
   list(workId: string): ApprovalEvent[] {
-    const rows = this.db
+    const rows = this.database.connection
       .prepare("SELECT record FROM orchestration_approvals WHERE work_id=? ORDER BY at, rowid")
       .all(workId) as { record: string }[];
     return rows.map((row) => JSON.parse(row.record) as ApprovalEvent);
@@ -64,7 +55,7 @@ export class SqliteApprovalRepository {
 
   /** When a step of this revision started waiting and when it was last reminded (ADR 0016). */
   reminderState(workId: string, step: AutonomyStep, revision: number): ReminderState | undefined {
-    const row = this.db
+    const row = this.database.connection
       .prepare(
         "SELECT waiting_since, last_reminder_at FROM orchestration_approval_reminders WHERE work_id=? AND step=? AND revision=?",
       )
@@ -84,14 +75,10 @@ export class SqliteApprovalRepository {
     revision: number,
     state: ReminderState,
   ): void {
-    this.db
+    this.database.connection
       .prepare(
         "INSERT OR REPLACE INTO orchestration_approval_reminders(work_id,step,revision,waiting_since,last_reminder_at) VALUES (?,?,?,?,?)",
       )
       .run(workId, step, revision, state.waitingSince, state.lastReminderAt ?? null);
-  }
-
-  close(): void {
-    this.db.close();
   }
 }

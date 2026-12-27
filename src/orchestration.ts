@@ -1,7 +1,12 @@
 import express from "express";
-import { type EnvironmentService, type ExecutionScheduler } from "@overlord/core/application";
+import {
+  type EnvironmentService,
+  type ExecutionScheduler,
+  type InboxRepository,
+  type SessionRepository,
+  type WorkRepository,
+} from "@overlord/core/application";
 import { EnvironmentError } from "@overlord/core/domain";
-import { SqliteIngestionRepository } from "@overlord/core/adapters/sqlite-ingestion";
 import { orchestrationConfigSchema } from "./orchestration-config.js";
 import type { ConfigurationStore } from "./orchestration-config-store.js";
 import { ZodError } from "zod";
@@ -15,12 +20,17 @@ function logReconciliationErrors(errors: { instanceId: string; reason: string; c
     console.error(`  environment ${error.instanceId}: ${error.cause ?? error.reason}`);
 }
 
+export interface OrchestrationStores {
+  works: Pick<WorkRepository, "getWork" | "listWorks" | "listInputs">;
+  sessions: Pick<SessionRepository, "getSession">;
+  inbox: Pick<InboxRepository, "listEvents">;
+}
+
 export function createOrchestrationIntegration(
-  databasePath: string,
+  stores: OrchestrationStores,
   input: unknown,
   resources?: EnvironmentService,
   scheduler?: ExecutionScheduler,
-  persistence?: SqliteIngestionRepository,
   configurationStore?: ConfigurationStore,
   agentCatalog?: {
     assertCanDelete(id: string): void;
@@ -28,7 +38,6 @@ export function createOrchestrationIntegration(
   },
 ) {
   let settings = orchestrationConfigSchema.parse(input);
-  const repository = persistence ?? new SqliteIngestionRepository(databasePath);
   const protectedRouter = express.Router();
   const refreshConfiguration = async () => {
     if (configurationStore) {
@@ -48,21 +57,21 @@ export function createOrchestrationIntegration(
     });
   });
   protectedRouter.get("/orchestration/works", (_request, response) =>
-    response.json(repository.listWorks()),
+    response.json(stores.works.listWorks()),
   );
   protectedRouter.get("/orchestration/events", (_request, response) =>
-    response.json(repository.listEvents()),
+    response.json(stores.inbox.listEvents()),
   );
   protectedRouter.get("/orchestration/works/:id", (request, response) => {
-    const work = repository.getWork(String(request.params.id));
+    const work = stores.works.getWork(String(request.params.id));
     if (!work) {
       response.status(404).json({ error: "Work not found" });
       return;
     }
     response.json({
       work,
-      inputs: repository.listInputs(work.id),
-      session: repository.getSession(work.id),
+      inputs: stores.works.listInputs(work.id),
+      session: stores.sessions.getSession(work.id),
       ...(scheduler
         ? {
             executions: scheduler.executions(work.id),
@@ -257,7 +266,7 @@ export function createOrchestrationIntegration(
         else {
           // A retry after the environment was fixed must not replay the stale copy the Work kept:
           // re-snapshot from the Work's own Profile (migration reopens the Work), else plain retry.
-          const work = repository.getWork(id);
+          const work = stores.works.getWork(id);
           if (work && work.status !== "waiting") {
             await refreshConfiguration();
             const current = settings.environments.find(
@@ -351,7 +360,6 @@ export function createOrchestrationIntegration(
       if (schedulerTimer) clearInterval(schedulerTimer);
       await scheduler?.close();
       await resources?.close();
-      if (!persistence) repository.close();
     },
   };
 }

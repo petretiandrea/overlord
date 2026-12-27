@@ -39,7 +39,7 @@ test("usage is recorded per execution and the budget stops the next turn", async
     });
     await f.scheduler.tick();
     await f.scheduler.drain();
-    const first = f.repository.listExecutions(work.id)[0];
+    const first = f.repository.executions.listExecutions(work.id)[0];
     assert.equal(first.status, "succeeded");
     assert.equal(first.usage?.inputTokens, 900);
     assert.equal(first.usage?.costUsd, 0.25);
@@ -47,7 +47,7 @@ test("usage is recorded per execution and the budget stops the next turn", async
     await f.service.followUp(work.id, "more");
     await f.scheduler.tick();
     await f.scheduler.drain();
-    const second = f.repository.listExecutions(work.id).at(-1)!;
+    const second = f.repository.executions.listExecutions(work.id).at(-1)!;
     assert.notEqual(second.status, "succeeded");
     assert.match(second.error ?? "", /Work budget exceeded: token/);
 

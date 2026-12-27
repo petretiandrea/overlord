@@ -1,3 +1,4 @@
+import { onDatabase } from "./fixtures/sqlite.js";
 import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -32,12 +33,12 @@ const fails = (code: string, run: () => unknown) =>
 
 test("each create is the next draft version; versions are immutable and survive a restart", () => {
   const file = path();
-  let repo = new SqliteRegistryRepository(file);
+  let repo = onDatabase(file, (db) => new SqliteRegistryRepository(db));
   assert.equal(repo.create(skill()).version, 1);
   assert.equal(repo.create(skill("Changed")).version, 2);
   repo.setState("skill", "checklist", 1, "active");
   repo.close();
-  repo = new SqliteRegistryRepository(file);
+  repo = onDatabase(file, (db) => new SqliteRegistryRepository(db));
   assert.equal(repo.get("skill", "checklist", 1)?.state, "active");
   assert.equal(repo.get("skill", "checklist")?.version, 2);
   assert.equal((repo.get("skill", "checklist", 1) as { body: string }).body, "Check the list");
@@ -47,7 +48,7 @@ test("each create is the next draft version; versions are immutable and survive 
 });
 
 test("an agent can be activated only when its references resolve", () => {
-  const repo = new SqliteRegistryRepository(path());
+  const repo = onDatabase(path(), (db) => new SqliteRegistryRepository(db));
   repo.create(agent());
   fails("unknown_reference", () => repo.setState("agent", "reviewer", 1, "active"));
   repo.create(skill());
@@ -63,7 +64,7 @@ test("an agent can be activated only when its references resolve", () => {
 });
 
 test("state transitions are one-way and retiring keeps the version readable", () => {
-  const repo = new SqliteRegistryRepository(path());
+  const repo = onDatabase(path(), (db) => new SqliteRegistryRepository(db));
   repo.create(skill());
   repo.setState("skill", "checklist", 1, "active");
   repo.setState("skill", "checklist", 1, "retired");
@@ -74,7 +75,7 @@ test("state transitions are one-way and retiring keeps the version readable", ()
 });
 
 test("agents are found among active versions and invalid input stores nothing", () => {
-  const repo = new SqliteRegistryRepository(path());
+  const repo = onDatabase(path(), (db) => new SqliteRegistryRepository(db));
   repo.create(skill());
   repo.create(tool);
   repo.setState("skill", "checklist", 1, "active");

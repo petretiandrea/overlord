@@ -1,3 +1,4 @@
+import { memoryStores } from "./fixtures/memory.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { mkdtemp, mkdir, writeFile, symlink, rm } from "node:fs/promises";
@@ -20,7 +21,7 @@ test("trusted instructions load within root; traversal, symlink escapes and over
     await writeFile(join(root, "large.md"), "x".repeat(12001));
     await symlink(outside, join(root, "link"), process.platform === "win32" ? "junction" : "dir");
     const repository = new MemoryIngestionRepository();
-    new IngestEvent(repository, config(), randomUUID).execute(event());
+    new IngestEvent(memoryStores(repository), config(), randomUUID).execute(event());
     const work = repository.works[0];
     const loader = new FileAgentInstructions(root);
     assert.equal(await loader.load(work, AbortSignal.timeout(5000)), "Trusted instructions");

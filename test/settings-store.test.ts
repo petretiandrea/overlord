@@ -1,3 +1,4 @@
+import { onDatabase } from "./fixtures/sqlite.js";
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import type { Server } from "node:http";
@@ -36,7 +37,7 @@ async function withDirectory<T>(run: (path: string) => Promise<T>) {
 
 test("the file seeds the first start only: later starts read what was saved", async () => {
   await withDirectory(async (path) => {
-    const first = DatabaseConfigurationStore.open(path, seed());
+    const first = onDatabase(path, (db) => DatabaseConfigurationStore.open(db, seed()));
     await first.updateSettings((draft) => {
       draft.execution.maxFollowUps = 7;
     }, 1);
@@ -44,12 +45,15 @@ test("the file seeds the first start only: later starts read what was saved", as
     // A different file is offered again, as when the old orchestration.json is still on the volume.
     const stale = seed();
     stale.execution.maxFollowUps = 1;
-    const second = DatabaseConfigurationStore.open(path, stale);
+    const second = onDatabase(path, (db) => DatabaseConfigurationStore.open(db, stale));
     assert.equal(second.startup().execution.maxFollowUps, 7);
     assert.equal(second.startup().revision, 2);
     second.close();
     assert.throws(
-      () => DatabaseConfigurationStore.open(join(path, "..", "empty.db"), undefined),
+      () =>
+        onDatabase(join(path, "..", "empty.db"), (db) =>
+          DatabaseConfigurationStore.open(db, undefined),
+        ),
       /No settings saved yet/,
     );
   });
@@ -57,7 +61,7 @@ test("the file seeds the first start only: later starts read what was saved", as
 
 test("a change is traced, refused when stale, and tells what waits for a restart", async () => {
   await withDirectory(async (path) => {
-    const store = DatabaseConfigurationStore.open(path, seed());
+    const store = onDatabase(path, (db) => DatabaseConfigurationStore.open(db, seed()));
     const seen: number[] = [];
     store.onChange = (next) => seen.push(next.revision);
     await store.updateSettings((draft) => {
@@ -103,7 +107,7 @@ test("a change is traced, refused when stale, and tells what waits for a restart
 
 test("the settings API edits the security perimeter key by key, with a trace and a safe restart", async () => {
   await withDirectory(async (path) => {
-    const store = DatabaseConfigurationStore.open(path, seed());
+    const store = onDatabase(path, (db) => DatabaseConfigurationStore.open(db, seed()));
     let busy = 2;
     let restarted = 0;
     const app = express().use(express.json());

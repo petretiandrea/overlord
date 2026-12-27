@@ -1,3 +1,4 @@
+import { memoryStores } from "./fixtures/memory.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { randomUUID } from "node:crypto";
@@ -20,7 +21,7 @@ import { config, event, MemoryIngestionRepository } from "./fixtures/orchestrati
 
 function request(): RunRequest {
   const repository = new MemoryIngestionRepository();
-  new IngestEvent(repository, config(), randomUUID).execute(event());
+  new IngestEvent(memoryStores(repository), config(), randomUUID).execute(event());
   const work = repository.works[0];
   return {
     executionId: randomUUID(),

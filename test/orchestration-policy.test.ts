@@ -1,3 +1,4 @@
+import { memoryStores } from "./fixtures/memory.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { IngestEvent } from "@overlord/core/application";
@@ -57,13 +58,13 @@ test("duplicate events append once; later events retain immutable work identity 
   const repository = new MemoryIngestionRepository();
   const settings = config();
   let id = 0;
-  const ingest = new IngestEvent(repository, settings, () => `id-${++id}`);
+  const ingest = new IngestEvent(memoryStores(repository), settings, () => `id-${++id}`);
   const first = ingest.execute(event());
   assert.equal(ingest.execute(event({ id: "retry" })).duplicate, true);
   settings.profiles[0].coordinator = "other";
   settings.agents[0].runtime = "changed";
   settings.intakeRules = [];
-  const updated = new IngestEvent(repository, settings, () => `id-${++id}`);
+  const updated = new IngestEvent(memoryStores(repository), settings, () => `id-${++id}`);
   const next = updated.execute(
     event({
       id: "next",
@@ -89,7 +90,7 @@ test("duplicate events append once; later events retain immutable work identity 
 test("unknown subscriptions, missing rules and closed work have auditable outcomes without extra inputs", () => {
   const repository = new MemoryIngestionRepository();
   let id = 0;
-  const ingest = new IngestEvent(repository, config(), () => `id-${++id}`);
+  const ingest = new IngestEvent(memoryStores(repository), config(), () => `id-${++id}`);
   assert.equal(ingest.execute(event({ eventType: "unsubscribed" })).record.status, "ignored");
   assert.equal(
     ingest.execute(event({ id: "second", providerEventId: "second", context: {} })).record.status,
@@ -146,7 +147,7 @@ test("failed input write rolls back inbox, work and initial session", () => {
     throw new Error("write failed");
   };
   assert.throws(
-    () => new IngestEvent(repository, config(), () => "id").execute(event()),
+    () => new IngestEvent(memoryStores(repository), config(), () => "id").execute(event()),
     /write failed/,
   );
   assert.equal(repository.works.length + repository.sessions.length + repository.events.length, 0);

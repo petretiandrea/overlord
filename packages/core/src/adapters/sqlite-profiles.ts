@@ -1,6 +1,4 @@
-import Database from "better-sqlite3";
-import { migrate } from "./sqlite-migrations.js";
-import { EXECUTION_MIGRATIONS } from "./sqlite-schema.js";
+import type { SqliteDatabase } from "./sqlite-database.js";
 import { validateProfile, type IntakeRule, type Profile } from "../domain/profiles.js";
 
 /**
@@ -9,25 +7,18 @@ import { validateProfile, type IntakeRule, type Profile } from "../domain/profil
  * version it started with and reads autonomy and budget from the version in force.
  */
 export class SqliteProfileRepository {
-  private readonly db: Database.Database;
-
-  constructor(path: string) {
-    this.db = new Database(path);
-    this.db.pragma("journal_mode = WAL");
-    this.db.pragma("busy_timeout = 5000");
-    migrate(this.db, EXECUTION_MIGRATIONS);
-  }
+  constructor(private readonly database: SqliteDatabase) {}
 
   /** Saves the Profile as the next version of its id and returns it. */
   saveProfile(input: unknown): Profile {
     const parsed = validateProfile(input);
-    return this.db
+    return this.database.connection
       .transaction(() => {
         const profile = {
           ...parsed,
           version: this.nextVersion("orchestration_profiles", parsed.id),
         };
-        this.db
+        this.database.connection
           .prepare("INSERT INTO orchestration_profiles(id,version,record) VALUES (?,?,?)")
           .run(profile.id, profile.version, JSON.stringify(profile));
         return profile;
@@ -39,12 +30,12 @@ export class SqliteProfileRepository {
   getProfile(id: string, version?: number): Profile | undefined {
     const row = (
       version === undefined
-        ? this.db
+        ? this.database.connection
             .prepare(
               "SELECT record FROM orchestration_profiles WHERE id=? ORDER BY version DESC LIMIT 1",
             )
             .get(id)
-        : this.db
+        : this.database.connection
             .prepare("SELECT record FROM orchestration_profiles WHERE id=? AND version=?")
             .get(id, version)
     ) as { record: string } | undefined;
@@ -58,7 +49,7 @@ export class SqliteProfileRepository {
   saveRule(rule: Omit<IntakeRule, "version">): IntakeRule {
     if (!rule.id?.trim() || !rule.integrationId?.trim() || !rule.profileId?.trim())
       throw new Error("An intake rule needs id, integrationId and profileId");
-    return this.db
+    return this.database.connection
       .transaction(() => {
         if (!this.getProfile(rule.profileId))
           throw new Error("Intake rule references a missing Profile");
@@ -66,7 +57,7 @@ export class SqliteProfileRepository {
           ...rule,
           version: this.nextVersion("orchestration_intake_rules", rule.id),
         };
-        this.db
+        this.database.connection
           .prepare("INSERT INTO orchestration_intake_rules(id,version,record) VALUES (?,?,?)")
           .run(saved.id, saved.version, JSON.stringify(saved));
         return saved;
@@ -79,22 +70,20 @@ export class SqliteProfileRepository {
   }
 
   private nextVersion(table: string, id: string): number {
-    const row = this.db.prepare(`SELECT MAX(version) AS v FROM ${table} WHERE id=?`).get(id) as {
+    const row = this.database.connection
+      .prepare(`SELECT MAX(version) AS v FROM ${table} WHERE id=?`)
+      .get(id) as {
       v: number | null;
     };
     return (row.v ?? 0) + 1;
   }
 
   private latest<T>(table: string): T[] {
-    const rows = this.db
+    const rows = this.database.connection
       .prepare(
         `SELECT record FROM ${table} t WHERE version=(SELECT MAX(version) FROM ${table} WHERE id=t.id) ORDER BY id`,
       )
       .all() as { record: string }[];
     return rows.map((row) => JSON.parse(row.record) as T);
-  }
-
-  close(): void {
-    this.db.close();
   }
 }

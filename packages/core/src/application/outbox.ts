@@ -10,7 +10,12 @@ import type { Work } from "../domain/orchestration.js";
 import type { ExternalAction, WorkspaceInstance } from "../domain/execution.js";
 import type { ExternalActionPublisher } from "./execution-ports.js";
 import type { EnvironmentService } from "./environments.js";
-import type { ExecutionRepository } from "./scheduler.js";
+import type {
+  ExecutionRepository,
+  OutboxRepository,
+  UnitOfWork,
+  WorkRepository,
+} from "./persistence.js";
 
 /** Rejects when the signal aborts, without cancelling the underlying operation. */
 export function bounded<T>(operation: Promise<T>, signal: AbortSignal): Promise<T> {
@@ -34,8 +39,15 @@ export function bounded<T>(operation: Promise<T>, signal: AbortSignal): Promise<
   });
 }
 
+export interface OutboxStores {
+  uow: UnitOfWork;
+  works: Pick<WorkRepository, "getWork">;
+  executions: Pick<ExecutionRepository, "getExecution">;
+  outbox: Pick<OutboxRepository, "listOutbox" | "saveOutbox" | "renewOutbox" | "withOutboxClaim">;
+}
+
 export interface OutboxDeps {
-  repository: ExecutionRepository;
+  stores: OutboxStores;
   resources: EnvironmentService;
   publishers: ReadonlyMap<string, ExternalActionPublisher>;
   policies: { approval: ApprovalPolicy; postExecution: PostExecutionPolicy };
@@ -48,7 +60,7 @@ export interface OutboxDeps {
 
 /** Durable delivery of external actions: planning, leases, retries and crash recovery. */
 export class OutboxDelivery {
-  private readonly repository: ExecutionRepository;
+  private readonly stores: OutboxStores;
   private readonly resources: EnvironmentService;
   private readonly publishers: ReadonlyMap<string, ExternalActionPublisher>;
   private readonly policies: OutboxDeps["policies"];
@@ -58,7 +70,7 @@ export class OutboxDelivery {
   private readonly shutdown: { signal: AbortSignal };
   private readonly launch: (job: Promise<void>) => void;
   constructor(deps: OutboxDeps) {
-    this.repository = deps.repository;
+    this.stores = deps.stores;
     this.resources = deps.resources;
     this.publishers = deps.publishers;
     this.policies = deps.policies;
@@ -78,8 +90,8 @@ export class OutboxDelivery {
   ) {
     signal.throwIfAborted();
     const owner = this.newId();
-    const record = this.repository.transaction(() => {
-      const execution = this.repository.getExecution(executionId);
+    const record = this.stores.uow.transaction(() => {
+      const execution = this.stores.executions.getExecution(executionId);
       if (
         !execution ||
         execution.status !== "running" ||
@@ -88,7 +100,7 @@ export class OutboxDelivery {
         Date.parse(execution.lease.expiresAt) <= this.clock()
       )
         throw new ExecutionFailure("policy_denied", "Active execution required for tools");
-      const work = this.repository.getWork(execution.workId);
+      const work = this.stores.works.getWork(execution.workId);
       if (!work || work.status !== "in_progress")
         throw new ExecutionFailure("policy_denied", "Active Work required for tools");
       const action: ExternalAction = {
@@ -105,7 +117,7 @@ export class OutboxDelivery {
       );
       if (!this.publishers.get(action.integrationId)?.supports(action.kind))
         throw new ExecutionFailure("unsupported_capability", "Tool action publisher unavailable");
-      const existing = this.repository
+      const existing = this.stores.outbox
         .listOutbox(work.id)
         .find((item) => item.action.idempotencyKey === action.idempotencyKey);
       if (existing) {
@@ -132,7 +144,7 @@ export class OutboxDelivery {
         lease: { owner, expiresAt: new Date(this.clock() + this.config.leaseMs).toISOString() },
         error: null,
       };
-      this.repository.saveOutbox(next);
+      this.stores.outbox.saveOutbox(next);
       return next;
     });
     if (record.status === "sending" && record.lease?.owner === owner) {
@@ -140,7 +152,7 @@ export class OutboxDelivery {
       this.launch(task);
       await task;
     }
-    const result = this.repository
+    const result = this.stores.outbox
       .listOutbox(record.action.workId)
       .find((item) => item.action.id === record.action.id)!;
     if (result.status !== "succeeded")
@@ -159,7 +171,7 @@ export class OutboxDelivery {
         this.newId,
       )) {
         if (
-          this.repository
+          this.stores.outbox
             .listOutbox(work.id)
             .some((item) => item.action.idempotencyKey === action.idempotencyKey)
         )
@@ -184,7 +196,7 @@ export class OutboxDelivery {
           record.error = "External action denied or unsupported; explicit review required";
           work.status = "needs_attention";
         }
-        this.repository.saveOutbox(record);
+        this.stores.outbox.saveOutbox(record);
       }
     } catch {
       work.status = "needs_attention";
@@ -193,8 +205,8 @@ export class OutboxDelivery {
   }
   /** A record that cannot be recovered is reported and does not stop the others. */
   recover(failed: (record: OutboxRecord, error: unknown) => void): void {
-    this.repository.transaction(() => {
-      for (const record of this.repository.listOutbox()) {
+    this.stores.uow.transaction(() => {
+      for (const record of this.stores.outbox.listOutbox()) {
         if (
           record.status !== "sending" ||
           !record.lease ||
@@ -209,7 +221,7 @@ export class OutboxDelivery {
           record.error = safe
             ? "Interrupted idempotent delivery; retry pending"
             : "Delivery outcome uncertain; automatic resend denied";
-          this.repository.saveOutbox(record);
+          this.stores.outbox.saveOutbox(record);
         } catch (error) {
           failed(record, error);
         }
@@ -228,7 +240,7 @@ export class OutboxDelivery {
       () => {
         try {
           if (
-            !this.repository.renewOutbox(
+            !this.stores.outbox.renewOutbox(
               record.action.id,
               owner,
               this.clock(),
@@ -244,7 +256,7 @@ export class OutboxDelivery {
     );
     const publisher = this.publishers.get(record.action.integrationId);
     try {
-      const work = this.repository.getWork(record.action.workId)!;
+      const work = this.stores.works.getWork(record.action.workId)!;
       this.policies.approval.authorize(
         record.action,
         work,
@@ -254,15 +266,15 @@ export class OutboxDelivery {
       if (!publisher?.supports(record.action.kind))
         throw new ExecutionFailure("unsupported_capability", "Outbound action unsupported");
       const receipt = await bounded(publisher.publish(record.action, signal), signal);
-      this.repository.withOutboxClaim(record.action.id, owner, this.clock(), () => {
+      this.stores.outbox.withOutboxClaim(record.action.id, owner, this.clock(), () => {
         record.status = "succeeded";
         record.receipt = receipt ?? undefined;
         record.lease = null;
         record.error = null;
-        this.repository.saveOutbox(record);
+        this.stores.outbox.saveOutbox(record);
       });
     } catch (error) {
-      this.repository.withOutboxClaim(record.action.id, owner, this.clock(), () => {
+      this.stores.outbox.withOutboxClaim(record.action.id, owner, this.clock(), () => {
         const retryable =
           publisher?.deliveryGuarantee === "idempotent" &&
           record.attempt < this.config.maxAttempts &&
@@ -279,7 +291,7 @@ export class OutboxDelivery {
           this.clock() + Math.min(60000, this.config.retryBaseMs * 2 ** record.attempt);
         record.lease = null;
         record.error = "Outbound action delivery failed; inspect delivery state";
-        this.repository.saveOutbox(record);
+        this.stores.outbox.saveOutbox(record);
       });
     } finally {
       clearInterval(heartbeat);
