@@ -197,6 +197,15 @@ export const orchestrationConfigSchema = z
         releaseAfterMs: z.number().int().nonnegative().max(31536000000).default(604800000),
       })
       .default({ enabled: false, archiveAfterMs: 172800000, releaseAfterMs: 604800000 }),
+    /** The local backends; one switched off is not registered, so it is never inventoried or used. */
+    backends: z
+      .strictObject({
+        docker: z.strictObject({ enabled: z.boolean().default(true) }).default({ enabled: true }),
+        kubernetes: z
+          .strictObject({ enabled: z.boolean().default(true) })
+          .default({ enabled: true }),
+      })
+      .default({ docker: { enabled: true }, kubernetes: { enabled: true } }),
     sshBackends: z
       .array(
         z.strictObject({
@@ -327,6 +336,15 @@ export const orchestrationConfigSchema = z
       });
     }
     config.environments.forEach((environment, index) => {
+      if (
+        (environment.backend === "docker" && !config.backends.docker.enabled) ||
+        (environment.backend === "kubernetes" && !config.backends.kubernetes.enabled)
+      )
+        context.addIssue({
+          code: "custom",
+          path: ["environments", index, "backend"],
+          message: "This backend is switched off in the settings",
+        });
       if (
         config.sshBackends.some((entry) => entry.id === environment.backend) &&
         !config.workspaces.some((workspace) => workspace.provider === environment.backend)

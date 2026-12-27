@@ -34,6 +34,7 @@ export const editableSections = [
   "execution",
   "environmentManagement",
   "workspaceRetention",
+  "backends",
   "sshBackends",
   "outboundIntegrations",
 ] as const;
@@ -43,6 +44,7 @@ export type EditableSection = (typeof editableSections)[number];
 const startupSections = [
   "environmentManagement",
   "workspaceRetention",
+  "backends",
   "sshBackends",
   "outboundIntegrations",
 ] as const;
