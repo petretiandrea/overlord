@@ -389,18 +389,18 @@ export class ExecutionScheduler {
   retryTask(workId: string, taskId: string): void {
     const plans = this.tasks?.plans;
     if (!plans) throw new EnvironmentError("conflict", "This Work does not run Tasks");
-    const work = this.stores.works.getWork(workId);
-    if (!work) throw new EnvironmentError("not_found", "Work not found");
-    if (["completed", "canceled"].includes(work.status))
-      throw new EnvironmentError("conflict", "Work is closed");
-    const task = plans.getPlan(workId).tasks.find((entry) => entry.id === taskId);
-    if (!task) throw new EnvironmentError("not_found", "Task not found");
-    if (task.status !== "failed" && task.status !== "conflict")
-      throw new EnvironmentError(
-        "conflict",
-        "Only a failed Task or one in conflict can be retried",
-      );
     this.stores.uow.transaction(() => {
+      const work = this.stores.works.getWork(workId);
+      if (!work) throw new EnvironmentError("not_found", "Work not found");
+      if (["completed", "canceled"].includes(work.status))
+        throw new EnvironmentError("conflict", "Work is closed");
+      const task = plans.getPlan(workId).tasks.find((entry) => entry.id === taskId);
+      if (!task) throw new EnvironmentError("not_found", "Task not found");
+      if (task.status !== "failed" && task.status !== "conflict")
+        throw new EnvironmentError(
+          "conflict",
+          "Only a failed Task or one in conflict can be retried",
+        );
       plans.moveTask(workId, taskId, "ready", new Date(this.clock()).toISOString());
       if (!openStates.includes(work.status)) {
         work.status = "waiting";

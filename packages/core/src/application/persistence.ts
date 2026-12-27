@@ -19,7 +19,7 @@ import type {
 
 /**
  * Makes the writes of `operation` atomic, across every repository on the same connection. The operation is
- * synchronous: nothing may be awaited while the write lock is held. A nested call joins the outer one.
+ * synchronous: nothing may be awaited while the write lock is held. A nested call is a savepoint of the outer one.
  */
 export interface UnitOfWork {
   transaction<T>(operation: () => T): T;

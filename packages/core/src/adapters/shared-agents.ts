@@ -17,7 +17,7 @@ export class SharedAgentCatalog implements AgentInstructions {
   profiles?: () => { coordinator: string; allowedAgents: readonly string[] }[];
   constructor(
     private readonly database: SqliteDatabase,
-    private readonly store: AgentStore,
+    private readonly store: Pick<AgentStore, "listAgents">,
     private readonly configurationPath: string,
   ) {}
   definitions(): AgentDefinition[] {

@@ -167,7 +167,7 @@ test(
       );
       const setStatus = (status: string) =>
         script(
-          `import {SqliteExecutionRepository} from '@overlord/core/adapters/sqlite-executions';const db=openStores('/overlord/data/execution.db');const work=db.getWork(${JSON.stringify(workId)});work.status=${JSON.stringify(status)};work.closedAt=work.status==='completed'?new Date().toISOString():null;db.saveWorkState(work);db.close();`,
+          `import {SqliteDatabase} from '@overlord/core/adapters/sqlite-database';import {sqliteStores} from '@overlord/core/adapters/sqlite-stores';const database=new SqliteDatabase('/overlord/data/execution.db');const db=sqliteStores(database);const work=db.works.getWork(${JSON.stringify(workId)});work.status=${JSON.stringify(status)};work.closedAt=work.status==='completed'?new Date().toISOString():null;db.works.saveWorkState(work);database.close();`,
         );
       await setStatus("completed");
       assert.equal(
