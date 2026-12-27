@@ -14,9 +14,8 @@ Stripe-like, internal tools), add a source to `execution.webhooks` in
     "events": ["created"],
     "filters": [{ "path": "data.issue.level", "equals": "error" }],
     "template": "Error {{data.issue.title}} in {{data.issue.project.slug}}\n{{data.issue.culprit}}",
-    "idempotencyPath": "data.issue.id",
-    "agentId": "developer",
-    "environmentId": "codex-default"
+    "idempotencyPath": "data.event.id",
+    "resourcePath": "data.issue.id"
   }
 ]
 ```
@@ -33,8 +32,8 @@ Stripe-like, internal tools), add a source to `execution.webhooks` in
 | `filters`                            | All must be true: `equals`, `notEquals`, `contains`, `matches`, `exists` |
 | `template`                           | Task text; `{{path.in[0].payload}}`, values truncated to 6000            |
 | `idempotencyPath`                    | Path that identifies the event; without it, a hash of the body           |
+| `resourcePath`                       | What the event is about: same value, same Work; without it, one Work each |
 | `timestampPath` + `toleranceSeconds` | Discards old events (seconds or milliseconds), against replays           |
-| `agentId`, `environmentId`, ...      | Where the Work runs (like the Slack/GitHub channels)                     |
 
 Paths: `a.b[0].c`. Regular expressions are limited to 300 characters and applied to the first 4000
 of the value.
@@ -43,10 +42,17 @@ of the value.
 
 - It is one-way: it starts a Work, but does not reply to the service. To read and reply you need a
   provider (see below).
-- Every accepted event starts a new Work; there is no grouping by resource.
+- Without `resourcePath`, every accepted event starts a new Work.
 - The payload content is untrusted: the request to the agent declares it data and not instruction,
   but write the template so that it does not present it as a command.
 - An unknown source and one without a configured secret both respond 404.
+
+## Which Team runs it
+
+A source names no agent or environment: an [Intake rule](../api.md#which-team-runs-a-request) with integration
+`webhook:<id>` or `schedule:<id>` chooses the Team. **Without a rule nothing starts.** On upgrade, the
+`agentId`, `environmentId` and `profileId` saved on channels, webhooks and schedules become a Team and a rule.
+Those keys are now ignored in `orchestration.json`, so a new installation needs the rules created.
 
 ## Providers
 
@@ -74,8 +80,6 @@ It is controller code, not a plugin: see [ADR 0006](../adr/0006-provider.md).
     "id": "weekly-report",
     "cron": "0 7 * * 1",
     "prompt": "Summarize the open PRs and critical issues of the repository.",
-    "agentId": "developer",
-    "environmentId": "codex-default",
     "repositoryHints": ["https://github.com/acme/backend.git"]
   }
 ]
@@ -134,7 +138,7 @@ The **Automations** page (side menu) shows and edits all this without touching t
   each webhook, next run of each schedule).
 - **Webhooks** and **Schedules**: list, create, edit and delete. Filters are written
   one line at a time (`path = value`, `!=`, `~` regex, `contains`, `exists`/`missing`).
-- **Channels**: Slack and GitHub (agent, environment, allowed users, reply in the thread).
+- **Channels**: Slack and GitHub (allowed users and repositories, reply where asked).
 
 **Changes take effect immediately, with no restart**, but only for these three sections (`channels`, `webhooks`,
 `schedules`). The rest of `execution` (permissions, credentials, budgets...) and the secrets still require a restart,

@@ -22,6 +22,7 @@ import {
   sumUsage,
   EnvironmentError,
   repositoryName,
+  integrationMatches,
   type IntakeRule,
   type Profile,
   type TriggerEvent,
@@ -29,6 +30,7 @@ import {
   type PolicySet,
 } from "@overlord/core/domain";
 import { BackendCatalog, providerOf } from "./backend-catalog.js";
+import { withChannelIntegration } from "./channel-events.js";
 import type { ConfigurationStore } from "./orchestration-config-store.js";
 import {
   repositoriesIn,
@@ -48,17 +50,6 @@ const createWorkRequest = z.strictObject({
     .regex(/^[A-Za-z0-9_-]{1,128}$/)
     .optional(),
   repositoryHints: z.array(z.string().trim().min(1).max(512)).max(20).optional(),
-  reply: z
-    .strictObject({
-      publisher: z.string().min(1).max(64),
-      target: z.strictObject({
-        provider: z.string().min(1).max(64),
-        type: z.string().min(1).max(64),
-        id: z.string().min(1).max(512),
-      }),
-      attributes: z.record(z.string().max(64), z.string().max(512)).optional(),
-    })
-    .optional(),
 });
 
 type LoadedConfig = Awaited<ReturnType<ConfigurationStore["load"]>>;
@@ -120,15 +111,18 @@ export class UnifiedWorkService {
     };
   }
   async ingest(event: TriggerEvent, raw: string) {
-    let settings = await this.configuration.load();
+    let settings = withChannelIntegration(await this.configuration.load(), event.integrationId);
     // Only a new Work picks its image; an existing one keeps the environment it was created with.
     if (!this.stores.works.findWork(event.integrationId, event.resource))
       settings = await this.withToolchains(
         settings,
         [event.input, event.resource.title ?? ""],
-        settings.intakeRules
-          .filter((rule) => rule.integrationId === event.integrationId)
-          .flatMap((rule) => rule.repositoryHints ?? []),
+        [
+          ...(event.repositoryHints ?? []),
+          ...settings.intakeRules
+            .filter((rule) => integrationMatches(rule.integrationId, event.integrationId))
+            .flatMap((rule) => rule.repositoryHints ?? []),
+        ],
       );
     return this.stores.uow.transaction(() => {
       this.stores.inbox.savePayload(event.payloadRef, raw);
@@ -174,7 +168,7 @@ export class UnifiedWorkService {
     const policies: PolicySet = {
       ...structuredClone(defaultPolicySet),
       ...structuredClone(preset?.runtime ?? {}),
-      postExecution: { comment: false, ...(input.reply ? { reply: input.reply } : {}) },
+      postExecution: { comment: false },
     };
     if (
       input.repositoryHints &&

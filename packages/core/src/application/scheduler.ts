@@ -352,6 +352,9 @@ export class ExecutionScheduler {
           );
         const previous = structuredClone(work.route);
         work.route = { ...decision.route, repositoryHints: previous.repositoryHints };
+        // Where the result goes was fixed by the request, not by the Profile.
+        if (previous.policies.postExecution?.reply)
+          work.route.policies.postExecution = previous.policies.postExecution;
         if (["failed", "needs_attention"].includes(work.status)) work.status = "waiting";
         const session = this.stores.sessions.getExecutionSession(workId);
         session.runtime = work.route.agent.runtime;

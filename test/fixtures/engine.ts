@@ -46,7 +46,15 @@ export async function fixture(executionOverrides: Record<string, unknown> = {}) 
   raw.integrations[0].id = "linear:org";
   raw.integrations[0].eventTypes = ["work.requested", "input.received", "work.cancel.requested"];
   raw.profiles = [{ ...raw.profiles[0], defaultEnvironment: "docker" }];
-  raw.intakeRules = [{ ...raw.intakeRules[0], integrationId: "linear:org", match: {} }];
+  // One rule per source of requests, all choosing the same Team.
+  raw.intakeRules = ["linear:org", "github", "slack", "webhook", "schedule"].map(
+    (integrationId) => ({
+      ...raw.intakeRules[0],
+      id: integrationId === "linear:org" ? "alpha" : integrationId,
+      integrationId,
+      match: {},
+    }),
+  );
   const settings = orchestrationConfigSchema.parse({
     ...raw,
     environmentManagement: { enabled: true },

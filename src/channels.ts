@@ -1,33 +1,22 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import express from "express";
-import type { ChannelConfig, ExecutionConfig, WorkReply } from "@overlord/core/domain";
+import type { ChannelConfig, ExecutionConfig } from "@overlord/core/domain";
+import { channelEvent, titleOf, type Ingest } from "./channel-events.js";
 import { githubReply, slackReply } from "./replies.js";
 import type { FollowResult } from "./pr-follow.js";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Payload = Record<string, any>;
-export type CreateWork = (request: {
-  prompt: string;
-  agentId: string;
-  environmentId: string;
-  workspaceId?: string;
-  profileId?: string;
-  idempotencyKey: string;
-  repositoryHints?: string[];
-  reply?: WorkReply;
-}) => Promise<{ id: string }>;
-
-const safeKey = (value: string) => value.replace(/[^A-Za-z0-9_-]/g, "-").slice(0, 128);
 const allowed = (list: readonly string[] | undefined, value: string) =>
   !!list?.some((entry) => entry.toLowerCase() === value.toLowerCase());
 
 /**
- * Starts a Work from a GitHub issue: a `/overlord` comment or an `overlord` label.
+ * Asks for Work on a GitHub issue: a `/overlord` comment or an `overlord` label. One issue is one Work.
  * Only listed users may trigger it; an empty list denies everyone.
  */
 export class GitHubIssueIntake {
   constructor(
-    private readonly create: CreateWork,
+    private readonly ingest: Ingest,
     private readonly config: () => ExecutionConfig,
   ) {}
   async handle(event: string, delivery: string, payload: Payload): Promise<FollowResult> {
@@ -54,23 +43,36 @@ export class GitHubIssueIntake {
       return { status: "ignored", reason: "user not allowed" };
     if (channel.allowedRepositories?.length && !allowed(channel.allowedRepositories, repository))
       return { status: "ignored", reason: "repository not allowed" };
-    const work = await this.create({
-      prompt:
-        `Repository: ${repository}\nIssue #${issue.number}: ${String(issue.title ?? "").slice(0, 300)}\n` +
-        `URL: ${issue.html_url}\n\n${String(issue.body ?? "").slice(0, 8000)}\n\n` +
-        `Request from ${user}: ${request || "Resolve this issue."}` +
-        (channel.reply === false
-          ? "\n\nWhen you are done, comment the result on the issue with `gh issue comment`."
-          : "\n\n(The final answer is published automatically as a comment on the issue.)"),
-      agentId: channel.agentId,
-      environmentId: channel.environmentId,
-      workspaceId: channel.workspaceId,
-      profileId: channel.profileId,
-      idempotencyKey: safeKey("gh-" + delivery),
-      repositoryHints: [`https://github.com/${repository}.git`],
-      reply: channel.reply === false ? undefined : githubReply(repository, Number(issue.number)),
-    });
-    return { status: "followed", reason: "created", workId: work.id };
+    const number = Number(issue.number);
+    const title = String(issue.title ?? "").slice(0, 300);
+    const prompt =
+      `Repository: ${repository}\nIssue #${number}: ${title}\n` +
+      `URL: ${issue.html_url}\n\n${String(issue.body ?? "").slice(0, 8000)}\n\n` +
+      `Request from ${user}: ${request || "Resolve this issue."}` +
+      (channel.reply === false
+        ? "\n\nWhen you are done, comment the result on the issue with `gh issue comment`."
+        : "\n\n(The final answer is published automatically as a comment on the issue.)");
+    const result = await this.ingest(
+      channelEvent({
+        integrationId: "github",
+        resource: {
+          type: "issue",
+          id: `${repository.toLowerCase()}#${number}`,
+          display: `${repository}#${number}`,
+          title: titleOf(title),
+        },
+        delivery,
+        actor: user,
+        context: { trigger: "github.issue", repository: repository.toLowerCase() },
+        input: prompt,
+        repositoryHints: [`https://github.com/${repository}.git`],
+        reply: channel.reply === false ? null : githubReply(repository, number),
+      }),
+    );
+    const { status, workId, reason } = result.record;
+    return status === "routed" && workId
+      ? { status: "followed", reason: "queued", workId }
+      : { status: "ignored", reason };
   }
 }
 
@@ -93,12 +95,12 @@ export function verifySlackSignature(
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
-/** Slack Events API: an `app_mention` from an allowed user starts a Work. */
+/** Slack Events API: an `app_mention` from an allowed user asks for Work. One thread is one Work. */
 export function slackHttp(options: {
   signingSecret: string;
   botToken?: string;
   config: () => ChannelConfig | undefined;
-  create: CreateWork;
+  ingest: Ingest;
   post?: (token: string, channel: string, thread: string, text: string) => Promise<void>;
 }) {
   const publicRouter = express.Router();
@@ -162,28 +164,34 @@ export function slackHttp(options: {
         res.json({ status: "ignored" });
         return;
       }
-      const work = await options.create({
-        prompt:
-          prompt +
-          "\n\n(Request from Slack: you have no access to Slack. Your final answer is published in the thread.)",
-        agentId: channel.agentId,
-        environmentId: channel.environmentId,
-        workspaceId: channel.workspaceId,
-        profileId: channel.profileId,
-        idempotencyKey: safeKey("slack-" + String(body.event_id ?? event.ts)),
-        reply:
-          channel.reply === false || !options.botToken
-            ? undefined
-            : slackReply(String(event.channel), String(event.thread_ts ?? event.ts)),
-      });
-      if (options.botToken)
+      const slackChannel = String(event.channel);
+      const thread = String(event.thread_ts ?? event.ts);
+      const result = await options.ingest(
+        channelEvent({
+          integrationId: "slack",
+          resource: { type: "thread", id: `${slackChannel}:${thread}`, title: titleOf(prompt) },
+          delivery: String(body.event_id ?? event.ts),
+          actor: String(event.user),
+          context: { trigger: "slack.mention", channel: slackChannel },
+          input:
+            prompt +
+            "\n\n(Request from Slack: you have no access to Slack. Your final answer is published in the thread.)",
+          reply:
+            channel.reply === false || !options.botToken ? null : slackReply(slackChannel, thread),
+        }),
+      );
+      const { status, workId, reason } = result.record;
+      // Slack redelivers events it thinks were lost: the thread is told only once.
+      if (options.botToken && !result.duplicate && status !== "ignored")
         await post(
           options.botToken,
-          String(event.channel),
-          String(event.thread_ts ?? event.ts),
-          `Picked up (Work ${work.id}).`,
+          slackChannel,
+          thread,
+          status === "routed"
+            ? `Picked up (Work ${workId}).`
+            : `Not started: ${reason}. Check the Intake rules in the Overlord console.`,
         ).catch(() => {});
-      res.json({ status: "created", workId: work.id });
+      res.json(status === "routed" ? { status: "queued", workId } : { status: "ignored", reason });
     },
   );
   return { publicRouter, close: async () => {} };

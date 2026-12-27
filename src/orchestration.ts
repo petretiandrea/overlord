@@ -9,6 +9,7 @@ import {
 } from "@overlord/core/application";
 import { EnvironmentError } from "@overlord/core/domain";
 import { orchestrationConfigSchema } from "./orchestration-config.js";
+import { withChannelIntegration } from "./channel-events.js";
 import type { ConfigurationStore } from "./orchestration-config-store.js";
 import { ZodError } from "zod";
 
@@ -45,6 +46,9 @@ export function createOrchestrationIntegration(
       settings = await configurationStore.load();
     }
   };
+  /** The settings a Work's migration needs: a channel's integration is built in, not saved. */
+  const configurationFor = (workId: string) =>
+    withChannelIntegration(settings, stores.works.getWork(workId)?.integrationId ?? "");
   protectedRouter.get("/orchestration/configuration", async (_request, response) => {
     await refreshConfiguration();
     response.json({ configuration: settings, editable: Boolean(configurationStore) });
@@ -255,7 +259,8 @@ export function createOrchestrationIntegration(
     }
     try {
       await refreshConfiguration();
-      scheduler.migrateWork(String(request.params.id), request.body.profileId, settings);
+      const id = String(request.params.id);
+      scheduler.migrateWork(id, request.body.profileId, configurationFor(id));
       response.json({ migrated: true });
     } catch (error) {
       next(error);
@@ -290,7 +295,7 @@ export function createOrchestrationIntegration(
             );
             if (current && current.version !== work.route.environment.version)
               try {
-                scheduler.migrateWork(id, work.route.profileId, settings);
+                scheduler.migrateWork(id, work.route.profileId, configurationFor(id));
                 response.status(202).json({ accepted: true });
                 return;
               } catch {

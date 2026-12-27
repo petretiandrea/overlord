@@ -19,15 +19,24 @@ const replyTarget = z.discriminatedUnion("provider", [
     issue: z.number().int().min(1),
   }),
 ]);
-const channel = z.strictObject({
-  reply: z.boolean().default(true),
-  agentId: id,
-  environmentId: id,
-  workspaceId: id.optional(),
-  profileId: id.optional(),
-  allowedUsers: z.array(z.string().trim().min(1)).max(100).default([]),
-  allowedRepositories: z.array(z.string().trim().min(1)).max(100).optional(),
-});
+/**
+ * Entry channels named where their Work ran before Intake rules chose it. A settings file written then must
+ * still start the controller, so those keys are accepted and dropped.
+ */
+const withoutLegacyRoute = <T extends z.ZodType>(schema: T) =>
+  z.preprocess((value) => {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return value;
+    const rest = { ...(value as Record<string, unknown>) };
+    for (const key of ["agentId", "environmentId", "workspaceId", "profileId"]) delete rest[key];
+    return rest;
+  }, schema);
+const channel = withoutLegacyRoute(
+  z.strictObject({
+    reply: z.boolean().default(true),
+    allowedUsers: z.array(z.string().trim().min(1)).max(100).default([]),
+    allowedRepositories: z.array(z.string().trim().min(1)).max(100).optional(),
+  }),
+);
 const regex = z
   .string()
   .min(1)
@@ -43,7 +52,7 @@ const regex = z
 const payloadPath = z
   .string()
   .regex(/^[A-Za-z0-9_$-]+(\.[A-Za-z0-9_$-]+|\[\d{1,3}\])*$/, "Invalid path");
-const webhookSource = z.strictObject({
+const webhookSourceFields = z.strictObject({
   id: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/),
   secretEnv: z.string().regex(/^[A-Z][A-Z0-9_]+$/),
   signatureHeader: z
@@ -67,16 +76,13 @@ const webhookSource = z.strictObject({
     .default([]),
   template: z.string().trim().min(1).max(8000),
   idempotencyPath: payloadPath.optional(),
+  resourcePath: payloadPath.optional(),
   reply: replyTarget.optional(),
   timestampPath: payloadPath.optional(),
   toleranceSeconds: z.number().int().min(1).max(86400).optional(),
-  agentId: id,
-  environmentId: id,
-  workspaceId: id.optional(),
-  profileId: id.optional(),
   repositoryHints: z.array(z.string().min(1).max(300)).max(20).optional(),
 });
-const schedule = z.strictObject({
+const scheduleFields = z.strictObject({
   id: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/),
   cron: z.string().refine((value) => {
     try {
@@ -88,13 +94,11 @@ const schedule = z.strictObject({
   }, "Invalid cron (5 fields, UTC)"),
   prompt: z.string().trim().min(1).max(20000),
   enabled: z.boolean().default(true),
-  agentId: id,
-  environmentId: id,
-  workspaceId: id.optional(),
-  profileId: id.optional(),
   repositoryHints: z.array(z.string().min(1).max(300)).max(20).optional(),
   reply: replyTarget.optional(),
 });
+const webhookSource = withoutLegacyRoute(webhookSourceFields);
+const schedule = withoutLegacyRoute(scheduleFields);
 const channels = z.strictObject({ github: channel.optional(), slack: channel.optional() });
 /** The parts of `execution` that can change while running: who may trigger Work, and from where. */
 export const automationSchema = z.strictObject({

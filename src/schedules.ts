@@ -1,6 +1,5 @@
-import { createHash } from "node:crypto";
 import type { ScheduleConfig } from "@overlord/core/domain";
-import type { CreateWork } from "./channels.js";
+import { channelEvent, titleOf, type Ingest } from "./channel-events.js";
 import { replyFromConfig } from "./replies.js";
 
 const ranges = [
@@ -83,7 +82,7 @@ export function nextRun(expression: string, from: number): string | undefined {
 const minuteOf = (time: number) => Math.floor(time / 60_000);
 
 /**
- * Starts Work on schedule. Each (schedule, minute) has a fixed idempotency key, so a duplicate tick
+ * Starts Work on schedule. Each (schedule, minute) is its own resource and delivery, so a duplicate tick
  * (restart, second controller) can never create two Works. Ticks missed while stopped are not
  * replayed: a schedule describes "when running", not a backlog.
  */
@@ -95,7 +94,7 @@ export class SchedulePoller {
   private busy = false;
   constructor(
     private readonly schedules: () => readonly ScheduleConfig[],
-    private readonly create: CreateWork,
+    private readonly ingest: Ingest,
     private readonly now: () => number = Date.now,
     private readonly onError: (id: string, error: unknown) => void = (id, error) =>
       console.error("Schedule failed", id, error instanceof Error ? error.message : error),
@@ -122,16 +121,20 @@ export class SchedulePoller {
           if (!schedule.enabled) continue;
           try {
             if (!cronMatches(parseCron(schedule.cron), date)) continue;
-            await this.create({
-              prompt: schedule.prompt,
-              agentId: schedule.agentId,
-              environmentId: schedule.environmentId,
-              workspaceId: schedule.workspaceId,
-              profileId: schedule.profileId,
-              idempotencyKey: `sched-${schedule.id}-${createHash("sha256").update(String(minute)).digest("hex").slice(0, 16)}`,
-              repositoryHints: schedule.repositoryHints,
-              reply: replyFromConfig(schedule.reply),
-            });
+            const run = `${schedule.id}:${date.toISOString()}`;
+            const result = await this.ingest(
+              channelEvent({
+                integrationId: `schedule:${schedule.id}`,
+                resource: { type: "run", id: run, title: titleOf(schedule.prompt) },
+                delivery: run,
+                actor: "scheduler",
+                context: { trigger: "schedule", schedule: schedule.id },
+                input: schedule.prompt,
+                repositoryHints: schedule.repositoryHints,
+                reply: replyFromConfig(schedule.reply) ?? null,
+              }),
+            );
+            if (result.record.status !== "routed") throw new Error(result.record.reason);
             started.push(schedule.id);
             this.lastStarted.set(schedule.id, date.toISOString());
           } catch (error) {

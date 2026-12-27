@@ -42,6 +42,10 @@ including manual starts that never pass through a Linear rule.
    matched) is recorded for audit and never re-evaluated.
 7. **Repository hints** move to the Intake rule as a hint of which repositories a Work likely needs.
 
+8. **Every source is routed the same way.** GitHub issues, Slack, webhooks and schedules are built-in
+   integrations (`github`, `slack`, `webhook:<id>`, `schedule:<id>`); their configuration holds no agent,
+   environment or Profile. The request may name repositories, added to the rule's hints.
+
 ## Consequences
 
 - `Binding`, `RouteSnapshot.bindingId/bindingVersion`, `route.agent`, `route.workspace`,

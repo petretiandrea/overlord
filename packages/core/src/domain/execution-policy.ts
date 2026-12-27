@@ -113,10 +113,6 @@ export interface Playbook {
 }
 /** Where a Work started from an external channel runs. Empty allowedUsers denies everyone. */
 export interface ChannelConfig {
-  agentId: string;
-  environmentId: string;
-  workspaceId?: string;
-  profileId?: string;
   /** GitHub logins or Slack user IDs allowed to start Work. */
   allowedUsers: string[];
   allowedRepositories?: string[];
@@ -158,13 +154,14 @@ export interface WebhookSourceConfig {
   reply?: ReplyConfig;
   /** Payload path that makes the delivery idempotent (default: hash of the body). */
   idempotencyPath?: string;
+  /**
+   * Payload path of the thing the event is about (e.g. an issue id): deliveries with the same value continue
+   * one Work. Without it every delivery is its own resource.
+   */
+  resourcePath?: string;
   /** Payload path of a timestamp (seconds or milliseconds); with `toleranceSeconds` blocks replays. */
   timestampPath?: string;
   toleranceSeconds?: number;
-  agentId: string;
-  environmentId: string;
-  workspaceId?: string;
-  profileId?: string;
   repositoryHints?: string[];
 }
 /** GitHub App permission names an administrator may grant to agent tokens. */
@@ -429,10 +426,6 @@ export interface ScheduleConfig {
   cron: string;
   prompt: string;
   enabled: boolean;
-  agentId: string;
-  environmentId: string;
-  workspaceId?: string;
-  profileId?: string;
   repositoryHints?: string[];
   reply?: ReplyConfig;
 }
