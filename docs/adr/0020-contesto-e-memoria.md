@@ -26,7 +26,10 @@ stay small and the line between what is trusted and what is learned must stay sh
    "obsolete" mark; a total size cap on injected notes that drops the oldest. No mandatory approval. Notes
    never enter `AGENTS.md` on their own.
 5. **No compaction of our own.** Rely on the agent CLIs' compaction and `--resume`. If an agent restarts
-   from zero, context is rebuilt from the Work state (plan, Tasks, outcomes).
+   from zero, context is rebuilt from the Work state (plan, Tasks, outcomes). A rebuilt input history that
+   is over `contextMaxChars` is windowed, not summarised: the newest input stays whole (even if it alone
+   is over the limit), then the original request and the latest turns; older ones are shortened or left
+   out, and the prompt and the execution record say so.
 6. **No code index.** Agents explore the checkout with their own tools. A semantic index is out of scope
    for this spec.
 
