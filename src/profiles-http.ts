@@ -1,21 +1,7 @@
 import express from "express";
-import { z } from "zod";
 import { AutonomyError, ProfileError } from "@overlord/core/domain";
 import type { SqliteProfileRepository } from "@overlord/core/adapters/sqlite-profiles";
-
-const ruleRequest = z.strictObject({
-  id: z.string().min(1).max(100),
-  enabled: z.boolean(),
-  integrationId: z.string().min(1).max(200),
-  match: z.strictObject({
-    project: z.string().min(1).max(200).optional(),
-    team: z.string().min(1).max(200).optional(),
-    attributes: z.record(z.string(), z.string()).optional(),
-  }),
-  priority: z.number().int().min(-1000).max(1000),
-  profileId: z.string().min(1).max(100),
-  repositoryHints: z.array(z.string().min(1).max(200)).max(50).optional(),
-});
+import { intakeRuleRequestSchema } from "./orchestration-config.js";
 
 /** Admin API for Profiles and Intake rules (ADR 0017). Every PUT creates the next version. */
 export function profilesHttp(
@@ -50,7 +36,7 @@ export function profilesHttp(
     response.json({ rules: profiles.listRules() }),
   );
   router.put("/intake-rules/:id", (request, response) => {
-    const parsed = ruleRequest.safeParse({
+    const parsed = intakeRuleRequestSchema.safeParse({
       ...(request.body ?? {}),
       id: String(request.params.id),
     });

@@ -13,25 +13,24 @@ import {
 import {
   automationKeys,
   orchestrationConfigSchema,
+  sectionNames,
+  settingsSections,
   type OrchestrationSettings,
+  type SectionName,
 } from "./orchestration-config.js";
 
 /** Sections the console may edit through `/settings` (the catalogs have their own pages). */
-export const editableSections = [
-  "execution",
-  "environmentManagement",
-  "workspaceRetention",
-  "backends",
-  "sshBackends",
-  "outboundIntegrations",
-] as const;
-export type EditableSection = (typeof editableSections)[number];
-
-/**
- * Sections that are built once at start: a change is saved at once and applied after a restart.
- * Everything else is read while running or rebuilt on save (ADR 0023).
- */
-const startupSections = ["backends"] as const;
+export type EditableSection = {
+  [Name in SectionName]: (typeof settingsSections)[Name] extends { editedBy: "settings" }
+    ? Name
+    : never;
+}[SectionName];
+const sectionsEditedBy = (page: "settings" | "routing") =>
+  sectionNames.filter((name) => {
+    const section = settingsSections[name];
+    return "editedBy" in section && section.editedBy === page;
+  });
+export const editableSections = sectionsEditedBy("settings") as EditableSection[];
 
 /** Settings without the live `execution` keys: what a routing change may never touch. */
 const frozen = (settings: OrchestrationSettings) => ({
@@ -70,8 +69,8 @@ type Routes = () => { profiles: Profile[]; intakeRules: IntakeRule[] };
  * start; afterwards the console owns the values and every change leaves a line in the audit log.
  */
 export class DatabaseConfigurationStore implements ConfigurationStore {
-  private current!: OrchestrationSettings;
-  private effective!: ExecutionSettings;
+  /** Frozen: a change replaces it, so whoever holds it can never alter what the others read. */
+  private settings!: OrchestrationSettings;
   private readonly listeners: (() => void)[] = [];
   private readonly validators: ((
     next: OrchestrationSettings,
@@ -123,14 +122,17 @@ export class DatabaseConfigurationStore implements ConfigurationStore {
     return structuredClone(this.started);
   }
   /**
-   * The one place running components take `execution` from: call it at each use, never keep the
+   * The one place running components read the settings from: call it at each use, never keep the
    * result. A change replaces the object instead of editing it, so it is frozen.
    */
+  current(): OrchestrationSettings {
+    return this.settings;
+  }
   execution(): ExecutionSettings {
-    return this.effective;
+    return this.settings.execution;
   }
   retention() {
-    return this.current.workspaceRetention;
+    return this.settings.workspaceRetention;
   }
   /** Called before a change is saved: throwing refuses it, for what could not be applied. */
   onValidate(validator: (next: OrchestrationSettings, current: OrchestrationSettings) => void) {
@@ -140,9 +142,6 @@ export class DatabaseConfigurationStore implements ConfigurationStore {
   onSave(listener: () => void) {
     this.listeners.push(listener);
   }
-  peek() {
-    return structuredClone(this.current);
-  }
   async load() {
     return this.adopt(this.read());
   }
@@ -150,11 +149,11 @@ export class DatabaseConfigurationStore implements ConfigurationStore {
     return this.repository.audit(limit);
   }
 
-  /** What was saved but is not in use yet: the sections read only at start. */
+  /** What was saved but is not in use yet: the sections that declare they need a restart. */
   pendingRestart(): string[] {
     const now = this.read();
-    return startupSections.filter(
-      (section) => !isDeepStrictEqual(now[section], this.started[section]),
+    return sectionNames.filter(
+      (name) => settingsSections[name].restart && !isDeepStrictEqual(now[name], this.started[name]),
     );
   }
 
@@ -208,36 +207,26 @@ export class DatabaseConfigurationStore implements ConfigurationStore {
   }
 
   private adopt(settings: OrchestrationSettings) {
-    this.current = settings;
-    this.effective = deepFreeze(structuredClone(settings.execution));
-    return settings;
+    // A copy, because the schema may hand out the same default object to several parses.
+    this.settings = deepFreeze(structuredClone(settings));
+    return this.settings;
   }
 
+  /** What a routing change must leave as it was. */
   private securityView(settings: Record<string, unknown>) {
-    return Object.fromEntries(
-      Object.entries(settings).filter(
-        ([key]) =>
-          ![
-            "revision",
-            "profiles",
-            "intakeRules",
-            "integrations",
-            "workspaces",
-            "environments",
-          ].includes(key),
-      ),
-    );
+    const routed = new Set<string>(["revision", ...sectionsEditedBy("routing")]);
+    return Object.fromEntries(Object.entries(settings).filter(([key]) => !routed.has(key)));
   }
 
   private read(): OrchestrationSettings {
     const sections = this.repository.sections();
-    const parsed = orchestrationConfigSchema.parse({
+    return orchestrationConfigSchema.parse({
       version: 1,
       ...sections,
       revision: this.repository.revision() || 1,
       agents: this.agents ? this.agents() : (sections.agents ?? []),
+      ...this.routes?.(),
     });
-    return this.routes ? { ...parsed, ...structuredClone(this.routes()) } : parsed;
   }
 
   /** What goes to the database: without the agents and Profiles that other stores own. */

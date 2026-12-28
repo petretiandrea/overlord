@@ -41,6 +41,10 @@ agents already moved to versioned stores; the file kept the rest. That left two 
      running would be invasive and of no practical use. The console lists it as pending and offers a restart that is
      refused while any execution runs.
    - `environmentManagement` is only used to validate a write, so it never waits for a restart.
+   - Each section is declared once, in `settingsSections`: its schema, whether it waits for a restart, and which
+     console pages may change it. The pending list is read from that declaration.
+   - Profiles and intake rules are sections with a schema too, although their store owns them. A Profile saved by an
+     older release is read without the per-repository modes since refused, so it cannot stop the controller.
    - Environment variables and `kubernetes.json` are not settings: they are read when the process starts.
 5. **Two doors.** The routing pages (environments, workspaces, integrations, automations) can change only their own
    sections, as before. `/settings` can change the security perimeter and the limits, with the admin token, and nothing

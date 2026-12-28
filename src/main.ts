@@ -407,7 +407,7 @@ let providerHost!: ProviderHost;
         ssh.check(next.sshBackends);
       });
       configuration.onSave(() => {
-        const added = ssh.apply(configuration.peek().sshBackends);
+        const added = ssh.apply(configuration.current().sshBackends);
         if (added.length) preflight(added);
       });
       const credentials = new ScopedCredentials();
@@ -434,7 +434,7 @@ let providerHost!: ProviderHost;
       };
       await providers.registerPublishers(providerHost);
       const applyOutbound = () =>
-        providers.applyOutbound(providerHost, configuration.peek().outboundIntegrations);
+        providers.applyOutbound(providerHost, configuration.current().outboundIntegrations);
       applyOutbound();
       configuration.onSave(applyOutbound);
       scheduler = new ExecutionScheduler(
@@ -507,7 +507,7 @@ const work = new UnifiedWorkService(
   backendCatalog,
 );
 if (execution().enabled) {
-  const environments = configuration.peek().environments;
+  const environments = configuration.current().environments;
   // Prebuild (and refresh stale) environment images so the first Work does not wait for a build.
   for (const environment of environments) {
     const images = backendCatalog.imagesOf(environment.backend);
@@ -571,7 +571,7 @@ const { server, executionServer, close } = createOverlordServer(
     spawnCheckHttp({
       backends: backendCatalog,
       environment: (id) =>
-        configuration.peek().environments.find((entry) => entry.id === id) ?? null,
+        configuration.current().environments.find((entry) => entry.id === id) ?? null,
       agents: () =>
         agents().map((agent) => ({
           id: agent.id,
@@ -579,7 +579,7 @@ const { server, executionServer, close } = createOverlordServer(
           enabled: agent.enabled !== false,
           provider: agent.runtime,
         })),
-      execution: () => configuration.peek().execution,
+      execution: () => configuration.current().execution,
       runtimes: builtinRuntimes,
       loggedIn: async (runtime) => (await runtimes.instance(runtime)?.login.ready()) ?? false,
       githubConfigured: () => githubAuth.status().configured,

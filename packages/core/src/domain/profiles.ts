@@ -248,6 +248,19 @@ export function validateProfile(input: unknown): Profile {
   return profile;
 }
 
+/**
+ * A Profile read back from the store. Older releases saved per-repository modes for steps that concern the
+ * whole Work, which did nothing and are now refused: they are dropped instead of failing the read.
+ */
+export function readStoredProfile(input: unknown): Profile {
+  const stored = structuredClone(input) as Partial<Profile> | null | undefined;
+  for (const override of Object.values(stored?.repositories ?? {}))
+    for (const step of Object.keys(override?.autonomy ?? {}))
+      if (step !== "publish" && step !== "pr")
+        delete (override.autonomy as Record<string, unknown>)[step];
+  return validateProfile(stored);
+}
+
 /** `owner/name`, lower-cased, of a repository named as such or by its GitHub URL. */
 export function repositoryName(reference: string): string {
   return reference

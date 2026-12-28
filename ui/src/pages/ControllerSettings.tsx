@@ -464,7 +464,7 @@ export function LimitsSettings() {
             onClick={() => {
               void save("workspaceRetention", retention, "Saved.")
                 .then(() => save("environmentManagement", { enabled: management }, "Saved."))
-                .then(() => save("backends", backends, "Saved. It applies after a restart."));
+                .then(() => save("backends", backends, "Saved."));
             }}
           >
             Save
