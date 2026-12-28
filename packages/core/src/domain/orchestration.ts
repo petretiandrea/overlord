@@ -1,4 +1,5 @@
 /** Provider-neutral orchestration model. No persistence, transport or SDK dependencies. */
+import { isOpenWork, needsAttention } from "./works.js";
 import { resolveIntake, snapshotProfile, type IntakeRule, type Profile } from "./profiles.js";
 export interface ExternalResourceRef {
   provider: string;
@@ -175,7 +176,8 @@ export interface Work {
   integrationId: string;
   resource: ExternalResourceRef;
   route: RouteSnapshot;
-  status:
+  /** Changed only by `transitionWork`. */
+  readonly status:
     "open" | "in_progress" | "waiting" | "completed" | "failed" | "canceled" | "needs_attention";
   createdAt: string;
   closedAt?: string | null;
@@ -263,9 +265,9 @@ export interface WorkCreationPolicy {
 export class PerExternalResourcePolicy implements WorkCreationPolicy {
   decide(event: TriggerEvent, integration: Integration, existing: Work | null): string | null {
     if (existing)
-      return ["open", "in_progress", "waiting"].includes(existing.status)
+      return isOpenWork(existing)
         ? null
-        : ["failed", "needs_attention"].includes(existing.status)
+        : needsAttention(existing)
           ? "Work requires attention; explicit retry required"
           : "Work closed; explicit reopen required";
     return integration.createWorkOn.includes(event.eventType) ? null : "Event cannot create work";

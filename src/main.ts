@@ -1,3 +1,4 @@
+import { OPEN_WORK_STATUSES } from "@overlord/core/domain";
 import { mkdir, readFile } from "node:fs/promises";
 import { resolve, join } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
@@ -663,7 +664,7 @@ function planView(): PlanViewOptions {
 }
 
 const reminders = new ApprovalReminders({
-  openWorks: () => stores.works.listWorks(["open", "in_progress", "waiting"]),
+  openWorks: () => stores.works.listWorks(OPEN_WORK_STATUSES),
   plan: (workId) => taskPlans.getPlan(workId),
   planMode: (entry) => stepMode("plan", liveProfilePolicies(profileStore, entry)?.autonomy),
   planDecision: (workId, revision) => approvalStore.find(workId, "plan", undefined, revision),
@@ -702,7 +703,7 @@ reminderTimer.unref();
 
 // What a tracker shows on the Work's conversation: the plan, the question when a step needs the owner, a sign of life.
 const statusSync = new WorkStatusSync({
-  openWorks: () => stores.works.listWorks(["open", "in_progress", "waiting"]),
+  openWorks: () => stores.works.listWorks(OPEN_WORK_STATUSES),
   plan: (workId) => taskPlans.getPlan(workId),
   awaiting: (entry) => awaitingSteps(planView(), entry),
   executions: (workId) => stores.executions.listExecutions(workId),

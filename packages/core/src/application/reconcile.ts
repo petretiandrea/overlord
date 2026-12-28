@@ -1,3 +1,4 @@
+import { needsAttention, transitionWork } from "../domain/works.js";
 import type { ExternalAction, OutboxRecord } from "../domain/index.js";
 import { EnvironmentError } from "../domain/environment-policy.js";
 import type { ExternalActionPublisher } from "./execution-ports.js";
@@ -119,15 +120,14 @@ export class WorkReconciler {
   private reopenIfSettled(workId: string): boolean {
     return this.stores.uow.transaction(() => {
       const work = this.stores.works.getWork(workId)!;
-      if (!["failed", "needs_attention"].includes(work.status)) return false;
+      if (!needsAttention(work)) return false;
       const executions = this.stores.executions.listExecutions(workId);
       if (executions.some((entry) => activeStates.includes(entry.status))) return false;
       if (executions.at(-1)?.status !== "succeeded") return false;
       const outbox = this.stores.outbox.listOutbox(workId);
       if (outbox.some((entry) => unsettled.includes(entry.status))) return false;
-      work.status = "waiting";
-      work.closedAt = null;
-      this.stores.works.saveWorkState(work);
+      const now = new Date(this.clock()).toISOString();
+      this.stores.works.saveWorkState(transitionWork(work, "waiting", now));
       return true;
     });
   }

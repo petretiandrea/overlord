@@ -1,3 +1,11 @@
+import {
+  OPEN_WORK_STATUSES,
+  isClosedWork,
+  isOpenWork,
+  needsAttention,
+  transitionWork,
+  type WorkStatus,
+} from "../domain/works.js";
 import type { BuiltContext } from "../domain/context-window.js";
 import {
   ConfiguredPostExecution,
@@ -131,7 +139,6 @@ export interface TaskPlanStore {
   moveTask(workId: string, taskId: string, to: TaskStatus, now: string): TaskPlan;
 }
 const activeStates: ScheduledExecution["status"][] = ["queued", "provisioning", "running"];
-const openStates: Work["status"][] = ["open", "in_progress", "waiting"];
 /** Appended to an execution's decision when its prompt does not carry the whole history. */
 const historyNote = ({ omitted }: BuiltContext) => (omitted ? `; history: ${omitted}` : "");
 
@@ -355,14 +362,14 @@ export class ExecutionScheduler {
         // Where the result goes was fixed by the request, not by the Profile.
         if (previous.policies.postExecution?.reply)
           work.route.policies.postExecution = previous.policies.postExecution;
-        if (["failed", "needs_attention"].includes(work.status)) work.status = "waiting";
+        const next = needsAttention(work) ? this.moved(work, "waiting") : work;
         const session = this.stores.sessions.getExecutionSession(workId);
         session.runtime = work.route.agent.runtime;
         session.instructionsSnapshot = null;
         session.handle = null;
         session.handleEnvironmentId = null;
         session.status = "interrupted";
-        this.stores.works.saveWorkState(work);
+        this.stores.works.saveWorkState(next);
         this.stores.sessions.saveExecutionSession(session);
         this.stores.works.recordMigration({
           workId,
@@ -384,11 +391,8 @@ export class ExecutionScheduler {
         const executions = this.stores.executions.listExecutions(workId);
         if (executions.some((execution) => activeStates.includes(execution.status)))
           throw new EnvironmentError("conflict", "Work still has an active execution");
-        if (openStates.includes(work.status))
-          throw new EnvironmentError("conflict", "Work is already open");
-        work.status = "waiting";
-        work.closedAt = null;
-        this.stores.works.saveWorkState(work);
+        if (isOpenWork(work)) throw new EnvironmentError("conflict", "Work is already open");
+        this.stores.works.saveWorkState(this.moved(work, "waiting"));
         const session = this.stores.sessions.getExecutionSession(workId);
         session.status = "interrupted";
         session.handle = null;
@@ -408,8 +412,7 @@ export class ExecutionScheduler {
     this.stores.uow.transaction(() => {
       const work = this.stores.works.getWork(workId);
       if (!work) throw new EnvironmentError("not_found", "Work not found");
-      if (["completed", "canceled"].includes(work.status))
-        throw new EnvironmentError("conflict", "Work is closed");
+      if (isClosedWork(work)) throw new EnvironmentError("conflict", "Work is closed");
       const task = plans.getPlan(workId).tasks.find((entry) => entry.id === taskId);
       if (!task) throw new EnvironmentError("not_found", "Task not found");
       if (task.status !== "failed" && task.status !== "conflict")
@@ -418,11 +421,7 @@ export class ExecutionScheduler {
           "Only a failed Task or one in conflict can be retried",
         );
       plans.moveTask(workId, taskId, "ready", new Date(this.clock()).toISOString());
-      if (!openStates.includes(work.status)) {
-        work.status = "waiting";
-        work.closedAt = null;
-        this.stores.works.saveWorkState(work);
-      }
+      if (needsAttention(work)) this.stores.works.saveWorkState(this.moved(work, "waiting"));
     });
   }
   retryAction(id: string): void {
@@ -538,13 +537,13 @@ export class ExecutionScheduler {
   }
 
   private enqueueInputs(): void {
-    for (const { id } of this.stores.works.listWorks(openStates))
+    for (const { id } of this.stores.works.listWorks(OPEN_WORK_STATUSES))
       this.isolated("enqueue input", { workId: id }, () =>
         this.stores.uow.transaction(() => this.enqueueInput(this.stores.works.getWork(id)!)),
       );
   }
   private enqueueInput(work: Work): void {
-    if (!openStates.includes(work.status)) return;
+    if (!isOpenWork(work)) return;
     const history = this.stores.executions.listExecutions(work.id);
     if (history.some((execution) => !execution.taskId && activeStates.includes(execution.status)))
       return;
@@ -611,7 +610,7 @@ export class ExecutionScheduler {
     if (!plans || this.draining) return;
     const now = new Date(this.clock()).toISOString();
     const active = this.stores.executions.listExecutionsByStatus(activeStates);
-    for (const work of this.stores.works.listWorks(openStates))
+    for (const work of this.stores.works.listWorks(OPEN_WORK_STATUSES))
       this.isolated("start Tasks", { workId: work.id }, () =>
         this.startWorkTasks(work, plans, active, now),
       );
@@ -641,7 +640,7 @@ export class ExecutionScheduler {
     active: ScheduledExecution[],
     now: string,
   ): void {
-    if (!openStates.includes(work.status)) return;
+    if (!isOpenWork(work)) return;
     const plan = plans.getPlan(work.id);
     if (plan.tasks.length === 0) return;
     if (this.tasks?.mayStart && !this.tasks.mayStart(work, plan)) return;
@@ -669,10 +668,8 @@ export class ExecutionScheduler {
       },
     );
     // A spent budget starts nothing; once the running Tasks are done the Work waits for the owner.
-    if (decision.needsAttention && taken.size === 0 && work.status !== "needs_attention") {
-      work.status = "needs_attention";
-      this.stores.works.saveWorkState(work);
-    }
+    if (decision.needsAttention && taken.size === 0)
+      this.stores.works.saveWorkState(this.moved(work, "needs_attention"));
     const sequence = this.stores.works.listInputs(work.id).at(-1)?.sequence ?? 0;
     for (const task of decision.start) {
       const session = this.stores.sessions.getTaskSession(work.id, task.id);
@@ -758,17 +755,11 @@ export class ExecutionScheduler {
         // A Task that finishes last also settles the Work when an earlier Task failed or conflicted.
         if (final === "done" && !blockedByFailure(plan)) return;
         const work = this.stores.works.getWork(execution.workId);
-        if (!work || !openStates.includes(work.status)) return;
+        if (!work || !isOpenWork(work)) return;
         const moving = plan.tasks.some(
           (task) => task.status === "running" || task.status === "ready",
         );
-        if (!moving && work.status !== "needs_attention") {
-          work.status = "needs_attention";
-          this.stores.works.saveWorkState(work);
-        } else if (moving && ["failed", "needs_attention"].includes(work.status)) {
-          work.status = "waiting";
-          this.stores.works.saveWorkState(work);
-        }
+        if (!moving) this.stores.works.saveWorkState(this.moved(work, "needs_attention"));
       });
     } catch (error) {
       const ids = { workId: execution.workId, executionId: execution.id };
@@ -957,8 +948,7 @@ export class ExecutionScheduler {
             )
           )
             controller.abort(new ExecutionFailure("infrastructure", "Execution lease lost"));
-          else if (current?.cancelRequested || !work || !openStates.includes(work.status))
-            controller.abort();
+          else if (current?.cancelRequested || !work || !isOpenWork(work)) controller.abort();
         } catch {
           controller.abort(
             new ExecutionFailure("infrastructure", "Execution lease renewal failed"),
@@ -1001,10 +991,7 @@ export class ExecutionScheduler {
       if (
         !this.stores.executions.withExecutionClaim(execution.id, owner, this.clock(), () => {
           const current = this.stores.executions.getExecution(execution.id)!;
-          if (
-            current.cancelRequested ||
-            !openStates.includes(this.stores.works.getWork(work.id)!.status)
-          )
+          if (current.cancelRequested || !isOpenWork(this.stores.works.getWork(work.id)!))
             throw new ExecutionFailure("policy_denied", "Execution canceled before rehydration");
           current.continuity = "rehydrate";
           current.decision = `Native handle rejected; rehydrate inputs through ${execution.inputWatermark}${historyNote(rebuilt)}`;
@@ -1031,9 +1018,9 @@ export class ExecutionScheduler {
     const { execution, owner, work, result, run } = done;
     this.stores.executions.withExecutionClaim(execution.id, owner, this.clock(), () => {
       const current = this.stores.executions.getExecution(execution.id)!;
-      const freshWork = this.stores.works.getWork(work.id)!;
+      let freshWork = this.stores.works.getWork(work.id)!;
       const session = this.sessionOf(execution);
-      if (current.cancelRequested || !openStates.includes(freshWork.status)) {
+      if (current.cancelRequested || !isOpenWork(freshWork)) {
         run.allocated = true;
         current.status = "canceled";
         run.stopped = true;
@@ -1054,9 +1041,8 @@ export class ExecutionScheduler {
         session.consumedThrough = current.inputWatermark;
         session.handle = result.handle;
         session.handleEnvironmentId = done.environmentId;
-        freshWork.status = "waiting";
-        this.enqueuePostExecution(
-          freshWork,
+        freshWork = this.enqueuePostExecution(
+          this.moved(freshWork, "waiting"),
           current,
           this.resources.workspace(work.id) ?? done.workspace,
         );
@@ -1116,9 +1102,9 @@ export class ExecutionScheduler {
             );
     this.stores.executions.withExecutionClaim(execution.id, owner, this.clock(), () => {
       const current = this.stores.executions.getExecution(execution.id)!;
-      const work = this.stores.works.getWork(current.workId)!;
+      let work = this.stores.works.getWork(current.workId)!;
       const session = this.sessionOf(execution);
-      run.stopped = current.cancelRequested || !openStates.includes(work.status);
+      run.stopped = current.cancelRequested || !isOpenWork(work);
       current.status = run.stopped ? "canceled" : timeout.aborted ? "timed_out" : "failed";
       current.error = run.stopped ? "Execution canceled" : failure.message;
       current.failureClass = failure.failureClass;
@@ -1138,10 +1124,12 @@ export class ExecutionScheduler {
             ? this.policies.retry.delay(failure, current.attempt, this.config)
             : null;
         // A Task failure must not stop its siblings: `settleTask` decides the Work status once the plan is known.
-        if (delay !== null) work.status = "waiting";
+        if (delay !== null) work = this.moved(work, "waiting");
         else if (!execution.taskId)
-          work.status =
-            run.invoked || recovering || run.cleanupFailed ? "needs_attention" : "failed";
+          work = this.moved(
+            work,
+            run.invoked || recovering || run.cleanupFailed ? "needs_attention" : "failed",
+          );
         this.stores.works.saveWorkState(work);
         if (delay !== null) {
           const retry = this.queued(
@@ -1155,7 +1143,7 @@ export class ExecutionScheduler {
           this.stores.executions.insertExecution(retry);
         } else {
           run.settle = "failed";
-          this.enqueuePostExecution(work, current, this.resources.workspace(work.id));
+          work = this.enqueuePostExecution(work, current, this.resources.workspace(work.id));
           this.stores.executions.saveExecution(current);
           this.stores.works.saveWorkState(work);
         }
@@ -1191,7 +1179,7 @@ export class ExecutionScheduler {
           "runtime",
           "Execution interrupted after lease expiry; outcome uncertain",
         );
-      if (execution.cancelRequested || !openStates.includes(work.status)) {
+      if (execution.cancelRequested || !isOpenWork(work)) {
         controller.abort();
         signal.throwIfAborted();
       }
@@ -1283,10 +1271,7 @@ export class ExecutionScheduler {
       if (
         !this.stores.executions.withExecutionClaim(execution.id, owner, this.clock(), () => {
           const current = this.stores.executions.getExecution(execution.id)!;
-          if (
-            current.cancelRequested ||
-            !openStates.includes(this.stores.works.getWork(work.id)!.status)
-          )
+          if (current.cancelRequested || !isOpenWork(this.stores.works.getWork(work.id)!))
             throw new ExecutionFailure(
               "policy_denied",
               "Execution canceled before runtime invocation",
@@ -1351,7 +1336,7 @@ export class ExecutionScheduler {
             this.lastError = "Stale execution cleanup requires reconciliation";
           });
       const work = this.stores.works.getWork(execution.workId);
-      if (work && ["completed", "canceled"].includes(work.status))
+      if (work && isClosedWork(work))
         await this.resources.finalizeWork(work.id, AbortSignal.timeout(120000)).catch(() => {
           this.lastError = "Workspace finalization requires retry";
         });
@@ -1362,8 +1347,12 @@ export class ExecutionScheduler {
     work: Work,
     execution: ScheduledExecution,
     workspace: WorkspaceInstance | null,
-  ): void {
-    this.outboxDelivery.enqueue(work, execution, workspace);
+  ): Work {
+    return this.outboxDelivery.enqueue(work, execution, workspace);
+  }
+
+  private moved(work: Work, to: WorkStatus): Work {
+    return transitionWork(work, to, new Date(this.clock()).toISOString());
   }
 
   private async finalizeClosedWork(workId: string): Promise<void> {
@@ -1373,7 +1362,7 @@ export class ExecutionScheduler {
         AbortSignal.any([this.shutdown.signal, AbortSignal.timeout(120000)]),
       );
       this.stores.uow.transaction(() => {
-        if (["completed", "canceled"].includes(this.stores.works.getWork(workId)!.status)) {
+        if (isClosedWork(this.stores.works.getWork(workId)!)) {
           const session = this.stores.sessions.getExecutionSession(workId);
           session.status = "closed";
           session.handle = null;

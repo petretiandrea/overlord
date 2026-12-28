@@ -1,3 +1,4 @@
+import { isOpenWork, transitionWork } from "@overlord/core/domain";
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import type { UnitOfWork, WorkRepository } from "@overlord/core/application";
 import express from "express";
@@ -79,10 +80,8 @@ export class PullRequestFollower {
     if (result.action === "cap_reached") {
       this.stores.uow.transaction(() => {
         const fresh = this.stores.works.getWork(workId)!;
-        if (["open", "in_progress", "waiting"].includes(fresh.status)) {
-          fresh.status = "needs_attention";
-          this.stores.works.saveWorkState(fresh);
-        }
+        if (isOpenWork(fresh))
+          this.stores.works.saveWorkState(transitionWork(fresh, "needs_attention", now));
       });
       return { status: "ignored", reason: result.reason, workId };
     }

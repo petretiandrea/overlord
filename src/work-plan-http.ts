@@ -1,3 +1,4 @@
+import { isClosedWork } from "@overlord/core/domain";
 import { pageRequest, sendPage, workStatuses } from "./pagination.js";
 import type { Page, PageRequest } from "@overlord/core/application";
 import express from "express";
@@ -90,7 +91,7 @@ export function boardStage(
   work: Work,
   view: { plan: TaskPlan; awaitingDecision: boolean },
 ): BoardStage {
-  if (work.status === "completed" || work.status === "canceled") return "done";
+  if (isClosedWork(work)) return "done";
   const tasks = view.plan.tasks;
   if (!tasks.length) return "requirements";
   if (view.awaitingDecision) return "plan";

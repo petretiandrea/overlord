@@ -1,3 +1,4 @@
+import { isClosedWork, needsAttention } from "@overlord/core/domain";
 import { CheckCircle2, Circle, Loader2, XCircle } from "lucide-react";
 import type { WorkDetail } from "./WorkDetail";
 
@@ -23,8 +24,8 @@ const active = ["queued", "provisioning", "running"];
 export function workProgress(detail: WorkDetail): { steps: ProgressStep[]; next: NextAction } {
   const { work, executions, outbox } = detail;
   const last = executions.at(-1);
-  const failed = ["failed", "needs_attention"].includes(work.status);
-  const closed = ["completed", "canceled"].includes(work.status);
+  const failed = needsAttention(work);
+  const closed = isClosedWork(work);
   const started = executions.some((item) => !["queued", "provisioning"].includes(item.status));
   const provisioning = last?.status === "provisioning";
   const running = last?.status === "running";

@@ -1,3 +1,4 @@
+import { transitionWork } from "../domain/works.js";
 import {
   ExecutionFailure,
   type ApprovalPolicy,
@@ -165,7 +166,10 @@ export class OutboxDelivery {
       );
     return { actionId: result.action.id, ...result.receipt };
   }
-  enqueue(work: Work, execution: ScheduledExecution, workspace: WorkspaceInstance | null): void {
+  /** Returns the Work, parked when an action cannot be queued; the caller stores it. */
+  enqueue(work: Work, execution: ScheduledExecution, workspace: WorkspaceInstance | null): Work {
+    const parked = () =>
+      transitionWork(work, "needs_attention", new Date(this.clock()).toISOString());
     try {
       for (const action of this.policies.postExecution.plan(
         work,
@@ -197,14 +201,15 @@ export class OutboxDelivery {
         } catch {
           record.status = "failed";
           record.error = "External action denied or unsupported; explicit review required";
-          work.status = "needs_attention";
+          work = parked();
         }
         this.stores.outbox.saveOutbox(record);
       }
     } catch {
-      work.status = "needs_attention";
+      work = parked();
       execution.decision = `${execution.decision}; post-execution policy requires review`;
     }
+    return work;
   }
   /** A record that cannot be recovered is reported and does not stop the others. */
   recover(failed: (record: OutboxRecord, error: unknown) => void): void {

@@ -1,3 +1,4 @@
+import { CLOSED_WORK_STATUSES } from "../domain/works.js";
 import { EnvironmentError } from "../domain/environment-policy.js";
 import type { WorkMigrationRecord } from "../domain/execution-policy.js";
 import type { ExternalResourceRef, Work, WorkInput } from "../domain/orchestration.js";
@@ -45,7 +46,8 @@ export class SqliteWorkRepository implements WorkRepository {
     return this.all<Work>(
       `SELECT w.snapshot AS record FROM orchestration_sessions s INDEXED BY orchestration_sessions_unclosed
        CROSS JOIN orchestration_works w ON w.id=s.work_id
-       WHERE s.status <> 'closed' AND +w.status IN ('completed','canceled') ORDER BY +w.rowid`,
+       WHERE s.status <> 'closed' AND +w.status IN (${placeholders(CLOSED_WORK_STATUSES)}) ORDER BY +w.rowid`,
+      ...CLOSED_WORK_STATUSES,
     );
   }
   insertWork(work: Work): void {

@@ -1,3 +1,4 @@
+import { isClosedWork, needsAttention } from "@overlord/core/domain";
 import { useState, type ReactNode } from "react";
 import type {
   Work,
@@ -92,7 +93,7 @@ export function workState(detail: WorkDetail): {
       description: "Files are kept. Send a new message to resume the Work.",
       tone: "canceled",
     };
-  if (["failed", "needs_attention"].includes(status))
+  if (needsAttention(detail.work))
     return {
       label: "Needs attention",
       description: last?.error ?? "Check the conversation and failed actions before retrying.",
@@ -211,11 +212,11 @@ export function WorkDetailView({
   const [reply, setReply] = useState("");
   const [messageKey, setMessageKey] = useState(() => crypto.randomUUID());
   const state = workState(detail),
-    closed = ["completed", "canceled"].includes(detail.work.status);
+    closed = isClosedWork(detail.work);
   const active = detail.executions.some((item) =>
     ["queued", "provisioning", "running"].includes(item.status),
   );
-  const attention = ["failed", "needs_attention"].includes(detail.work.status);
+  const attention = needsAttention(detail.work);
   const confirmed = detail.outbox.filter((item) => item.status === "succeeded");
   const links = [
     ...new Map(

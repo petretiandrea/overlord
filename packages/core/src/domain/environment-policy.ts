@@ -1,3 +1,4 @@
+import { isClosedWork, isOpenWork } from "./works.js";
 import type { EnvironmentInstance, WorkspaceInstance } from "./execution.js";
 import type { EnvironmentDefinition, Work } from "./orchestration.js";
 
@@ -241,8 +242,7 @@ export class BoundedEnvironmentCleanup implements CleanupPolicy {
     if (
       !work ||
       work.status === "canceled" ||
-      (record.instance.scope.kind !== "persistent" &&
-        !["open", "in_progress", "waiting"].includes(work.status))
+      (record.instance.scope.kind !== "persistent" && !isOpenWork(work))
     )
       return { terminate: true, reason: "Work absent or terminal" };
     if (["requested", "provisioning", "terminating", "failed", "unhealthy"].includes(state))
@@ -310,7 +310,7 @@ export class ArchiveClosedWorkspaces implements WorkspaceRetentionPolicy {
   release(work: Work, workspace: WorkspaceInstance, hasLiveCompute: boolean, now: number) {
     if (!workspace.artifactRef && workspace.state !== "archived")
       return { release: false, reason: "Workspace not archived" };
-    if (!["completed", "canceled"].includes(work.status) || !work.closedAt)
+    if (!isClosedWork(work) || !work.closedAt)
       return { release: false, reason: "Work open or closure time unavailable" };
     if (hasLiveCompute)
       return { release: false, reason: "Live compute still references workspace" };
@@ -322,7 +322,7 @@ export class ArchiveClosedWorkspaces implements WorkspaceRetentionPolicy {
   decide(work: Work, workspace: WorkspaceInstance, hasLiveCompute: boolean, now: number) {
     if (workspace.artifactRef || workspace.state === "archived")
       return { archive: false, reason: "Workspace already archived" };
-    if (!["completed", "canceled"].includes(work.status) || !work.closedAt)
+    if (!isClosedWork(work) || !work.closedAt)
       return { archive: false, reason: "Work open or closure time unavailable" };
     if (hasLiveCompute)
       return { archive: false, reason: "Live compute still references workspace" };

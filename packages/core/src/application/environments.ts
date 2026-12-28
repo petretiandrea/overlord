@@ -1,3 +1,4 @@
+import { isClosedWork, isOpenWork } from "../domain/works.js";
 import {
   allocationFingerprintInput,
   allocationScope,
@@ -207,8 +208,7 @@ export class EnvironmentService {
       async (lease, operationSignal) => {
         const work = this.stores.works.getWork(workId);
         if (!work) throw new EnvironmentError("not_found", "Work not found");
-        if (!["open", "in_progress", "waiting"].includes(work.status))
-          throw new EnvironmentError("policy_denied", "Work is terminal");
+        if (!isOpenWork(work)) throw new EnvironmentError("policy_denied", "Work is terminal");
         const backend = this.backend(work.route.environment.backend);
         this.checkCapabilities(backend, work);
         const backendConfiguration = backend.configurationKey(work.route.environment);
@@ -600,7 +600,7 @@ export class EnvironmentService {
         signal,
         async (lease, operationSignal) => {
           const work = this.stores.works.getWork(workId);
-          if (!work || !["completed", "canceled"].includes(work.status)) return;
+          if (!work || !isClosedWork(work)) return;
           for (const record of this.stores.environments.listEnvironments(workId))
             if (
               record.taskId === taskId &&
@@ -618,7 +618,7 @@ export class EnvironmentService {
       );
     return this.locked(workId, signal, async (_lease, operationSignal) => {
       const work = this.stores.works.getWork(workId);
-      if (!work || !["completed", "canceled"].includes(work.status)) return;
+      if (!work || !isClosedWork(work)) return;
       for (const record of this.stores.environments.listEnvironments(workId)) {
         if (
           !record.taskId &&
@@ -679,7 +679,7 @@ export class EnvironmentService {
         const work = this.stores.works.getWork(scope.workId);
         if (
           !work ||
-          !["completed", "canceled"].includes(work.status) ||
+          !isClosedWork(work) ||
           this.list(scope.workId).some((record) => record.instance.state !== "terminated")
         )
           throw new EnvironmentError(
@@ -708,7 +708,7 @@ export class EnvironmentService {
       const workspace = this.stores.environments.getWorkspaceInstance(workId);
       if (!work || !workspace) throw new EnvironmentError("not_found", "Workspace not found");
       const live = this.list(workId).some((record) => record.instance.state !== "terminated");
-      if (!["completed", "canceled"].includes(work.status) || live)
+      if (!isClosedWork(work) || live)
         throw new EnvironmentError(
           "conflict",
           "Close Work and terminate compute before archiving workspace",
@@ -748,7 +748,7 @@ export class EnvironmentService {
       const workspace = this.stores.environments.getWorkspaceInstance(workId);
       if (!work || !workspace) throw new EnvironmentError("not_found", "Workspace not found");
       const live = this.list(workId).some((record) => record.instance.state !== "terminated");
-      if (!["completed", "canceled"].includes(work.status) || live)
+      if (!isClosedWork(work) || live)
         throw new EnvironmentError(
           "conflict",
           "Close Work and terminate compute before releasing workspace",
