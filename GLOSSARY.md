@@ -62,6 +62,10 @@ _Avoid_: lock, mutex
 
 ## Work
 
+**Agent**:
+A versioned definition in the registry of who does a Task: engine, instructions, skills and tools. A Team names one as coordinator and may allow others for single Tasks.
+_Avoid_: agent profile, shared agent
+
 **Work**:
 The stable unit of work tied to one external resource (an issue, a chat thread or a project comment thread, or a manual start); it keeps its files and context across turns.
 _Avoid_: job, task

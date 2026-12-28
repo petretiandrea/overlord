@@ -1,10 +1,9 @@
-import { onDatabase } from "./fixtures/sqlite.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { Server } from "node:http";
 import express from "express";
-import { AgentStore } from "@overlord/core";
 import { createOverlordServer } from "../src/server.js";
+import { protectedExtension } from "./fixtures/protected.js";
 
 function listen(server: Server): Promise<string> {
   return new Promise((resolve) =>
@@ -19,12 +18,11 @@ function extensions() {
   executionRouter.post("/execution-tools", (_req, res) => res.json({ ok: "tools" }));
   const publicRouter = express.Router();
   publicRouter.post("/webhooks/test", (_req, res) => res.json({ ok: "webhook" }));
-  return [{ executionRouter, publicRouter, close: async () => {} }];
+  return [{ executionRouter, publicRouter, close: async () => {} }, protectedExtension()];
 }
 
 test("with an execution port, execution routes answer only there and the main port gives 404", async () => {
-  const store = onDatabase(":memory:", (db) => new AgentStore(db));
-  const app = createOverlordServer(store, { apiToken: "t", executionPort: 4100 }, extensions());
+  const app = createOverlordServer({ apiToken: "t", executionPort: 4100 }, extensions());
   assert.ok(app.executionServer);
   const main = await listen(app.server);
   const execution = await listen(app.executionServer);
@@ -36,18 +34,16 @@ test("with an execution port, execution routes answer only there and the main po
     // UI, API and webhooks stay on the main port only.
     assert.equal((await fetch(main + "/webhooks/test", { method: "POST" })).status, 200);
     assert.equal((await fetch(execution + "/webhooks/test", { method: "POST" })).status, 404);
-    assert.equal((await fetch(execution + "/agents")).status, 404);
+    assert.equal((await fetch(execution + "/protected")).status, 404);
     assert.equal((await fetch(execution + "/health")).status, 404);
-    assert.equal((await fetch(main + "/agents")).status, 401);
+    assert.equal((await fetch(main + "/protected")).status, 401);
   } finally {
     await app.close();
-    store.close();
   }
 });
 
 test("without an execution port everything stays on the single port", async () => {
-  const store = onDatabase(":memory:", (db) => new AgentStore(db));
-  const app = createOverlordServer(store, { apiToken: "t" }, extensions());
+  const app = createOverlordServer({ apiToken: "t" }, extensions());
   assert.equal(app.executionServer, undefined);
   const main = await listen(app.server);
   try {
@@ -57,6 +53,5 @@ test("without an execution port everything stays on the single port", async () =
     assert.equal((await fetch(main + "/webhooks/test", { method: "POST" })).status, 200);
   } finally {
     await app.close();
-    store.close();
   }
 });

@@ -10,7 +10,7 @@ import { fixture } from "./fixtures/engine.js";
 // Guards the base flow: request → Work → execution → result → resume.
 test("smoke: HTTP request runs to completion, resumes after failure, and /health reflects the engine", async () => {
   const f = await fixture();
-  const server = createOverlordServer(f.store, { apiToken: "smoke" }, [
+  const server = createOverlordServer({ apiToken: "smoke" }, [
     {
       protectedRouter: unifiedWorkHttp(f.service, f.resources),
       close: async () => {},
@@ -108,7 +108,7 @@ test("smoke: HTTP request runs to completion, resumes after failure, and /health
 
 test("smoke: drain stops new executions, reports idle, and resume runs the queued work", async () => {
   const f = await fixture();
-  const server = createOverlordServer(f.store, { apiToken: "smoke" }, [
+  const server = createOverlordServer({ apiToken: "smoke" }, [
     {
       protectedRouter: routingHttp(f.configuration, f.repository, f.scheduler, f.backends),
       close: async () => {},

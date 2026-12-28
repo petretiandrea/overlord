@@ -39,7 +39,7 @@ const catalog = () =>
 
 test("GET /backends lists key, capabilities and workspace provider of every backend", async () => {
   const f = await fixture();
-  const server = createOverlordServer(f.store, { apiToken: "t" }, [
+  const server = createOverlordServer({ apiToken: "t" }, [
     {
       protectedRouter: routingHttp(f.configuration, f.repository, undefined, catalog()),
       close: async () => {},

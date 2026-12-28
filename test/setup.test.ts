@@ -1,4 +1,3 @@
-import { onDatabase } from "./fixtures/sqlite.js";
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -8,7 +7,6 @@ import { createOverlordServer } from "../src/server.js";
 import { CodexChatGptCredentials } from "@overlord/codex";
 import { runtimeHttp } from "../src/runtime-http.js";
 import { builtinRuntimes, createRuntimes } from "../src/runtimes.js";
-import { AgentStore } from "@overlord/core";
 
 async function codexStatus(base: string) {
   const response = await fetch(`${base}/runtimes`, {
@@ -38,8 +36,7 @@ test("setup UI protects login controls and starts Codex device flow", async () =
   writeFileSync(join(bin, "gh"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
   const oldPath = process.env.PATH;
   process.env.PATH = `${bin}${delimiter}${oldPath}`;
-  const store = onDatabase(join(dir, "state.db"), (db) => new AgentStore(db));
-  const app = createOverlordServer(store, { apiToken: "admin" }, [
+  const app = createOverlordServer({ apiToken: "admin" }, [
     runtimeHttp(createRuntimes(builtinRuntimes, dir)),
   ]);
 
@@ -79,7 +76,6 @@ test("setup UI protects login controls and starts Codex device flow", async () =
     assert.equal(job.deviceCode, "ABCD-EFGH");
   } finally {
     await app.close();
-    store.close();
     process.env.PATH = oldPath;
     rmSync(dir, { recursive: true, force: true });
   }
@@ -98,9 +94,8 @@ test("setup status reports the Codex login lease state and fails readiness when 
   writeFileSync(join(bin, "gh"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
   const oldPath = process.env.PATH;
   process.env.PATH = `${bin}${delimiter}${oldPath}`;
-  const store = onDatabase(join(dir, "state.db"), (db) => new AgentStore(db));
   let workId: string | null = "work-7";
-  const app = createOverlordServer(store, { apiToken: "admin" }, [
+  const app = createOverlordServer({ apiToken: "admin" }, [
     runtimeHttp(createRuntimes(builtinRuntimes, dir), () => workId),
   ]);
   try {
@@ -122,7 +117,6 @@ test("setup status reports the Codex login lease state and fails readiness when 
     });
   } finally {
     await app.close();
-    store.close();
     process.env.PATH = oldPath;
     rmSync(dir, { recursive: true, force: true });
   }

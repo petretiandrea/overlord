@@ -29,22 +29,15 @@ server:
   envRefs: [DOCS_TOKEN]`,
 };
 
-/** Who gets a skill: the agents that list it (the newest version of each agent), or everyone through its pattern. */
-function usedBy(
-  skill: RegistrySkill,
-  agents: readonly RegistryAgent[],
-  coordinators: readonly { name: string; skills?: string[] }[],
-): string {
+/** Who gets a skill: the agents that list it (the newest version of each), or everyone through its pattern. */
+function usedBy(skill: RegistrySkill, agents: readonly RegistryAgent[]): string {
   const newest = new Map<string, RegistryAgent>();
   for (const agent of agents)
     if (agent.state !== "retired" && (newest.get(agent.id)?.version ?? 0) < agent.version)
       newest.set(agent.id, agent);
-  const names = [
-    ...coordinators.filter((agent) => agent.skills?.includes(skill.id)).map((agent) => agent.name),
-    ...[...newest.values()]
-      .filter((agent) => agent.skills.some((ref) => ref.id === skill.id))
-      .map((agent) => agent.name),
-  ];
+  const names = [...newest.values()]
+    .filter((agent) => agent.skills.some((ref) => ref.id === skill.id))
+    .map((agent) => agent.name);
   const everyone = skill.match ? "offered to every agent when a request matches" : "";
   const own = names.length ? `used by ${names.join(", ")}` : "not given to any agent yet";
   return everyone && names.length ? `${own}; ${everyone}` : everyone || own;
@@ -54,9 +47,14 @@ function usedBy(
 export function RegistryPage({
   collections = ALL,
   embedded = false,
+  only,
+  onChanged,
 }: {
   collections?: readonly Collection[];
   embedded?: boolean;
+  /** List the versions of this id only. */
+  only?: string;
+  onChanged?: () => unknown;
 }) {
   const [collection, setCollection] = useState<Collection>(collections[0]);
   const [entities, setEntities] = useState<RegistryEntity[]>([]);
@@ -64,19 +62,14 @@ export function RegistryPage({
   const [exported, setExported] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [assigning, setAssigning] = useState("");
-  const [choices, setChoices] = useState<RegistrySkill[]>([]);
-  const [chosen, setChosen] = useState<Set<string>>(new Set());
-  const [saved, setSaved] = useState("");
   const [filter, setFilter] = useState("");
   const [agents, setAgents] = useState<RegistryAgent[]>([]);
-  const [coordinators, setCoordinators] = useState<{ name: string; skills?: string[] }[]>([]);
   const load = async (next: Collection = collection) => {
-    setEntities((await api<{ entities: RegistryEntity[] }>(`/registry/${next}`)).entities);
+    const all = (await api<{ entities: RegistryEntity[] }>(`/registry/${next}`)).entities;
+    setEntities(only === undefined ? all : all.filter((entity) => entity.id === only));
     // Which agents use a skill is shown on the skill, so the agents are read along with the skills.
     if (next === "skills") {
       setAgents((await api<{ entities: RegistryAgent[] }>("/registry/agents")).entities);
-      setCoordinators(await api<{ name: string; skills?: string[] }[]>("/agents"));
     }
   };
   useEffect(() => {
@@ -88,6 +81,7 @@ export function RegistryPage({
     try {
       await operation();
       await load();
+      await onChanged?.();
     } catch (reason) {
       setError(String(reason));
     } finally {
@@ -118,36 +112,6 @@ export function RegistryPage({
           },
         );
     });
-  /** The skills an agent can be given: the newest active version of each id. */
-  async function openAssign(agent: RegistryAgent) {
-    const all = (await api<{ entities: RegistrySkill[] }>("/registry/skills?state=active"))
-      .entities;
-    const newest = new Map<string, RegistrySkill>();
-    for (const skill of all)
-      if ((newest.get(skill.id)?.version ?? 0) < skill.version) newest.set(skill.id, skill);
-    setChoices([...newest.values()]);
-    setChosen(new Set(agent.skills.map((ref) => ref.id)));
-    setAssigning(`${agent.id}@${agent.version}`);
-    setSaved("");
-  }
-  /** Versions are immutable: changing an agent's skills saves a new draft version of it. */
-  const saveAssign = (agent: RegistryAgent) =>
-    run(async () => {
-      const file: Record<string, unknown> = { ...agent };
-      delete file.version;
-      delete file.state;
-      const kept = new Map(agent.skills.map((ref) => [ref.id, ref]));
-      file.skills = [...chosen].map((id) => kept.get(id) ?? { id });
-      // JSON is YAML, so the import endpoint takes it as it is.
-      const done = await api<{ created: { id: string; version: number }[] }>("/registry/import", {
-        method: "POST",
-        body: JSON.stringify({ yaml: JSON.stringify(file) }),
-      });
-      setAssigning("");
-      setSaved(
-        `${agent.name} now has a draft version ${done.created[0]?.version} with these skills. Activate it to use it.`,
-      );
-    });
   async function exportEntity(entity: RegistryEntity) {
     const response = await fetch(
       `/registry/${collection}/${encodeURIComponent(entity.id)}/export?version=${entity.version}`,
@@ -161,11 +125,10 @@ export function RegistryPage({
         <PageHeader
           eyebrow="SET UP"
           title="Skills and tools"
-          description="A skill is a written procedure agents can follow. Activating a skill does not give it to anyone: you choose, on each agent, which skills it gets (Agents, then Choose skills). Only a skill with a pattern is also offered to every agent when a request matches it. A tool is an Overlord tool or an MCP server an agent may use. Both have versions: an import is a draft, activate it to make it usable, retire a version you no longer want chosen. Works already running keep their version."
+          description="A skill is a written procedure agents can follow. Activating a skill does not give it to anyone: you choose, on each agent, which skills it gets (under Agents). Only a skill with a pattern is also offered to every agent when a request matches it. A tool is an Overlord tool or an MCP server an agent may use. Both have versions: an import is a draft, activate it to make it usable, retire a version you no longer want chosen. Works already running keep their version."
         />
       )}
       {error && <Notice tone="error">{error}</Notice>}
-      {saved && <Notice tone="success">{saved}</Notice>}
       <div className="actions-row">
         {collections.length > 1 &&
           collections.map((name) => (
@@ -212,9 +175,7 @@ export function RegistryPage({
               `${entity.role} · ${entity.runtime}${entity.model ? ` · ${entity.model}` : ""}`,
             entity.kind === "agent" &&
               `skills: ${entity.skills.length ? entity.skills.map((ref) => ref.id).join(", ") : "none"}`,
-            entity.kind === "skill" &&
-              entity.state === "active" &&
-              usedBy(entity, agents, coordinators),
+            entity.kind === "skill" && entity.state === "active" && usedBy(entity, agents),
             entity.kind === "skill" &&
               entity.source &&
               `from ${entity.source.repo}@${entity.source.commit.slice(0, 8)}${entity.files?.length ? ` · ${entity.files.length} reference files` : ""}`,
@@ -248,15 +209,6 @@ export function RegistryPage({
                     Retire
                   </button>
                 )}
-                {entity.kind === "agent" && (
-                  <button
-                    className="button button-small"
-                    disabled={busy}
-                    onClick={() => void run(() => openAssign(entity))}
-                  >
-                    Choose skills
-                  </button>
-                )}
                 <button
                   className="button button-small"
                   disabled={busy}
@@ -266,46 +218,6 @@ export function RegistryPage({
                 </button>
               </div>
               {meta && <small className="registry-meta registry-line">{meta}</small>}
-              {entity.kind === "agent" && assigning === `${entity.id}@${entity.version}` && (
-                <div className="registry-line">
-                  {!choices.length && (
-                    <small className="registry-meta">
-                      No active skills yet. Import some below and activate them first.
-                    </small>
-                  )}
-                  <div className="skill-choice">
-                    {choices.map((skill) => (
-                      <label key={skill.id}>
-                        <input
-                          type="checkbox"
-                          checked={chosen.has(skill.id)}
-                          onChange={(event) =>
-                            setChosen((current) => {
-                              const next = new Set(current);
-                              if (event.target.checked) next.add(skill.id);
-                              else next.delete(skill.id);
-                              return next;
-                            })
-                          }
-                        />
-                        {skill.name}
-                      </label>
-                    ))}
-                  </div>
-                  <div className="registry-actions">
-                    <button
-                      className="button button-small"
-                      disabled={busy}
-                      onClick={() => void saveAssign(entity)}
-                    >
-                      Save as a new draft version
-                    </button>
-                    <button className="button button-small" onClick={() => setAssigning("")}>
-                      Cancel
-                    </button>
-                  </div>
-                </div>
-              )}
             </div>
           );
         })}
@@ -318,7 +230,7 @@ export function RegistryPage({
         />
       )}
       <Panel
-        title={`Add ${collection === "agents" ? "a specialist agent" : collection === "skills" ? "a skill" : "a tool"}`}
+        title={`Add ${collection === "agents" ? "agents from YAML" : collection === "skills" ? "a skill" : "a tool"}`}
       >
         <p className="helper">
           One or more YAML documents, without version or state. Everything is checked first: a bad

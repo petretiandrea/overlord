@@ -15,7 +15,7 @@ test("one approval event over HTTP: first decision wins, a repeat starts no new 
     join(mkdtempSync(join(tmpdir(), "overlord-decisions-")), "a.db"),
     (db) => new SqliteApprovalRepository(db),
   );
-  const server = createOverlordServer(f.store, { apiToken: "t" }, [
+  const server = createOverlordServer({ apiToken: "t" }, [
     { protectedRouter: stepDecisionsHttp(f.service, approvals), close: async () => {} },
   ]);
   await new Promise<void>((resolve) => server.server.listen(0, "127.0.0.1", resolve));

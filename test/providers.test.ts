@@ -58,7 +58,7 @@ test("a signed webhook source starts one idempotent Work and ignores the rest", 
   const f = await fixture();
   const config = source({ timestampPath: "webhookTimestamp", toleranceSeconds: 60 });
   const now = Date.now();
-  const server = createOverlordServer(f.store, { apiToken: "t" }, [
+  const server = createOverlordServer({ apiToken: "t" }, [
     webhookSourcesHttp({
       sources: () => [config],
       secret: (name) => (name === "LINEAR_TRIAGE_SECRET" ? "shh" : undefined),
@@ -137,8 +137,7 @@ test("a signed webhook source starts one idempotent Work and ignores the rest", 
 });
 
 test("a source whose secret is not configured is indistinguishable from an unknown one", async () => {
-  const f = await fixture();
-  const server = createOverlordServer(f.store, { apiToken: "t" }, [
+  const server = createOverlordServer({ apiToken: "t" }, [
     webhookSourcesHttp({
       sources: () => [source()],
       secret: () => undefined,
@@ -305,7 +304,7 @@ test("configuration validates schedules", () => {
 
 test("automation settings change live while the rest of execution stays frozen", async () => {
   const f = await fixture();
-  const server = createOverlordServer(f.store, { apiToken: "t" }, [
+  const server = createOverlordServer({ apiToken: "t" }, [
     automationHttp(f.configuration, () => [
       { id: "x", label: "X", configured: true, checks: [], endpoints: [], activity: [] },
     ]),

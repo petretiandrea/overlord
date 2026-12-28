@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import express from "express";
 import { z } from "zod";
 import { parseAllDocuments, stringify } from "yaml";
@@ -16,7 +17,10 @@ import {
   sourceKey,
   type GithubFiles,
 } from "./skill-sources.js";
-import type { SqliteRegistryRepository } from "@overlord/core/adapters/sqlite-registry";
+import {
+  DEFAULT_AGENT_ID,
+  type SqliteRegistryRepository,
+} from "@overlord/core/adapters/sqlite-registry";
 
 const KINDS: Record<string, RegistryKind> = { agents: "agent", skills: "skill", tools: "tool" };
 const importRequest = z.strictObject({ yaml: z.string().min(1).max(2_000_000) });
@@ -37,10 +41,23 @@ function toFile(entity: Record<string, unknown>) {
 export function registryHttp(
   registry: Pick<
     SqliteRegistryRepository,
-    "create" | "list" | "get" | "find" | "setState" | "listSources" | "addSource" | "removeSource"
+    | "create"
+    | "list"
+    | "get"
+    | "find"
+    | "setState"
+    | "listSources"
+    | "addSource"
+    | "removeSource"
+    | "publish"
+    | "retire"
+    | "agentUsage"
+    | "deleteAgent"
   >,
   runtimes: RuntimeCatalog,
   github: GithubFiles = fetchGithubFiles(),
+  /** Profiles that name agents: they are listed with each agent and keep it from being deleted. */
+  profiles: () => { coordinator: string; allowedAgents: readonly string[] }[] = () => [],
 ) {
   const router = express.Router();
   const kindOf = (value: unknown): RegistryKind => {
@@ -130,12 +147,53 @@ export function registryHttp(
     response.status(201).json({ created });
   });
 
+  /** Saving from the console: the definition becomes the active version, or the agent is disabled. */
+  const save = (id: string, body: unknown) => {
+    const parsed = z.looseObject({ enabled: z.boolean().default(true) }).safeParse(body);
+    if (!parsed.success) throw new RegistryError("invalid", "Body must be an agent definition");
+    const { enabled, ...definition } = parsed.data;
+    const input = { ...toFile(definition), kind: "agent", id };
+    const saved = registry.publish(input);
+    if (enabled) return saved;
+    registry.retire("agent", id);
+    return registry.get("agent", id, saved.version)!;
+  };
+  router.post("/registry/agents", (request, response) => {
+    response.status(201).json(save(randomUUID(), request.body));
+  });
+  router.put("/registry/agents/:id", (request, response) => {
+    const id = String(request.params.id);
+    if (!registry.get("agent", id)) response.status(404).json({ error: "Not found" });
+    else if (id === DEFAULT_AGENT_ID && request.body?.enabled === false)
+      throw new RegistryError("in_use", "The default agent cannot be disabled");
+    else response.json(save(id, request.body));
+  });
+  router.delete("/registry/agents/:id", (request, response) => {
+    if (!registry.deleteAgent(String(request.params.id), profiles()))
+      response.status(404).json({ error: "Not found" });
+    else response.json({ deleted: true });
+  });
+
   router.get("/registry/:collection", (request, response) => {
     const kind = kindOf(request.params.collection);
     const state = request.query.state;
     if (state !== undefined && state !== "draft" && state !== "active" && state !== "retired")
       throw new RegistryError("invalid", "Invalid state");
-    response.json({ entities: registry.list(kind, state) });
+    const entities = registry.list(kind, state);
+    if (kind !== "agent") {
+      response.json({ entities });
+      return;
+    }
+    const named = profiles();
+    response.json({
+      entities,
+      usage: Object.fromEntries(
+        [...new Set(entities.map((entity) => entity.id))].map((id) => [
+          id,
+          registry.agentUsage(id, named),
+        ]),
+      ),
+    });
   });
 
   router.get("/registry/:collection/:id", (request, response) => {
@@ -180,7 +238,7 @@ export function registryHttp(
       response.status(error.code === "invalid_source" ? 422 : 502).json({ error: error.message });
     else if (error instanceof RegistryError)
       response
-        .status(error.code === "invalid_transition" ? 409 : 422)
+        .status(["invalid_transition", "in_use"].includes(error.code) ? 409 : 422)
         .json({ error: error.message });
     else next(error);
   };

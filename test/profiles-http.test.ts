@@ -7,15 +7,13 @@ import test from "node:test";
 import { SqliteProfileRepository } from "@overlord/core/adapters/sqlite-profiles";
 import { createOverlordServer } from "../src/server.js";
 import { profilesHttp } from "../src/profiles-http.js";
-import { fixture } from "./fixtures/engine.js";
 
 test("profiles and intake rules are managed over HTTP and every PUT is a new version", async () => {
-  const f = await fixture();
   const profiles = onDatabase(
     join(mkdtempSync(join(tmpdir(), "overlord-ph-")), "p.db"),
     (db) => new SqliteProfileRepository(db),
   );
-  const server = createOverlordServer(f.store, { apiToken: "t" }, [
+  const server = createOverlordServer({ apiToken: "t" }, [
     { protectedRouter: profilesHttp(profiles), close: async () => {} },
   ]);
   await new Promise<void>((resolve) => server.server.listen(0, "127.0.0.1", resolve));

@@ -37,7 +37,7 @@ test("a tick reads no more records when closed Works pile up", async (t) => {
 
 test("list endpoints return one page, newest first, with the cursor of the next", async (t) => {
   const f = await fixture();
-  const server = createOverlordServer(f.store, { apiToken: "t" }, [
+  const server = createOverlordServer({ apiToken: "t" }, [
     { protectedRouter: unifiedWorkHttp(f.service, f.resources), close: async () => {} },
   ]);
   await new Promise<void>((resolve) => server.server.listen(0, "127.0.0.1", resolve));

@@ -7,7 +7,7 @@ import { fixture } from "./fixtures/engine.js";
 
 test("saving a Docker environment rejects legacy configuration and a missing blueprint", async () => {
   const f = await fixture();
-  const server = createOverlordServer(f.store, { apiToken: "t" }, [
+  const server = createOverlordServer({ apiToken: "t" }, [
     {
       protectedRouter: routingHttp(f.configuration, f.repository, undefined, f.backends),
       close: async () => {},
@@ -70,7 +70,7 @@ test("saving an environment returns the errors the backend finds in its own conf
         Object.keys(definition.configuration).map((key) => `unknown key: ${key}`),
     },
   ]);
-  const server = createOverlordServer(f.store, { apiToken: "t" }, [
+  const server = createOverlordServer({ apiToken: "t" }, [
     {
       protectedRouter: routingHttp(f.configuration, f.repository, undefined, catalog),
       close: async () => {},

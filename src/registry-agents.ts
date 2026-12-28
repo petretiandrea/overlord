@@ -2,6 +2,7 @@ import type { AgentInstructions, AgentSkill } from "@overlord/core/application";
 import {
   agentAllowed,
   ExecutionFailure,
+  latestActive,
   resolveAgent,
   type AgentDefinition,
   type Playbook,
@@ -14,7 +15,7 @@ import {
 } from "@overlord/core/domain";
 
 const PREFIX = "registry:";
-const MAX_INSTRUCTIONS = 12000;
+const MAX_INSTRUCTIONS = 20000;
 
 interface Registry {
   get(kind: "agent", id: string, version: number): RegistryAgent | undefined;
@@ -27,7 +28,7 @@ const referenceOf = (agent: Pick<RegistryAgent, "id" | "version">) =>
 
 /** A registry agent as the definition the scheduler and the runtimes already understand. */
 export function registryAgentDefinition(agent: RegistryAgent): AgentDefinition {
-  const settings: Record<string, string> = {};
+  const settings: Record<string, string> = { ...agent.settings };
   if (agent.model) settings.model = agent.model;
   if (agent.effort) settings.effort = agent.effort;
   return {
@@ -68,67 +69,69 @@ export function taskAgent(
   };
 }
 
-/** Instructions of registry agents (their text and skills); every other reference goes to the base. */
+/**
+ * The one way instructions and skills of an agent are resolved (ADR 0030): from the registry version the Work
+ * or Task pinned. A reference that is not one fails the Task.
+ */
 export class RegistryInstructions implements AgentInstructions {
-  constructor(
-    private readonly base: AgentInstructions,
-    private readonly registry: Registry,
-  ) {}
-  /** The pinned registry agent of a Work with its references resolved, or undefined for any other agent. */
+  constructor(private readonly registry: Registry) {}
+  /** The pinned agent with its references resolved. */
   private resolved(work: Work) {
     const reference = work.route.agent.instructionsRef;
-    if (!reference.startsWith(PREFIX)) return undefined;
     const agent = this.registry.get("agent", work.route.agent.id, work.route.agent.version);
     if (!agent || referenceOf(agent) !== reference)
       throw new ExecutionFailure("policy_denied", "Pinned registry agent unavailable");
+    const skills = this.registry
+      .list("skill")
+      .filter((entity): entity is RegistrySkill => entity.kind === "skill");
     return resolveAgent(
-      agent,
-      this.registry
-        .list("skill")
-        .filter((entity): entity is RegistrySkill => entity.kind === "skill"),
+      // A "latest" skill that was retired since is no longer given; a pinned version must still resolve.
+      {
+        ...agent,
+        skills: agent.skills.filter(
+          (ref) => ref.version !== "latest" || latestActive(skills, ref.id),
+        ),
+      },
+      skills,
       this.registry.list("tool").filter((entity): entity is RegistryTool => entity.kind === "tool"),
     );
   }
   async load(work: Work, signal: AbortSignal): Promise<string> {
-    if (!work.route.agent.instructionsRef.startsWith(PREFIX)) return this.base.load(work, signal);
     signal.throwIfAborted();
-    // Resolving fails the Task when a referenced skill is a draft or missing; the skills themselves are not
+    // Resolving fails the Task when a referenced skill or tool cannot be used; the skills themselves are not
     // pasted here (a skill is long and has files next to it): they reach the agent as on-demand skills.
-    const { agent } = this.resolved(work)!;
+    const { agent } = this.resolved(work);
     if (agent.instructions.length > MAX_INSTRUCTIONS)
       throw new ExecutionFailure("policy_denied", "Instructions exceed budget");
     return agent.instructions;
   }
-  /** The skills assigned to the agent, as on-demand skills with the files next to them, then the base's. */
+  /** The skills assigned to the agent, as on-demand skills with the files next to them. */
   async skills(work: Work, signal: AbortSignal): Promise<AgentSkill[]> {
     signal.throwIfAborted();
-    const base = (await this.base.skills?.(work, signal)) ?? [];
-    const resolved = this.resolved(work);
-    const skills = resolved ? resolved.skills : this.newestActive(work.route.agent.skills ?? []);
-    const assigned: AgentSkill[] = skills.map((skill) => ({
+    return this.resolved(work).skills.map((skill) => ({
       id: skill.id,
       description: skill.description,
       body: skill.body,
       assigned: true,
       ...(skill.files?.length && { files: skill.files }),
     }));
-    const taken = new Set(assigned.map((skill) => skill.id));
-    return [...assigned, ...base.filter((skill) => !taken.has(skill.id))];
   }
-  /** The newest active version of each id; one that is no longer active is left out. */
-  private newestActive(ids: readonly string[]): RegistrySkill[] {
-    if (!ids.length) return [];
-    const newest = new Map<string, RegistrySkill>();
-    for (const entity of this.registry.list("skill"))
-      if (
-        entity.kind === "skill" &&
-        entity.state === "active" &&
-        ids.includes(entity.id) &&
-        (newest.get(entity.id)?.version ?? 0) < entity.version
-      )
-        newest.set(entity.id, entity);
-    return ids.flatMap((id) => newest.get(id) ?? []);
-  }
+}
+
+/**
+ * The agents a Profile can name, one per id: the newest active version, or, for a disabled agent, the newest
+ * retired one marked as disabled. An agent that only has drafts is not one yet.
+ */
+export function registryAgentDefinitions(registry: {
+  list(kind: "agent"): RegistryAgent[];
+}): AgentDefinition[] {
+  const versions = registry.list("agent");
+  return [...new Set(versions.map((agent) => agent.id))].flatMap((id) => {
+    const active = latestActive(versions, id);
+    const agent =
+      active ?? versions.filter((entry) => entry.id === id && entry.state === "retired").at(-1);
+    return agent ? [{ ...registryAgentDefinition(agent), enabled: !!active }] : [];
+  });
 }
 
 /**

@@ -73,20 +73,21 @@ test("a Task without an agent keeps the Work's; a draft, missing or disallowed o
   assert.throws(() => resolve(agent("active"), []), /cannot be used/);
 });
 
-test("registry instructions are the agent's text; its skills arrive as on-demand skills with their files", async () => {
-  const base = { load: async () => "from base" };
-  const instructions = new RegistryInstructions(base, registry(agent("active")));
-  const viaRegistry = {
-    route: { agent: registryAgentDefinition(agent("active")) },
-  } as unknown as Work;
-  const text = await instructions.load(viaRegistry, new AbortController().signal);
-  assert.equal(text, "Review the diff.", "a skill is not pasted into the instructions");
+test("instructions are the agent's text; its skills arrive as on-demand skills with their files", async () => {
   const withFiles: RegistrySkill = { ...skill, files: [{ path: "LOGIC.md", content: "logic" }] };
-  const skills = await new RegistryInstructions(
-    { load: async () => "", skills: async () => [{ id: "style", description: "x", body: "old" }] },
-    { get: () => agent("active"), list: (kind) => (kind === "skill" ? [withFiles] : []) },
-  ).skills(viaRegistry, new AbortController().signal);
-  assert.deepEqual(skills, [
+  const instructions = new RegistryInstructions({
+    get: () => agent("active"),
+    list: (kind) => (kind === "skill" ? [withFiles] : []),
+  });
+  const pinned = registryAgentDefinition(agent("active"));
+  const viaRegistry = { route: { agent: pinned } } as unknown as Work;
+  const signal = new AbortController().signal;
+  assert.equal(
+    await instructions.load(viaRegistry, signal),
+    "Review the diff.",
+    "a skill is not pasted into the instructions",
+  );
+  assert.deepEqual(await instructions.skills(viaRegistry, signal), [
     {
       id: "style",
       description: "d",
@@ -95,56 +96,29 @@ test("registry instructions are the agent's text; its skills arrive as on-demand
       files: [{ path: "LOGIC.md", content: "logic" }],
     },
   ]);
-  const plain = {
-    route: { agent: { ...registryAgentDefinition(agent("active")), instructionsRef: "x.md" } },
-  } as unknown as Work;
-  assert.equal(await instructions.load(plain, new AbortController().signal), "from base");
-  const tampered = {
-    route: {
-      agent: { ...registryAgentDefinition(agent("active")), instructionsRef: "registry:rev:9" },
-    },
-  } as unknown as Work;
-  await assert.rejects(
-    instructions.load(tampered, new AbortController().signal),
-    /Pinned registry agent unavailable/,
-  );
+  for (const instructionsRef of ["x.md", "registry:rev:9"]) {
+    const other = { route: { agent: { ...pinned, instructionsRef } } } as unknown as Work;
+    await assert.rejects(instructions.load(other, signal), /Pinned registry agent unavailable/);
+  }
 });
 
-test("an agent that is not in the registry gets the newest active version of the skills it lists", async () => {
-  const version = (n: number, state: RegistrySkill["state"], body: string): RegistrySkill => ({
+test("a latest skill follows its newest active version and is dropped once retired; a pinned one stays", async () => {
+  const version = (n: number, state: RegistrySkill["state"]): RegistrySkill => ({
     ...skill,
     version: n,
     state,
-    body,
+    body: `v${n}`,
   });
-  const instructions = new RegistryInstructions(
-    { load: async () => "", skills: async () => [{ id: "style", description: "x", body: "base" }] },
-    {
-      get: () => undefined,
-      list: (kind) =>
-        kind === "skill"
-          ? [version(1, "active", "old"), version(2, "active", "new"), version(3, "draft", "draft")]
-          : [],
-    },
-  );
-  const work = (skills?: string[]) =>
-    ({
-      route: {
-        agent: { id: "default", instructionsRef: "shared:default:1", ...(skills && { skills }) },
-      },
-    }) as unknown as Work;
-  const signal = new AbortController().signal;
-  const given = await instructions.skills(work(["style", "gone"]), signal);
-  assert.deepEqual(
-    given.map((s) => [s.id, s.body, s.assigned]),
-    [["style", "new", true]],
-    "the newest active version wins, a skill that is not active is left out, and an assigned skill replaces a playbook",
-  );
-  assert.deepEqual(
-    (await instructions.skills(work(), signal)).map((s) => s.body),
-    ["base"],
-    "without skills the base's are all there is",
-  );
+  const given = async (ref: number | "latest", skills: RegistrySkill[]) => {
+    const entity: RegistryAgent = { ...agent("active"), skills: [{ id: "style", version: ref }] };
+    const work = { route: { agent: registryAgentDefinition(entity) } } as unknown as Work;
+    const instructions = new RegistryInstructions({ get: () => entity, list: () => skills });
+    return (await instructions.skills(work, new AbortController().signal)).map((s) => s.body);
+  };
+  const history = [version(1, "active"), version(2, "active"), version(3, "draft")];
+  assert.deepEqual(await given("latest", history), ["v2"]);
+  assert.deepEqual(await given("latest", [version(1, "retired")]), []);
+  assert.deepEqual(await given(1, [version(1, "retired")]), ["v1"]);
 });
 
 test("playbooks are the newest active skills that have a match", () => {

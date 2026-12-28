@@ -56,7 +56,6 @@ import { profilesHttp } from "./profiles-http.js";
 import { ensureGeneralTeam } from "./default-team.js";
 import { SqliteRegistryRepository } from "@overlord/core/adapters/sqlite-registry";
 import { registryHttp } from "./registry-http.js";
-import { SharedAgentCatalog } from "@overlord/core/adapters/shared-agents";
 import { GitCheckouts } from "@overlord/core/adapters/git-checkouts";
 import { repositoryTools } from "./repository-tools.js";
 import { WorkTools } from "./work-tools.js";
@@ -66,10 +65,15 @@ import { repositoryPolicy } from "./repository-policy.js";
 import { awaitingSteps, workPlanHttp, type PlanViewOptions } from "./work-plan-http.js";
 import { approvalCommandHandler } from "./approval-commands.js";
 import { planAgentProblem } from "./task-agents.js";
-import { RegistryInstructions, registryPlaybooks, taskAgent } from "./registry-agents.js";
+import {
+  RegistryInstructions,
+  registryAgentDefinitions,
+  registryPlaybooks,
+  taskAgent,
+} from "./registry-agents.js";
 import { ApprovalReminders } from "./approval-reminders.js";
 import { WorkStatusSync } from "./work-status-sync.js";
-import { AgentStore, run } from "@overlord/core";
+import { run } from "@overlord/core";
 import { oidcFromEnv } from "./oidc.js";
 import { createOverlordServer } from "./server.js";
 import { DockerExecutionBackend } from "@overlord/docker";
@@ -96,14 +100,12 @@ const databasePath = join(dataDir, "execution.db");
 // The one connection to execution.db: every store is composed on it (ADR 0027).
 const database = new SqliteDatabase(databasePath);
 const stores = sqliteStores(database);
-const store = new AgentStore(database);
 let orchestration: ReturnType<typeof createOrchestrationIntegration> | undefined;
 let taskPlans!: SqliteTaskRepository;
 let requirementStore!: SqliteRequirementRepository;
 let approvalStore!: SqliteApprovalRepository;
 let profileStore!: SqliteProfileRepository;
 let registryStore!: SqliteRegistryRepository;
-let sharedAgents: SharedAgentCatalog | undefined;
 let resources!: EnvironmentService;
 let scheduler!: ExecutionScheduler;
 let configuration!: DatabaseConfigurationStore;
@@ -113,16 +115,13 @@ const linearStore = new LinearStore(join(dataDir, "state.db"));
 /** `execution` as in force now; `settings` below is what the controller started from. */
 const execution = () => configuration.execution();
 const providers = new ProviderRegistry();
+const agents = () => registryAgentDefinitions(registryStore);
 let linearProvider!: LinearProvider;
 let providerHost!: ProviderHost;
 {
   const orchestrationPath = join(dataDir, "orchestration.json");
-  sharedAgents = new SharedAgentCatalog(
-    database,
-    store,
-    orchestrationPath,
-    builtinRuntimes.defaultId,
-  );
+  registryStore = new SqliteRegistryRepository(database, builtinRuntimes);
+  registryStore.ensureDefaultAgent();
   profileStore = new SqliteProfileRepository(database);
   // The file only seeds the first start (ADR 0023): afterwards the saved settings are the truth.
   const seedFile = await readFile(orchestrationPath, "utf8").then(
@@ -135,18 +134,16 @@ let providerHost!: ProviderHost;
       ? undefined
       : orchestrationConfigSchema.parse({
           ...JSON.parse(seedFile),
-          agents: sharedAgents.definitions(),
+          agents: agents(),
         }),
-    () => sharedAgents!.definitions(),
+    agents,
     () => ({ profiles: profileStore.listProfiles(), intakeRules: profileStore.listRules() }),
   );
   const settings = configuration.startup();
   ensureGeneralTeam(profileStore, settings.environments);
-  sharedAgents.profiles = () => profileStore.listProfiles();
   {
     taskPlans = new SqliteTaskRepository(database);
     approvalStore = new SqliteApprovalRepository(database);
-    registryStore = new SqliteRegistryRepository(database, builtinRuntimes);
     requirementStore = new SqliteRequirementRepository(
       database,
       () => "req-" + randomUUID().slice(0, 8),
@@ -465,7 +462,7 @@ let providerHost!: ProviderHost;
         }),
         publishers,
         new KnowledgeInstructions(
-          new RegistryInstructions(sharedAgents!, registryStore),
+          new RegistryInstructions(registryStore),
           knowledge,
           stores.works,
           execution,
@@ -512,7 +509,6 @@ let providerHost!: ProviderHost;
     resources,
     settings.execution.enabled ? scheduler : undefined,
     configuration,
-    sharedAgents,
   );
 }
 const work = new UnifiedWorkService(
@@ -548,7 +544,6 @@ if (
   throw new Error("Invalid OVERLORD_EXECUTION_PORT");
 const oidc = oidcFromEnv(process.env);
 const { server, executionServer, close } = createOverlordServer(
-  store,
   {
     apiToken: process.env.OVERLORD_API_TOKEN ?? "",
     ...(oidc ? { oidc } : {}),
@@ -565,7 +560,12 @@ const { server, executionServer, close } = createOverlordServer(
       close: async () => {},
     },
     { protectedRouter: profilesHttp(profileStore), close: async () => {} },
-    { protectedRouter: registryHttp(registryStore, builtinRuntimes), close: async () => {} },
+    {
+      protectedRouter: registryHttp(registryStore, builtinRuntimes, undefined, () =>
+        profileStore.listProfiles(),
+      ),
+      close: async () => {},
+    },
     {
       protectedRouter: routingHttp(configuration, stores, scheduler, backendCatalog),
       health: () => ({
@@ -587,11 +587,11 @@ const { server, executionServer, close } = createOverlordServer(
       environment: (id) =>
         configuration.peek().environments.find((entry) => entry.id === id) ?? null,
       agents: () =>
-        store.listAgents().map((agent) => ({
+        agents().map((agent) => ({
           id: agent.id,
-          name: agent.name,
-          enabled: agent.enabled,
-          provider: agent.agentSelection?.provider ?? builtinRuntimes.defaultId,
+          name: agent.name ?? agent.id,
+          enabled: agent.enabled !== false,
+          provider: agent.runtime,
         })),
       execution: () => configuration.peek().execution,
       runtimes: builtinRuntimes,

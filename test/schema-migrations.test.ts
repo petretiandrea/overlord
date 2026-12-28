@@ -5,10 +5,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import Database from "better-sqlite3";
-import { AgentStore } from "@overlord/core";
+import { SqliteRegistryRepository } from "@overlord/core/adapters/sqlite-registry";
 import { migrate, type Migration } from "@overlord/core/adapters/sqlite-migrations";
 import { EXECUTION_MIGRATIONS } from "@overlord/core/adapters/sqlite-schema";
 import { validateProfile } from "@overlord/core/domain";
+import { builtinRuntimes } from "../src/runtimes.js";
 import { SqliteTaskRepository } from "@overlord/core/adapters/sqlite-tasks";
 import { LinearStore } from "@overlord/linear";
 
@@ -56,10 +57,10 @@ test("an unversioned execution database is upgraded without losing data", async 
   const before = inspect(path);
   assert.equal(before.version, 0);
 
-  const agents = onDatabase(path, (db) => new AgentStore(db));
+  const agents = onDatabase(path, (db) => new SqliteRegistryRepository(db, builtinRuntimes));
   const executions = openStores(path);
   const plans = onDatabase(path, (db) => new SqliteTaskRepository(db));
-  assert.equal(agents.getAgent("default")?.name, "Mine");
+  assert.equal(agents.get("agent", "default")?.name, "Mine");
   assert.deepEqual(executions.works.getWork("w1"), work);
   assert.deepEqual(executions.works.listWorks(["open"]), [work]);
   // The output moved to its own table and still comes back with the execution.
@@ -77,13 +78,13 @@ test("an unversioned execution database is upgraded without losing data", async 
   plans.close();
 
   const after = inspect(path);
-  assert.equal(after.version, 3);
+  assert.equal(after.version, 4);
   assert.deepEqual(
     before.objects.filter((name) => !after.objects.includes(name)),
     [],
   );
   const fresh = join(directory, "fresh.db");
-  onDatabase(fresh, (db) => new AgentStore(db)).close();
+  onDatabase(fresh, (db) => new SqliteRegistryRepository(db, builtinRuntimes)).close();
   assert.deepEqual(inspect(fresh), inspect(path));
 });
 

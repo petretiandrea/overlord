@@ -18,7 +18,6 @@ import {
   sourceKey,
   type GithubFiles,
 } from "../src/skill-sources.js";
-import { fixture } from "./fixtures/engine.js";
 
 const COMMIT = "a".repeat(40);
 const skillMd = (name: string, description: string, body: string) =>
@@ -249,12 +248,11 @@ test("the real fetcher reads two fixed GitHub hosts, never follows redirects and
 });
 
 test("the admin API saves sources, shows the catalog and installs drafts", async () => {
-  const f = await fixture();
   const registry = onDatabase(
     join(mkdtempSync(join(tmpdir(), "overlord-ss-")), "r.db"),
     (db) => new SqliteRegistryRepository(db, builtinRuntimes),
   );
-  const server = createOverlordServer(f.store, { apiToken: "t" }, [
+  const server = createOverlordServer({ apiToken: "t" }, [
     {
       protectedRouter: registryHttp(registry, builtinRuntimes, fakeGithub(marketplaceRepo)),
       close: async () => {},

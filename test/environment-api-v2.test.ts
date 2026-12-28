@@ -5,7 +5,6 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { randomUUID } from "node:crypto";
-import { AgentStore } from "@overlord/core";
 import { IngestEvent, EnvironmentService } from "@overlord/core/application";
 import { createOrchestrationIntegration } from "../src/orchestration.js";
 import { DatabaseConfigurationStore } from "../src/orchestration-config-store.js";
@@ -17,7 +16,6 @@ import { FakeBackend, FakeWorkspaces } from "./fixtures/environments.js";
 test("phase 2 API authenticates allocations/releases, exposes durable resources, and keeps agent execution disabled", async () => {
   const directory = await mkdtemp(join(tmpdir(), "overlord-environment-api-"));
   const database = join(directory, "state.db");
-  const store = onDatabase(database, (db) => new AgentStore(db));
   const repository = openStores(database);
   const resources = new EnvironmentService(
     repository,
@@ -43,7 +41,7 @@ test("phase 2 API authenticates allocations/releases, exposes durable resources,
     undefined,
     configuration,
   );
-  const app = createOverlordServer(store, { apiToken: "admin" }, [extension]);
+  const app = createOverlordServer({ apiToken: "admin" }, [extension]);
   try {
     await new Promise<void>((resolve) => app.server.listen(0, "127.0.0.1", resolve));
     const address = app.server.address();
@@ -156,7 +154,6 @@ test("phase 2 API authenticates allocations/releases, exposes durable resources,
     await app.close();
     configuration.close();
     repository.close();
-    store.close();
     await rm(directory, { recursive: true, force: true });
   }
 });

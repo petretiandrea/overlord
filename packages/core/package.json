@@ -84,10 +84,6 @@
       "types": "./dist/adapters/directory-workspaces.d.ts",
       "default": "./dist/adapters/directory-workspaces.js"
     },
-    "./adapters/shared-agents": {
-      "types": "./dist/adapters/shared-agents.d.ts",
-      "default": "./dist/adapters/shared-agents.js"
-    },
     "./adapters/workspace-registry": {
       "types": "./dist/adapters/workspace-registry.d.ts",
       "default": "./dist/adapters/workspace-registry.js"

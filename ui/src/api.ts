@@ -1,16 +1,3 @@
-export interface AgentDefinition {
-  id: string;
-  name: string;
-  instructions: string;
-  agentSelection: { provider: string; model?: string; effort?: string } | null;
-  enabled: boolean;
-  skills?: string[];
-  orchestrationProfileCount?: number;
-  orchestrationWorkCount?: number;
-  createdAt: string;
-  updatedAt: string;
-}
-
 /** What `GET /backends` says about a registered backend (ADR 0007). */
 export interface BackendInfo {
   key: string;

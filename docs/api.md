@@ -73,6 +73,18 @@ A skill is text that an agent reads, so an imported one is never active until so
 A skill assigned to an agent reaches it as an on-demand skill with the files next to it, not pasted into its
 instructions.
 
+## Agents
+
+The registry is the only agent catalog ([ADR 0030](adr/0030-catalogo-agenti-unico.md)).
+
+- `GET /registry/agents`: every version, plus `usage` per id (`profiles`, `works`).
+- `POST /registry/agents` `{ name, role, runtime, instructions?, model?, effort?, settings?, skills?, enabled? }`: a
+  new agent, active at once.
+- `PUT /registry/agents/:id`, same body: publishes the next version (none when nothing changed). With
+  `enabled: false` the agent is disabled.
+- `DELETE /registry/agents/:id`: only an agent that no Profile, Work or Task names; otherwise 409.
+- Files (`POST /registry/import`, `GET /registry/agents/:id/export`) still create drafts to activate.
+
 ## Agent engines
 
 The registered runtimes (ADR 0028) and their logins, with the admin token.
@@ -85,7 +97,7 @@ The registered runtimes (ADR 0028) and their logins, with the admin token.
   never returned.
 - `POST /runtimes/:id/login`, `GET /runtime-login`, `DELETE /runtime-login`: device-code logins, one at a time.
 
-An agent's `agentSelection` is `{ provider, ...settings }`, validated against the runtime's declared settings.
+An agent's `runtime`, `model` and `effort` are validated against the runtime's declared settings.
 
 ## Knowledge and playbooks
 
@@ -125,12 +137,12 @@ Every channel, webhook and schedule is routed by [Intake rules](adr/0017-profilo
 Linear. Without a matching rule nothing starts: the request is listed under Intake rules, from where it can be
 reprocessed.
 
-| Source        | `integrationId`                        | Attributes a rule can match              | Resource (one Work each)             |
-| ------------- | ---------------------------------------- | ---------------------------------------- | ------------------------------------ |
-| GitHub issue  | `github`                                 | `repository` (lower-cased `owner/name`)    | the issue                            |
-| Slack mention | `slack`                                  | `channel` (channel id)                    | the thread                           |
-| Webhook       | `webhook:<id>`, or `webhook` for all     | `source`, `event` (when `eventPath` is set) | `resourcePath`, else each delivery   |
-| Schedule      | `schedule:<id>`, or `schedule` for all   | `schedule`                                 | each run                             |
+| Source        | `integrationId`                        | Attributes a rule can match                 | Resource (one Work each)           |
+| ------------- | -------------------------------------- | ------------------------------------------- | ---------------------------------- |
+| GitHub issue  | `github`                               | `repository` (lower-cased `owner/name`)     | the issue                          |
+| Slack mention | `slack`                                | `channel` (channel id)                      | the thread                         |
+| Webhook       | `webhook:<id>`, or `webhook` for all   | `source`, `event` (when `eventPath` is set) | `resourcePath`, else each delivery |
+| Schedule      | `schedule:<id>`, or `schedule` for all | `schedule`                                  | each run                           |
 
 `trigger` (`github.issue`, `slack.mention`, `webhook`, `schedule`) is an attribute of all of them.
 `POST /work` uses no rule: it names the Team (`profileId`), agent and environment itself.

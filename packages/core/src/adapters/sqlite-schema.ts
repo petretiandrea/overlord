@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import type { Migration } from "./sqlite-migrations.js";
 
 /**
@@ -270,5 +271,129 @@ const channelRouting: Migration = (db) => {
   );
 };
 
+/**
+ * Version 4: the registry becomes the only agent catalog (ADR 0030). Every console agent and each version a Work
+ * pinned becomes a registry version, and those Works are pointed at it. Version numbers are kept, unless the
+ * registry already has the id: then they follow its versions. An agent that selected no engine stores none.
+ * The old tables are left as they are and no longer read.
+ */
+const agentRegistry: Migration = (db) => {
+  type Definition = {
+    name?: string;
+    runtime: string;
+    capabilities: string[];
+    settings?: Record<string, string>;
+    skills?: string[];
+  };
+  type Profile = {
+    id: string;
+    name: string;
+    instructions?: string;
+    enabled?: boolean;
+    skills?: string[];
+    agentSelection?: Record<string, string> | null;
+  };
+  const profiles = new Map(
+    (db.prepare("SELECT record FROM agent_profiles").pluck().all() as string[])
+      .map((record) => JSON.parse(record) as Profile)
+      .map((profile) => [profile.id, profile]),
+  );
+  const ids = new Set([
+    ...profiles.keys(),
+    ...(db
+      .prepare("SELECT DISTINCT agent_id FROM shared_agent_versions")
+      .pluck()
+      .all() as string[]),
+  ]);
+  const insert = db.prepare(
+    "INSERT INTO registry_entities(kind,id,version,state,record) VALUES ('agent',?,?,?,?)",
+  );
+  const offsets = new Map<string, number>();
+  for (const id of ids) {
+    const offset = db
+      .prepare("SELECT COALESCE(MAX(version),0) FROM registry_entities WHERE kind='agent' AND id=?")
+      .pluck()
+      .get(id) as number;
+    offsets.set(id, offset);
+    const released = db
+      .prepare(
+        "SELECT version,definition,instructions FROM shared_agent_versions WHERE agent_id=? ORDER BY version",
+      )
+      .all(id) as { version: number; definition: string; instructions: string }[];
+    /** Model and effort are fields of a registry agent; any other declared setting stays a setting. */
+    const fields = ({ model, effort, ...others }: Record<string, string>) => {
+      const set = Object.fromEntries(Object.entries(others).filter(([, value]) => value));
+      return {
+        ...(model && { model }),
+        ...(effort && { effort }),
+        ...(Object.keys(set).length && { settings: set }),
+      };
+    };
+    const content = (definition: Definition, instructions: string) => ({
+      kind: "agent",
+      id,
+      name: definition.name ?? id,
+      role: "general",
+      runtime: definition.runtime,
+      ...fields(definition.settings ?? {}),
+      instructions,
+      capabilities: definition.capabilities,
+      skills: (definition.skills ?? []).map((skill) => ({ id: skill, version: "latest" })),
+      tools: [],
+    });
+    const versions = released.map((row) => ({
+      version: offset + row.version,
+      ...content(JSON.parse(row.definition) as Definition, row.instructions),
+    }));
+    const profile = profiles.get(id);
+    if (profile) {
+      const { provider, ...settings } = profile.agentSelection ?? {};
+      const last = versions.at(-1);
+      const current = content(
+        {
+          name: profile.name,
+          runtime: provider ?? last?.runtime ?? "",
+          capabilities: ["terminal", "filesystem", "git"],
+          settings,
+          skills: profile.skills,
+        },
+        profile.instructions ?? "",
+      );
+      // An edit no Work has read yet has no released version: it becomes the next one.
+      if (!last || !isDeepStrictEqual({ ...last, version: 0 }, { version: 0, ...current }))
+        versions.push({ version: (last?.version ?? offset) + 1, ...current });
+    }
+    // Only the newest version of an enabled agent is assignable; a disabled or removed agent has none.
+    const active = profile && (profile.enabled ?? true) ? versions.at(-1)?.version : undefined;
+    for (const entity of versions) {
+      const state = entity.version === active ? "active" : "retired";
+      insert.run(id, entity.version, state, JSON.stringify({ ...entity, state }));
+    }
+  }
+  const read = db.prepare("SELECT snapshot FROM orchestration_works WHERE id=?").pluck();
+  const write = db.prepare("UPDATE orchestration_works SET snapshot=? WHERE id=?");
+  for (const workId of db.prepare("SELECT id FROM orchestration_works").pluck().all() as string[]) {
+    const work = JSON.parse(read.get(workId) as string) as {
+      route?: {
+        agent?: { id: string; version: number; instructionsRef: string; skills?: string[] };
+      };
+    };
+    const agent = work.route?.agent;
+    if (!agent?.instructionsRef?.startsWith("catalog:")) continue;
+    const offset = offsets.get(agent.id);
+    // A reference no released version backs was already refused at run time: leave it as it is.
+    if (offset === undefined) continue;
+    agent.version += offset;
+    agent.instructionsRef = `registry:${encodeURIComponent(agent.id)}:${agent.version}`;
+    delete agent.skills;
+    write.run(JSON.stringify(work), workId);
+  }
+};
+
 /** Schema of `execution.db`, shared by every store that opens it. */
-export const EXECUTION_MIGRATIONS: readonly Migration[] = [baseline, liveQueries, channelRouting];
+export const EXECUTION_MIGRATIONS: readonly Migration[] = [
+  baseline,
+  liveQueries,
+  channelRouting,
+  agentRegistry,
+];

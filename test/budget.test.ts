@@ -18,7 +18,7 @@ test("budget math sums usage and names the exceeded limit", () => {
 
 test("usage is recorded per execution and the budget stops the next turn", async () => {
   const f = await fixture({ budget: { maxTokens: 1000 } });
-  const server = createOverlordServer(f.store, { apiToken: "t" }, [
+  const server = createOverlordServer({ apiToken: "t" }, [
     { protectedRouter: unifiedWorkHttp(f.service, f.resources), close: async () => {} },
   ]);
   await new Promise<void>((resolve) => server.server.listen(0, "127.0.0.1", resolve));

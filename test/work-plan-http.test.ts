@@ -43,7 +43,7 @@ test("the plan of a Work says whether its current revision still waits for the o
       },
     ],
   };
-  const server = createOverlordServer(f.store, { apiToken: "t" }, [
+  const server = createOverlordServer({ apiToken: "t" }, [
     {
       protectedRouter: workPlanHttp({
         work: (id) => f.repository.works.getWork(id) ?? undefined,
@@ -117,7 +117,7 @@ test("the plan view says when the requirements wait for the owner", async () => 
     (db) => new SqliteApprovalRepository(db),
   );
   const requirements = [{ id: "r1", text: "Login works", status: "open" }] as never[];
-  const server = createOverlordServer(f.store, { apiToken: "t" }, [
+  const server = createOverlordServer({ apiToken: "t" }, [
     {
       protectedRouter: workPlanHttp({
         work: (id) => f.repository.works.getWork(id) ?? undefined,
@@ -207,7 +207,7 @@ test("the owner edits, waives and reopens a requirement; the agent's evidence ru
     (db) => new SqliteRequirementRepository(db, () => "r1"),
   );
   const flagged: string[] = [];
-  const server = createOverlordServer(f.store, { apiToken: "t" }, [
+  const server = createOverlordServer({ apiToken: "t" }, [
     {
       protectedRouter: workPlanHttp({
         work: (id) => f.repository.works.getWork(id) ?? undefined,
@@ -283,7 +283,7 @@ test("the owner edits, waives and reopens a requirement; the agent's evidence ru
 test("retrying a Task goes through the scheduler and its refusals become 404 and 409", async () => {
   const f = await fixture();
   const calls: string[] = [];
-  const server = createOverlordServer(f.store, { apiToken: "t" }, [
+  const server = createOverlordServer({ apiToken: "t" }, [
     {
       protectedRouter: workPlanHttp({
         work: (id) => f.repository.works.getWork(id) ?? undefined,
@@ -400,7 +400,7 @@ test("GET /board lists every Work with what waits for the owner", async () => {
       },
     ],
   };
-  const server = createOverlordServer(f.store, { apiToken: "t" }, [
+  const server = createOverlordServer({ apiToken: "t" }, [
     {
       protectedRouter: workPlanHttp({
         work: (id) => f.repository.works.getWork(id) ?? undefined,
