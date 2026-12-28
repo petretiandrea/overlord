@@ -67,6 +67,17 @@ http://{{ include "overlord.controllerName" . }}.{{ .Release.Namespace }}.svc:{{
 {{- if or (lt (int .Values.maxConcurrent) 1) (gt (int .Values.maxConcurrent) 32) -}}
 {{- fail "maxConcurrent must be between 1 and 32" -}}
 {{- end -}}
+{{- /* ADR 0029: the controller keeps coordination state in memory, so a second one must never run,
+not even for the overlap of a rolling update. The subchart would accept all three. */ -}}
+{{- if gt (int .Values.controller.deployment.replicas) 1 -}}
+{{- fail "controller.deployment.replicas must be 0 or 1: Overlord runs a single controller (ADR 0029)" -}}
+{{- end -}}
+{{- if (.Values.controller.autoscaling | default dict).enabled -}}
+{{- fail "controller.autoscaling.enabled must stay false: Overlord runs a single controller (ADR 0029)" -}}
+{{- end -}}
+{{- if ne (toString (.Values.controller.deployment.strategy | default dict).type) "Recreate" -}}
+{{- fail "controller.deployment.strategy.type must be Recreate: a rolling update would run two controllers at once (ADR 0029)" -}}
+{{- end -}}
 {{- $_ := include "overlord.drainSeconds" . -}}
 {{- /* lookup is empty under `helm template` and when the API is unreachable: the check is skipped then. */ -}}
 {{- $classes := lookup "storage.k8s.io/v1" "StorageClass" "" "" -}}
