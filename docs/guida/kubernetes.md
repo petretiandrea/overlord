@@ -210,7 +210,8 @@ with the default it would abandon the drain. The NOTES print the recommended val
 `kubectl -n overlord logs job/overlord-drain` shows what it did.
 
 The controller Pod carries `OVERLORD_RELEASE_REVISION`, so every `helm upgrade` replaces it and
-re-reads the ConfigMaps. The strategy is `Recreate`. Simply deleting the Pod also performs a drain
+re-reads the ConfigMaps. The strategy is `Recreate`, and the chart refuses a second controller (more than one
+replica, autoscaling, rolling updates): see [ADR 0029](../adr/0029-controller-singolo.md). Simply deleting the Pod also performs a drain
 (`preStop`, up to about 100 seconds, `terminationGracePeriodSeconds: 120`): the longest Works are
 interrupted. `helm upgrade` avoids this limit.
 

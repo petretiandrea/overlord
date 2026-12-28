@@ -585,3 +585,21 @@ test(
     assert.equal(burst.cpuLimit, "1");
   },
 );
+
+test("chart: there is never more than one controller (ADR 0029)", { skip: !hasHelm }, () => {
+  const template = (value: string) =>
+    spawnSync("helm", ["template", "o", "charts/overlord", "--set", value], { encoding: "utf8" });
+  for (const [value, message] of [
+    ["controller.deployment.replicas=2", /replicas must be 0 or 1/],
+    ["controller.autoscaling.enabled=true", /autoscaling\.enabled must stay false/],
+    ["controller.deployment.strategy.type=RollingUpdate", /strategy\.type must be Recreate/],
+    ["controller.deployment.strategy=null", /strategy\.type must be Recreate/],
+  ] as const) {
+    const result = template(value);
+    assert.notEqual(result.status, 0, value);
+    assert.match(result.stderr, message, value);
+  }
+  // Stopping the controller (maintenance, restore) stays possible.
+  const stopped = template("controller.deployment.replicas=0");
+  assert.equal(stopped.status, 0, stopped.stderr);
+});
