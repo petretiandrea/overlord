@@ -39,6 +39,10 @@ export function createOrchestrationIntegration(
   const retentionEnabled = () =>
     (configurationStore?.retention?.() ?? settings.workspaceRetention).enabled;
   const protectedRouter = express.Router();
+  const executionEnabled = () => Boolean(scheduler) && scheduler!.config.enabled !== false;
+  // Switched off, execution still owns the allocations of what it has not finished.
+  const schedulerOwnsAllocations = () =>
+    Boolean(scheduler) && (executionEnabled() || scheduler!.activeJobs() > 0);
   const refreshConfiguration = async () => {
     if (configurationStore) {
       settings = await configurationStore.load();
@@ -54,7 +58,7 @@ export function createOrchestrationIntegration(
   protectedRouter.get("/orchestration/status", (_request, response) => {
     response.json({
       phase: 4,
-      executionEnabled: Boolean(scheduler),
+      executionEnabled: executionEnabled(),
       environmentManagementEnabled: Boolean(resources),
       ...(scheduler ? { scheduler: scheduler.status() } : {}),
     });
@@ -165,7 +169,7 @@ export function createOrchestrationIntegration(
     response.json({ freed: true });
   });
   protectedRouter.post("/orchestration/works/:id/allocations", async (request, response, next) => {
-    if (scheduler) {
+    if (schedulerOwnsAllocations()) {
       response.status(409).json({ error: "Scheduler owns execution allocations" });
       return;
     }
@@ -205,7 +209,7 @@ export function createOrchestrationIntegration(
   protectedRouter.post(
     "/orchestration/allocations/:executionId/release",
     async (request, response, next) => {
-      if (scheduler) {
+      if (schedulerOwnsAllocations()) {
         response.status(409).json({ error: "Scheduler owns execution allocations" });
         return;
       }

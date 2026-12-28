@@ -53,9 +53,11 @@ distinct from the admin API token. Git author and committer use the GitHub App b
 managed push rejects new commits with a different identity.
 
 Console changes persist in the database. Permissions, budgets, limits, network access, outbound integrations,
-folder retention and automations apply without a restart. "Run Works", backends and remote machines are saved and
-applied after a restart (the console offers it, and refuses while a Work runs). To pause, turn off "Run Works" in
-Settings → Limits and backends and restart, or drain the engine (`POST /engine/drain`) at once.
+folder retention, automations, "Run Works" and remote machines apply without a restart. Only switching the local
+Docker or Kubernetes backend on or off waits for one (the console offers it, and refuses while a Work runs). To
+pause, turn off "Run Works" in Settings → Limits and backends, or drain the engine (`POST /engine/drain`).
+A remote machine can be saved only when the controller already has its key variables, and removed only when nothing
+of it is left: no execution, environment or workspace.
 
 Optional secrets of configured adapters can be defined in .env.orchestration,
 a file ignored by Git. After changing variables, recreate the controller.
