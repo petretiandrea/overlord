@@ -23,6 +23,7 @@ import {
 export const liveExecutionKeys = [
   "allowedActions",
   "allowedCredentials",
+  "allowNetworkEgress",
   "github",
   "maxFollowUps",
   "feedbackOwners",
@@ -50,14 +51,9 @@ export type EditableSection = (typeof editableSections)[number];
 
 /**
  * Sections that are built once at start: a change is saved at once and applied after a restart.
- * `environmentManagement` is not one of them: nothing uses it beyond validating a write.
+ * The other sections are read while running; `environmentManagement` is only used to validate a write.
  */
-const startupSections = [
-  "workspaceRetention",
-  "backends",
-  "sshBackends",
-  "outboundIntegrations",
-] as const;
+const startupSections = ["backends", "sshBackends"] as const;
 
 /** Settings without the live `execution` keys: what a routing change may never touch. */
 const frozen = (settings: OrchestrationSettings) => ({
@@ -71,6 +67,8 @@ const frozen = (settings: OrchestrationSettings) => ({
 
 export interface ConfigurationStore {
   load(): Promise<OrchestrationSettings>;
+  /** Workspace retention in force: read at each use. */
+  retention?(): OrchestrationSettings["workspaceRetention"];
   updateRouting?(
     change: (settings: OrchestrationSettings) => void,
     expectedRevision: number,
@@ -104,6 +102,7 @@ type Routes = () => { profiles: Profile[]; intakeRules: IntakeRule[] };
 export class DatabaseConfigurationStore implements ConfigurationStore {
   private current!: OrchestrationSettings;
   private effective!: ExecutionSettings;
+  private readonly listeners: (() => void)[] = [];
   private readonly started: OrchestrationSettings;
 
   private constructor(
@@ -155,6 +154,13 @@ export class DatabaseConfigurationStore implements ConfigurationStore {
    */
   execution(): ExecutionSettings {
     return this.effective;
+  }
+  retention() {
+    return this.current.workspaceRetention;
+  }
+  /** Called after each saved change, for what has to be rebuilt rather than read at each use. */
+  onSave(listener: () => void) {
+    this.listeners.push(listener);
   }
   peek() {
     return structuredClone(this.current);
@@ -224,7 +230,9 @@ export class DatabaseConfigurationStore implements ConfigurationStore {
       ),
     );
     this.repository.apply(changes, { expectedRevision });
-    return this.adopt(this.read());
+    const saved = this.adopt(this.read());
+    this.listeners.forEach((listener) => listener());
+    return saved;
   }
 
   private adopt(settings: OrchestrationSettings) {

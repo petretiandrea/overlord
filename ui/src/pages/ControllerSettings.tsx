@@ -382,7 +382,8 @@ export function LimitsSettings() {
   const saveJson = (section: string, text: string) => {
     try {
       setProblem("");
-      void save(section, JSON.parse(text), "Saved. It applies after a restart.");
+      const applies = section === "sshBackends" ? "Saved. It applies after a restart." : "Saved.";
+      void save(section, JSON.parse(text), applies);
     } catch {
       setProblem("That is not valid JSON.");
     }
@@ -468,14 +469,8 @@ export function LimitsSettings() {
             className="button button-primary"
             disabled={busy}
             onClick={() => {
-              void save("workspaceRetention", retention, "Saved. It applies after a restart.")
-                .then(() =>
-                  save(
-                    "environmentManagement",
-                    { enabled: management },
-                    "Saved. It applies after a restart.",
-                  ),
-                )
+              void save("workspaceRetention", retention, "Saved.")
+                .then(() => save("environmentManagement", { enabled: management }, "Saved."))
                 .then(() => save("backends", backends, "Saved. It applies after a restart."));
             }}
           >

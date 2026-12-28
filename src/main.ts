@@ -111,6 +111,12 @@ const publishers = new Map<string, ExternalActionPublisher>();
 const linearStore = new LinearStore(join(dataDir, "state.db"));
 /** `execution` as in force now; `settings` below is what the controller started from. */
 const execution = () => configuration.execution();
+const allowNetworkEgress = () => execution().enabled && execution().allowNetworkEgress;
+/** Retention times as saved now, so a change applies to the next pass. */
+const retentionPolicy = () => {
+  const { archiveAfterMs, releaseAfterMs } = configuration.retention();
+  return new ArchiveClosedWorkspaces(archiveAfterMs, releaseAfterMs);
+};
 const providers = new ProviderRegistry();
 let linearProvider!: LinearProvider;
 let providerHost!: ProviderHost;
@@ -150,9 +156,9 @@ let providerHost!: ProviderHost;
       database,
       () => "req-" + randomUUID().slice(0, 8),
     );
-    linearProvider = new LinearProvider(dataDir, linearStore, settings.outboundIntegrations);
+    linearProvider = new LinearProvider(dataDir, linearStore);
     providers
-      .register(githubProvider(githubAuth, settings.outboundIntegrations))
+      .register(githubProvider(githubAuth))
       .register(linearProvider)
       .register(slackProvider())
       .register(webhookProvider())
@@ -179,7 +185,7 @@ let providerHost!: ProviderHost;
     const workspaceRoot = join(dataDir, "v2-workspaces");
     const owner = createHash("sha256").update(dataDir).digest("hex");
     const localDocker = new DockerExecutionBackend(owner, workspaceRoot, workerDocker, {
-      allowNetworkEgress: settings.execution.enabled && settings.execution.allowNetworkEgress,
+      allowNetworkEgress,
       sharedPathProbe: workerDocker
         ? (signal) => probeSharedPaths(dataDir, workerDocker, signal)
         : undefined,
@@ -254,7 +260,7 @@ let providerHost!: ProviderHost;
         transport.docker(remote.dockerSocket),
         {
           backendKey: remote.id,
-          allowNetworkEgress: settings.execution.enabled && settings.execution.allowNetworkEgress,
+          allowNetworkEgress,
           mountResolver: (workspace, signal) => workspaces.mountPath(workspace, signal),
         },
       );
@@ -306,10 +312,10 @@ let providerHost!: ProviderHost;
       undefined,
       undefined,
       undefined,
-      new ArchiveClosedWorkspaces(
-        settings.workspaceRetention.archiveAfterMs,
-        settings.workspaceRetention.releaseAfterMs,
-      ),
+      {
+        decide: (...args) => retentionPolicy().decide(...args),
+        release: (...args) => retentionPolicy().release(...args),
+      },
     );
     const checkouts = new GitCheckouts(
       (executionId, command, signal) => {
@@ -453,6 +459,10 @@ let providerHost!: ProviderHost;
         }
       };
       await providers.registerPublishers(providerHost);
+      const applyOutbound = () =>
+        providers.applyOutbound(providerHost, configuration.peek().outboundIntegrations);
+      applyOutbound();
+      configuration.onSave(applyOutbound);
       scheduler = new ExecutionScheduler(
         stores,
         resources,
