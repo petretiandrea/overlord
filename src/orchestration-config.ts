@@ -1,7 +1,6 @@
 import { z } from "zod";
 import { parseCron } from "./schedules.js";
-import type { IntakeRule, Profile } from "@overlord/core/domain";
-import { defaultExecutionConfig } from "@overlord/core/domain";
+import { defaultExecutionConfig, readStoredProfile, type Profile } from "@overlord/core/domain";
 
 const id = z.string().trim().min(1);
 const replyTarget = z.discriminatedUnion("provider", [
@@ -141,67 +140,160 @@ const blueprintSchema = z.strictObject({
 const version = z.number().int().positive();
 const strings = z.record(z.string().min(1), z.string());
 
-export const orchestrationConfigSchema = z
-  .strictObject({
-    version: z.literal(1),
-    revision: z.number().int().positive().default(1),
-    integrations: z.array(
-      z.strictObject({
-        id,
-        provider: id,
-        eventTypes: z.array(id).min(1),
-        createWorkOn: z.array(id),
-        answerInPlace: z.boolean().optional(),
-      }),
-    ),
-    agents: z
-      .array(
+/**
+ * A Profile as a section of the settings. The rules are the domain's; a record saved by an older release is
+ * read without what has since been refused, so that it cannot stop the controller from starting.
+ */
+const profileSchema = z.unknown().transform((input, context): Profile => {
+  try {
+    return readStoredProfile(input);
+  } catch (error) {
+    context.addIssue({ code: "custom", message: (error as Error).message });
+    return z.NEVER;
+  }
+});
+/** What the admin API accepts for an Intake rule; the store adds the version. */
+export const intakeRuleRequestSchema = z.strictObject({
+  id: z.string().min(1).max(100),
+  enabled: z.boolean(),
+  integrationId: z.string().min(1).max(200),
+  match: z.strictObject({
+    project: z.string().min(1).max(200).optional(),
+    team: z.string().min(1).max(200).optional(),
+    attributes: z.record(z.string(), z.string()).optional(),
+  }),
+  priority: z.number().int().min(-1000).max(1000),
+  profileId: z.string().min(1).max(100),
+  repositoryHints: z.array(z.string().min(1).max(200)).max(50).optional(),
+});
+const intakeRuleSchema = intakeRuleRequestSchema.extend({ version });
+
+/** Refuses two entries of a list with the same id, pointing at the second one unless `path` says otherwise. */
+const uniqueById = <T extends z.ZodType<{ id: string }[]>>(
+  schema: T,
+  message = "Duplicate ID",
+  path?: PropertyKey[],
+) =>
+  schema.superRefine((items, context) => {
+    const seen = new Set<string>();
+    items.forEach((item, index) => {
+      if (seen.has(item.id))
+        context.addIssue({ code: "custom", path: path ?? [index, "id"], message });
+      seen.add(item.id);
+    });
+  });
+
+interface SettingsSection {
+  schema: z.ZodType;
+  /** True when the section is read only as the controller starts, so a change waits for a restart. */
+  restart: boolean;
+  /** Which console pages may change it: `/settings` or the routing pages. Without it, neither. */
+  editedBy?: "settings" | "routing";
+}
+
+/**
+ * Every section of the controller settings (ADR 0023). The settings schema, what each console page may
+ * change and the "pending restart" list all come from here.
+ */
+export const settingsSections = {
+  integrations: {
+    restart: false,
+    editedBy: "routing",
+    schema: uniqueById(
+      z.array(
         z.strictObject({
           id,
-          name: id.max(100).optional(),
-          enabled: z.boolean().optional(),
-          version,
-          runtime: id,
-          instructionsRef: id,
-          capabilities: z.array(id),
-          settings: strings.optional(),
+          provider: id,
+          eventTypes: z.array(id).min(1),
+          createWorkOn: z.array(id),
+          answerInPlace: z.boolean().optional(),
         }),
-      )
-      .default([]),
-    workspaces: z.array(
-      z.strictObject({
-        id,
-        version,
-        isolation: z.literal("per_work"),
-        provider: id.optional(),
-      }),
+      ),
     ),
-    environments: z.array(
-      z.strictObject({
-        id,
-        version,
-        backend: id,
-        capabilities: z.array(id),
-        configuration: strings,
-        blueprint: blueprintSchema.optional(),
-        network: z.enum(["isolated", "egress"]).optional(),
-      }),
+  },
+  agents: {
+    restart: false,
+    schema: uniqueById(
+      z
+        .array(
+          z.strictObject({
+            id,
+            name: id.max(100).optional(),
+            enabled: z.boolean().optional(),
+            version,
+            runtime: id,
+            instructionsRef: id,
+            capabilities: z.array(id),
+            settings: strings.optional(),
+          }),
+        )
+        .default([]),
     ),
-    /** Loaded from the Profile store on every read and never written to this file. */
-    profiles: z.array(z.custom<Profile>()).default([]),
-    intakeRules: z.array(z.custom<IntakeRule>()).default([]),
-    environmentManagement: z
-      .strictObject({ enabled: z.boolean().default(false) })
-      .default({ enabled: false }),
-    workspaceRetention: z
+  },
+  workspaces: {
+    restart: false,
+    editedBy: "routing",
+    schema: uniqueById(
+      z.array(
+        z.strictObject({
+          id,
+          version,
+          isolation: z.literal("per_work"),
+          provider: id.optional(),
+        }),
+      ),
+    ),
+  },
+  environments: {
+    restart: false,
+    editedBy: "routing",
+    schema: uniqueById(
+      z.array(
+        z.strictObject({
+          id,
+          version,
+          backend: id,
+          capabilities: z.array(id),
+          configuration: strings,
+          blueprint: blueprintSchema.optional(),
+          network: z.enum(["isolated", "egress"]).optional(),
+        }),
+      ),
+    ),
+  },
+  /** Owned by the Profile store: read from it on every load and never saved with the settings. */
+  profiles: {
+    restart: false,
+    editedBy: "routing",
+    schema: z.array(profileSchema).default([]),
+  },
+  /** Owned by the Profile store, like `profiles`. */
+  intakeRules: {
+    restart: false,
+    editedBy: "routing",
+    schema: z.array(intakeRuleSchema).default([]),
+  },
+  environmentManagement: {
+    restart: false,
+    editedBy: "settings",
+    schema: z.strictObject({ enabled: z.boolean().default(false) }).default({ enabled: false }),
+  },
+  workspaceRetention: {
+    restart: false,
+    editedBy: "settings",
+    schema: z
       .strictObject({
         enabled: z.boolean().default(false),
         archiveAfterMs: z.number().int().nonnegative().max(31536000000).default(172800000),
         releaseAfterMs: z.number().int().nonnegative().max(31536000000).default(604800000),
       })
       .default({ enabled: false, archiveAfterMs: 172800000, releaseAfterMs: 604800000 }),
-    /** The local backends; one switched off is not registered, so it is never inventoried or used. */
-    backends: z
+  },
+  /** The local backends; one switched off is not registered, so it is never inventoried or used. */
+  backends: {
+    restart: true,
+    editedBy: "settings",
+    schema: z
       .strictObject({
         docker: z.strictObject({ enabled: z.boolean().default(true) }).default({ enabled: true }),
         kubernetes: z
@@ -209,26 +301,38 @@ export const orchestrationConfigSchema = z
           .default({ enabled: true }),
       })
       .default({ docker: { enabled: true }, kubernetes: { enabled: true } }),
-    sshBackends: z
-      .array(
-        z.strictObject({
-          id: z
-            .string()
-            .regex(/^[A-Za-z][A-Za-z0-9_-]{0,63}$/)
-            .refine((value) => value !== "docker" && value !== "git", "Reserved adapter key"),
-          destination: z.string().regex(/^[A-Za-z0-9_.-]+@[A-Za-z0-9_.-]+$/),
-          port: z.number().int().min(1).max(65535).default(22),
-          identityFileEnv: z.string().regex(/^[A-Z][A-Z0-9_]+$/),
-          knownHostsFileEnv: z.string().regex(/^[A-Z][A-Z0-9_]+$/),
-          workspaceRoot: z.string().regex(/^\/[A-Za-z0-9_./-]+$/),
-          dockerSocket: z
-            .string()
-            .regex(/^unix:\/\/\/[A-Za-z0-9_./-]+\.sock$/)
-            .default("unix:///var/run/docker.sock"),
-        }),
-      )
-      .default([]),
-    execution: z
+  },
+  sshBackends: {
+    restart: false,
+    editedBy: "settings",
+    schema: uniqueById(
+      z
+        .array(
+          z.strictObject({
+            id: z
+              .string()
+              .regex(/^[A-Za-z][A-Za-z0-9_-]{0,63}$/)
+              .refine((value) => value !== "docker" && value !== "git", "Reserved adapter key"),
+            destination: z.string().regex(/^[A-Za-z0-9_.-]+@[A-Za-z0-9_.-]+$/),
+            port: z.number().int().min(1).max(65535).default(22),
+            identityFileEnv: z.string().regex(/^[A-Z][A-Z0-9_]+$/),
+            knownHostsFileEnv: z.string().regex(/^[A-Z][A-Z0-9_]+$/),
+            workspaceRoot: z.string().regex(/^\/[A-Za-z0-9_./-]+$/),
+            dockerSocket: z
+              .string()
+              .regex(/^unix:\/\/\/[A-Za-z0-9_./-]+\.sock$/)
+              .default("unix:///var/run/docker.sock"),
+          }),
+        )
+        .default([]),
+      "Duplicate SSH backend key",
+      [],
+    ),
+  },
+  execution: {
+    restart: false,
+    editedBy: "settings",
+    schema: z
       .strictObject({
         enabled: z.boolean().default(false),
         maxConcurrent: z
@@ -295,49 +399,50 @@ export const orchestrationConfigSchema = z
         schedules: [],
         enabled: false,
       })),
-    outboundIntegrations: z
-      .array(
-        z.discriminatedUnion("provider", [
-          z.strictObject({
-            id,
-            provider: z.literal("linear"),
-            tokenEnv: z.string().regex(/^[A-Z][A-Z0-9_]+$/),
-          }),
-          z.strictObject({ id, provider: z.literal("github") }),
-        ]),
-      )
-      .default([]),
+  },
+  outboundIntegrations: {
+    restart: false,
+    editedBy: "settings",
+    schema: uniqueById(
+      z
+        .array(
+          z.discriminatedUnion("provider", [
+            z.strictObject({
+              id,
+              provider: z.literal("linear"),
+              tokenEnv: z.string().regex(/^[A-Z][A-Z0-9_]+$/),
+            }),
+            z.strictObject({ id, provider: z.literal("github") }),
+          ]),
+        )
+        .default([]),
+      "Duplicate outbound integration ID",
+      [],
+    ),
+  },
+} as const satisfies Record<string, SettingsSection>;
+
+export type SectionName = keyof typeof settingsSections;
+export const sectionNames = Object.keys(settingsSections) as SectionName[];
+
+const sectionShape = Object.fromEntries(
+  sectionNames.map((name) => [name, settingsSections[name].schema]),
+) as { [Name in SectionName]: (typeof settingsSections)[Name]["schema"] };
+
+export const orchestrationConfigSchema = z
+  .strictObject({
+    version: z.literal(1),
+    revision: z.number().int().positive().default(1),
+    ...sectionShape,
   })
+  /** Only the rules that involve more than one section; the others are in the section's schema. */
   .superRefine((config, context) => {
-    if (new Set(config.sshBackends.map((entry) => entry.id)).size !== config.sshBackends.length)
-      context.addIssue({
-        code: "custom",
-        path: ["sshBackends"],
-        message: "Duplicate SSH backend key",
-      });
     if (config.execution.enabled && !config.environmentManagement.enabled)
       context.addIssue({
         code: "custom",
         path: ["execution", "enabled"],
         message: "Execution requires environment management",
       });
-    if (
-      new Set(config.outboundIntegrations.map((entry) => entry.id)).size !==
-      config.outboundIntegrations.length
-    )
-      context.addIssue({
-        code: "custom",
-        path: ["outboundIntegrations"],
-        message: "Duplicate outbound integration ID",
-      });
-    for (const key of ["integrations", "agents", "workspaces", "environments"] as const) {
-      const seen = new Set<string>();
-      config[key].forEach((item, index) => {
-        if (seen.has(item.id))
-          context.addIssue({ code: "custom", path: [key, index, "id"], message: "Duplicate ID" });
-        seen.add(item.id);
-      });
-    }
     config.environments.forEach((environment, index) => {
       if (
         (environment.backend === "docker" && !config.backends.docker.enabled) ||

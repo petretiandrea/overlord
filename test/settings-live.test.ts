@@ -205,7 +205,8 @@ test("configured publishers follow the saved list and give back what they replac
     const registry = new ProviderRegistry().register(
       new LinearProvider("/unused", undefined as never),
     );
-    const apply = () => registry.applyOutbound(host, f.configuration.peek().outboundIntegrations);
+    const apply = () =>
+      registry.applyOutbound(host, f.configuration.current().outboundIntegrations);
     f.configuration.onSave(apply);
     const save = async (ids: string[]) => {
       const { revision } = await f.configuration.load();

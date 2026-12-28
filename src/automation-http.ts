@@ -6,7 +6,7 @@ import type { ProviderStatus } from "./providers.js";
 
 /**
  * Console API for what starts Work: channels, webhooks, schedules and the providers behind them.
- * Only these `execution` keys change live; everything else still needs a restart.
+ * These are the only `execution` keys a routing page may change.
  */
 export function automationHttp(
   configuration: DatabaseConfigurationStore,
