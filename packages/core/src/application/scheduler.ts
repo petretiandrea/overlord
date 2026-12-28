@@ -155,7 +155,7 @@ export class ExecutionScheduler {
   private readonly finalizing = new Set<string>();
   private readonly integrations = new Map<string, Promise<unknown>>();
   private lastError: string | null = null;
-  readonly config: ExecutionConfig;
+  private readonly configuration: () => ExecutionConfig;
   private readonly outboxDelivery: OutboxDelivery;
   constructor(
     private readonly stores: SchedulerStores,
@@ -164,7 +164,8 @@ export class ExecutionScheduler {
     private readonly publishers: ReadonlyMap<string, ExternalActionPublisher>,
     private readonly instructions: AgentInstructions,
     private readonly newId: () => string,
-    config: ExecutionConfig = { ...defaultExecutionConfig },
+    /** A function is read at each use, so saved changes apply while running; an object is copied once. */
+    config: ExecutionConfig | (() => ExecutionConfig) = defaultExecutionConfig,
     private readonly clock: () => number = Date.now,
     private readonly policies: SchedulerPolicies = {
       retry: new SafeInfrastructureRetry(),
@@ -179,18 +180,27 @@ export class ExecutionScheduler {
     private readonly tasks?: TaskExecution,
     private readonly failures: FailureLogger = createFailureLogger(),
   ) {
-    this.config = structuredClone(config);
+    if (typeof config === "function") this.configuration = config;
+    else {
+      const copy = structuredClone(config);
+      this.configuration = () => copy;
+    }
     this.outboxDelivery = new OutboxDelivery({
       stores: this.stores,
       resources: this.resources,
       publishers: this.publishers,
       policies: this.policies,
-      config: this.config,
+      config: this.configuration,
       clock: this.clock,
       newId: this.newId,
       shutdown: this.shutdown.signal,
       launch: (job) => this.launch(job),
     });
+  }
+
+  /** The execution settings in force now. */
+  get config(): ExecutionConfig {
+    return this.configuration();
   }
 
   status() {
@@ -943,6 +953,8 @@ export class ExecutionScheduler {
     owner: string,
     controller: AbortController,
   ): ReturnType<typeof setInterval> {
+    // Fixed for this run: a shorter lease saved now would expire before the next beat of this timer.
+    const { leaseMs } = this.config;
     return setInterval(
       () => {
         try {
@@ -953,7 +965,7 @@ export class ExecutionScheduler {
               execution.id,
               owner,
               this.clock(),
-              this.clock() + this.config.leaseMs,
+              this.clock() + leaseMs,
             )
           )
             controller.abort(new ExecutionFailure("infrastructure", "Execution lease lost"));
@@ -965,7 +977,7 @@ export class ExecutionScheduler {
           );
         }
       },
-      Math.max(100, Math.floor(this.config.leaseMs / 3)),
+      Math.max(100, Math.floor(leaseMs / 3)),
     );
   }
 

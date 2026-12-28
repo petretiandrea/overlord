@@ -25,11 +25,19 @@ agents already moved to versioned stores; the file kept the rest. That left two 
    environment variables: the settings hold only their names.
 3. **Every change is traced.** A write checks the revision the writer read, in one transaction, and adds a line to
    `settings_audit` (section, version, revision, before, after, time). The console shows it as the History tab.
-4. **Live or at restart, per key.** `allowedCredentials`, `allowedActions`, `github`, `maxFollowUps`, `feedbackOwners`,
-   `budget` and the automations are read each time they are used, so the next execution sees a change at once; running
-   executions keep the token they hold. Objects built at start (backends, `execution.enabled`, `maxConcurrent`,
-   `allowNetworkEgress`, timeouts, retention, remote machines) are saved at once and applied after a restart; the console
-   lists them as pending and offers a restart that is refused while any execution runs.
+4. **Live or at restart, per key.** Running components take `execution` from one provider, called at each use: it
+   gives the live keys as saved and the others as the controller started, and its result is never edited in place.
+   - Live: `allowedCredentials`, `allowedActions`, `github`, `budget`, `maxFollowUps`, `feedbackOwners`,
+     `maxConcurrent`, `leaseMs`, `runTimeoutMs`, `maxAttempts`, `retryBaseMs`, `contextMaxChars`, `detectToolchains`
+     and the automations. Revoking an action or a credential binds the next use, also inside a running execution,
+     which keeps the token it already holds. Nothing running is interrupted: a lower `maxConcurrent` only holds back
+     new starts, and `leaseMs` and `runTimeoutMs` stay as they were when the execution or delivery started.
+   - At restart, because an object is built from them once: `execution.enabled` (whether the scheduler is attached),
+     `execution.allowNetworkEgress` (given to the Docker and SSH backends), `backends` and `sshBackends` (the backend
+     registry), `outboundIntegrations` (the publishers) and `workspaceRetention` (the retention policy).
+     The console lists them as pending and offers a restart that is refused while any execution runs.
+   - `environmentManagement` is only used to validate a write, so it never waits for a restart.
+   - Environment variables and `kubernetes.json` are not settings: they are read when the process starts.
 5. **Two doors.** The routing pages (environments, workspaces, integrations, automations) can change only their own
    sections, as before. `/settings` can change the security perimeter and the limits, with the admin token, and nothing
    else; agents, Profiles and intake rules are refused there.

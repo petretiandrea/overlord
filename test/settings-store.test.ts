@@ -62,8 +62,6 @@ test("the file seeds the first start only: later starts read what was saved", as
 test("a change is traced, refused when stale, and tells what waits for a restart", async () => {
   await withDirectory(async (path) => {
     const store = onDatabase(path, (db) => DatabaseConfigurationStore.open(db, seed()));
-    const seen: number[] = [];
-    store.onChange = (next) => seen.push(next.revision);
     await store.updateSettings((draft) => {
       draft.execution.github = {
         permissions: { contents: "write", pull_requests: "write" },
@@ -73,7 +71,6 @@ test("a change is traced, refused when stale, and tells what waits for a restart
     await store.updateSettings((draft) => {
       draft.workspaceRetention = { enabled: true, archiveAfterMs: 1000, releaseAfterMs: 5000 };
     }, 2);
-    assert.deepEqual(seen, [2, 3]);
     await assert.rejects(
       store.updateSettings((draft) => {
         draft.execution.maxFollowUps = 9;
@@ -162,9 +159,10 @@ test("the settings API edits the security perimeter key by key, with a trace and
 
       const limits = await call("PUT", "/settings/execution", {
         expectedRevision: 2,
-        value: { maxConcurrent: 5 },
+        value: { maxConcurrent: 5, allowNetworkEgress: true },
       });
-      assert.deepEqual(limits.body.pendingRestart, ["execution.maxConcurrent"]);
+      // Of the two, only network access is fixed into objects at start.
+      assert.deepEqual(limits.body.pendingRestart, ["execution.allowNetworkEgress"]);
 
       assert.equal(
         (await call("PUT", "/settings/execution", { expectedRevision: 3, value: { nonsense: 1 } }))

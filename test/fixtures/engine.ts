@@ -92,7 +92,8 @@ export async function fixture(executionOverrides: Record<string, unknown> = {}) 
       },
     },
     randomUUID,
-    settings.execution,
+    // As the composition root wires it: saved changes reach the scheduler without a restart.
+    () => configuration.execution(),
   );
   const dockerRules = new DockerExecutionBackend("fixture", directory);
   const backends = new BackendCatalog([
