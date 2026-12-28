@@ -119,7 +119,11 @@ export function TeamsPage({
                 {teamSummary({
                   coordinator: agentName(profile.coordinator),
                   specialists: specialists
-                    .filter((agent) => profile.allowedAgents.includes(agent.id))
+                    .filter(
+                      (agent) =>
+                        agent.id !== profile.coordinator &&
+                        profile.allowedAgents.includes(agent.id),
+                    )
                     .map((agent) => agent.name),
                   environment: profile.defaultEnvironment || undefined,
                   autonomy: profile.autonomy,
@@ -174,7 +178,7 @@ export function TeamsPage({
   const summary = teamSummary({
     coordinator: draft.coordinator ? agentName(draft.coordinator) : undefined,
     specialists: specialists
-      .filter((agent) => draft.allowedAgents.includes(agent.id))
+      .filter((agent) => agent.id !== draft.coordinator && draft.allowedAgents.includes(agent.id))
       .map((agent) => agent.name),
     environment: draft.defaultEnvironment || undefined,
     autonomy: draft.autonomy,
@@ -256,21 +260,23 @@ export function TeamsPage({
             </label>
             <fieldset>
               <legend>Specialists (optional)</legend>
-              {!specialists.length && (
+              {!specialists.some((agent) => agent.id !== draft.coordinator) && (
                 <small className="helper">
-                  No active specialist agents yet. Create some under Agents and they appear here.
+                  No other active agents yet. Create some under Agents and they appear here.
                 </small>
               )}
-              {specialists.map((agent) => (
-                <label key={agent.id} className="check">
-                  <input
-                    type="checkbox"
-                    checked={draft.allowedAgents.includes(agent.id)}
-                    onChange={() => toggleAgent(agent.id)}
-                  />
-                  {agent.name} · {agent.role}
-                </label>
-              ))}
+              {specialists
+                .filter((agent) => agent.id !== draft.coordinator)
+                .map((agent) => (
+                  <label key={agent.id} className="check">
+                    <input
+                      type="checkbox"
+                      checked={draft.allowedAgents.includes(agent.id)}
+                      onChange={() => toggleAgent(agent.id)}
+                    />
+                    {agent.name} · {agent.role}
+                  </label>
+                ))}
               <small className="helper">With none selected, every Task uses the coordinator.</small>
             </fieldset>
           </>

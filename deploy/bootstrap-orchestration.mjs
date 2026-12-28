@@ -2,8 +2,8 @@ import { copyFile, mkdir, readFile, writeFile, chmod } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { orchestrationConfigSchema } from "../dist/orchestration-config.js";
 import { builtinRuntimes } from "../dist/runtimes.js";
-import { AgentStore } from "@overlord/core";
-import { SharedAgentCatalog } from "@overlord/core/adapters/shared-agents";
+import { registryAgentDefinitions } from "../dist/registry-agents.js";
+import { SqliteRegistryRepository } from "@overlord/core/adapters/sqlite-registry";
 import { SqliteDatabase } from "@overlord/core/adapters/sqlite-database";
 
 // Seed once into writable persistent storage. UI changes survive image rebuilds/restarts.
@@ -19,18 +19,14 @@ export async function bootstrapOrchestration(dataDir, seed) {
   }
   if (!exists) {
     const database = new SqliteDatabase(join(dataDir, "execution.db"));
-    const profiles = new AgentStore(database);
-    const catalog = new SharedAgentCatalog(
-      database,
-      profiles,
-      target,
-      builtinRuntimes.defaultId,
-    );
+    const registry = new SqliteRegistryRepository(database, builtinRuntimes);
     let settings;
     try {
       const raw = JSON.parse(await readFile(seed, "utf8"));
       if (raw.agents?.length) throw new Error("Manage agents through canonical catalog");
-      settings = orchestrationConfigSchema.parse({ ...raw, agents: catalog.definitions() });
+      registry.ensureDefaultAgent();
+      const agents = registryAgentDefinitions(registry);
+      settings = orchestrationConfigSchema.parse({ ...raw, agents });
     } finally {
       database.close();
     }

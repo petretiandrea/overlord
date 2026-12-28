@@ -8,7 +8,6 @@ import test from "node:test";
 import { SqliteRegistryRepository } from "@overlord/core/adapters/sqlite-registry";
 import { createOverlordServer } from "../src/server.js";
 import { registryHttp } from "../src/registry-http.js";
-import { fixture } from "./fixtures/engine.js";
 
 const files = `kind: skill
 id: checklist
@@ -33,12 +32,11 @@ tools: [{ id: github }]
 `;
 
 test("definitions import from YAML, activate, export back and are found by role", async () => {
-  const f = await fixture();
   const registry = onDatabase(
     join(mkdtempSync(join(tmpdir(), "overlord-rh-")), "r.db"),
     (db) => new SqliteRegistryRepository(db, builtinRuntimes),
   );
-  const server = createOverlordServer(f.store, { apiToken: "t" }, [
+  const server = createOverlordServer({ apiToken: "t" }, [
     { protectedRouter: registryHttp(registry, builtinRuntimes), close: async () => {} },
   ]);
   await new Promise<void>((resolve) => server.server.listen(0, "127.0.0.1", resolve));
@@ -124,12 +122,11 @@ test("definitions import from YAML, activate, export back and are found by role"
 });
 
 test("an import with any invalid document stores nothing", async () => {
-  const f = await fixture();
   const registry = onDatabase(
     join(mkdtempSync(join(tmpdir(), "overlord-rh2-")), "r.db"),
     (db) => new SqliteRegistryRepository(db, builtinRuntimes),
   );
-  const server = createOverlordServer(f.store, { apiToken: "t" }, [
+  const server = createOverlordServer({ apiToken: "t" }, [
     { protectedRouter: registryHttp(registry, builtinRuntimes), close: async () => {} },
   ]);
   await new Promise<void>((resolve) => server.server.listen(0, "127.0.0.1", resolve));

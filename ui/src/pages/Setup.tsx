@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { CheckCircle2, Circle } from "lucide-react";
 import type { EnvironmentBlueprint, OrchestrationConfig, Work } from "@overlord/core/domain";
-import { api, type AgentDefinition } from "../api";
+import { api } from "../api";
 import { Notice, PageHeader, Panel } from "../components";
 import { fetchRuntimes, type Runtime } from "../runtimes";
 
@@ -127,13 +127,14 @@ export function SetupPage() {
     setLog([]);
     const done: string[] = [];
     try {
-      const agent = await api<AgentDefinition>("/agents", {
+      const agent = await api<{ id: string; name: string }>("/registry/agents", {
         method: "POST",
         body: JSON.stringify({
           name: agentName.trim(),
+          role: "general",
           instructions,
-          enabled: true,
-          agentSelection: { provider: engine },
+          runtime: engine,
+          capabilities: ["terminal", "filesystem", "git"],
         }),
       });
       done.push(`Agent “${agent.name}” created.`);

@@ -15,7 +15,7 @@ test("notes, agent memory and playbooks reach later Works as trusted-vs-unverifi
     { id: "bugfix", match: "\\b(bug|fix)\\b", instructions: "Write a failing test first." },
   ];
   const store = new KnowledgeStore(await mkdtemp(join(tmpdir(), "overlord-knowledge-")));
-  const server = createOverlordServer(f.store, { apiToken: "t" }, [knowledgeHttp(store)]);
+  const server = createOverlordServer({ apiToken: "t" }, [knowledgeHttp(store)]);
   await new Promise<void>((resolve) => server.server.listen(0, "127.0.0.1", resolve));
   const address = server.server.address();
   assert.ok(address && typeof address !== "string");

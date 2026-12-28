@@ -1,4 +1,3 @@
-import { onDatabase } from "./fixtures/sqlite.js";
 import assert from "node:assert/strict";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -6,9 +5,9 @@ import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { AgentStore } from "@overlord/core";
 import { oidcFromEnv, type OidcOptions } from "../src/oidc.js";
 import { createOverlordServer } from "../src/server.js";
+import { protectedExtension } from "./fixtures/protected.js";
 
 const listen = async (server: Server) => {
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -73,23 +72,25 @@ async function fakeProvider() {
 async function fixture(overrides: Partial<OidcOptions> = {}) {
   const provider = await fakeProvider();
   const dir = mkdtempSync(join(tmpdir(), "overlord-oidc-"));
-  const store = onDatabase(join(dir, "state.db"), (db) => new AgentStore(db));
   // The redirect URL is what a browser would use; the test maps it onto the random port.
   const redirectUrl = "http://localhost:3000/auth/callback";
-  const app = createOverlordServer(store, {
-    apiToken: "admin",
-    oidc: {
-      issuer: provider.state.issuer,
-      clientId: "overlord",
-      clientSecret: "secret",
-      redirectUrl,
-      scopes: "openid email groups",
-      groupsClaim: "groups",
-      allowedEmails: ["owner@example.com"],
-      allowedGroups: ["admins"],
-      ...overrides,
+  const app = createOverlordServer(
+    {
+      apiToken: "admin",
+      oidc: {
+        issuer: provider.state.issuer,
+        clientId: "overlord",
+        clientSecret: "secret",
+        redirectUrl,
+        scopes: "openid email groups",
+        groupsClaim: "groups",
+        allowedEmails: ["owner@example.com"],
+        allowedGroups: ["admins"],
+        ...overrides,
+      },
     },
-  });
+    [protectedExtension()],
+  );
   const base = await listen(app.server);
   const get = (path: string, cookie = "", init: RequestInit = {}) =>
     fetch(base + path, {
@@ -120,7 +121,6 @@ async function fixture(overrides: Partial<OidcOptions> = {}) {
   const close = async () => {
     await app.close();
     provider.server.close();
-    store.close();
     rmSync(dir, { recursive: true, force: true });
   };
   return { provider: provider.state, get, signIn, close };
@@ -131,16 +131,16 @@ test("OIDC sign-in opens a session that authenticates the API until sign-out", a
   try {
     f.provider.userInfo = { groups: ["admins"] };
     assert.deepEqual(await (await f.get("/auth/config")).json(), { oidc: true });
-    assert.equal((await f.get("/agents")).status, 401);
+    assert.equal((await f.get("/protected")).status, 401);
 
     const { callback, session } = await f.signIn();
     assert.equal(callback.headers.get("location"), "/app/agents");
     assert.match(callback.headers.getSetCookie().join("\n"), /HttpOnly; SameSite=Lax/);
-    assert.equal((await f.get("/agents", session)).status, 200);
+    assert.equal((await f.get("/protected", session)).status, 200);
 
     // Cookie-authenticated writes must come from the console's own origin.
     const post = (origin?: string) =>
-      f.get("/agents", session, {
+      f.get("/protected", session, {
         method: "POST",
         headers: { "content-type": "application/json", ...(origin ? { origin } : {}) },
         body: JSON.stringify({ name: "a" }),
@@ -154,9 +154,9 @@ test("OIDC sign-in opens a session that authenticates the API until sign-out", a
       headers: { origin: "http://localhost:3000" },
     });
     assert.equal(logout.status, 200);
-    assert.equal((await f.get("/agents", session)).status, 401);
+    assert.equal((await f.get("/protected", session)).status, 401);
     const bearer = { headers: { authorization: "Bearer admin" } };
-    assert.equal((await f.get("/agents", "", bearer)).status, 200);
+    assert.equal((await f.get("/protected", "", bearer)).status, 200);
   } finally {
     await f.close();
   }
@@ -203,15 +203,13 @@ test("OIDC callback rejects a foreign state and never redirects off the console"
 
 test("without OIDC there are no sign-in routes", async () => {
   const dir = mkdtempSync(join(tmpdir(), "overlord-oidc-"));
-  const store = onDatabase(join(dir, "state.db"), (db) => new AgentStore(db));
-  const app = createOverlordServer(store, { apiToken: "admin" });
+  const app = createOverlordServer({ apiToken: "admin" });
   try {
     const base = await listen(app.server);
     assert.deepEqual(await (await fetch(`${base}/auth/config`)).json(), { oidc: false });
     assert.equal((await fetch(`${base}/auth/login`)).status, 401);
   } finally {
     await app.close();
-    store.close();
     rmSync(dir, { recursive: true, force: true });
   }
 });

@@ -1,4 +1,3 @@
-import { onDatabase } from "./fixtures/sqlite.js";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { generateKeyPairSync, createVerify } from "node:crypto";
@@ -6,7 +5,6 @@ import { mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { AgentStore } from "@overlord/core";
 import { createGitHubAuthIntegration, GitHubAppAuth, GitHubAppApiError } from "@overlord/github";
 import { createOverlordServer } from "../src/server.js";
 
@@ -183,11 +181,8 @@ test("GitHub manifest callback configures App without exposing PEM to browser", 
     if (path === "/app") return Response.json({ slug: "overlord-manifest-test" });
     return Response.json({}, { status: 404 });
   }) as typeof fetch;
-  const store = onDatabase(join(dir, "state.db"), (db) => new AgentStore(db));
   const auth = new GitHubAppAuth(dir, request);
-  const app = createOverlordServer(store, { apiToken: "admin" }, [
-    createGitHubAuthIntegration(auth),
-  ]);
+  const app = createOverlordServer({ apiToken: "admin" }, [createGitHubAuthIntegration(auth)]);
   try {
     await new Promise<void>((resolve) => app.server.listen(0, "127.0.0.1", resolve));
     const address = app.server.address();
@@ -221,7 +216,6 @@ test("GitHub manifest callback configures App without exposing PEM to browser", 
     assert.equal(auth.status().configured, true);
   } finally {
     await app.close();
-    store.close();
     rmSync(dir, { recursive: true, force: true });
   }
 });

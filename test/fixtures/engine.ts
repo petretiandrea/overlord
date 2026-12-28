@@ -3,7 +3,6 @@ import { randomUUID } from "node:crypto";
 import { mkdtemp, writeFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { AgentStore } from "@overlord/core";
 import {
   EnvironmentService,
   ExecutionScheduler,
@@ -68,7 +67,6 @@ export async function fixture(executionOverrides: Record<string, unknown> = {}) 
   await writeFile(path, JSON.stringify(settings));
   const configuration = onDatabase(database, (db) => DatabaseConfigurationStore.open(db, settings));
   const repository = openStores(database);
-  const store = onDatabase(database, (db) => new AgentStore(db));
   const linearStore = new LinearStore(join(directory, "state.db"));
   const files = new DirectoryWorkspaces(join(directory, "files"), join(directory, "archives"));
   const resources = new EnvironmentService(
@@ -118,7 +116,6 @@ export async function fixture(executionOverrides: Record<string, unknown> = {}) 
     settings,
     configuration,
     repository,
-    store,
     linearStore,
     files,
     resources,
@@ -131,7 +128,6 @@ export async function fixture(executionOverrides: Record<string, unknown> = {}) 
       linearStore.close();
       configuration.close();
       repository.close();
-      store.close();
       await rm(directory, { recursive: true, force: true });
     },
   };

@@ -34,10 +34,6 @@ export function createOrchestrationIntegration(
   resources?: EnvironmentService,
   scheduler?: ExecutionScheduler,
   configurationStore?: ConfigurationStore,
-  agentCatalog?: {
-    assertCanDelete(id: string): void;
-    usage(id: string): { profiles: number; works: number };
-  },
 ) {
   let settings = orchestrationConfigSchema.parse(input);
   // Retention is built at start (ADR 0023): reloading the definitions below must not switch it.
@@ -344,8 +340,6 @@ export function createOrchestrationIntegration(
   };
   protectedRouter.use(errors);
   return {
-    beforeDeleteAgent: (id: string) => agentCatalog?.assertCanDelete(id),
-    agentUsage: (id: string) => agentCatalog?.usage(id) ?? { profiles: 0, works: 0 },
     protectedRouter,
     start: async () => {
       if (!resources || timer) return;

@@ -165,7 +165,6 @@ export const orchestrationConfigSchema = z
           instructionsRef: id,
           capabilities: z.array(id),
           settings: strings.optional(),
-          skills: z.array(id).max(50).optional(),
         }),
       )
       .default([]),

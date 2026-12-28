@@ -203,7 +203,7 @@ test("manual and signed-normalized Linear use one durable scheduler, pin routes 
 
 test("single-engine HTTP requires auth, retires old routes and stores manual input without invoking runtime", async () => {
   const f = await fixture();
-  const server = createOverlordServer(f.store, { apiToken: "fixture" }, [
+  const server = createOverlordServer({ apiToken: "fixture" }, [
     { protectedRouter: unifiedWorkHttp(f.service, f.resources), close: async () => {} },
   ]);
   await new Promise<void>((resolve) => server.server.listen(0, "127.0.0.1", resolve));

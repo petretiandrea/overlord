@@ -92,9 +92,8 @@ test("the prompt notes follow expiry, obsolescence and the cap, and say when som
 });
 
 test("the API marks a note obsolete or sets its expiry and validates the input", async () => {
-  const f = await fixture();
   const store = new KnowledgeStore(await mkdtemp(join(tmpdir(), "overlord-memory-")));
-  const server = createOverlordServer(f.store, { apiToken: "t" }, [knowledgeHttp(store)]);
+  const server = createOverlordServer({ apiToken: "t" }, [knowledgeHttp(store)]);
   await new Promise<void>((resolve) => server.server.listen(0, "127.0.0.1", resolve));
   const address = server.server.address();
   assert.ok(address && typeof address !== "string");

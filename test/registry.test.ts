@@ -49,7 +49,10 @@ test("invalid definitions are rejected, including unknown fields and bad referen
   fails("invalid", () =>
     validateEntity(agentDef({ skills: [{ id: "x", version: 0 }] }), builtinRuntimes),
   );
-  fails("invalid", () => validateEntity(agentDef({ instructions: " " }), builtinRuntimes));
+  fails("invalid", () => validateEntity(agentDef({ instructions: 1 }), builtinRuntimes));
+  // An agent may have no instructions of its own, like the default one.
+  const bare = validateEntity(agentDef({ instructions: " " }), builtinRuntimes) as RegistryAgent;
+  assert.equal(bare.instructions, "");
 });
 
 test("skills and tools validate; MCP servers need exactly one launcher and no secret values", () => {

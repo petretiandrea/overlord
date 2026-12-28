@@ -6,7 +6,6 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { AgentStore } from "@overlord/core";
 import { SqliteRegistryRepository } from "@overlord/core/adapters/sqlite-registry";
 import {
   EnvironmentService,
@@ -23,6 +22,7 @@ import { BackendCatalog } from "../src/backend-catalog.js";
 import { FakeBackend, FakeWorkspaces } from "./fixtures/environments.js";
 import { MemoryExecutionRepository } from "./fixtures/executions.js";
 import { parrotRuntime } from "./fixtures/fake-runtime.js";
+import { registryHttp } from "../src/registry-http.js";
 import { config, event, MemoryIngestionRepository } from "./fixtures/orchestration.js";
 
 // The one registration: everything below derives from it.
@@ -30,14 +30,14 @@ const catalog = new RuntimeCatalog([...builtinRuntimes.all(), parrotRuntime]);
 
 test("a registered runtime is offered, validated and connected without further code", async () => {
   const dir = mkdtempSync(join(tmpdir(), "overlord-runtime-"));
-  const store = onDatabase(join(dir, "state.db"), (db) => new AgentStore(db));
   const registry = onDatabase(
     join(dir, "registry.db"),
     (db) => new SqliteRegistryRepository(db, catalog),
   );
   const runtimes = createRuntimes(catalog, dir);
-  const app = createOverlordServer(store, { apiToken: "admin", runtimes: catalog }, [
+  const app = createOverlordServer({ apiToken: "admin" }, [
     runtimeHttp(runtimes),
+    { protectedRouter: registryHttp(registry, catalog), close: async () => {} },
   ]);
   try {
     await new Promise<void>((resolve) => app.server.listen(0, "127.0.0.1", resolve));
@@ -51,13 +51,20 @@ test("a registered runtime is offered, validated and connected without further c
       });
       return { status: response.status, body: (await response.json()) as never };
     };
-    const saveAgent = async (agentSelection: Record<string, string>) =>
-      (await call("POST", "/agents", { name: "Polly", agentSelection })).status;
+    const saveAgent = async (runtime: string, chosen: Record<string, unknown> = {}) =>
+      (
+        await call("POST", "/registry/agents", {
+          name: "Polly",
+          role: "general",
+          runtime,
+          ...chosen,
+        })
+      ).status;
 
-    assert.equal(await saveAgent({ provider: "parrot", tone: "chatty" }), 201);
-    assert.equal(await saveAgent({ provider: "parrot", tone: "rude" }), 422);
-    assert.equal(await saveAgent({ provider: "parrot", effort: "high" }), 422);
-    assert.equal(await saveAgent({ provider: "unregistered" }), 422);
+    assert.equal(await saveAgent("parrot", { settings: { tone: "chatty" } }), 201);
+    assert.equal(await saveAgent("parrot", { settings: { tone: "rude" } }), 422);
+    assert.equal(await saveAgent("parrot", { effort: "high" }), 422);
+    assert.equal(await saveAgent("unregistered"), 422);
 
     const definition = {
       kind: "agent",
@@ -70,9 +77,9 @@ test("a registered runtime is offered, validated and connected without further c
     assert.equal(registry.create(definition).kind, "agent");
     assert.throws(() => registry.create({ ...definition, effort: "high" }), /no effort setting/);
     assert.deepEqual(
-      registry.find({ runtime: "parrot" }).map((agent) => agent.id),
-      [],
-      "a draft is not offered yet",
+      registry.find({ runtime: "parrot" }).map((agent) => agent.name),
+      ["Polly"],
+      "only the agent saved from the console: a draft is not offered yet",
     );
 
     const readiness = () =>
@@ -104,7 +111,6 @@ test("a registered runtime is offered, validated and connected without further c
     assert.deepEqual(parrot.status, { connected: true, workId: null });
   } finally {
     await app.close();
-    store.close();
     rmSync(dir, { recursive: true, force: true });
   }
 });

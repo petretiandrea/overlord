@@ -31,3 +31,4 @@ One short page per decision: context, decision, consequences. New decisions: a n
 - [0027 One repository per aggregate, one connection, one unit of work](0027-repository-per-aggregato.md)
 - [0028 Agent runtimes are registered descriptors](0028-runtime-registrati.md)
 - [0029 A single controller: coordination is held in memory](0029-controller-singolo.md)
+- [0030 The registry is the only agent catalog](0030-catalogo-agenti-unico.md)

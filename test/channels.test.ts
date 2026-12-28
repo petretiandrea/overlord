@@ -15,7 +15,7 @@ const channel = {
 test("GitHub issues and Slack mentions start Work only for allowed users", async () => {
   const f = await fixture({ channels: { github: channel, slack: channel } });
   const posted: string[] = [];
-  const server = createOverlordServer(f.store, { apiToken: "t" }, [
+  const server = createOverlordServer({ apiToken: "t" }, [
     githubWebhookHttp(
       [
         new GitHubIssueIntake(
@@ -200,7 +200,7 @@ test("a channel request without an Intake rule is parked, and the thread is told
     (settings) => void (settings.intakeRules = []),
     (await f.configuration.load()).revision,
   );
-  const server = createOverlordServer(f.store, { apiToken: "t" }, [
+  const server = createOverlordServer({ apiToken: "t" }, [
     slackHttp({
       signingSecret: "sl",
       botToken: "xoxb-test",

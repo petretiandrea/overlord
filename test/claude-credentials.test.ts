@@ -7,7 +7,6 @@ import { ClaudeCredentials } from "@overlord/claude";
 import { runtimeHttp } from "../src/runtime-http.js";
 import { builtinRuntimes, createRuntimes } from "../src/runtimes.js";
 import { createOverlordServer } from "../src/server.js";
-import { fixture } from "./fixtures/engine.js";
 
 test("a stored Claude credential wins over the environment and is never exposed", async () => {
   const dir = await mkdtemp(join(tmpdir(), "claude-cred-"));
@@ -73,8 +72,7 @@ test("the console API reports status without ever returning the secret", async (
   const dir = await mkdtemp(join(tmpdir(), "claude-cred-"));
   const inherited = process.env.CLAUDE_CODE_OAUTH_TOKEN;
   delete process.env.CLAUDE_CODE_OAUTH_TOKEN;
-  const f = await fixture();
-  const server = createOverlordServer(f.store, { apiToken: "t" }, [
+  const server = createOverlordServer({ apiToken: "t" }, [
     runtimeHttp(createRuntimes(builtinRuntimes, dir)),
   ]);
   await new Promise<void>((resolve) => server.server.listen(0, "127.0.0.1", resolve));

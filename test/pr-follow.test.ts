@@ -24,9 +24,7 @@ test("PR review and failed CI reopen the work through the webhook; bots and unre
     () => ({ ...defaultExecutionConfig }),
     { plans },
   );
-  const server = createOverlordServer(f.store, { apiToken: "t" }, [
-    githubWebhookHttp([follower], secret),
-  ]);
+  const server = createOverlordServer({ apiToken: "t" }, [githubWebhookHttp([follower], secret)]);
   await new Promise<void>((resolve) => server.server.listen(0, "127.0.0.1", resolve));
   const address = server.server.address();
   assert.ok(address && typeof address !== "string");

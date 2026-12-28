@@ -29,6 +29,8 @@ export interface RegistryAgent extends Versioned {
   runtime: string;
   model?: string;
   effort?: string;
+  /** Any other setting the runtime declares, by key. */
+  settings?: Record<string, string>;
   instructions: string;
   capabilities: string[];
   skills: RegistryRef[];
@@ -83,7 +85,8 @@ export class RegistryError extends Error {
       | "invalid_transition"
       | "unknown_reference"
       | "reference_not_active"
-      | "secret_value",
+      | "secret_value"
+      | "in_use",
     message: string,
   ) {
     super(message);
@@ -193,6 +196,7 @@ export function validateEntity(input: unknown, runtimes?: RuntimeCatalog): Regis
       "runtime",
       "model",
       "effort",
+      "settings",
       "instructions",
       "capabilities",
       "skills",
@@ -203,11 +207,19 @@ export function validateEntity(input: unknown, runtimes?: RuntimeCatalog): Regis
     ]);
     const runtime = runtimes?.find(o.runtime);
     if (!runtime) throw new RegistryError("invalid", "Invalid runtime");
+    const extra = o.settings === undefined ? {} : obj(o.settings, "settings");
+    const others = Object.fromEntries(
+      Object.entries(extra).map(([key, value]) => {
+        if (key === "model" || key === "effort")
+          throw new RegistryError("invalid", `${key} is a field of its own, not a setting`);
+        return [key, str(value, key)];
+      }),
+    );
     const settings = {
       ...(o.model !== undefined && { model: str(o.model, "model") }),
       ...(o.effort !== undefined && { effort: str(o.effort, "effort", 32) }),
     };
-    const problem = runtimeSettingProblem(runtime, settings);
+    const problem = runtimeSettingProblem(runtime, { ...others, ...settings });
     if (problem)
       throw new RegistryError(
         "invalid",
@@ -221,7 +233,9 @@ export function validateEntity(input: unknown, runtimes?: RuntimeCatalog): Regis
       role: str(o.role, "role", 64),
       runtime: runtime.id,
       ...settings,
-      instructions: str(o.instructions, "instructions", 100_000),
+      ...(Object.keys(others).length && { settings: others }),
+      // Empty is allowed: an agent may be only an engine and its skills.
+      instructions: str(o.instructions, "instructions", 100_000, false),
       capabilities: strings(o.capabilities, "capabilities"),
       skills: refs(o.skills, "skills"),
       tools: refs(o.tools, "tools"),

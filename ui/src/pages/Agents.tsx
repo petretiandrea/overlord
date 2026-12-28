@@ -1,17 +1,33 @@
 import { useEffect, useState } from "react";
-import { api, type AgentDefinition } from "../api";
+import type { RegistryAgent } from "@overlord/core/domain";
+import { api } from "../api";
 import { Badge, Notice, PageHeader, Panel } from "../components";
 import { engineNames, useRuntimes, type Runtime, type RuntimeModel } from "../runtimes";
 import { RegistryPage } from "./Registry";
 
 type Setting = Runtime["settings"][number];
 
+type Usage = Record<string, { profiles: number; works: number }>;
+
+/** One row per agent: the version in use (the newest active one), or else the newest, and its status. */
+function catalogOf(versions: readonly RegistryAgent[]) {
+  return [...new Set(versions.map((entry) => entry.id))].map((id) => {
+    const own = versions.filter((entry) => entry.id === id);
+    const active = own.filter((entry) => entry.state === "active").at(-1);
+    const current = active ?? own[own.length - 1];
+    const status = active ? "enabled" : current.state === "draft" ? "draft" : "disabled";
+    return { ...current, status };
+  });
+}
+
 export function AgentsPage() {
-  const [agents, setAgents] = useState<AgentDefinition[]>([]);
+  const [agents, setAgents] = useState<ReturnType<typeof catalogOf>>([]);
+  const [usage, setUsage] = useState<Usage>({});
   const runtimes = useRuntimes();
   const [models, setModels] = useState<RuntimeModel[]>([]);
   const [selected, setSelected] = useState<string | null>("default");
   const [name, setName] = useState("");
+  const [role, setRole] = useState("general");
   const [instructions, setInstructions] = useState("");
   const [settings, setSettings] = useState<Record<string, string>>({});
   // Empty means the default engine, the first registered one.
@@ -20,16 +36,21 @@ export function AgentsPage() {
   const provider = runtime?.id ?? "";
   const [enabled, setEnabled] = useState(true);
   const [skills, setSkills] = useState<string[]>([]);
-  const [available, setAvailable] = useState<{ id: string; name: string }[]>([]);
+  // Null until the list is read: an unread list must not remove anything from the agent.
+  const [available, setAvailable] = useState<{ id: string; name: string }[] | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  // Remounts the version list after the form changes the catalog.
+  const [revision, setRevision] = useState(0);
 
   async function refresh() {
     try {
-      const nextAgents = await api<AgentDefinition[]>("/agents");
-      setAgents(nextAgents);
+      const data = await api<{ entities: RegistryAgent[]; usage: Usage }>("/registry/agents");
+      const next = catalogOf(data.entities);
+      setAgents(next);
+      setUsage(data.usage);
       setSelected((current) =>
-        current === null || nextAgents.some((agent) => agent.id === current) ? current : "default",
+        current === null || next.some((agent) => agent.id === current) ? current : "default",
       );
     } catch (reason) {
       setError(String(reason));
@@ -48,7 +69,7 @@ export function AgentsPage() {
           if ((newest.get(skill.id)?.version ?? 0) < skill.version) newest.set(skill.id, skill);
         setAvailable([...newest.values()]);
       })
-      .catch(() => setAvailable([]));
+      .catch((reason) => setError(String(reason)));
   }, []);
 
   useEffect(() => {
@@ -66,40 +87,60 @@ export function AgentsPage() {
   useEffect(() => {
     const agent = agents.find((entry) => entry.id === selected);
     setName(agent?.name ?? "");
+    setRole(agent?.role ?? "general");
     setInstructions(agent?.instructions ?? "");
-    const { provider: engine = "", ...stored } = agent?.agentSelection ?? {};
-    setProvider(engine);
-    setSettings(
-      Object.fromEntries(
-        Object.entries(stored).filter((entry): entry is [string, string] => !!entry[1]),
-      ),
-    );
-    setEnabled(agent?.enabled ?? true);
-    setSkills(agent?.skills ?? []);
+    setProvider(agent?.runtime ?? "");
+    setSettings({
+      ...agent?.settings,
+      ...(agent?.model && { model: agent.model }),
+      ...(agent?.effort && { effort: agent.effort }),
+    });
+    setEnabled(agent ? agent.status !== "disabled" : true);
+    setSkills(agent?.skills.map((ref) => ref.id) ?? []);
   }, [selected, agents]);
 
   async function saveAgent(event: React.FormEvent) {
     event.preventDefault();
     setBusy(true);
     setError("");
-    const selection = Object.fromEntries(Object.entries(settings).filter(([, value]) => value));
+    const current = agents.find((entry) => entry.id === selected);
+    const refs = new Map(current?.skills.map((ref) => [ref.id, ref]));
+    // A skill that is no longer active cannot be assigned again; a pinned version stays as it is.
+    const assigned = skills
+      .filter(
+        (id) =>
+          !available ||
+          available.some((skill) => skill.id === id) ||
+          (refs.get(id)?.version ?? "latest") !== "latest",
+      )
+      .map((id) => refs.get(id) ?? { id });
+    const { model, effort, ...others } = Object.fromEntries(
+      Object.entries(settings).filter(([, value]) => value),
+    );
     try {
-      const saved = await api<AgentDefinition>(selected ? `/agents/${selected}` : "/agents", {
-        method: selected ? "PUT" : "POST",
-        body: JSON.stringify({
-          name,
-          instructions,
-          enabled,
-          skills,
-          // The default engine with no settings is stored as "no selection".
-          agentSelection:
-            provider && (provider !== runtimes[0]?.id || Object.keys(selection).length)
-              ? { provider, ...selection }
-              : null,
-        }),
-      });
+      const saved = await api<RegistryAgent>(
+        selected ? `/registry/agents/${encodeURIComponent(selected)}` : "/registry/agents",
+        {
+          method: selected ? "PUT" : "POST",
+          body: JSON.stringify({
+            name,
+            role,
+            instructions,
+            enabled,
+            runtime: provider,
+            ...(model && { model }),
+            ...(effort && { effort }),
+            settings: others,
+            skills: assigned,
+            capabilities: current?.capabilities ?? ["terminal", "filesystem", "git"],
+            tools: current?.tools ?? [],
+            ...(current?.connection && { connection: current.connection }),
+          }),
+        },
+      );
       await refresh();
       setSelected(saved.id);
+      setRevision((value) => value + 1);
     } catch (reason) {
       setError(String(reason));
     } finally {
@@ -112,7 +153,7 @@ export function AgentsPage() {
     setBusy(true);
     setError("");
     try {
-      await api(`/agents/${selected}`, { method: "DELETE" });
+      await api(`/registry/agents/${encodeURIComponent(selected)}`, { method: "DELETE" });
       setSelected("default");
       await refresh();
     } catch (reason) {
@@ -143,7 +184,7 @@ export function AgentsPage() {
       <PageHeader
         eyebrow="SET UP"
         title="Agents"
-        description={`The agent that runs a Work is the coordinator: it reads the request, writes the requirements and the plan and does the work. Create it here (engine ${engineNames(runtimes)}, plus instructions). A Team then picks it. Further down you can add specialist agents (for example a reviewer) that the coordinator may give single Tasks to.`}
+        description={`Every agent is here. A Team picks one as its coordinator, which reads the request, writes the requirements and the plan and does the work, and may allow others (for example a reviewer) for single Tasks. An agent is an engine (${engineNames(runtimes)}) plus instructions and skills.`}
       />
       {error && <Notice tone="error">{error}</Notice>}
       <div className="activity-grid">
@@ -172,12 +213,11 @@ export function AgentsPage() {
               >
                 <span className="task-row-top">
                   <strong>{entry.name}</strong>
-                  <Badge value={entry.enabled ? "enabled" : "disabled"} />
+                  <Badge value={entry.status} />
                 </span>
                 <small>
-                  {entry.id === "default" ? "Default" : "Custom"} ·{" "}
-                  {entry.orchestrationProfileCount ?? 0}{" "}
-                  {entry.orchestrationProfileCount === 1 ? "team" : "teams"}
+                  {entry.role} · {usage[entry.id]?.profiles ?? 0}{" "}
+                  {usage[entry.id]?.profiles === 1 ? "team" : "teams"}
                 </small>
               </button>
             ))}
@@ -186,8 +226,8 @@ export function AgentsPage() {
         <div className="stack">
           <Panel title={agent ? `Configure ${agent.name}` : "New agent"}>
             <p className="section-intro">
-              The agent is shared by manual starts and Linear. Changes apply to new Works; existing
-              Works keep its initial settings.
+              Saving creates a new version. Works and Tasks already pinned to a version keep it; new
+              ones use this one.
             </p>
             <form className="stack compact" onSubmit={saveAgent}>
               <label>
@@ -197,6 +237,16 @@ export function AgentsPage() {
                   onChange={(event) => setName(event.target.value)}
                   required
                   maxLength={100}
+                />
+              </label>
+              <label>
+                Role
+                <input
+                  value={role}
+                  onChange={(event) => setRole(event.target.value)}
+                  required
+                  maxLength={64}
+                  placeholder="general, reviewer, implementer…"
                 />
               </label>
               <label>
@@ -265,7 +315,7 @@ export function AgentsPage() {
                   active skills are listed; the newest active version is used. Import and activate
                   them in the Skills tab.
                 </small>
-                {available.length ? (
+                {available?.length ? (
                   <div className="skill-choice">
                     {available.map((skill) => (
                       <label key={skill.id}>
@@ -326,12 +376,18 @@ export function AgentsPage() {
           </Panel>
         </div>
       </div>
-      <h2>Specialist agents for Tasks (optional)</h2>
+      <h2>Versions and files</h2>
       <p className="helper">
-        Without specialists every Task runs with the coordinator. A specialist has a role and a
-        version; a Team says which ones a Work may use.
+        The versions of the selected agent: activate an imported draft, retire a version you no
+        longer want chosen, or take it as YAML.
       </p>
-      <RegistryPage collections={["agents"]} embedded />
+      <RegistryPage
+        key={`${selected}-${revision}`}
+        collections={["agents"]}
+        only={selected ?? ""}
+        onChanged={refresh}
+        embedded
+      />
     </>
   );
 }
