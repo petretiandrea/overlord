@@ -172,6 +172,8 @@ export type GitHubPermissionSet = Partial<
   >
 >;
 export interface ExecutionConfig {
+  /** False holds back new executions, like a drain; running ones and deliveries go on. Default on. */
+  enabled?: boolean;
   maxConcurrent: number;
   /** Tasks of one Work that may run together when the Work has a plan (default 1). */
   maxParallelTasks?: number;

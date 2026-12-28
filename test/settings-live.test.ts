@@ -43,7 +43,7 @@ async function waitFor(condition: () => boolean) {
 const statuses = (f: Fixture, ids: string[]) =>
   ids.map((id) => f.repository.executions.listExecutions(id).at(-1)?.status);
 
-test("the settings in force take live keys as saved and the others as started", async () => {
+test("the settings in force are the saved ones, replaced and never edited", async () => {
   const f = await fixture({ budget: { maxExecutions: 1 } });
   try {
     const before = f.configuration.execution();
@@ -58,9 +58,9 @@ test("the settings in force take live keys as saved and the others as started", 
     assert.deepEqual(now.allowedActions, []);
     assert.equal(now.budget, undefined, "a removed limit goes away");
     assert.equal(now.maxConcurrent, 5);
-    assert.equal(now.enabled, true);
+    assert.equal(now.enabled, false);
     assert.equal(now.allowNetworkEgress, true);
-    assert.deepEqual(f.configuration.pendingRestart(), ["execution.enabled"]);
+    assert.deepEqual(f.configuration.pendingRestart(), []);
     assert.deepEqual(before.allowedActions, ["resource.comment"], "replaced, never edited");
     assert.throws(() => (now.allowedActions as string[]).push("resource.comment"), TypeError);
   } finally {
@@ -223,6 +223,63 @@ test("configured publishers follow the saved list and give back what they replac
     await save([]);
     assert.deepEqual([...publishers], [["linear:org", builtIn]]);
     assert.deepEqual(f.configuration.pendingRestart(), []);
+  } finally {
+    await f.close();
+  }
+});
+
+test("switching execution off holds back new runs and lets the running one deliver", async () => {
+  const f = await fixture();
+  try {
+    let delivered = 0;
+    f.publishers.set("manual", {
+      deliveryGuarantee: "idempotent",
+      supports: () => true,
+      publish: async () => void delivered++,
+    });
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => (release = resolve));
+    f.runtime.run = async (request) => {
+      await released;
+      const work = f.repository.works.getWork(
+        f.repository.executions.getExecution(request.executionId)!.workId,
+      )!;
+      await f.scheduler.performAction(
+        request.executionId,
+        {
+          kind: "resource.comment",
+          integrationId: work.integrationId,
+          target: {
+            provider: work.resource.provider,
+            type: work.resource.type,
+            id: work.resource.id,
+          },
+          attributes: { body: "done" },
+          idempotencyKey: request.executionId,
+        },
+        AbortSignal.timeout(5000),
+      );
+      return { output: "done", handle: null };
+    };
+    const first = await f.service.create(manual("first"));
+    await f.scheduler.tick();
+    await waitFor(() => statuses(f, [first.id])[0] === "running");
+    await change(f, { enabled: false });
+    const second = await f.service.create(manual("second"));
+    await f.scheduler.tick();
+    assert.deepEqual(statuses(f, [first.id, second.id]), ["running", "queued"]);
+
+    release();
+    await f.scheduler.drain();
+    await f.scheduler.tick();
+    await f.scheduler.drain();
+    assert.deepEqual(statuses(f, [first.id, second.id]), ["succeeded", "queued"]);
+    assert.equal(delivered, 1);
+
+    await change(f, { enabled: true });
+    await f.scheduler.tick();
+    await f.scheduler.drain();
+    assert.deepEqual(statuses(f, [second.id]), ["succeeded"]);
   } finally {
     await f.close();
   }

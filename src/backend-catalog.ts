@@ -33,6 +33,11 @@ export class BackendCatalog {
   }
   register(entry: BackendEntry) {
     this.entries.set(entry.key, entry);
+    this.readiness.delete(entry.key);
+  }
+  unregister(key: string) {
+    this.entries.delete(key);
+    this.readiness.delete(key);
   }
   get(key: string): BackendEntry | undefined {
     return this.entries.get(key);
@@ -41,12 +46,12 @@ export class BackendCatalog {
     return [...this.entries.values()];
   }
   /**
-   * Runs every backend's preflight once. Problems go to the log and are kept for the spawn check;
+   * Runs once the preflight of every backend, or of those in `keys`. Problems go to the log and are kept for the spawn check;
    * nothing here throws, so a failing preflight never stops the controller (ADR 0007, punto 5).
    */
-  async runPreflights(signal: AbortSignal, log: (line: string) => void) {
+  async runPreflights(signal: AbortSignal, log: (line: string) => void, keys?: readonly string[]) {
     for (const entry of this.entries.values()) {
-      if (!entry.preflight) continue;
+      if (!entry.preflight || (keys && !keys.includes(entry.key))) continue;
       let checks: ReadinessCheck[];
       try {
         checks = await entry.preflight(signal);
@@ -60,6 +65,8 @@ export class BackendCatalog {
           },
         ];
       }
+      // Removed or replaced while the preflight ran: its answer is about another machine.
+      if (this.entries.get(entry.key) !== entry) continue;
       this.readiness.set(entry.key, checks);
       for (const check of checks)
         if (check.status === "problem" || check.status === "warning")

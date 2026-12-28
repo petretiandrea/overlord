@@ -2,8 +2,8 @@
 
 Configuration under `execution`, kept in the database and edited from the console (Settings). A saved change
 applies without a restart, to Works already open too: permissions, credentials, budget, limits (`maxConcurrent`,
-timeouts, attempts) and `allowNetworkEgress`. Running executions are not interrupted: one already running with
-network access keeps it until it ends. Only `enabled` waits for a restart
+timeouts, attempts), `allowNetworkEgress` and `enabled`. Running executions are not interrupted: one already running
+with network access keeps it until it ends, and with `enabled` off no new execution starts
 ([ADR 0023](../adr/0023-impostazioni-nel-database.md)).
 
 ## Setup and verification

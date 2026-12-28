@@ -56,7 +56,7 @@ UI / manual API / Linear webhook
 | `/overlord/data/v2-workspaces/<hash>/files` | Durable files of the Work |
 | `/overlord/data/v2-archives/<hash>` | Workspace archives |
 
-`deploy/orchestration.json` is a seed copied only on first start. Changing it does not update configuration that is already persisted. Permissions and runtime/backend require a restart; rules/catalogs can be edited from the console subject to their respective constraints.
+`deploy/orchestration.json` is a seed copied only on first start. Changing it does not update configuration that is already persisted. Local backend switches require a restart; rules/catalogs can be edited from the console subject to their respective constraints.
 
 ## Fixes already implemented: do not redo them
 

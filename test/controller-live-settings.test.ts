@@ -91,6 +91,8 @@ test("settings saved in the console bind the running controller", async () => {
         OVERLORD_DATA_DIR: directory,
         OVERLORD_API_TOKEN: "t",
         PORT: String(port),
+        SSH_KEY: join(directory, "key"),
+        SSH_KNOWN_HOSTS: join(directory, "known_hosts"),
       },
       stdio: ["ignore", "pipe", "pipe"],
     });
@@ -138,6 +140,31 @@ test("settings saved in the console bind the running controller", async () => {
       { id: work.integrationId, provider: "linear", tokenEnv: "UNSET_LINEAR_TOKEN" },
     ]);
     assert.equal(await verification(), "Provider verification failed", log);
+
+    // Execution switched off and on again, and a remote machine added and removed, on the running controller.
+    const enabled = async () =>
+      ((await (await call("GET", "/orchestration/status")).json()) as { executionEnabled: boolean })
+        .executionEnabled;
+    await save("execution", { enabled: false });
+    assert.equal(await enabled(), false);
+    await save("execution", { enabled: true });
+    assert.equal(await enabled(), true);
+    const machine = {
+      id: "builder",
+      destination: "ci@127.0.0.1",
+      port: 1,
+      identityFileEnv: "SSH_KEY",
+      knownHostsFileEnv: "SSH_KNOWN_HOSTS",
+      workspaceRoot: "/srv/overlord",
+    };
+    const refused = await call("PUT", "/settings/sshBackends", {
+      expectedRevision: ((await (await call("GET", "/settings")).json()) as { revision: number })
+        .revision,
+      value: [{ ...machine, identityFileEnv: "UNSET_KEY" }],
+    });
+    assert.equal(refused.status, 422, log);
+    await save("sshBackends", [machine]);
+    await save("sshBackends", []);
 
     assert.equal((await call("POST", "/orchestration/outbox/before/retry")).status, 202, log);
     await save("execution", { allowedActions: [] });
