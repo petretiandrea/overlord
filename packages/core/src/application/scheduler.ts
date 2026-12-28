@@ -469,7 +469,7 @@ export class ExecutionScheduler {
       const skipped = new Set<string>();
       while (this.jobs.size < this.config.maxConcurrent) {
         const owner = this.newId();
-        const expired = this.draining
+        const expired = this.paused
           ? null
           : // Taking over a dead execution needs the login lease like a fresh start does.
             this.claim(
@@ -484,7 +484,7 @@ export class ExecutionScheduler {
           continue;
         }
         if (!this.policies.concurrency.capacity(this.config, this.jobs.size)) break;
-        const execution = this.draining
+        const execution = this.paused
           ? null
           : this.claim(
               owner,
@@ -617,7 +617,7 @@ export class ExecutionScheduler {
    */
   private startTasks(): void {
     const plans = this.tasks?.plans;
-    if (!plans || this.draining) return;
+    if (!plans || this.paused) return;
     const now = new Date(this.clock()).toISOString();
     const active = this.stores.executions.listExecutionsByStatus(activeStates);
     for (const work of this.stores.works.listWorks(OPEN_WORK_STATUSES))
@@ -1402,6 +1402,10 @@ export class ExecutionScheduler {
   /** Stops claiming new executions; running jobs and outbox deliveries continue. */
   setDraining(value: boolean): void {
     this.draining = value;
+  }
+  /** Draining, or execution switched off in the settings: nothing new starts. */
+  private get paused(): boolean {
+    return this.draining || this.config.enabled === false;
   }
   isDraining(): boolean {
     return this.draining;

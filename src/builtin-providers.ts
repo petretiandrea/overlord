@@ -20,14 +20,11 @@ import { nextRun, SchedulePoller } from "./schedules.js";
 import { githubReplyPublisher, slackReplyPublisher } from "./replies.js";
 import { SlackReplyPublisher } from "./slack-reply.js";
 import { webhookSourcesHttp } from "./webhook-source.js";
-import type { Provider, ProviderHost, ProviderStatus } from "./providers.js";
-import type { OrchestrationSettings } from "./orchestration-config.js";
+import type { OutboundIntegrations, Provider, ProviderHost, ProviderStatus } from "./providers.js";
+import type { ExternalActionPublisher } from "@overlord/core/application";
 
 /** GitHub: PR publisher, follow-ups on review/CI, issue intake and the App setup routes. */
-export function githubProvider(
-  auth: GitHubAppAuth,
-  outbound: OrchestrationSettings["outboundIntegrations"],
-): Provider {
+export function githubProvider(auth: GitHubAppAuth): Provider {
   const publisher = (host: ProviderHost) =>
     new GitHubPullRequestPublisher(async (repository) => {
       new ScopedCredentials().authorize("github.write", host.execution());
@@ -59,8 +56,6 @@ export function githubProvider(
     }),
     publishers(host) {
       host.publishers.set("github", publisher(host));
-      for (const integration of outbound)
-        if (integration.provider === "github") host.publishers.set(integration.id, publisher(host));
       host.publishers.set(
         githubReplyPublisher,
         new GitHubIssueReplyPublisher(async (repository) => {
@@ -77,6 +72,10 @@ export function githubProvider(
         }),
       );
     },
+    outbound: (host, integrations) =>
+      integrations
+        .filter((integration) => integration.provider === "github")
+        .map((integration) => [integration.id, publisher(host)]),
     http(host) {
       const secret = host.secret("GITHUB_WEBHOOK_SECRET");
       return [
@@ -235,15 +234,15 @@ export class LinearProvider implements Provider {
   constructor(
     private readonly dataDir: string,
     private readonly store: LinearStore,
-    private readonly outbound: OrchestrationSettings["outboundIntegrations"],
   ) {}
   /** Execution-time access (tools, MCP); available once `http` has run. */
   get integration() {
     if (!this.managed) throw new Error("Linear provider not started");
     return this.managed;
   }
-  publishers(host: ProviderHost) {
-    for (const integration of this.outbound) {
+  outbound(host: ProviderHost, integrations: OutboundIntegrations) {
+    const publishers: [string, ExternalActionPublisher][] = [];
+    for (const integration of integrations) {
       if (integration.provider !== "linear") continue;
       const client = () => {
         new ScopedCredentials().authorize("linear.write", host.execution());
@@ -252,15 +251,16 @@ export class LinearProvider implements Provider {
           throw new ExecutionFailure("policy_denied", "Linear outbound credential unavailable");
         return new LinearClient(token);
       };
-      host.publishers.set(
+      publishers.push([
         integration.id,
         new LinearCommentPublisher({
           findIssueComment: (id) => client().findIssueComment(id),
           createIssueCommentWithId: (id, issueId, body) =>
             client().createIssueCommentWithId(id, issueId, body),
         }),
-      );
+      ]);
     }
+    return publishers;
   }
   async http(host: ProviderHost) {
     const intake = createLinearIntake(host.work(), this.store, host.publishers, host.approvals);

@@ -31,7 +31,6 @@ interface SettingsView {
     sshBackends: unknown[];
     outboundIntegrations: unknown[];
   };
-  liveExecutionKeys: string[];
   pendingRestart: string[];
 }
 interface AuditEntry {
@@ -363,14 +362,9 @@ export function LimitsSettings() {
     setOutbound(JSON.stringify(view.sections.outboundIntegrations, null, 2));
   }, [view]);
   if (!view || !limits) return <Feedback settings={settings} />;
-  const live = new Set(view.liveExecutionKeys);
-  const when = (key: string) => (live.has(key) ? "" : " (applies after a restart)");
   const number = (key: keyof ExecutionSettings, label: string, scale = 1, min = 0) => (
     <label>
-      <span>
-        {label}
-        {when(key)}
-      </span>
+      <span>{label}</span>
       <input
         type="number"
         min={min}
@@ -382,7 +376,7 @@ export function LimitsSettings() {
   const saveJson = (section: string, text: string) => {
     try {
       setProblem("");
-      void save(section, JSON.parse(text), "Saved. It applies after a restart.");
+      void save(section, JSON.parse(text), "Saved.");
     } catch {
       setProblem("That is not valid JSON.");
     }
@@ -427,7 +421,7 @@ export function LimitsSettings() {
               checked={limits.enabled}
               onChange={(event) => setLimits({ ...limits, enabled: event.target.checked })}
             />
-            <span>Run Works{when("enabled")}</span>
+            <span>Run Works</span>
           </label>
           <label className="checkbox-row">
             <input
@@ -437,14 +431,14 @@ export function LimitsSettings() {
                 setLimits({ ...limits, allowNetworkEgress: event.target.checked })
               }
             />
-            <span>Agents may reach the internet{when("allowNetworkEgress")}</span>
+            <span>Agents may reach the internet</span>
           </label>
           {number("maxConcurrent", "Works at once", 1, 1)}
           {number("runTimeoutMs", "Minutes before an execution is stopped", 60000, 1)}
           {number("maxAttempts", "Attempts per execution", 1, 1)}
           {number("maxFollowUps", "Follow-ups on a pull request", 1, 0)}
           <label>
-            <span>People whose review comments the agent follows{when("feedbackOwners")}</span>
+            <span>People whose review comments the agent follows</span>
             <input
               value={limits.feedbackOwners.join(", ")}
               placeholder="GitHub logins, separated by commas"
@@ -468,14 +462,8 @@ export function LimitsSettings() {
             className="button button-primary"
             disabled={busy}
             onClick={() => {
-              void save("workspaceRetention", retention, "Saved. It applies after a restart.")
-                .then(() =>
-                  save(
-                    "environmentManagement",
-                    { enabled: management },
-                    "Saved. It applies after a restart.",
-                  ),
-                )
+              void save("workspaceRetention", retention, "Saved.")
+                .then(() => save("environmentManagement", { enabled: management }, "Saved."))
                 .then(() => save("backends", backends, "Saved. It applies after a restart."));
             }}
           >

@@ -16,27 +16,6 @@ import {
   type OrchestrationSettings,
 } from "./orchestration-config.js";
 
-/**
- * Keys of `execution` that are read each time they are used, so a change applies without a restart
- * (ADR 0023). The others are read once when the controller starts and apply after a restart.
- */
-export const liveExecutionKeys = [
-  "allowedActions",
-  "allowedCredentials",
-  "github",
-  "maxFollowUps",
-  "feedbackOwners",
-  "budget",
-  "maxConcurrent",
-  "leaseMs",
-  "runTimeoutMs",
-  "maxAttempts",
-  "retryBaseMs",
-  "contextMaxChars",
-  "detectToolchains",
-  ...automationKeys,
-] as const;
-
 /** Sections the console may edit through `/settings` (the catalogs have their own pages). */
 export const editableSections = [
   "execution",
@@ -50,14 +29,9 @@ export type EditableSection = (typeof editableSections)[number];
 
 /**
  * Sections that are built once at start: a change is saved at once and applied after a restart.
- * `environmentManagement` is not one of them: nothing uses it beyond validating a write.
+ * Everything else is read while running or rebuilt on save (ADR 0023).
  */
-const startupSections = [
-  "workspaceRetention",
-  "backends",
-  "sshBackends",
-  "outboundIntegrations",
-] as const;
+const startupSections = ["backends"] as const;
 
 /** Settings without the live `execution` keys: what a routing change may never touch. */
 const frozen = (settings: OrchestrationSettings) => ({
@@ -71,6 +45,8 @@ const frozen = (settings: OrchestrationSettings) => ({
 
 export interface ConfigurationStore {
   load(): Promise<OrchestrationSettings>;
+  /** Workspace retention in force: read at each use. */
+  retention?(): OrchestrationSettings["workspaceRetention"];
   updateRouting?(
     change: (settings: OrchestrationSettings) => void,
     expectedRevision: number,
@@ -87,14 +63,6 @@ function deepFreeze<T>(value: T): T {
   return value;
 }
 
-/** The execution settings in force: the live keys as saved now, the others as the controller started. */
-function inForce(started: ExecutionSettings, saved: ExecutionSettings): ExecutionSettings {
-  const result: Record<string, unknown> = { ...started };
-  // Copied one by one so that an optional key removed from the saved settings (a budget) goes away too.
-  for (const key of liveExecutionKeys) result[key] = saved[key];
-  return deepFreeze(structuredClone(result)) as ExecutionSettings;
-}
-
 type Routes = () => { profiles: Profile[]; intakeRules: IntakeRule[] };
 
 /**
@@ -104,6 +72,11 @@ type Routes = () => { profiles: Profile[]; intakeRules: IntakeRule[] };
 export class DatabaseConfigurationStore implements ConfigurationStore {
   private current!: OrchestrationSettings;
   private effective!: ExecutionSettings;
+  private readonly listeners: (() => void)[] = [];
+  private readonly validators: ((
+    next: OrchestrationSettings,
+    current: OrchestrationSettings,
+  ) => void)[] = [];
   private readonly started: OrchestrationSettings;
 
   private constructor(
@@ -156,6 +129,17 @@ export class DatabaseConfigurationStore implements ConfigurationStore {
   execution(): ExecutionSettings {
     return this.effective;
   }
+  retention() {
+    return this.current.workspaceRetention;
+  }
+  /** Called before a change is saved: throwing refuses it, for what could not be applied. */
+  onValidate(validator: (next: OrchestrationSettings, current: OrchestrationSettings) => void) {
+    this.validators.push(validator);
+  }
+  /** Called after each saved change, for what has to be rebuilt rather than read at each use. */
+  onSave(listener: () => void) {
+    this.listeners.push(listener);
+  }
   peek() {
     return structuredClone(this.current);
   }
@@ -166,19 +150,12 @@ export class DatabaseConfigurationStore implements ConfigurationStore {
     return this.repository.audit(limit);
   }
 
-  /** What was saved but is not in use yet: sections and `execution` keys read only at start. */
+  /** What was saved but is not in use yet: the sections read only at start. */
   pendingRestart(): string[] {
     const now = this.read();
-    const pending: string[] = startupSections.filter(
+    return startupSections.filter(
       (section) => !isDeepStrictEqual(now[section], this.started[section]),
     );
-    for (const key of Object.keys(now.execution) as (keyof typeof now.execution)[])
-      if (
-        !(liveExecutionKeys as readonly string[]).includes(key) &&
-        !isDeepStrictEqual(now.execution[key], this.started.execution[key])
-      )
-        pending.push(`execution.${key}`);
-    return pending;
   }
 
   /** Catalog and automation changes: the console pages that must never alter the security perimeter. */
@@ -216,6 +193,7 @@ export class DatabaseConfigurationStore implements ConfigurationStore {
       ...updated,
       revision: current.revision + 1,
     });
+    this.validators.forEach((validate) => validate(next, current));
     const before = DatabaseConfigurationStore.persistedOf(current, !!this.agents, !!this.routes);
     const after = DatabaseConfigurationStore.persistedOf(next, !!this.agents, !!this.routes);
     const changes = Object.fromEntries(
@@ -224,12 +202,14 @@ export class DatabaseConfigurationStore implements ConfigurationStore {
       ),
     );
     this.repository.apply(changes, { expectedRevision });
-    return this.adopt(this.read());
+    const saved = this.adopt(this.read());
+    this.listeners.forEach((listener) => listener());
+    return saved;
   }
 
   private adopt(settings: OrchestrationSettings) {
     this.current = settings;
-    this.effective = inForce(this.started.execution, settings.execution);
+    this.effective = deepFreeze(structuredClone(settings.execution));
     return settings;
   }
 

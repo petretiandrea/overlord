@@ -1,9 +1,10 @@
 # Controls and advanced agents
 
 Configuration under `execution`, kept in the database and edited from the console (Settings). A saved change
-applies without a restart, to Works already open too: permissions, credentials, budget and limits (`maxConcurrent`,
-timeouts, attempts). Running executions are not interrupted. Only `enabled` and `allowNetworkEgress` wait for a
-restart ([ADR 0023](../adr/0023-impostazioni-nel-database.md)).
+applies without a restart, to Works already open too: permissions, credentials, budget, limits (`maxConcurrent`,
+timeouts, attempts), `allowNetworkEgress` and `enabled`. Running executions are not interrupted: one already running
+with network access keeps it until it ends, and with `enabled` off no new execution starts
+([ADR 0023](../adr/0023-impostazioni-nel-database.md)).
 
 ## Setup and verification
 

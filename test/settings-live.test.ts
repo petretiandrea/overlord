@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
+import { DockerExecutionBackend } from "@overlord/docker";
+import type { ExternalActionPublisher } from "@overlord/core/application";
+import { LinearProvider } from "../src/builtin-providers.js";
+import { ProviderRegistry, type ProviderHost } from "../src/providers.js";
 import { fixture } from "./fixtures/engine.js";
 
 const manual = (key: string) => ({
@@ -39,7 +43,7 @@ async function waitFor(condition: () => boolean) {
 const statuses = (f: Fixture, ids: string[]) =>
   ids.map((id) => f.repository.executions.listExecutions(id).at(-1)?.status);
 
-test("the settings in force take live keys as saved and the others as started", async () => {
+test("the settings in force are the saved ones, replaced and never edited", async () => {
   const f = await fixture({ budget: { maxExecutions: 1 } });
   try {
     const before = f.configuration.execution();
@@ -54,12 +58,9 @@ test("the settings in force take live keys as saved and the others as started", 
     assert.deepEqual(now.allowedActions, []);
     assert.equal(now.budget, undefined, "a removed limit goes away");
     assert.equal(now.maxConcurrent, 5);
-    assert.equal(now.enabled, true);
-    assert.equal(now.allowNetworkEgress, false);
-    assert.deepEqual(f.configuration.pendingRestart().sort(), [
-      "execution.allowNetworkEgress",
-      "execution.enabled",
-    ]);
+    assert.equal(now.enabled, false);
+    assert.equal(now.allowNetworkEgress, true);
+    assert.deepEqual(f.configuration.pendingRestart(), []);
     assert.deepEqual(before.allowedActions, ["resource.comment"], "replaced, never edited");
     assert.throws(() => (now.allowedActions as string[]).push("resource.comment"), TypeError);
   } finally {
@@ -171,6 +172,114 @@ test("a shorter lease leaves the running execution on the one it started with", 
     release();
     await f.scheduler.drain();
     assert.deepEqual(statuses(f, [id]), ["succeeded"]);
+  } finally {
+    await f.close();
+  }
+});
+
+test("revoking network access refuses the next allocation of an egress environment", () => {
+  let allowed = true;
+  const backend = new DockerExecutionBackend("owner", "/unused", undefined, {
+    allowNetworkEgress: () => allowed,
+  });
+  const definition = {
+    id: "docker",
+    version: 1,
+    backend: "docker",
+    capabilities: ["exec"],
+    configuration: {},
+    network: "egress" as const,
+    blueprint: { base: "node:22", initialize: [] },
+  };
+  assert.match(backend.configurationKey(definition), /"network":"bridge"/);
+  allowed = false;
+  assert.throws(() => backend.configurationKey(definition), /egress is not authorized/);
+});
+
+test("configured publishers follow the saved list and give back what they replaced", async () => {
+  const f = await fixture();
+  try {
+    const builtIn = { supports: () => true } as unknown as ExternalActionPublisher;
+    const publishers = new Map([["linear:org", builtIn]]);
+    const host = { publishers } as unknown as ProviderHost;
+    const registry = new ProviderRegistry().register(
+      new LinearProvider("/unused", undefined as never),
+    );
+    const apply = () => registry.applyOutbound(host, f.configuration.peek().outboundIntegrations);
+    f.configuration.onSave(apply);
+    const save = async (ids: string[]) => {
+      const { revision } = await f.configuration.load();
+      await f.configuration.updateSettings((draft) => {
+        draft.outboundIntegrations = ids.map((id) => ({
+          id,
+          provider: "linear" as const,
+          tokenEnv: "LINEAR_TOKEN",
+        }));
+      }, revision);
+    };
+    await save(["extra", "linear:org"]);
+    assert.deepEqual([...publishers.keys()].sort(), ["extra", "linear:org"]);
+    assert.notEqual(publishers.get("linear:org"), builtIn);
+    await save([]);
+    assert.deepEqual([...publishers], [["linear:org", builtIn]]);
+    assert.deepEqual(f.configuration.pendingRestart(), []);
+  } finally {
+    await f.close();
+  }
+});
+
+test("switching execution off holds back new runs and lets the running one deliver", async () => {
+  const f = await fixture();
+  try {
+    let delivered = 0;
+    f.publishers.set("manual", {
+      deliveryGuarantee: "idempotent",
+      supports: () => true,
+      publish: async () => void delivered++,
+    });
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => (release = resolve));
+    f.runtime.run = async (request) => {
+      await released;
+      const work = f.repository.works.getWork(
+        f.repository.executions.getExecution(request.executionId)!.workId,
+      )!;
+      await f.scheduler.performAction(
+        request.executionId,
+        {
+          kind: "resource.comment",
+          integrationId: work.integrationId,
+          target: {
+            provider: work.resource.provider,
+            type: work.resource.type,
+            id: work.resource.id,
+          },
+          attributes: { body: "done" },
+          idempotencyKey: request.executionId,
+        },
+        AbortSignal.timeout(5000),
+      );
+      return { output: "done", handle: null };
+    };
+    const first = await f.service.create(manual("first"));
+    await f.scheduler.tick();
+    await waitFor(() => statuses(f, [first.id])[0] === "running");
+    await change(f, { enabled: false });
+    const second = await f.service.create(manual("second"));
+    await f.scheduler.tick();
+    assert.deepEqual(statuses(f, [first.id, second.id]), ["running", "queued"]);
+
+    release();
+    await f.scheduler.drain();
+    await f.scheduler.tick();
+    await f.scheduler.drain();
+    assert.deepEqual(statuses(f, [first.id, second.id]), ["succeeded", "queued"]);
+    assert.equal(delivered, 1);
+
+    await change(f, { enabled: true });
+    await f.scheduler.tick();
+    await f.scheduler.drain();
+    assert.deepEqual(statuses(f, [second.id]), ["succeeded"]);
   } finally {
     await f.close();
   }

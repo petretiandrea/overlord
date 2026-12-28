@@ -63,6 +63,7 @@ implement the `Provider` contract (`src/providers.ts`) and register it in `src/m
 interface Provider {
   id: string;
   publishers?(host: ProviderHost): void | Promise<void>; // outbound: outbox
+  outbound?(host, integrations): [string, ExternalActionPublisher][]; // from outboundIntegrations
   http?(host: ProviderHost): HttpExtension | HttpExtension[] | undefined; // inbound
 }
 ```

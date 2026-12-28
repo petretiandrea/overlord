@@ -23,7 +23,7 @@ storage quota of the agents namespace; from then on every new Work failed while 
 4. **The controller may now delete PVCs** in the agents namespace (Role verb `delete` on `persistentvolumeclaims`, and
    the readiness check asks for it). It still cannot list them.
 5. **Both times are settings** (`workspaceRetention.archiveAfterMs`, `.releaseAfterMs`), editable in the console and
-   applied after a restart. Retention stays off until `workspaceRetention.enabled` is set.
+   read at each pass (ADR 0023). Retention stays off until `workspaceRetention.enabled` is set.
 
 ## Consequences
 

@@ -20,7 +20,8 @@ export type DockerCommand = (
   onLine?: (line: string) => void,
 ) => Promise<{ exitCode: number; output: string }>;
 export interface DockerBackendOptions {
-  allowNetworkEgress?: boolean;
+  /** A function is asked at each use, so a change applies to the next allocation. */
+  allowNetworkEgress?: boolean | (() => boolean);
   backendKey?: string;
   /** Proves the daemon sees the paths Overlord mounts (remote worker); becomes the backend preflight. */
   sharedPathProbe?: (signal: AbortSignal) => Promise<ReadinessCheck[]>;
@@ -393,7 +394,11 @@ export class DockerExecutionBackend implements ExecutionBackend {
         "policy_denied",
         "Invalid Docker resource limits or non-root user",
       );
-    if (definition.network === "egress" && !this.optionsPolicy.allowNetworkEgress)
+    const { allowNetworkEgress } = this.optionsPolicy;
+    if (
+      definition.network === "egress" &&
+      !(typeof allowNetworkEgress === "function" ? allowNetworkEgress() : allowNetworkEgress)
+    )
       throw new EnvironmentError("policy_denied", "Docker network egress is not authorized");
     return {
       image,

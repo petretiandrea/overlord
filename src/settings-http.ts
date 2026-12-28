@@ -3,7 +3,6 @@ import { ZodError } from "zod";
 import { EnvironmentError } from "@overlord/core/domain";
 import {
   editableSections,
-  liveExecutionKeys,
   type DatabaseConfigurationStore,
   type EditableSection,
 } from "./orchestration-config-store.js";
@@ -26,7 +25,6 @@ export function settingsHttp(configuration: DatabaseConfigurationStore, control:
     return {
       revision: settings.revision,
       sections: Object.fromEntries(editableSections.map((section) => [section, settings[section]])),
-      liveExecutionKeys,
       pendingRestart: configuration.pendingRestart(),
     };
   };

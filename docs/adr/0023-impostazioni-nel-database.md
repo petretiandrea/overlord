@@ -25,17 +25,21 @@ agents already moved to versioned stores; the file kept the rest. That left two 
    environment variables: the settings hold only their names.
 3. **Every change is traced.** A write checks the revision the writer read, in one transaction, and adds a line to
    `settings_audit` (section, version, revision, before, after, time). The console shows it as the History tab.
-4. **Live or at restart, per key.** Running components take `execution` from one provider, called at each use: it
-   gives the live keys as saved and the others as the controller started, and its result is never edited in place.
-   - Live: `allowedCredentials`, `allowedActions`, `github`, `budget`, `maxFollowUps`, `feedbackOwners`,
-     `maxConcurrent`, `leaseMs`, `runTimeoutMs`, `maxAttempts`, `retryBaseMs`, `contextMaxChars`, `detectToolchains`
-     and the automations. Revoking an action or a credential binds the next use, also inside a running execution,
-     which keeps the token it already holds. Nothing running is interrupted: a lower `maxConcurrent` only holds back
-     new starts, and `leaseMs` and `runTimeoutMs` stay as they were when the execution or delivery started.
-   - At restart, because an object is built from them once: `execution.enabled` (whether the scheduler is attached),
-     `execution.allowNetworkEgress` (given to the Docker and SSH backends), `backends` and `sshBackends` (the backend
-     registry), `outboundIntegrations` (the publishers) and `workspaceRetention` (the retention policy).
-     The console lists them as pending and offers a restart that is refused while any execution runs.
+4. **Live or at restart, per setting.** Running components take `execution` from one provider, called at each use: it
+   gives the settings as saved, and its result is never edited in place.
+   - Live: all of `execution`, `workspaceRetention`, `outboundIntegrations` and `sshBackends`. Revoking an action or a
+     credential binds the next use, also inside a running execution, which keeps the token it already holds. Nothing
+     running is interrupted: a lower `maxConcurrent` only holds back new starts, `leaseMs` and `runTimeoutMs` stay as
+     they were when the execution or delivery started, and a running environment keeps the network it was created with.
+     Retention times are read at each pass, so a shorter one can archive or delete on the next. The publishers of
+     `outboundIntegrations` are replaced when a change is saved.
+   - `execution.enabled` off works like a drain: no execution starts, while running ones, deliveries and cleanup go on.
+   - `sshBackends` adds and removes machines in the backend registry. A save is refused, and nothing changes, when the
+     key variables are not in the controller's environment, when an alias points to another endpoint, or when it
+     removes a machine that still has executions, environments or workspaces.
+   - At restart: `backends`, which switches the local Docker and Kubernetes backends on or off. Changing it while
+     running would be invasive and of no practical use. The console lists it as pending and offers a restart that is
+     refused while any execution runs.
    - `environmentManagement` is only used to validate a write, so it never waits for a restart.
    - Environment variables and `kubernetes.json` are not settings: they are read when the process starts.
 5. **Two doors.** The routing pages (environments, workspaces, integrations, automations) can change only their own

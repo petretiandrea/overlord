@@ -17,6 +17,7 @@ import {
 } from "@overlord/core/application";
 import {
   ArchiveClosedWorkspaces,
+  EnvironmentError,
   ExecutionFailure,
   PROFILE_DEFAULTS,
   resolveMode,
@@ -40,7 +41,7 @@ import { githubToolchainDetector } from "./toolchain.js";
 import { routingHttp } from "./routing-http.js";
 import { automationHttp } from "./automation-http.js";
 import { WorkspaceRegistry } from "@overlord/core/adapters/workspace-registry";
-import { SshTransport, SshWorkspaces } from "@overlord/ssh";
+import { SshBackends } from "./ssh-backends.js";
 import { createKubernetes, parseKubernetesConfig } from "@overlord/kubernetes";
 import { DatabaseConfigurationStore } from "./orchestration-config-store.js";
 import { settingsHttp } from "./settings-http.js";
@@ -114,6 +115,12 @@ const publishers = new Map<string, ExternalActionPublisher>();
 const linearStore = new LinearStore(join(dataDir, "state.db"));
 /** `execution` as in force now; `settings` below is what the controller started from. */
 const execution = () => configuration.execution();
+const allowNetworkEgress = () => execution().enabled && execution().allowNetworkEgress;
+/** Retention times as saved now, so a change applies to the next pass. */
+const retentionPolicy = () => {
+  const { archiveAfterMs, releaseAfterMs } = configuration.retention();
+  return new ArchiveClosedWorkspaces(archiveAfterMs, releaseAfterMs);
+};
 const providers = new ProviderRegistry();
 const agents = () => registryAgentDefinitions(registryStore);
 let linearProvider!: LinearProvider;
@@ -148,9 +155,9 @@ let providerHost!: ProviderHost;
       database,
       () => "req-" + randomUUID().slice(0, 8),
     );
-    linearProvider = new LinearProvider(dataDir, linearStore, settings.outboundIntegrations);
+    linearProvider = new LinearProvider(dataDir, linearStore);
     providers
-      .register(githubProvider(githubAuth, settings.outboundIntegrations))
+      .register(githubProvider(githubAuth))
       .register(linearProvider)
       .register(slackProvider())
       .register(webhookProvider())
@@ -177,7 +184,7 @@ let providerHost!: ProviderHost;
     const workspaceRoot = join(dataDir, "v2-workspaces");
     const owner = createHash("sha256").update(dataDir).digest("hex");
     const localDocker = new DockerExecutionBackend(owner, workspaceRoot, workerDocker, {
-      allowNetworkEgress: settings.execution.enabled && settings.execution.allowNetworkEgress,
+      allowNetworkEgress,
       sharedPathProbe: workerDocker
         ? (signal) => probeSharedPaths(dataDir, workerDocker, signal)
         : undefined,
@@ -215,54 +222,6 @@ let providerHost!: ProviderHost;
     const workspaceProviders = new Map<string, WorkspaceManager>([
       ["directory", new DirectoryWorkspaces(workspaceRoot, join(dataDir, "v2-archives"))],
     ]);
-    for (const remote of settings.sshBackends) {
-      const identityFile = process.env[remote.identityFileEnv];
-      const knownHostsFile = process.env[remote.knownHostsFileEnv];
-      if (!identityFile || !knownHostsFile)
-        throw new Error(`Missing SSH key/known_hosts paths for ${remote.id}`);
-      // Persist endpoint identity: an alias must never redirect durable Work to another host.
-      const registration = join(dataDir, `ssh-${remote.id}.json`);
-      const identity = JSON.stringify({
-        destination: remote.destination,
-        port: remote.port,
-        workspaceRoot: remote.workspaceRoot,
-        dockerSocket: remote.dockerSocket,
-      });
-      const { writeFile } = await import("node:fs/promises");
-      try {
-        await writeFile(registration, identity, { flag: "wx", mode: 0o600 });
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-        if ((await readFile(registration, "utf8")) !== identity)
-          throw new Error(`SSH backend ${remote.id} endpoint changed; configure a new alias`);
-      }
-      const transport = new SshTransport({
-        destination: remote.destination,
-        port: remote.port,
-        identityFile,
-        knownHostsFile,
-      });
-      const remoteOwner = createHash("sha256").update(`${owner}:${remote.id}`).digest("hex");
-      const workspaces = new SshWorkspaces(transport, remote.workspaceRoot, remoteOwner);
-      workspaceProviders.set(remote.id, workspaces);
-      backendWorkspaces.set(remote.id, remote.id);
-      const remoteDocker = new DockerExecutionBackend(
-        remoteOwner,
-        workspaces.root,
-        transport.docker(remote.dockerSocket),
-        {
-          backendKey: remote.id,
-          allowNetworkEgress: settings.execution.enabled && settings.execution.allowNetworkEgress,
-          mountResolver: (workspace, signal) => workspaces.mountPath(workspace, signal),
-        },
-      );
-      backends.set(remote.id, remoteDocker);
-      backendImages.set(remote.id, {
-        check: (blueprint, tools, signal) => remoteDocker.checkImage(blueprint, tools, signal),
-        prepare: (blueprint, signal, options) =>
-          remoteDocker.prepareImage(blueprint, signal, options),
-      });
-    }
     // Kubernetes is opt-in: it exists only with a valid kubernetes.json, read at every start (ADR 0014).
     const kubernetesConfig = await readFile(join(dataDir, "kubernetes.json"), "utf8").then(
       (text) => parseKubernetesConfig(JSON.parse(text)),
@@ -289,10 +248,23 @@ let providerHost!: ProviderHost;
           toolchainVariants: backendToolchainVariants.get(key),
         }),
       );
+    const ssh = new SshBackends({
+      dataDir,
+      owner,
+      allowNetworkEgress,
+      env: (name) => process.env[name],
+      backends,
+      workspaces: workspaceProviders,
+      catalog: backendCatalog,
+      stores,
+    });
+    ssh.apply(settings.sshBackends);
     // Problems found at startup are logged and shown in "Environment check"; they never stop the controller.
-    void backendCatalog
-      .runPreflights(AbortSignal.timeout(300_000), (line) => console.warn(line))
-      .catch((error) => console.error("Backend preflight failed:", error));
+    const preflight = (keys?: readonly string[]) =>
+      void backendCatalog
+        .runPreflights(AbortSignal.timeout(300_000), (line) => console.warn(line), keys)
+        .catch((error) => console.error("Backend preflight failed:", error));
+    preflight();
     resources = new EnvironmentService(
       stores,
       backends,
@@ -304,10 +276,10 @@ let providerHost!: ProviderHost;
       undefined,
       undefined,
       undefined,
-      new ArchiveClosedWorkspaces(
-        settings.workspaceRetention.archiveAfterMs,
-        settings.workspaceRetention.releaseAfterMs,
-      ),
+      {
+        decide: (...args) => retentionPolicy().decide(...args),
+        release: (...args) => retentionPolicy().release(...args),
+      },
     );
     const checkouts = new GitCheckouts(
       (executionId, command, signal) => {
@@ -414,7 +386,8 @@ let providerHost!: ProviderHost;
       policy.publishBlocked,
     );
     {
-      if (
+      // An allocation made by hand, while execution was off, holds compute the scheduler knows nothing about.
+      const manualAllocations = () =>
         stores.environments
           .listEnvironments()
           .some((record) =>
@@ -425,9 +398,18 @@ let providerHost!: ProviderHost;
                   ["active", "allocating"].includes(allocation.status) &&
                   !stores.executions.getExecution(allocation.executionId),
               ),
-          )
-      )
-        throw new Error("Release manual environment allocations before enabling execution");
+          );
+      const releaseFirst = "Release manual environment allocations before enabling execution";
+      if (execution().enabled && manualAllocations()) throw new Error(releaseFirst);
+      configuration.onValidate((next, current) => {
+        if (next.execution.enabled && !current.execution.enabled && manualAllocations())
+          throw new EnvironmentError("conflict", releaseFirst);
+        ssh.check(next.sshBackends);
+      });
+      configuration.onSave(() => {
+        const added = ssh.apply(configuration.peek().sshBackends);
+        if (added.length) preflight(added);
+      });
       const credentials = new ScopedCredentials();
       const runOnBackend = (request: AgentRunRequest, command: Command, signal: AbortSignal) => {
         const backend = backends.get(request.environment.backend);
@@ -451,6 +433,10 @@ let providerHost!: ProviderHost;
         }
       };
       await providers.registerPublishers(providerHost);
+      const applyOutbound = () =>
+        providers.applyOutbound(providerHost, configuration.peek().outboundIntegrations);
+      applyOutbound();
+      configuration.onSave(applyOutbound);
       scheduler = new ExecutionScheduler(
         stores,
         resources,
@@ -507,7 +493,7 @@ let providerHost!: ProviderHost;
     stores,
     settings,
     resources,
-    settings.execution.enabled ? scheduler : undefined,
+    scheduler,
     configuration,
   );
 }
