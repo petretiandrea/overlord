@@ -1,3 +1,4 @@
+import { isClosedWork, needsAttention } from "../domain/works.js";
 import {
   DeterministicRoutingPolicy,
   ParkUnroutablePolicy,
@@ -122,7 +123,7 @@ export class IngestEvent {
     if (
       existing &&
       event.intent === "reopen" &&
-      ["completed", "canceled"].includes(existing.status) &&
+      isClosedWork(existing) &&
       existing.closedAt &&
       Date.parse(event.occurredAt) < Date.parse(existing.closedAt)
     )
@@ -135,7 +136,7 @@ export class IngestEvent {
     if (
       existing &&
       event.intent === "reopen" &&
-      ["completed", "canceled", "failed", "needs_attention"].includes(existing.status) &&
+      (isClosedWork(existing) || needsAttention(existing)) &&
       this.workControl?.reopenWork
     ) {
       this.workControl.reopenWork(existing.id);

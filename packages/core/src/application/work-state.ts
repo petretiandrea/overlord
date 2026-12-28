@@ -1,3 +1,4 @@
+import { isClosedWork, isOpenWork, transitionWork } from "../domain/works.js";
 import { EnvironmentError } from "../domain/environment-policy.js";
 import type { ScheduledExecution } from "../domain/execution-policy.js";
 import type {
@@ -24,10 +25,8 @@ export function stopWork(
   uow.transaction(() => {
     const work = works.getWork(workId);
     if (!work) throw new EnvironmentError("not_found", "Work not found");
-    if (["completed", "canceled"].includes(work.status)) return;
-    work.status = status;
-    work.closedAt = new Date().toISOString();
-    works.saveWorkState(work);
+    if (isClosedWork(work)) return;
+    works.saveWorkState(transitionWork(work, status, new Date().toISOString()));
     for (const execution of executions.listExecutions(workId)) {
       if (["provisioning", "running"].includes(execution.status)) {
         execution.cancelRequested = true;
@@ -73,10 +72,8 @@ export function claimExecution(
     const work = works.getWork(execution.workId)!;
     if (!claim.expired) execution.status = "provisioning";
     execution.lease = { owner: claim.owner, expiresAt: new Date(claim.until).toISOString() };
-    if (["open", "waiting", "in_progress"].includes(work.status)) {
-      work.status = "in_progress";
-      works.saveWorkState(work);
-    }
+    if (isOpenWork(work))
+      works.saveWorkState(transitionWork(work, "in_progress", new Date(claim.now).toISOString()));
     const session = sessions.getExecutionSession(work.id);
     session.status = "running";
     sessions.saveExecutionSession(session);

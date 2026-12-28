@@ -1,3 +1,4 @@
+import { isClosedWork } from "./works.js";
 import type {
   Execution,
   ExternalAction,
@@ -337,7 +338,7 @@ export class ExplicitExternalWrites implements ApprovalPolicy {
     config: ExecutionConfig,
     workspace?: WorkspaceInstance | null,
   ) {
-    if (["canceled", "completed"].includes(work.status))
+    if (isClosedWork(work))
       throw new ExecutionFailure("policy_denied", "External delivery denied for closed Work");
     if (!config.allowedActions.includes(action.kind))
       throw new ExecutionFailure("policy_denied", `External action not authorized: ${action.kind}`);

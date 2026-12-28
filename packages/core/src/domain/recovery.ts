@@ -1,3 +1,4 @@
+import { needsAttention } from "./works.js";
 import type { WorkspaceInstance } from "./execution.js";
 import type { Work } from "./orchestration.js";
 import type { OutboxRecord, ScheduledExecution } from "./execution-policy.js";
@@ -25,7 +26,7 @@ export function diagnoseRecovery(input: {
   const items: RecoveryItem[] = [];
   const active = input.executions.some((execution) => activeStates.includes(execution.status));
   if (active) return items;
-  if (["failed", "needs_attention"].includes(input.work.status))
+  if (needsAttention(input.work))
     items.push({
       kind: "retry_work",
       label: "Retry request",

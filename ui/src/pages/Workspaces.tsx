@@ -1,11 +1,12 @@
+import { isClosedWork } from "@overlord/core/domain";
 import { useEffect, useState } from "react";
-import type { WorkspaceInstance, WorkspaceDefinition } from "@overlord/core/domain";
+import type { Work, WorkspaceInstance, WorkspaceDefinition } from "@overlord/core/domain";
 import { api, list } from "../api";
 import { Badge, Empty, Notice, PageHeader, Panel } from "../components";
 type Row = {
   workId: string;
   workspace: WorkspaceInstance;
-  workStatus: string;
+  workStatus: Work["status"];
   retention: { archive: boolean; reason: string };
 };
 export function WorkspacesPage() {
@@ -50,7 +51,7 @@ export function WorkspacesPage() {
       setBusy(false);
     }
   }
-  const closed = rows.filter((row) => ["completed", "canceled"].includes(row.workStatus));
+  const closed = rows.filter((row) => isClosedWork({ status: row.workStatus }));
   async function free(ids: string[]) {
     if (
       !window.confirm(
@@ -215,7 +216,7 @@ export function WorkspacesPage() {
             >
               Archive files
             </button>{" "}
-            {["completed", "canceled"].includes(row.workStatus) ? (
+            {isClosedWork({ status: row.workStatus }) ? (
               <button className="button" disabled={busy} onClick={() => void free([row.workId])}>
                 Free space
               </button>

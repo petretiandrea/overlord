@@ -1,3 +1,8 @@
+import {
+  ATTENTION_WORK_STATUSES,
+  CLOSED_WORK_STATUSES,
+  OPEN_WORK_STATUSES,
+} from "@overlord/core/domain";
 import type { Page, PageRequest } from "@overlord/core/application";
 import { EnvironmentError, type Work } from "@overlord/core/domain";
 import type { Response } from "express";
@@ -26,8 +31,8 @@ export function pageRequest({ limit, cursor }: Query): PageRequest {
 /** `?state=open|closed` of a list of Works: closed means completed or canceled. */
 export function workStatuses({ state }: Query): Work["status"][] | undefined {
   if (state === undefined) return undefined;
-  if (state === "closed") return ["completed", "canceled"];
-  if (state === "open") return ["open", "in_progress", "waiting", "failed", "needs_attention"];
+  if (state === "closed") return [...CLOSED_WORK_STATUSES];
+  if (state === "open") return [...OPEN_WORK_STATUSES, ...ATTENTION_WORK_STATUSES];
   throw new EnvironmentError("policy_denied", "Invalid state");
 }
 
