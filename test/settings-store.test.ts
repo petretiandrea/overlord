@@ -82,8 +82,9 @@ test("a change is traced, refused when stale, and tells what waits for a restart
         (draft.execution as Record<string, unknown>).maxFollowUps = -1;
       }, 3),
     );
-    // Live keys apply at once; sections built at start wait for the restart.
-    assert.deepEqual(store.pendingRestart(), ["workspaceRetention"]);
+    // Both apply at once; only what is built at start waits for the restart.
+    assert.deepEqual(store.pendingRestart(), []);
+    assert.equal(store.retention().archiveAfterMs, 1000);
     const trace = store.audit();
     assert.deepEqual(
       trace.map((entry) => [entry.section, entry.revision]),
@@ -161,8 +162,7 @@ test("the settings API edits the security perimeter key by key, with a trace and
         expectedRevision: 2,
         value: { maxConcurrent: 5, allowNetworkEgress: true },
       });
-      // Of the two, only network access is fixed into objects at start.
-      assert.deepEqual(limits.body.pendingRestart, ["execution.allowNetworkEgress"]);
+      assert.deepEqual(limits.body.pendingRestart, [], "both apply without a restart");
 
       assert.equal(
         (await call("PUT", "/settings/execution", { expectedRevision: 3, value: { nonsense: 1 } }))

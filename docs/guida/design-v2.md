@@ -101,7 +101,7 @@ A manual start requires `prompt`, `agentId`, `environmentId`.
 No delivery selector: the goal derives from the request. PRs are created explicitly through tools, never from a push alone.
 `idempotencyKey` deduplicates creation; reuse with different parameters returns a conflict.
 Definition/rule editors require `expectedRevision`; concurrent changes return 409.
-Permissions, backend registrations and runtime require a restart.
+Backend registrations and runtime require a restart.
 
 Linear OAuth and installation credentials remain managed by the existing app.
 The OAuth outbox uses a ledger: an uncertain write is not automatically duplicated.

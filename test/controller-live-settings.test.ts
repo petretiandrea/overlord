@@ -38,10 +38,10 @@ async function stop({ child, call }: Controller) {
 }
 
 /**
- * The composition root itself: `allowedActions` revoked through the API must bind the outbox of the running
- * controller, which unit tests wiring their own scheduler cannot show.
+ * The composition root itself: what is saved through the API must bind the running controller, which unit tests
+ * wiring their own objects cannot show.
  */
-test("an action revoked in the console is denied by the running controller", async () => {
+test("settings saved in the console bind the running controller", async () => {
   const directory = await mkdtemp(join(tmpdir(), "overlord-live-"));
   const f = await fixture();
   let controller: Controller | undefined;
@@ -59,7 +59,7 @@ test("an action revoked in the console is denied by the running controller", asy
     });
     const stores = openStores(join(directory, "execution.db"));
     stores.works.insertWork({ ...work, status: "waiting" });
-    for (const id of ["before", "after"])
+    for (const id of ["outbound", "before", "after"])
       stores.outbox.saveOutbox({
         action: {
           id,
@@ -113,13 +113,34 @@ test("an action revoked in the console is denied by the running controller", asy
     }
     assert.ok(up, log);
 
+    const save = async (section: string, value: unknown) => {
+      const view = (await (await call("GET", "/settings")).json()) as { revision: number };
+      const saved = await call("PUT", `/settings/${section}`, {
+        expectedRevision: view.revision,
+        value,
+      });
+      assert.deepEqual(((await saved.json()) as { pendingRestart: string[] }).pendingRestart, []);
+    };
+    const archive = () => call("POST", `/orchestration/works/${work.id}/archive`);
+    assert.equal((await archive()).status, 503, "retention starts switched off");
+    await save("workspaceRetention", { enabled: true });
+    assert.equal((await archive()).status, 404, "on now: the Work only has no workspace yet");
+
+    // Added while running: reconciliation asks the new publisher, which stops at the missing token.
+    const verification = async () => {
+      const report = (await (await call("POST", `/work/${work.id}/reconcile`)).json()) as {
+        items: { actionId: string; detail: string }[];
+      };
+      return report.items.find((item) => item.actionId === "outbound")?.detail;
+    };
+    assert.equal(await verification(), "Provider cannot be verified", log);
+    await save("outboundIntegrations", [
+      { id: work.integrationId, provider: "linear", tokenEnv: "UNSET_LINEAR_TOKEN" },
+    ]);
+    assert.equal(await verification(), "Provider verification failed", log);
+
     assert.equal((await call("POST", "/orchestration/outbox/before/retry")).status, 202, log);
-    const view = (await (await call("GET", "/settings")).json()) as { revision: number };
-    const saved = await call("PUT", "/settings/execution", {
-      expectedRevision: view.revision,
-      value: { allowedActions: [] },
-    });
-    assert.deepEqual(((await saved.json()) as { pendingRestart: string[] }).pendingRestart, []);
+    await save("execution", { allowedActions: [] });
     const denied = await call("POST", "/orchestration/outbox/after/retry");
     assert.equal(denied.status, 400);
     assert.match(((await denied.json()) as { error: string }).error, /not authorized/);
