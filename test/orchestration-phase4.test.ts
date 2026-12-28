@@ -247,7 +247,7 @@ test("configuration store CAS, concurrent writers and pinned Work snapshots", as
       draft.execution.allowNetworkEgress = true;
     }, 3);
     assert.equal(changed.revision, 4);
-    assert.deepEqual(store.pendingRestart(), ["execution.allowNetworkEgress"]);
+    assert.deepEqual(store.pendingRestart(), [], "network access applies live");
     assert.equal(store.audit(1)[0].section, "execution");
   } finally {
     store.close();

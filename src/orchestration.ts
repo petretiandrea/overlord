@@ -36,8 +36,8 @@ export function createOrchestrationIntegration(
   configurationStore?: ConfigurationStore,
 ) {
   let settings = orchestrationConfigSchema.parse(input);
-  // Retention is built at start (ADR 0023): reloading the definitions below must not switch it.
-  const retentionEnabled = settings.workspaceRetention.enabled;
+  const retentionEnabled = () =>
+    (configurationStore?.retention?.() ?? settings.workspaceRetention).enabled;
   const protectedRouter = express.Router();
   const refreshConfiguration = async () => {
     if (configurationStore) {
@@ -144,7 +144,7 @@ export function createOrchestrationIntegration(
     response.json({ released: true });
   });
   protectedRouter.post("/orchestration/works/:id/archive", async (request, response) => {
-    if (!resources || !retentionEnabled) {
+    if (!resources || !retentionEnabled()) {
       response.status(503).json({ error: "Workspace retention disabled" });
       return;
     }
@@ -344,7 +344,7 @@ export function createOrchestrationIntegration(
     start: async () => {
       if (!resources || timer) return;
       const initial = await resources.reconcile(AbortSignal.timeout(120_000));
-      if (retentionEnabled) await resources.retainClosedWorkspaces(AbortSignal.timeout(120_000));
+      if (retentionEnabled()) await resources.retainClosedWorkspaces(AbortSignal.timeout(120_000));
       logReconciliationErrors(initial.errors);
       let reconciling = false;
       timer = setInterval(() => {
@@ -354,7 +354,7 @@ export function createOrchestrationIntegration(
           .reconcile(AbortSignal.timeout(120_000))
           .then(async (report) => {
             logReconciliationErrors(report.errors);
-            if (retentionEnabled)
+            if (retentionEnabled())
               await resources.retainClosedWorkspaces(AbortSignal.timeout(120_000));
           })
           .catch(() => console.error("V2 environment reconciliation failed"))

@@ -6,6 +6,9 @@ import type { ApprovalRequest } from "./approval-commands.js";
 import type { Ingest } from "./channel-events.js";
 import type { HttpExtension } from "./server.js";
 import type { UnifiedWorkService } from "./unified-work.js";
+import type { OrchestrationSettings } from "./orchestration-config.js";
+
+export type OutboundIntegrations = OrchestrationSettings["outboundIntegrations"];
 
 /**
  * What the controller offers to a provider. Everything is lazy: a provider is built before the
@@ -55,6 +58,11 @@ export interface Provider {
   readonly id: string;
   /** Outbound side: register publishers (synchronously, before the scheduler starts). */
   publishers?(host: ProviderHost): void | Promise<void>;
+  /** Publishers of the configured `outboundIntegrations` this provider serves, by integration id. */
+  outbound?(
+    host: ProviderHost,
+    integrations: OutboundIntegrations,
+  ): [string, ExternalActionPublisher][];
   /** Read-only snapshot for the administration console. */
   status?(host: ProviderHost): ProviderStatus;
   /** Background work (timers). Returns the function that stops it. */
@@ -71,6 +79,8 @@ export interface Provider {
 
 export class ProviderRegistry {
   private readonly providers = new Map<string, Provider>();
+  /** Configured publishers now registered, each with the one it took the place of. */
+  private readonly configured = new Map<string, ExternalActionPublisher | undefined>();
   register(provider: Provider): this {
     if (this.providers.has(provider.id))
       throw new Error(`Provider ${provider.id} already registered`);
@@ -82,6 +92,18 @@ export class ProviderRegistry {
   }
   async registerPublishers(host: ProviderHost): Promise<void> {
     for (const provider of this.providers.values()) await provider.publishers?.(host);
+  }
+  /** Replaces the configured publishers with those of `integrations`; a removed one stops at once. */
+  applyOutbound(host: ProviderHost, integrations: OutboundIntegrations): void {
+    for (const [id, previous] of this.configured)
+      if (previous) host.publishers.set(id, previous);
+      else host.publishers.delete(id);
+    this.configured.clear();
+    for (const provider of this.providers.values())
+      for (const [id, publisher] of provider.outbound?.(host, integrations) ?? []) {
+        this.configured.set(id, host.publishers.get(id));
+        host.publishers.set(id, publisher);
+      }
   }
   statuses(host: ProviderHost): ProviderStatus[] {
     return [...this.providers.values()].flatMap((provider) => provider.status?.(host) ?? []);

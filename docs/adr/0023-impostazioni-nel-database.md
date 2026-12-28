@@ -28,13 +28,14 @@ agents already moved to versioned stores; the file kept the rest. That left two 
 4. **Live or at restart, per key.** Running components take `execution` from one provider, called at each use: it
    gives the live keys as saved and the others as the controller started, and its result is never edited in place.
    - Live: `allowedCredentials`, `allowedActions`, `github`, `budget`, `maxFollowUps`, `feedbackOwners`,
-     `maxConcurrent`, `leaseMs`, `runTimeoutMs`, `maxAttempts`, `retryBaseMs`, `contextMaxChars`, `detectToolchains`
-     and the automations. Revoking an action or a credential binds the next use, also inside a running execution,
+     `maxConcurrent`, `leaseMs`, `runTimeoutMs`, `maxAttempts`, `retryBaseMs`, `contextMaxChars`, `detectToolchains`,
+     `allowNetworkEgress` and the automations; outside `execution`, `workspaceRetention` and `outboundIntegrations`. Revoking an action or a credential binds the next use, also inside a running execution,
      which keeps the token it already holds. Nothing running is interrupted: a lower `maxConcurrent` only holds back
-     new starts, and `leaseMs` and `runTimeoutMs` stay as they were when the execution or delivery started.
+     new starts, `leaseMs` and `runTimeoutMs` stay as they were when the execution or delivery started, and a running
+     environment keeps the network it was created with. Retention times are read at each pass, so a shorter one can
+     archive or delete on the next. The publishers of `outboundIntegrations` are replaced when a change is saved.
    - At restart, because an object is built from them once: `execution.enabled` (whether the scheduler is attached),
-     `execution.allowNetworkEgress` (given to the Docker and SSH backends), `backends` and `sshBackends` (the backend
-     registry), `outboundIntegrations` (the publishers) and `workspaceRetention` (the retention policy).
+     `backends` and `sshBackends` (the backend registry).
      The console lists them as pending and offers a restart that is refused while any execution runs.
    - `environmentManagement` is only used to validate a write, so it never waits for a restart.
    - Environment variables and `kubernetes.json` are not settings: they are read when the process starts.
