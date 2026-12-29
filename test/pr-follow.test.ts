@@ -20,7 +20,7 @@ test("PR review and failed CI reopen the work through the webhook; bots and unre
   );
   const follower = new PullRequestFollower(
     f.repository,
-    (id, prompt, key) => f.service.followUp(id, prompt, key),
+    (id, event, alongside) => f.service.signal(id, event, alongside),
     () => ({ ...defaultExecutionConfig }),
     { plans },
   );
@@ -80,7 +80,7 @@ test("PR review and failed CI reopen the work through the webhook; bots and unre
       })
     ).json();
     assert.equal(review.status, "followed");
-    assert.match(f.repository.works.listInputs(work.id).at(-1)!.input, /Rename foo/);
+    assert.match(plans.getPlan(work.id).tasks.at(-1)!.notes, /Rename foo/);
 
     // Bot comments and unrelated PRs never wake the agent.
     for (const [event, payload] of [
@@ -134,7 +134,8 @@ test("PR review and failed CI reopen the work through the webhook; bots and unre
       })
     ).json();
     assert.equal(ci.status, "followed");
-    assert.match(f.repository.works.listInputs(work.id).at(-1)!.input, /CI failed[\s\S]*2 failing/);
+    assert.match(plans.getPlan(work.id).tasks.at(-1)!.notes, /CI failed[\s\S]*2 failing/);
+    assert.equal(f.repository.works.listInputs(work.id).length, 1);
   } finally {
     plans.close();
     await server.close();

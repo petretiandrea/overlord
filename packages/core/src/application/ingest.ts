@@ -97,7 +97,8 @@ export class IngestEvent {
         record.status === "routed" &&
         record.workId &&
         event.intent !== "cancel" &&
-        event.intent !== "close"
+        event.intent !== "close" &&
+        event.intent !== "signal"
       )
         this.stores.works.appendInput({
           id: this.newId(),
@@ -145,13 +146,16 @@ export class IngestEvent {
       return { event, status: "routed", workId: existing.id, reason: "Closed by the tracker" };
     }
     // New input after the tracker closed it means the work goes on; it also answers the agent's question.
-    if (existing?.closeRequestedAt || existing?.question) {
-      existing = { ...existing, closeRequestedAt: null, question: null };
+    // A signal is not the owner's answer: the question stays.
+    const signal = event.intent === "signal";
+    if (existing?.closeRequestedAt || (existing?.question && !signal)) {
+      existing = { ...existing, closeRequestedAt: null, ...(!signal && { question: null }) };
       this.stores.works.saveWorkState(existing);
     }
+    const reopens = event.intent === "reopen" || signal;
     if (
       existing &&
-      event.intent === "reopen" &&
+      reopens &&
       isClosedWork(existing) &&
       existing.closedAt &&
       Date.parse(event.occurredAt) < Date.parse(existing.closedAt)
@@ -164,7 +168,7 @@ export class IngestEvent {
       };
     if (
       existing &&
-      event.intent === "reopen" &&
+      reopens &&
       (isClosedWork(existing) || needsAttention(existing)) &&
       this.workControl?.reopenWork
     ) {

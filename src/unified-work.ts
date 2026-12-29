@@ -119,7 +119,8 @@ export class UnifiedWorkService {
       ),
     };
   }
-  async ingest(event: TriggerEvent, raw: string) {
+  /** `alongside` runs in the event's transaction, only when it is new and routed. */
+  async ingest(event: TriggerEvent, raw: string, alongside?: () => void) {
     let settings = withChannelIntegration(await this.configuration.load(), event.integrationId);
     // Only a new Work picks its image; an existing one keeps the environment it was created with.
     if (!this.stores.works.findWork(event.integrationId, event.resource))
@@ -135,7 +136,7 @@ export class UnifiedWorkService {
       );
     return this.stores.uow.transaction(() => {
       this.stores.inbox.savePayload(event.payloadRef, raw);
-      return new IngestEvent(this.stores, settings, randomUUID, {
+      const result = new IngestEvent(this.stores, settings, randomUUID, {
         workControl: {
           cancelWork: (id) =>
             this.scheduler ? this.scheduler.cancelWork(id) : stopWork(this.stores, id, "canceled"),
@@ -146,7 +147,33 @@ export class UnifiedWorkService {
               : stopWork(this.stores, id, "completed"),
         },
       }).execute(event);
+      if (!result.duplicate && result.record.status === "routed") alongside?.();
+      return result;
     });
+  }
+  /**
+   * A pull request signal (ADR 0021): an event on the Work's own resource, taken by intake like any other. It
+   * reopens the Work and adds no input; what has to be done is in the plan, written by `alongside`.
+   */
+  async signal(
+    id: string,
+    signal: { delivery: string; text: string; context: Record<string, string> },
+    alongside: () => void,
+  ) {
+    const work = this.stores.works.getWork(id);
+    if (!work) throw new EnvironmentError("not_found", "Work not found");
+    const event = this.event(
+      work.integrationId,
+      work.resource.provider,
+      work.resource.type,
+      work.resource.id,
+      "input.received",
+      signal.text,
+      signal.delivery,
+    );
+    event.intent = "signal";
+    event.context = signal.context;
+    return this.ingest(event, signal.text, alongside);
   }
   async create(request: unknown) {
     const parsed = createWorkRequest.safeParse(request);

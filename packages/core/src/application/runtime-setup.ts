@@ -21,6 +21,7 @@ export interface RuntimeTools {
   mcpServers?: readonly AgentMcpServer[];
   githubCredentialsUrl?: string;
   toolNames?: readonly string[];
+  feedbackSignals?: boolean;
   token: string;
   release(): void;
 }

@@ -322,6 +322,19 @@ export class ExecutionScheduler extends SchedulerPart {
     const history = this.stores.executions.listExecutions(work.id);
     if (history.some((execution) => !execution.taskId && activeStates.includes(execution.status)))
       return;
+    // A signal Task is editing the Work's checkouts: the turn waits for it.
+    const signalled = new Set(
+      this.context.tasks?.plans
+        .getPlan(work.id)
+        .tasks.filter((task) => task.signal)
+        .map((task) => task.id),
+    );
+    if (
+      history.some(
+        (execution) => signalled.has(execution.taskId!) && activeStates.includes(execution.status),
+      )
+    )
+      return;
     const session = this.stores.sessions.getExecutionSession(work.id);
     const pending = this.stores.works
       .listInputs(work.id)

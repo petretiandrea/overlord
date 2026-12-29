@@ -72,6 +72,9 @@ export function schedulerOptions(options: {
       budget: (work) => liveProfilePolicies(profiles, work)?.budget,
       agent: taskAgent(registry, (work) => profiles.getProfile(work.route.profileId)),
       planDecision: (workId, revision) => approvals.atRevision(workId, "plan", revision),
+      feedbackMode: (work) => stepMode("feedback", liveProfilePolicies(profiles, work)?.autonomy),
+      feedbackDecision: (workId, taskId, revision) =>
+        approvals.find(workId, "feedback", taskId, revision),
       requirementsMode: (work) =>
         stepMode("requirements", liveProfilePolicies(profiles, work)?.autonomy),
       requirementsDecision: (workId, revision) =>

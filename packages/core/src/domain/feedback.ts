@@ -2,7 +2,7 @@
  * Feedback signals on a pull request (ADR 0021, design v3 section 11): who may start work and how a signal
  * becomes a correction Task. Pure: webhooks, storage and wiring sit on top.
  */
-import { applyPlanOperations, type Task, type TaskPlan } from "./tasks.js";
+import { recomputeReadiness, type Task, type TaskPlan } from "./tasks.js";
 
 export type SignalKind = "review" | "review_comment" | "comment" | "ci_failure";
 
@@ -39,79 +39,153 @@ export function isTrustedSender(signal: FeedbackSignal, policy: TrustPolicy): bo
 
 export const FEEDBACK_DEFAULTS = { coalesceMs: 2 * 60 * 1000, maxCorrections: 3 } as const;
 
+/** A signal from someone who may not start work: kept on the Work for the owner to read, never given to agents. */
+export interface UntrustedSignal {
+  delivery: string;
+  repository: string;
+  pullRequest: number;
+  kind: SignalKind;
+  login: string;
+  text: string;
+  at: string;
+}
+
+export const MAX_UNTRUSTED_SIGNALS = 20;
+
+/** The newest signals, each delivery once. */
+export function addUntrustedSignal(
+  signals: readonly UntrustedSignal[],
+  signal: FeedbackSignal,
+): UntrustedSignal[] {
+  if (signals.some((entry) => entry.delivery === signal.delivery)) return [...signals];
+  const { delivery, repository, pullRequest, kind, text, at } = signal;
+  return [
+    ...signals,
+    { delivery, repository, pullRequest, kind, login: signal.sender.login, text, at },
+  ].slice(-MAX_UNTRUSTED_SIGNALS);
+}
+
 export type CorrectionResult =
-  | { action: "created" | "coalesced"; plan: TaskPlan; taskId: string }
+  | { action: "created" | "reopened" | "coalesced"; plan: TaskPlan; taskId: string }
   | { action: "cap_reached"; plan: TaskPlan; reason: string };
 
 const marker = (signal: Pick<FeedbackSignal, "repository" | "pullRequest">) =>
   `pr:${signal.repository.toLowerCase()}#${signal.pullRequest}`;
 
-const isCorrection = (task: Task) => task.kind === "correction";
+const roundsOf = (task: Task) => task.corrections ?? (task.kind === "correction" ? 1 : 0);
+
+/** Keeps the newest entry whole when the notes outgrow their limit. */
+const append = (notes: string, entry: string) =>
+  notes ? `${notes.slice(0, Math.max(0, 3999 - entry.length))}\n${entry}` : entry.slice(0, 4000);
+
+/** The one finished Task that changed every one of these files, or undefined when that is not clear. */
+function ownerOf(plan: TaskPlan, files: readonly string[]): Task | undefined {
+  if (!files.length) return undefined;
+  const touching = plan.tasks.filter((task) => files.some((file) => task.files?.includes(file)));
+  const [only] = touching;
+  return touching.length === 1 &&
+    only.status === "done" &&
+    files.every((file) => only.files!.includes(file))
+    ? only
+    : undefined;
+}
 
 /**
- * A trusted signal becomes one correction Task in the plan. Signals for the same PR arriving while an
- * earlier correction Task has not started and was touched within the window go into that Task. The number
- * of correction Tasks per Work is capped; at the cap nothing is created and the Work needs attention.
+ * A trusted signal reopens the Task that owns the failing files, or else becomes one correction Task. Signals
+ * for the same PR arriving while such a Task has not started and was touched within the window go into it. The
+ * correction rounds of a Work are capped; at the cap nothing changes and the Work needs attention.
+ *
+ * This is not a plan edit: the revision stays, so an approved plan stays approved.
  */
 export function planCorrection(
   plan: TaskPlan,
   signal: FeedbackSignal,
-  options: { now: string; newId: () => string; coalesceMs?: number; maxCorrections?: number },
+  options: {
+    now: string;
+    newId: () => string;
+    coalesceMs?: number;
+    maxCorrections?: number;
+    /** `owner/name:path` of the files a failing check points at. */
+    files?: readonly string[];
+  },
 ): CorrectionResult {
+  const { now } = options;
   const coalesceMs = options.coalesceMs ?? FEEDBACK_DEFAULTS.coalesceMs;
   const maxCorrections = options.maxCorrections ?? FEEDBACK_DEFAULTS.maxCorrections;
   const tag = marker(signal);
   const seen = `<${signal.delivery}>`;
   const entry = `[${signal.kind}] ${signal.sender.login}: ${signal.text} ${seen}`;
   // Redelivery of the same event never creates or grows a Task twice.
-  const already = plan.tasks.find((task) => isCorrection(task) && task.notes.includes(seen));
+  const already = plan.tasks.find((task) => task.notes.includes(seen));
   if (already) return { action: "coalesced", taskId: already.id, plan };
+  const replace = (next: Task): TaskPlan => ({
+    ...plan,
+    tasks: plan.tasks.map((task) => (task.id === next.id ? next : task)),
+  });
   const open = plan.tasks.find(
     (task) =>
-      isCorrection(task) &&
+      task.signal?.pullRequest === tag &&
       (task.status === "pending" || task.status === "ready") &&
-      task.notes.startsWith(tag) &&
-      Date.parse(options.now) - Date.parse(task.updatedAt) <= coalesceMs,
+      Date.parse(now) - Date.parse(task.updatedAt) <= coalesceMs,
   );
   if (open)
     return {
       action: "coalesced",
       taskId: open.id,
-      plan: applyPlanOperations(
-        plan,
-        plan.revision,
-        [{ op: "update_task", id: open.id, notes: `${open.notes}\n${entry}`.slice(0, 4000) }],
-        options.now,
-      ),
+      plan: replace({
+        ...open,
+        notes: append(open.notes, entry),
+        signal: { ...open.signal!, revision: open.signal!.revision + 1 },
+        updatedAt: now,
+      }),
     };
-  const used = plan.tasks.filter(isCorrection).length;
+  const used = plan.tasks.reduce((sum, task) => sum + roundsOf(task), 0);
   if (used >= maxCorrections)
     return {
       action: "cap_reached",
       plan,
       reason: `Feedback correction limit reached (${used} of ${maxCorrections})`,
     };
+  const owner = signal.kind === "ci_failure" ? ownerOf(plan, options.files ?? []) : undefined;
+  if (owner)
+    return {
+      action: "reopened",
+      taskId: owner.id,
+      plan: replace({
+        ...owner,
+        status: "ready",
+        attempts: 0,
+        corrections: roundsOf(owner) + 1,
+        notes: append(owner.notes, entry),
+        // Approvals are kept per revision, so a new round must not reuse the last one's.
+        signal: { pullRequest: tag, since: now, revision: (roundsOf(owner) + 1) * 1000 },
+        updatedAt: now,
+      }),
+    };
   const id = options.newId();
   const title =
     signal.kind === "ci_failure"
       ? `Fix failing CI on ${signal.repository}#${signal.pullRequest}`
       : `Address feedback on ${signal.repository}#${signal.pullRequest}`;
+  const task: Task = {
+    id,
+    workId: plan.workId,
+    title,
+    status: "pending",
+    dependsOn: [],
+    notes: append("", entry),
+    requirementIds: [],
+    kind: "correction",
+    corrections: 1,
+    signal: { pullRequest: tag, since: now, revision: 1 },
+    attempts: 0,
+    flags: [],
+    createdAt: now,
+    updatedAt: now,
+  };
   return {
     action: "created",
     taskId: id,
-    plan: applyPlanOperations(
-      plan,
-      plan.revision,
-      [
-        {
-          op: "add_task",
-          id,
-          title,
-          kind: "correction",
-          notes: `${tag}\n${entry}`.slice(0, 4000),
-        },
-      ],
-      options.now,
-    ),
+    plan: { ...plan, tasks: recomputeReadiness([...plan.tasks, task], now) },
   };
 }

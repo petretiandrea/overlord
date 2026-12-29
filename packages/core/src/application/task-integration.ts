@@ -37,6 +37,7 @@ export class TaskGitIntegration {
     signal: AbortSignal,
   ): Promise<TaskIntegrationResult> {
     const key = this.keyOf(task.id);
+    const files: string[] = [];
     for (const checkout of this.workspace(work.id)?.repositories ?? []) {
       if (checkout.status !== "ready") continue;
       const result = await this.operations.integrate(executionId, checkout, key, signal);
@@ -48,7 +49,9 @@ export class TaskGitIntegration {
             (result.paths.length ? "conflicts in " + result.paths.join(", ") : "cannot be merged")
           }`,
         };
+      const repository = checkout.fullName.toLowerCase();
+      files.push(...(result.files ?? []).map((file) => `${repository}:${file}`));
     }
-    return { outcome: "merged" };
+    return { outcome: "merged", ...(files.length && { files }) };
   }
 }

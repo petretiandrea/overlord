@@ -287,6 +287,23 @@ export function WorkDetailView({
         workId={detail.work.id}
         refreshKey={`${detail.work.status}:${detail.executions.length}`}
       />
+      {!!detail.work.untrustedSignals?.length && (
+        <Panel title="Untrusted pull request comments">
+          <p className="helper">
+            Written by people who may not start work. Nothing was done with them and no agent was
+            given them.
+          </p>
+          <ul>
+            {detail.work.untrustedSignals.map((signal) => (
+              <li key={signal.delivery}>
+                <strong>{signal.login}</strong> on {signal.repository}#{signal.pullRequest},{" "}
+                {time(signal.at)}
+                <div className="work-message-text">{signal.text}</div>
+              </li>
+            ))}
+          </ul>
+        </Panel>
+      )}
       <div className="work-body">
         <div className="stack work-conversation">
           <Panel title="Conversation">

@@ -19,7 +19,7 @@ export const TEAM_STEPS: readonly (readonly [TeamStep, string, string])[] = [
   ["execution", "Run the Tasks", "Tasks run in their own folders, in parallel when independent."],
   ["publish", "Publish", "Branches go to GitHub."],
   ["pr", "Pull request", "A pull request is opened for the changes."],
-  ["feedback", "Review feedback", "Comments on the pull request become correction Tasks."],
+  ["feedback", "Review feedback", "Failing checks and reviews on the pull request are fixed."],
   ["merge", "Merge", "The pull request is merged. This always waits for you."],
 ];
 

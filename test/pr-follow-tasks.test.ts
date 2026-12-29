@@ -28,7 +28,7 @@ async function setup(config: Partial<ExecutionConfig> = {}) {
   let n = 0;
   const follower = new PullRequestFollower(
     f.repository,
-    (id, prompt, key) => f.service.followUp(id, prompt, key),
+    (id, event, alongside) => f.service.signal(id, event, alongside),
     () => ({ ...defaultExecutionConfig, maxFollowUps: 2, ...config }),
     { plans, newId: () => `fix${++n}`, now: () => new Date("2026-12-22T10:00:00.000Z") },
   );
@@ -65,7 +65,7 @@ test("feedback from a repository member becomes a correction Task and a follow-u
   assert.equal(tasks.length, 1);
   assert.deepEqual([tasks[0].kind, tasks[0].status], ["correction", "ready"]);
   assert.match(tasks[0].notes, /Rename foo/);
-  assert.match(f.repository.works.listInputs(work.id).at(-1)!.input, /Rename foo/);
+  assert.equal(f.repository.works.listInputs(work.id).length, 1);
   plans.close();
 });
 
@@ -128,7 +128,7 @@ function PullRequestFollowerAt(
 ) {
   return new PullRequestFollower(
     f.repository,
-    (id, prompt, key) => f.service.followUp(id, prompt, key),
+    (id, event, alongside) => f.service.signal(id, event, alongside),
     () => ({ ...defaultExecutionConfig, maxFollowUps: cap }),
     { plans, newId: () => "fix-late", now: () => new Date(now) },
   );
@@ -139,7 +139,7 @@ test("the correction cap comes from the Work's Profile when it has one", async (
   const make = (now: string, id: string) =>
     new PullRequestFollower(
       f.repository,
-      (workId, prompt, key) => f.service.followUp(workId, prompt, key),
+      (id, event, alongside) => f.service.signal(id, event, alongside),
       () => ({ ...defaultExecutionConfig, maxFollowUps: 5 }),
       { plans, newId: () => id, now: () => new Date(now), maxCorrections: () => 1 },
     );

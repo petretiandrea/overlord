@@ -270,6 +270,7 @@ test("Task worktrees share the Work checkout; integration merges, reports confli
     }
     const first = await adapter.integrate("execution", checkout, keys[0], signal);
     assert.equal(first.status, "merged");
+    assert.deepEqual((first as { files?: string[] }).files, ["a.txt"]);
     assert.equal((await readFile(join(main, "a.txt"), "utf8")).replace(/\r\n/g, "\n"), "task a\n");
     const second = await adapter.integrate("execution", checkout, keys[1], signal);
     assert.equal(second.status, "merged");

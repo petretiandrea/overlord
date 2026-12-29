@@ -51,6 +51,8 @@ export interface AgentToolInfo {
   mcpServers?: readonly AgentMcpServer[];
   /** Names of Overlord MCP tools exposed for this execution; sections appear only for what exists. */
   toolNames?: readonly string[];
+  /** Failed checks and reviews on the pull request come back to the Work (ADR 0021). */
+  feedbackSignals?: boolean;
 }
 
 /**
@@ -102,6 +104,10 @@ export function trustedAgentContext(request: AgentRunRequest, tools?: AgentToolI
   if (has("ask_owner"))
     governance.push(
       "When only the owner can decide or provide something, call ask_owner with the question (and short options when there are a few answers), then end your turn instead of guessing or waiting; do not poll for a reply.",
+    );
+  if (tools?.feedbackSignals)
+    governance.push(
+      "Once the pull request is open, report it and end your turn: do not watch CI or wait for reviews. Failing checks and reviews come back to this Work by themselves.",
     );
   sections.push(governance.join(" "));
   return sections.join("\n\n") + "\n\n";

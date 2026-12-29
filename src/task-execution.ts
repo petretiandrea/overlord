@@ -44,6 +44,13 @@ export function createTaskExecution(options: {
   requirementsMode?: (work: Work) => AutonomyMode;
   /** The decision recorded for exactly this set of requirements (`requirementsRevision`), if any. */
   requirementsDecision?: (workId: string, revision: number) => ApprovalEvent | undefined;
+  /** How the `feedback` step is run (ADR 0021), and the decision on one round of one signal Task. */
+  feedbackMode?: (work: Work) => AutonomyMode;
+  feedbackDecision?: (
+    workId: string,
+    taskId: string,
+    revision: number,
+  ) => ApprovalEvent | undefined;
   /** Tasks of this Work that may run at once; absent means the execution config's limit. */
   parallelism?: (work: Work) => number | undefined;
   /** The budget of the Work's Profile; absent means the execution config's budget. */
@@ -60,6 +67,14 @@ export function createTaskExecution(options: {
       requirementsSettled(options, work) &&
       decideStep(options.planMode(work), options.planDecision(work.id, plan.revision)).action ===
         "proceed",
+    feedbackGate: (work, task) => {
+      if (!task.signal) return "wait";
+      const action = decideStep(
+        options.feedbackMode?.(work) ?? "auto",
+        options.feedbackDecision?.(work.id, task.id, task.signal.revision),
+      ).action;
+      return action === "proceed" ? "start" : action === "wait" ? "wait" : "skip";
+    },
     maxParallel: options.parallelism,
     budget: options.budget,
     agent: options.agent,
@@ -73,8 +88,11 @@ export function createTaskExecution(options: {
         goal: options.goal(work.id),
         worktrees,
       }),
-    prepare: (work, task, executionId, signal) => git.prepare(work, task, executionId, signal),
-    integrate: (work, task, executionId, signal) => git.integrate(work, task, executionId, signal),
+    // A signal Task works on the Work's branch itself, to push it: no worktree and nothing to merge.
+    prepare: async (work, task, executionId, signal) =>
+      task.signal ? [] : git.prepare(work, task, executionId, signal),
+    integrate: async (work, task, executionId, signal) =>
+      task.signal ? { outcome: "merged" } : git.integrate(work, task, executionId, signal),
   };
 }
 

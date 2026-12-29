@@ -73,11 +73,13 @@ test("with no owners configured, repository membership decides", () => {
 test("a trusted signal creates a correction Task tagged with its PR", () => {
   const result = planCorrection(empty, signal(), { now: T0, newId: ids() });
   assert.equal(result.action, "created");
-  assert.equal(result.plan.revision, 1);
+  // Not a plan edit: an approved plan stays approved.
+  assert.equal(result.plan.revision, 0);
   const task = result.plan.tasks[0];
   assert.deepEqual([task.id, task.kind, task.status], ["fix1", "correction", "ready"]);
   assert.equal(task.title, "Address feedback on Acme/Backend#7");
-  assert.match(task.notes, /^pr:acme\/backend#7\n\[review\] Rev: Please rename this/);
+  assert.match(task.notes, /^\[review\] Rev: Please rename this/);
+  assert.equal(task.signal?.pullRequest, "pr:acme/backend#7");
   const ci = planCorrection(empty, signal({ kind: "ci_failure", text: "lint failed" }), {
     now: T0,
     newId: ids(),
