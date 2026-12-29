@@ -52,6 +52,18 @@ const statusOf = ({ status }: ScheduledExecution): TraceSpanStatus =>
         ? "failed"
         : "running";
 
+/** How long at least one of the steps was running: parallel calls are not counted twice. */
+function covered(rows: readonly TraceRow[]): number {
+  let total = 0;
+  let until = 0;
+  for (const { start, ms } of rows) {
+    if (start === null) continue;
+    total += Math.max(0, start + ms - Math.max(start, until));
+    until = Math.max(until, start + ms);
+  }
+  return total;
+}
+
 function rowsOf(spans: readonly TraceSpan[], now: number): TraceRow[] {
   const rows = new Map(
     spans.map((span) => [
@@ -72,6 +84,19 @@ function rowsOf(spans: readonly TraceSpan[], now: number): TraceRow[] {
     const row = rows.get(span.id)!;
     const parent = span.parentId ? rows.get(span.parentId) : undefined;
     (parent ? parent.children : top).push(row);
+  }
+  for (const phase of top) {
+    if (phase.name !== "Agent" || !phase.children.length) continue;
+    const other = phase.ms - covered(phase.children);
+    if (other >= 1000)
+      phase.children.push({
+        id: `${phase.id}:other`,
+        name: "Model and other time",
+        status: phase.status,
+        start: null,
+        ms: other,
+        children: [],
+      });
   }
   return top;
 }

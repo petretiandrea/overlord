@@ -114,7 +114,7 @@ export function TraceView({ clusters }: { clusters: readonly TraceCluster[] }) {
 }
 
 function Row({ row, cluster, depth }: { row: TraceRow; cluster: TraceCluster; depth: number }) {
-  const [open, setOpen] = useState(true);
+  const [open, setOpen] = useState(row.children.length <= 30);
   const span = Math.max(1, cluster.end - cluster.start);
   return (
     <>

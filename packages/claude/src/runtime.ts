@@ -54,6 +54,7 @@ interface Block {
   name?: string;
   input?: { command?: unknown; file_path?: unknown };
   tool_use_id?: string;
+  is_error?: boolean;
 }
 
 /** Claude Code CLI protocol only; compute operations are injected via a core-owned command DTO. */
@@ -130,8 +131,16 @@ export class ClaudeCodeRuntime implements AgentRuntime {
     let stage = "credential loading";
     let releaseTools: (() => void) | undefined;
     const redact = redactor(() => secrets);
+    const notify = (event: RuntimeActivity) => {
+      try {
+        activity?.(event);
+      } catch {
+        /* Telemetry must not interrupt agent execution. */
+      }
+    };
     try {
       signal.throwIfAborted();
+      notify({ kind: "setup", status: "running" });
       const credentials = await this.credentials(request);
       releaseTools = credentials.tools?.release;
       const token = credentials.env[authKey];
@@ -227,13 +236,6 @@ export class ClaudeCodeRuntime implements AgentRuntime {
       const seenMessages = new Set<string>();
       const openTools = new Set<string>();
       const finishedTools = new Set<string>();
-      const notify = (event: RuntimeActivity) => {
-        try {
-          activity?.(event);
-        } catch {
-          /* Telemetry must not interrupt agent execution. */
-        }
-      };
       const label = (name: string) =>
         name === "Bash" ? "Terminal" : name.startsWith("mcp__") ? "Connected tool" : "Agent tool";
       const detail = ({ name = "", input }: Block) => {
@@ -280,6 +282,9 @@ export class ClaudeCodeRuntime implements AgentRuntime {
                 label: label(String(block.name ?? "")),
                 detail: detail(block),
                 status: "running",
+                ...(label(String(block.name)) === "Agent tool" && {
+                  tool: toolDetail(block.name, secrets),
+                }),
               });
             }
           }
@@ -296,6 +301,7 @@ export class ClaudeCodeRuntime implements AgentRuntime {
                 id: block.tool_use_id,
                 label: "Agent tool",
                 status: "completed",
+                ...(block.is_error && { failed: true }),
               });
             }
         if (event.type === "result") {
@@ -317,6 +323,7 @@ export class ClaudeCodeRuntime implements AgentRuntime {
           } else if (typeof event.result === "string" && event.result.trim()) output = event.result;
         }
       };
+      notify({ kind: "setup", status: "completed" });
       started = true;
       stage = "agent execution";
       const result = await this.execute(

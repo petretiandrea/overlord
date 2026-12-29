@@ -113,8 +113,16 @@ export class CodexRuntime implements AgentRuntime {
     let loaded: CodexRuntimeCredentials | undefined;
     let installedLogin = false;
     const redact = redactor(() => secrets);
+    const notify = (event: RuntimeActivity) => {
+      try {
+        activity?.(event);
+      } catch {
+        /* Telemetry must not interrupt agent execution. */
+      }
+    };
     try {
       signal.throwIfAborted();
+      notify({ kind: "setup", status: "running" });
       const credentials = await this.credentials(request);
       loaded = credentials;
       releaseTools = credentials.tools?.release;
@@ -243,13 +251,6 @@ export class CodexRuntime implements AgentRuntime {
       const strayLines: string[] = [];
       const seenMessages = new Set<string>();
       let pendingMessage: { id: string; text: string } | undefined;
-      const notify = (event: RuntimeActivity) => {
-        try {
-          activity?.(event);
-        } catch {
-          /* Telemetry must not interrupt agent execution. */
-        }
-      };
       const flushProgress = () => {
         if (pendingMessage) {
           notify({ kind: "message", ...pendingMessage, forward: true });
@@ -296,6 +297,8 @@ export class CodexRuntime implements AgentRuntime {
               command?: unknown;
               server?: unknown;
               tool?: unknown;
+              status?: unknown;
+              exit_code?: unknown;
             }
           | undefined;
         if (
@@ -322,6 +325,11 @@ export class CodexRuntime implements AgentRuntime {
               secrets,
             ),
             status: event.type === "item.started" ? "running" : "completed",
+            ...(!["command_execution", "mcp_tool_call"].includes(item.type) && {
+              tool: toolDetail(item.type, secrets),
+            }),
+            ...((item.status === "failed" ||
+              (typeof item.exit_code === "number" && item.exit_code !== 0)) && { failed: true }),
           });
         }
         if (
@@ -339,6 +347,7 @@ export class CodexRuntime implements AgentRuntime {
           }
         }
       };
+      notify({ kind: "setup", status: "completed" });
       started = true;
       stage = "agent execution";
       const result = await this.execute(

@@ -126,3 +126,18 @@ test("durations read at every scale, and a Task adds up its attempts", () => {
   const done = execution({ taskId: "t", finishedAt: at(30_000) });
   assert.equal(taskDurations([done, done, execution({ taskId: "u" })]).get("t"), "1m 0s");
 });
+
+test("agent time that no step covers is shown apart, counting parallel calls once", () => {
+  const [cluster] = buildTrace(
+    [execution({})],
+    [
+      span({ id: "agent", startedAt: 0, endedAt: 60_000 }),
+      span({ parentId: "agent", name: "Read", startedAt: 10_000, endedAt: 30_000 }),
+      span({ parentId: "agent", name: "Grep", startedAt: 20_000, endedAt: 40_000 }),
+    ],
+    new Map(),
+    60_000,
+  );
+  const other = cluster.groups[0].rows[0].children.at(-1)!;
+  assert.deepEqual([other.name, other.ms], ["Model and other time", 30_000]);
+});

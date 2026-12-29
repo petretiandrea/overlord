@@ -47,6 +47,12 @@ export class Tracer {
     this.safely(span, (store) => store.saveSpan(span));
   }
 
+  /** Adds to what a step says while it goes on. */
+  note(span: TraceSpan, detail: string): void {
+    span.detail = detail;
+    this.safely(span, (store) => store.saveSpan(span));
+  }
+
   /** Closes what an execution left open: the step that failed, or that a lost run never ended. */
   endOpen(executionId: string, status: TraceSpanStatus): void {
     this.safely({ executionId }, (store) => {
