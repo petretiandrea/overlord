@@ -12,25 +12,36 @@ import type { EnvironmentChecks } from "./checks.js";
 import { relayMcp, type McpResolver } from "./provider-mcp.js";
 
 /** Execution-scoped MCP endpoint. Administrative API token never enters compute. */
-export function repositoryTools(
+export interface RepositoryToolsOptions {
   stores: {
     environments: Pick<EnvironmentRepository, "getWorkspaceInstance">;
     works: Pick<WorkRepository, "getWork">;
     executions: Pick<ExecutionRepository, "getExecution">;
-  },
-  repositories: WorkRepositories,
-  url: () => string,
-  actions?: Pick<WorkTools, "list" | "call">,
-  mcp?: McpResolver,
+  };
+  repositories: WorkRepositories;
+  url: () => string;
+  actions?: Pick<WorkTools, "list" | "call">;
+  mcp?: McpResolver;
   github?: {
     available(): boolean;
     issue(
       repository: string,
     ): Promise<{ token: string; expiresAt: number; revoke?: () => Promise<void> } | null>;
-  },
-  checks?: EnvironmentChecks,
-  publishBlocked?: (work: Work, repository?: string) => string | null,
-) {
+  };
+  checks?: EnvironmentChecks;
+  publishBlocked?: (work: Work, repository?: string) => string | null;
+}
+
+export function repositoryTools({
+  stores,
+  repositories,
+  url,
+  actions,
+  mcp,
+  github,
+  checks,
+  publishBlocked,
+}: RepositoryToolsOptions) {
   const tokens = new Map<
     string,
     {

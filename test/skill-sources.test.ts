@@ -254,7 +254,9 @@ test("the admin API saves sources, shows the catalog and installs drafts", async
   );
   const server = createOverlordServer({ apiToken: "t" }, [
     {
-      protectedRouter: registryHttp(registry, builtinRuntimes, fakeGithub(marketplaceRepo)),
+      protectedRouter: registryHttp(registry, builtinRuntimes, {
+        github: fakeGithub(marketplaceRepo),
+      }),
       close: async () => {},
     },
   ]);

@@ -104,8 +104,10 @@ test("the reference repositories choose the environment; overrides that disagree
   });
   const route = (hints: string[]) =>
     snapshotProfile(profile, config(), "test", {
-      ...config().intakeRules[0],
-      repositoryHints: hints,
+      rule: {
+        ...config().intakeRules[0],
+        repositoryHints: hints,
+      },
     });
   const environment = (hints: string[]) => {
     const decision = route(hints);
@@ -125,13 +127,13 @@ test("publish: off on a repository blocks its credentials, push and PR but not a
   const directory = await mkdtemp(join(tmpdir(), "overlord-overrides-"));
   const repository = openStores(join(directory, "execution.db"));
   const hash = (value: string) => createHash("sha256").update(value).digest("hex");
-  const resources = new EnvironmentService(
-    repository,
-    new Map([["compute-x", new FakeBackend()]]),
-    new FakeWorkspaces(),
-    randomUUID,
+  const resources = new EnvironmentService({
+    stores: repository,
+    backends: new Map([["compute-x", new FakeBackend()]]),
+    workspaces: new FakeWorkspaces(),
+    newId: randomUUID,
     hash,
-  );
+  });
   const settings = config();
   settings.profiles[0] = careful({
     "acme/secret": { autonomy: { publish: "off" } },
@@ -171,35 +173,28 @@ test("publish: off on a repository blocks its credentials, push and PR but not a
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const url = "http://127.0.0.1:" + (server.address() as { port: number }).port;
   const issued: string[] = [];
-  const tools = repositoryTools(
-    repository,
-    service,
-    () => url,
-    new WorkTools(
-      repository,
+  const tools = repositoryTools({
+    stores: repository,
+    repositories: service,
+    url: () => url,
+    actions: new WorkTools({
+      stores: repository,
       resources,
-      () => scheduler,
-      async () => null,
-      undefined,
-      policy.publishBlocked,
-      undefined,
-      (e, c, g) => service.confirmPublished(e, c, g),
-      undefined,
-      undefined,
-      undefined,
-      policy.prBlocked,
-    ),
-    undefined,
-    {
+      scheduler: () => scheduler,
+      source: async () => null,
+      publishBlocked: policy.publishBlocked,
+      publication: (e, c, g) => service.confirmPublished(e, c, g),
+      prBlocked: policy.prBlocked,
+    }),
+    github: {
       available: () => true,
       async issue(selected) {
         issued.push(selected);
         return { token: "fixture-app-token", expiresAt: Date.now() + 60000 };
       },
     },
-    undefined,
-    policy.publishBlocked,
-  );
+    publishBlocked: policy.publishBlocked,
+  });
   app.use(tools.executionRouter);
   new IngestEvent(repository, settings, randomUUID).execute(event());
   const runtime = new FakeRuntime();
@@ -243,11 +238,11 @@ test("publish: off on a repository blocks its credentials, push and PR but not a
     grant.release();
     return { output: "done", handle: null };
   };
-  const scheduler = new ExecutionScheduler(
-    repository,
+  const scheduler = new ExecutionScheduler({
+    stores: repository,
     resources,
-    new Map([["runtime-x", runtime]]),
-    new Map([
+    runtimes: new Map([["runtime-x", runtime]]),
+    publishers: new Map([
       [
         "github",
         {
@@ -259,14 +254,14 @@ test("publish: off on a repository blocks its credentials, push and PR but not a
         },
       ],
     ]),
-    {
+    instructions: {
       async load() {
         return "trusted";
       },
     },
-    randomUUID,
-    { ...structuredClone(defaultExecutionConfig), allowedActions: ["pull_request.ensure"] },
-  );
+    newId: randomUUID,
+    config: { ...structuredClone(defaultExecutionConfig), allowedActions: ["pull_request.ensure"] },
+  });
   try {
     await scheduler.tick();
     await scheduler.drain();

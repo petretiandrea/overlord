@@ -25,13 +25,13 @@ import { FakeRuntime } from "./fixtures/executions.js";
 test("scoped MCP attaches multiple repositories and creates separate authorized PRs on request", async () => {
   const directory = await mkdtemp(join(tmpdir(), "overlord-tools-"));
   const repository = openStores(join(directory, "execution.db"));
-  const resources = new EnvironmentService(
-    repository,
-    new Map([["compute-x", new FakeBackend()]]),
-    new FakeWorkspaces(),
-    randomUUID,
-    (value) => createHash("sha256").update(value).digest("hex"),
-  );
+  const resources = new EnvironmentService({
+    stores: repository,
+    backends: new Map([["compute-x", new FakeBackend()]]),
+    workspaces: new FakeWorkspaces(),
+    newId: randomUUID,
+    hash: (value) => createHash("sha256").update(value).digest("hex"),
+  });
   const calls: string[] = [];
   const service = new WorkRepositories(
     repository,
@@ -61,29 +61,25 @@ test("scoped MCP attaches multiple repositories and creates separate authorized 
   const server = createServer(app);
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const address = server.address() as { port: number };
-  const tools = repositoryTools(
-    repository,
-    service,
-    () => "http://127.0.0.1:" + address.port,
-    new WorkTools(
-      repository,
+  const tools = repositoryTools({
+    stores: repository,
+    repositories: service,
+    url: () => "http://127.0.0.1:" + address.port,
+    actions: new WorkTools({
+      stores: repository,
       resources,
-      () => scheduler,
-      async () => null,
-      undefined,
-      undefined,
-      undefined,
-      (e, c, g) => service.confirmPublished(e, c, g),
-    ),
-    undefined,
-    {
+      scheduler: () => scheduler,
+      source: async () => null,
+      publication: (e, c, g) => service.confirmPublished(e, c, g),
+    }),
+    github: {
       available: () => true,
       async issue(selected) {
         assert.ok(selected.startsWith("https://github.com/acme/"));
         return { token: "fixture-app-token", expiresAt: Date.now() + 60000 };
       },
     },
-  );
+  });
   app.use(tools.executionRouter);
   let token = "";
   const rpc = (method: string, params: unknown = {}, bearer = token) =>
@@ -176,11 +172,11 @@ test("scoped MCP attaches multiple repositories and creates separate authorized 
     token = tools.issue(request.executionId).token;
     return { output: "done", handle: null };
   };
-  const scheduler = new ExecutionScheduler(
-    repository,
+  const scheduler = new ExecutionScheduler({
+    stores: repository,
     resources,
-    new Map([["runtime-x", runtime]]),
-    new Map([
+    runtimes: new Map([["runtime-x", runtime]]),
+    publishers: new Map([
       [
         "github",
         {
@@ -192,14 +188,14 @@ test("scoped MCP attaches multiple repositories and creates separate authorized 
         },
       ],
     ]),
-    {
+    instructions: {
       async load() {
         return "trusted";
       },
     },
-    randomUUID,
-    { ...structuredClone(defaultExecutionConfig), allowedActions: ["pull_request.ensure"] },
-  );
+    newId: randomUUID,
+    config: { ...structuredClone(defaultExecutionConfig), allowedActions: ["pull_request.ensure"] },
+  });
   try {
     await scheduler.tick();
     await scheduler.drain();
@@ -252,13 +248,13 @@ test("scoped MCP attaches multiple repositories and creates separate authorized 
 test("official Linear MCP works alongside durable plan and linked PR tools", async () => {
   const directory = await mkdtemp(join(tmpdir(), "overlord-work-tools-"));
   const repository = openStores(join(directory, "execution.db"));
-  const resources = new EnvironmentService(
-    repository,
-    new Map([["compute-x", new FakeBackend()]]),
-    new FakeWorkspaces(),
-    randomUUID,
-    (value) => createHash("sha256").update(value).digest("hex"),
-  );
+  const resources = new EnvironmentService({
+    stores: repository,
+    backends: new Map([["compute-x", new FakeBackend()]]),
+    workspaces: new FakeWorkspaces(),
+    newId: randomUUID,
+    hash: (value) => createHash("sha256").update(value).digest("hex"),
+  });
   let pushedNatively = false;
   const service = new WorkRepositories(
     repository,
@@ -307,21 +303,21 @@ test("official Linear MCP works alongside durable plan and linked PR tools", asy
   const workId = new IngestEvent(repository, settings, randomUUID).execute(
     event({ integrationId: "linear:org" }),
   ).record.workId!;
-  const scheduler = new ExecutionScheduler(
-    repository,
+  const scheduler = new ExecutionScheduler({
+    stores: repository,
     resources,
-    new Map([["runtime-x", runtime]]),
-    new Map([
+    runtimes: new Map([["runtime-x", runtime]]),
+    publishers: new Map([
       ["github", publisher],
       ["linear:org", publisher],
     ]),
-    {
+    instructions: {
       async load() {
         return "trusted";
       },
     },
-    randomUUID,
-    {
+    newId: randomUUID,
+    config: {
       ...structuredClone(defaultExecutionConfig),
       maxConcurrent: 1,
       allowedActions: [
@@ -331,7 +327,7 @@ test("official Linear MCP works alongside durable plan and linked PR tools", asy
         "pull_request.ensure",
       ],
     },
-  );
+  });
   const issue = {
     id: repository.works.getWork(workId)!.resource.id,
     identifier: "OVL-1",
@@ -341,16 +337,13 @@ test("official Linear MCP works alongside durable plan and linked PR tools", asy
     teamId: "team",
     state: { id: "open", name: "Todo", type: "unstarted" },
   };
-  const workTools = new WorkTools(
-    repository,
+  const workTools = new WorkTools({
+    stores: repository,
     resources,
-    () => scheduler,
-    async () => ({ reference: issue.identifier, url: issue.url, provider: "Linear" }),
-    undefined,
-    undefined,
-    undefined,
-    (e, c, g) => service.confirmPublished(e, c, g),
-  );
+    scheduler: () => scheduler,
+    source: async () => ({ reference: issue.identifier, url: issue.url, provider: "Linear" }),
+    publication: (e, c, g) => service.confirmPublished(e, c, g),
+  });
   const app = express(),
     server = createServer(app);
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -409,13 +402,13 @@ test("official Linear MCP works alongside durable plan and linked PR tools", asy
       );
     },
   });
-  const tools = repositoryTools(
-    repository,
-    service,
-    () => url,
-    workTools,
-    (work) => (work.integrationId === "linear:org" ? linear(work) : undefined),
-  );
+  const tools = repositoryTools({
+    stores: repository,
+    repositories: service,
+    url: () => url,
+    actions: workTools,
+    mcp: (work) => (work.integrationId === "linear:org" ? linear(work) : undefined),
+  });
   app.use(tools.executionRouter);
   let token = "";
   const rpc = async (method: string, params = {}) =>

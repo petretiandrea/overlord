@@ -44,6 +44,13 @@ export function inClusterConfig(namespace: string): HttpKubeConfig {
 }
 
 /** Kubernetes API over HTTPS with a bearer token: no kubeconfig, no client library. */
+interface CallOptions {
+  body?: unknown;
+  contentType?: string;
+  /** Error statuses returned to the caller instead of thrown. */
+  tolerate?: number[];
+}
+
 export class HttpKubeApi implements KubeApi {
   constructor(private readonly config: HttpKubeConfig) {}
 
@@ -101,9 +108,7 @@ export class HttpKubeApi implements KubeApi {
     method: string,
     path: string,
     signal: AbortSignal,
-    body?: unknown,
-    contentType?: string,
-    tolerate: number[] = [],
+    { body, contentType, tolerate = [] }: CallOptions = {},
   ) {
     const result = await this.send(method, path, signal, body, contentType);
     if (result.status >= 400 && !tolerate.includes(result.status))
@@ -112,28 +117,16 @@ export class HttpKubeApi implements KubeApi {
   }
 
   async createPod(pod: PodManifest, signal: AbortSignal) {
-    return (await this.call("POST", this.path("pods"), signal, pod)).body as PodManifest;
+    return (await this.call("POST", this.path("pods"), signal, { body: pod })).body as PodManifest;
   }
   async getPod(name: string, signal: AbortSignal) {
-    const result = await this.call(
-      "GET",
-      this.path("pods", name),
-      signal,
-      undefined,
-      undefined,
-      [404],
-    );
+    const result = await this.call("GET", this.path("pods", name), signal, { tolerate: [404] });
     return result.status === 404 ? undefined : (result.body as PodManifest);
   }
   async deletePod(name: string, signal: AbortSignal) {
-    await this.call(
-      "DELETE",
-      `${this.path("pods", name)}?gracePeriodSeconds=0`,
-      signal,
-      undefined,
-      undefined,
-      [404],
-    );
+    await this.call("DELETE", `${this.path("pods", name)}?gracePeriodSeconds=0`, signal, {
+      tolerate: [404],
+    });
   }
   async listPods(labelSelector: string, signal: AbortSignal) {
     const result = await this.call(
@@ -144,27 +137,18 @@ export class HttpKubeApi implements KubeApi {
     return (result.body.items ?? []) as PodManifest[];
   }
   async createSecret(secret: SecretManifest, signal: AbortSignal) {
-    return (await this.call("POST", this.path("secrets"), signal, secret)).body as SecretManifest;
+    return (await this.call("POST", this.path("secrets"), signal, { body: secret }))
+      .body as SecretManifest;
   }
   async getSecret(name: string, signal: AbortSignal) {
-    const result = await this.call(
-      "GET",
-      this.path("secrets", name),
-      signal,
-      undefined,
-      undefined,
-      [404],
-    );
+    const result = await this.call("GET", this.path("secrets", name), signal, { tolerate: [404] });
     return result.status === 404 ? undefined : (result.body as SecretManifest);
   }
   async patchSecret(name: string, patch: { ownerReferences: unknown[] }, signal: AbortSignal) {
-    await this.call(
-      "PATCH",
-      this.path("secrets", name),
-      signal,
-      { metadata: { ownerReferences: patch.ownerReferences } },
-      "application/merge-patch+json",
-    );
+    await this.call("PATCH", this.path("secrets", name), signal, {
+      body: { metadata: { ownerReferences: patch.ownerReferences } },
+      contentType: "application/merge-patch+json",
+    });
   }
   async listSecrets(labelSelector: string, signal: AbortSignal) {
     const result = await this.call(
@@ -175,42 +159,29 @@ export class HttpKubeApi implements KubeApi {
     return (result.body.items ?? []) as SecretManifest[];
   }
   async deleteSecret(name: string, signal: AbortSignal) {
-    await this.call("DELETE", this.path("secrets", name), signal, undefined, undefined, [404]);
+    await this.call("DELETE", this.path("secrets", name), signal, { tolerate: [404] });
   }
 
   async createPvc(pvc: PvcManifest, signal: AbortSignal) {
-    return (await this.call("POST", this.path("persistentvolumeclaims"), signal, pvc))
+    return (await this.call("POST", this.path("persistentvolumeclaims"), signal, { body: pvc }))
       .body as PvcManifest;
   }
   async getPvc(name: string, signal: AbortSignal) {
-    const result = await this.call(
-      "GET",
-      this.path("persistentvolumeclaims", name),
-      signal,
-      undefined,
-      undefined,
-      [404],
-    );
+    const result = await this.call("GET", this.path("persistentvolumeclaims", name), signal, {
+      tolerate: [404],
+    });
     return result.status === 404 ? undefined : (result.body as PvcManifest);
   }
   async patchPvcLabels(name: string, labels: Record<string, string | null>, signal: AbortSignal) {
-    await this.call(
-      "PATCH",
-      this.path("persistentvolumeclaims", name),
-      signal,
-      { metadata: { labels } },
-      "application/merge-patch+json",
-    );
+    await this.call("PATCH", this.path("persistentvolumeclaims", name), signal, {
+      body: { metadata: { labels } },
+      contentType: "application/merge-patch+json",
+    });
   }
   async deletePvc(name: string, signal: AbortSignal) {
-    await this.call(
-      "DELETE",
-      this.path("persistentvolumeclaims", name),
-      signal,
-      undefined,
-      undefined,
-      [404],
-    );
+    await this.call("DELETE", this.path("persistentvolumeclaims", name), signal, {
+      tolerate: [404],
+    });
   }
   async listResourceQuotas(signal: AbortSignal) {
     const result = await this.call("GET", this.path("resourcequotas"), signal);
@@ -223,14 +194,16 @@ export class HttpKubeApi implements KubeApi {
       "/apis/authorization.k8s.io/v1/selfsubjectaccessreviews",
       signal,
       {
-        apiVersion: "authorization.k8s.io/v1",
-        kind: "SelfSubjectAccessReview",
-        spec: {
-          resourceAttributes: {
-            namespace: this.config.namespace,
-            verb: attributes.verb,
-            resource: attributes.resource,
-            ...(attributes.subresource ? { subresource: attributes.subresource } : {}),
+        body: {
+          apiVersion: "authorization.k8s.io/v1",
+          kind: "SelfSubjectAccessReview",
+          spec: {
+            resourceAttributes: {
+              namespace: this.config.namespace,
+              verb: attributes.verb,
+              resource: attributes.resource,
+              ...(attributes.subresource ? { subresource: attributes.subresource } : {}),
+            },
           },
         },
       },
@@ -244,7 +217,7 @@ export class HttpKubeApi implements KubeApi {
         : manifest.kind === "Secret"
           ? "secrets"
           : "persistentvolumeclaims";
-    await this.call("POST", `${this.path(kind)}?dryRun=All`, signal, manifest);
+    await this.call("POST", `${this.path(kind)}?dryRun=All`, signal, { body: manifest });
   }
 
   /** `pods/exec` over WebSocket `v5.channel.k8s.io` (Kubernetes >= 1.30 supports stdin EOF). */

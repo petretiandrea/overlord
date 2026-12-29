@@ -38,19 +38,15 @@ function fixture(releaseAfterMs = 24 * hour) {
   repository.works.set(work.id, work);
   let now = Date.now();
   const workspaces = new ReleasableWorkspaces();
-  const service = new EnvironmentService(
-    memoryStores(repository),
-    new Map([["compute-x", new FakeBackend()]]),
+  const service = new EnvironmentService({
+    stores: memoryStores(repository),
+    backends: new Map([["compute-x", new FakeBackend()]]),
     workspaces,
-    randomUUID,
-    (value) => value,
-    () => now,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    new ArchiveClosedWorkspaces(hour, releaseAfterMs),
-  );
+    newId: randomUUID,
+    hash: (value) => value,
+    clock: () => now,
+    retention: new ArchiveClosedWorkspaces(hour, releaseAfterMs),
+  });
   return {
     repository,
     service,

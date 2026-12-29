@@ -26,20 +26,16 @@ test("an agent drafts requirements, links them to Tasks and closes one with evid
     file,
     (db) => new SqliteRequirementRepository(db, () => `r${++n}`),
   );
-  const tools = new WorkTools(
-    f.repository,
-    { workspace: () => undefined } as unknown as EnvironmentService,
-    () => f.scheduler,
-    async () => {
+  const tools = new WorkTools({
+    stores: f.repository,
+    resources: { workspace: () => undefined } as unknown as EnvironmentService,
+    scheduler: () => f.scheduler,
+    source: async () => {
       throw Error("no linear");
     },
-    undefined,
-    undefined,
-    undefined,
-    undefined,
     plans,
     requirements,
-  );
+  });
   const work = await f.service.create({
     prompt: "Add login",
     agentId: "developer",

@@ -27,16 +27,15 @@ test("publishing waits for the owner's decision on the publish step, then resume
   let mode: AutonomyMode = "approve";
   const approvals = onDatabase(":memory:", (db) => new SqliteApprovalRepository(db));
   const blocked = (work: Work) => stepBlocked("publish", mode, approvals.find(work.id, "publish"));
-  const tools = new WorkTools(
-    f.repository,
-    { workspace: () => ({ repositories: [checkout] }) } as unknown as EnvironmentService,
-    () => f.scheduler,
-    async () => {
+  const tools = new WorkTools({
+    stores: f.repository,
+    resources: { workspace: () => ({ repositories: [checkout] }) } as unknown as EnvironmentService,
+    scheduler: () => f.scheduler,
+    source: async () => {
       throw Error("no linear");
     },
-    undefined,
-    blocked,
-  );
+    publishBlocked: blocked,
+  });
   const server = createOverlordServer({ apiToken: "t" }, [
     { protectedRouter: stepDecisionsHttp(f.service, approvals), close: async () => {} },
   ]);
@@ -127,22 +126,15 @@ test("publishing waits for the owner's decision on the publish step, then resume
 test("create_pull_request stops at a pr step that is off or waits for approval", async () => {
   const f = await fixture();
   let reason: string | null = "The pr step needs the owner's approval: say so and end the turn.";
-  const tools = new WorkTools(
-    f.repository,
-    { workspace: () => ({ repositories: [checkout] }) } as unknown as EnvironmentService,
-    () => f.scheduler,
-    async () => {
+  const tools = new WorkTools({
+    stores: f.repository,
+    resources: { workspace: () => ({ repositories: [checkout] }) } as unknown as EnvironmentService,
+    scheduler: () => f.scheduler,
+    source: async () => {
       throw Error("no linear");
     },
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    () => reason,
-  );
+    prBlocked: () => reason,
+  });
   try {
     await f.service.create({
       prompt: "Open a PR",

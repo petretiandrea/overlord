@@ -33,17 +33,15 @@ test("notes, agent memory and playbooks reach later Works as trusted-vs-unverifi
     assert.equal(created.status, 201);
     assert.equal((await call("POST", "/knowledge", { repository: "bad", text: "x" })).status, 422);
 
-    const tools = new WorkTools(
-      f.repository,
-      { workspace: () => undefined } as unknown as EnvironmentService,
-      () => f.scheduler,
-      async () => {
+    const tools = new WorkTools({
+      stores: f.repository,
+      resources: { workspace: () => undefined } as unknown as EnvironmentService,
+      scheduler: () => f.scheduler,
+      source: async () => {
         throw Error("no linear");
       },
-      undefined,
-      undefined,
-      store,
-    );
+      knowledge: store,
+    });
     let sawTool = false;
     f.runtime.run = async (request) => {
       sawTool = tools.list(request.work).some((tool) => tool.name === "remember_note");

@@ -143,16 +143,13 @@ test("a new Work snapshots an environment extended with the detected toolchain",
       },
     } as typeof f.configuration;
     let asked: string[][] = [];
-    const service = new UnifiedWorkService(
-      f.repository,
-      store,
-      undefined,
-      async (repositories) => {
+    const service = new UnifiedWorkService(f.repository, store, {
+      detectToolchains: async (repositories) => {
         asked.push(repositories);
         return [{ language: "go", version: "1.23", evidence: "go.mod" }];
       },
-      f.backends,
-    );
+      backends: f.backends,
+    });
     const work = await service.create({
       prompt: "Fix https://github.com/acme/api/pull/3",
       agentId: "developer",
@@ -185,11 +182,12 @@ test("a new Work snapshots an environment extended with the detected toolchain",
           return { ...settings, execution: { ...settings.execution, detectToolchains: false } };
         },
       } as typeof f.configuration,
-      undefined,
-      async () => {
-        throw new Error("must not be asked");
+      {
+        detectToolchains: async () => {
+          throw new Error("must not be asked");
+        },
+        backends: f.backends,
       },
-      f.backends,
     );
     const disabled = await off.create({
       prompt: "Fix https://github.com/acme/api/pull/4",
@@ -250,13 +248,10 @@ test("a backend that declares toolchain variants gets a variant, not install ste
         toolchainVariants: { agentImage: agent },
       },
     ]);
-    const service = new UnifiedWorkService(
-      f.repository,
-      store,
-      undefined,
-      async () => [{ language: "go", version: "1.23", evidence: "go.mod" }],
+    const service = new UnifiedWorkService(f.repository, store, {
+      detectToolchains: async () => [{ language: "go", version: "1.23", evidence: "go.mod" }],
       backends,
-    );
+    });
     const work = await service.create({
       prompt: "Fix https://github.com/acme/api/pull/3",
       agentId: "developer",

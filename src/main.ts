@@ -1,27 +1,11 @@
-import { OPEN_WORK_STATUSES } from "@overlord/core/domain";
-import { mkdir, readFile } from "node:fs/promises";
-import { resolve, join } from "node:path";
-import { createHash, randomUUID } from "node:crypto";
+import { mkdir } from "node:fs/promises";
+import { resolve } from "node:path";
 import {
-  EnvironmentService,
   ExecutionScheduler,
-  createFailureLogger,
-  WorkRepositories,
   WorkReconciler,
-  type AgentRunRequest,
-  type Command,
   type ExternalActionPublisher,
 } from "@overlord/core/application";
-import {
-  ArchiveClosedWorkspaces,
-  EnvironmentError,
-  ExecutionFailure,
-  PROFILE_DEFAULTS,
-  resolveMode,
-  ScopedCredentials,
-} from "@overlord/core/domain";
-import { UnifiedWorkService, unifiedWorkHttp } from "./unified-work.js";
-import { ProviderRegistry, providersHttp, type ProviderHost } from "./providers.js";
+import { GitHubAppAuth } from "@overlord/github";
 import {
   githubProvider,
   LinearProvider,
@@ -29,498 +13,114 @@ import {
   slackProvider,
   webhookProvider,
 } from "./builtin-providers.js";
-import { KnowledgeInstructions, KnowledgeStore, knowledgeHttp } from "./knowledge.js";
-import type { BackendCatalog } from "./backend-catalog.js";
-import { builtinBackends } from "./backend-plugins.js";
-import { composeBackends } from "./compose-backends.js";
-import { spawnCheckHttp } from "./spawn-check.js";
-import { githubToolchainDetector } from "./toolchain.js";
-import { routingHttp } from "./routing-http.js";
-import { automationHttp } from "./automation-http.js";
-import { WorkspaceRegistry } from "@overlord/core/adapters/workspace-registry";
-import { SshBackends } from "./ssh-backends.js";
-import { DatabaseConfigurationStore } from "./orchestration-config-store.js";
-import { settingsHttp } from "./settings-http.js";
-import { SqliteDatabase } from "@overlord/core/adapters/sqlite-database";
-import { sqliteStores } from "@overlord/core/adapters/sqlite-stores";
-import { SqliteTaskRepository } from "@overlord/core/adapters/sqlite-tasks";
-import { SqliteRequirementRepository } from "@overlord/core/adapters/sqlite-requirements";
-import { SqliteApprovalRepository } from "@overlord/core/adapters/sqlite-approvals";
-import { stepDecisionsHttp } from "./step-decisions.js";
-import { updateRequirementAndFlag } from "./requirement-update.js";
-import { SqliteProfileRepository } from "@overlord/core/adapters/sqlite-profiles";
-import { profilesHttp } from "./profiles-http.js";
-import { ensureGeneralTeam } from "./default-team.js";
-import { SqliteRegistryRepository } from "@overlord/core/adapters/sqlite-registry";
-import { registryHttp } from "./registry-http.js";
-import { GitCheckouts } from "@overlord/core/adapters/git-checkouts";
-import { repositoryTools } from "./repository-tools.js";
-import { WorkTools } from "./work-tools.js";
-import { EnvironmentChecks } from "./checks.js";
-import { stepMode } from "./approval.js";
-import { repositoryPolicy } from "./repository-policy.js";
-import { awaitingSteps, workPlanHttp, type PlanViewOptions } from "./work-plan-http.js";
-import { approvalCommandHandler } from "./approval-commands.js";
-import { planAgentProblem } from "./task-agents.js";
-import {
-  RegistryInstructions,
-  registryAgentDefinitions,
-  registryPlaybooks,
-  taskAgent,
-} from "./registry-agents.js";
-import { ApprovalReminders } from "./approval-reminders.js";
-import { WorkStatusSync } from "./work-status-sync.js";
-import { oidcFromEnv } from "./oidc.js";
-import { createOverlordServer } from "./server.js";
-import { createTaskExecution, liveProfilePolicies } from "./task-execution.js";
-import { GitHubAppAuth, GitHubAppApiError, type GitHubPermissions } from "@overlord/github";
-import { LinearStore } from "@overlord/linear";
-import { builtinRuntimes, createRuntimes } from "./runtimes.js";
-import { runtimeHttp } from "./runtime-http.js";
+import { KnowledgeStore } from "./knowledge.js";
 import { createOrchestrationIntegration } from "./orchestration.js";
-import { orchestrationConfigSchema } from "./orchestration-config.js";
+import { githubPermissionPolicy } from "./permission-policy.js";
+import { ProviderRegistry } from "./providers.js";
+import { builtinRuntimes, createRuntimes } from "./runtimes.js";
+import { githubToolchainDetector } from "./toolchain.js";
+import { UnifiedWorkService, unifiedWorkHttp } from "./unified-work.js";
+import { createPlanView } from "./wiring/approvals.js";
+import { guardComputeSettings, prebuildImages, wireCompute } from "./wiring/compute.js";
+import { schedulerOptions } from "./wiring/execution.js";
+import { createHttp } from "./wiring/http.js";
+import { connectProviders, createProviderHost } from "./wiring/providers.js";
+import { openSettings } from "./wiring/settings.js";
+import { openStorage } from "./wiring/storage.js";
+import { startSupervision } from "./wiring/supervision.js";
+import { wireTools } from "./wiring/tools.js";
 
 const dataDir = resolve(process.env.OVERLORD_DATA_DIR ?? ".overlord");
-
 await mkdir(dataDir, { recursive: true, mode: 0o700 });
 
 const runtimes = createRuntimes(builtinRuntimes, dataDir);
 const knowledge = new KnowledgeStore(dataDir);
 const githubAuth = new GitHubAppAuth(dataDir);
 await githubAuth.load();
-const databasePath = join(dataDir, "execution.db");
-// The one connection to execution.db: every store is composed on it (ADR 0027).
-const database = new SqliteDatabase(databasePath);
-const stores = sqliteStores(database);
-let backendCatalog!: BackendCatalog;
-let orchestration: ReturnType<typeof createOrchestrationIntegration> | undefined;
-let taskPlans!: SqliteTaskRepository;
-let requirementStore!: SqliteRequirementRepository;
-let approvalStore!: SqliteApprovalRepository;
-let profileStore!: SqliteProfileRepository;
-let registryStore!: SqliteRegistryRepository;
-let resources!: EnvironmentService;
-let scheduler!: ExecutionScheduler;
-let configuration!: DatabaseConfigurationStore;
-let tools!: ReturnType<typeof repositoryTools>;
+const storage = openStorage(dataDir);
+const settings = await openSettings(dataDir, storage);
+const providers = new ProviderRegistry()
+  .register(githubProvider(githubAuth))
+  .register(new LinearProvider(dataDir, storage.linearStore))
+  .register(slackProvider())
+  .register(webhookProvider())
+  .register(scheduleProvider());
 const publishers = new Map<string, ExternalActionPublisher>();
-const linearStore = new LinearStore(join(dataDir, "state.db"));
-/** `execution` as in force now; `settings` below is what the controller started from. */
-const execution = () => configuration.execution();
-const allowNetworkEgress = () => execution().enabled && execution().allowNetworkEgress;
-/** Retention times as saved now, so a change applies to the next pass. */
-const retentionPolicy = () => {
-  const { archiveAfterMs, releaseAfterMs } = configuration.retention();
-  return new ArchiveClosedWorkspaces(archiveAfterMs, releaseAfterMs);
-};
-const providers = new ProviderRegistry();
-const agents = () => registryAgentDefinitions(registryStore);
-let providerHost!: ProviderHost;
-{
-  const orchestrationPath = join(dataDir, "orchestration.json");
-  registryStore = new SqliteRegistryRepository(database, builtinRuntimes);
-  registryStore.ensureDefaultAgent();
-  profileStore = new SqliteProfileRepository(database);
-  // The file only seeds the first start (ADR 0023): afterwards the saved settings are the truth.
-  const seedFile = await readFile(orchestrationPath, "utf8").then(
-    (text) => text,
-    () => undefined,
-  );
-  configuration = DatabaseConfigurationStore.open(
-    database,
-    seedFile === undefined
-      ? undefined
-      : orchestrationConfigSchema.parse({
-          ...JSON.parse(seedFile),
-          agents: agents(),
-        }),
-    agents,
-    () => ({ profiles: profileStore.listProfiles(), intakeRules: profileStore.listRules() }),
-  );
-  const settings = configuration.startup();
-  ensureGeneralTeam(profileStore, settings.environments);
-  {
-    taskPlans = new SqliteTaskRepository(database);
-    approvalStore = new SqliteApprovalRepository(database);
-    requirementStore = new SqliteRequirementRepository(
-      database,
-      () => "req-" + randomUUID().slice(0, 8),
-    );
-    providers
-      .register(githubProvider(githubAuth))
-      .register(new LinearProvider(dataDir, linearStore))
-      .register(slackProvider())
-      .register(webhookProvider())
-      .register(scheduleProvider());
-    providerHost = {
-      execution,
-      ingest: (event) => work.ingest(event, event.input),
-      followUp: (id, prompt, key) => work.followUp(id, prompt, key),
-      work: () => work,
-      stores,
-      plans: taskPlans,
-      maxCorrections: (work) => liveProfilePolicies(profileStore, work)?.maxFeedbackCorrections,
-      approvals: approvalCommandHandler({
-        findWork: (integrationId, resource) =>
-          stores.works.findWork(integrationId, resource) ?? undefined,
-        approvers: (entry) => liveProfilePolicies(profileStore, entry)?.approvers ?? [],
-        awaiting: (entry) => awaitingSteps(planView(), entry),
-        record: (event) => approvalStore.record(event),
-        followUp: (id, prompt, key) => work.followUp(id, prompt, key),
-      }),
-      secret: (name) => process.env[name],
-      publishers,
-    };
-    const owner = createHash("sha256").update(dataDir).digest("hex");
-    const composed = await composeBackends(
-      builtinBackends,
-      {
-        owner,
-        dataDir,
-        workspaceRoot: join(dataDir, "v2-workspaces"),
-        bundledImage: {
-          tag: "overlord-default:codex-node24",
-          directory: resolve(import.meta.dirname, "../packages/codex/default"),
-        },
-        allowNetworkEgress,
-        env: (name) => process.env[name],
-      },
-      (id) => settings.backends[id]?.enabled !== false,
-    );
-    const { backends, workspaces: workspaceProviders } = composed;
-    backendCatalog = composed.catalog;
-    const ssh = new SshBackends({
-      dataDir,
-      owner,
-      allowNetworkEgress,
-      env: (name) => process.env[name],
-      backends,
-      workspaces: workspaceProviders,
-      catalog: backendCatalog,
-      stores,
-    });
-    ssh.apply(settings.sshBackends);
-    // Problems found at startup are logged and shown in "Environment check"; they never stop the controller.
-    const preflight = (keys?: readonly string[]) =>
-      void backendCatalog
-        .runPreflights(AbortSignal.timeout(300_000), (line) => console.warn(line), keys)
-        .catch((error) => console.error("Backend preflight failed:", error));
-    preflight();
-    resources = new EnvironmentService(
-      stores,
-      backends,
-      new WorkspaceRegistry(workspaceProviders),
-      randomUUID,
-      (value) => createHash("sha256").update(value).digest("hex"),
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      {
-        decide: (...args) => retentionPolicy().decide(...args),
-        release: (...args) => retentionPolicy().release(...args),
-      },
-    );
-    const checkouts = new GitCheckouts(
-      (executionId, command, signal) => {
-        const execution = stores.executions.getExecution(executionId);
-        if (!execution) throw new ExecutionFailure("policy_denied", "Execution unavailable");
-        return resources.execute(execution.workId, executionId, command, signal);
-      },
-      async (repository) => {
-        new ScopedCredentials().authorize("repository.write", execution());
-        // Clone and publication checks only read the repository.
-        return githubAuth.lease(repository, { permissions: { contents: "read" } });
-      },
-    );
-    const policy = repositoryPolicy({ profiles: profileStore, approvals: approvalStore });
-    const repositories = new WorkRepositories(
-      stores,
-      resources,
-      { list: () => githubAuth.listRepositories() },
-      checkouts,
-      (value) => createHash("sha256").update(value).digest("hex"),
-      (work, repository) => policy.checkoutRefused(work, repository),
-    );
-    const checks = new EnvironmentChecks(
-      stores,
-      resources,
-      (work) => liveProfilePolicies(profileStore, work)?.requireVerification ?? false,
-    );
-    tools = repositoryTools(
-      stores,
-      repositories,
-      () => {
-        const url = process.env.OVERLORD_EXECUTION_TOOLS_URL;
-        if (!url)
-          throw new ExecutionFailure(
-            "policy_denied",
-            "OVERLORD_EXECUTION_TOOLS_URL required for repository tools",
-          );
-        return url.replace(/\/$/, "");
-      },
-      new WorkTools(
-        stores,
-        resources,
-        () => scheduler,
-        (work) => providers.sourceLink(providerHost, work),
-        checks,
-        policy.publishBlocked,
-        knowledge,
-        (executionId, checkoutId, signal) =>
-          repositories.confirmPublished(executionId, checkoutId, signal),
-        taskPlans,
-        requirementStore,
-        (operations, work) =>
-          planAgentProblem(operations, work, registryStore, (entry) =>
-            profileStore.getProfile(entry.route.profileId),
-          ),
-        policy.prBlocked,
-      ),
-      (work) => providers.mcp(providerHost, work),
-      {
-        available: () =>
-          execution().allowedCredentials.includes("github.write") &&
-          execution().allowedCredentials.includes("repository.write") &&
-          execution().allowedActions.includes("github.cli"),
-        issue: (repository) => {
-          const github = execution().github;
-          const name = repository.replace(/^https:\/\/github.com\//, "").replace(/\.git$/, "");
-          const override = Object.entries(github?.repositories ?? {}).find(
-            ([key]) => key.toLowerCase() === name.toLowerCase(),
-          )?.[1];
-          return githubAuth.lease(repository, {
-            permissions: (override ??
-              github?.permissions ?? {
-                contents: "write",
-                pull_requests: "write",
-              }) as GitHubPermissions,
-            fresh: true,
-          });
-        },
-      },
-      checks,
-      policy.publishBlocked,
-    );
-    {
-      // An allocation made by hand, while execution was off, holds compute the scheduler knows nothing about.
-      const manualAllocations = () =>
-        stores.environments
-          .listEnvironments()
-          .some((record) =>
-            stores.environments
-              .allocationsForEnvironment(record.instance.id)
-              .some(
-                (allocation) =>
-                  ["active", "allocating"].includes(allocation.status) &&
-                  !stores.executions.getExecution(allocation.executionId),
-              ),
-          );
-      const releaseFirst = "Release manual environment allocations before enabling execution";
-      if (execution().enabled && manualAllocations()) throw new Error(releaseFirst);
-      configuration.onValidate((next, current) => {
-        if (next.execution.enabled && !current.execution.enabled && manualAllocations())
-          throw new EnvironmentError("conflict", releaseFirst);
-        ssh.check(next.sshBackends);
-      });
-      configuration.onSave(() => {
-        const added = ssh.apply(configuration.current().sshBackends);
-        if (added.length) preflight(added);
-      });
-      const credentials = new ScopedCredentials();
-      const runOnBackend = (request: AgentRunRequest, command: Command, signal: AbortSignal) => {
-        const backend = backends.get(request.environment.backend);
-        if (!backend)
-          throw new ExecutionFailure("unsupported_capability", "Execution backend not registered");
-        return backend.exec(request.environment, command, signal);
-      };
-      const botIdentity = async () => {
-        try {
-          return await githubAuth.gitIdentity();
-        } catch (error) {
-          if (error instanceof GitHubAppApiError)
-            throw new ExecutionFailure(
-              (error.status === 401 || error.status === 403) && !error.rateLimited
-                ? "policy_denied"
-                : "infrastructure",
-              `GitHub App identity lookup failed (${error.status})${error.rateLimited ? ": API rate limit exceeded" : ": verify App access and active installation"}`,
-              error.rateLimited || error.status >= 500,
-            );
-          throw error;
-        }
-      };
-      providers.checkSettings(configuration.current());
-      configuration.onValidate((next) => providers.checkSettings(next));
-      await providers.registerPublishers(providerHost);
-      const applyOutbound = () =>
-        providers.applyOutbound(providerHost, configuration.current().outboundIntegrations);
-      applyOutbound();
-      configuration.onSave(applyOutbound);
-      scheduler = new ExecutionScheduler(
-        stores,
-        resources,
-        runtimes.start({
-          execute: runOnBackend,
-          authorize: (credential) => credentials.authorize(credential, execution()),
-          gitIdentity: botIdentity,
-          tools: (executionId) => tools.issue(executionId),
-        }),
-        publishers,
-        new KnowledgeInstructions(
-          new RegistryInstructions(registryStore),
-          knowledge,
-          stores.works,
-          execution,
-          () => registryPlaybooks(registryStore),
-        ),
-        randomUUID,
-        execution,
-        undefined,
-        undefined,
-        runtimes.leases,
-        createTaskExecution({
-          plans: taskPlans,
-          requirements: (workId) => requirementStore.list(workId),
-          goal: (workId) => stores.works.listInputs(workId)[0]?.input ?? "",
-          workspace: (workId) => resources.workspace(workId),
-          checkouts,
-          // The Profile's current version, so a step's mode and the parallelism change on a running Work.
-          planMode: (work) =>
-            resolveMode("plan", liveProfilePolicies(profileStore, work)?.autonomy ?? {}),
-          parallelism: (work) => liveProfilePolicies(profileStore, work)?.maxParallelTasks,
-          budget: (work) => liveProfilePolicies(profileStore, work)?.budget,
-          agent: taskAgent(registryStore, (work) => profileStore.getProfile(work.route.profileId)),
-          planDecision: (workId, revision) =>
-            approvalStore.find(workId, "plan", undefined, revision),
-          requirementsMode: (work) =>
-            stepMode("requirements", liveProfilePolicies(profileStore, work)?.autonomy),
-          requirementsDecision: (workId, revision) =>
-            approvalStore.find(workId, "requirements", undefined, revision),
-        }),
-        // Controller secrets taken from the environment are removed from the logged causes by value.
-        createFailureLogger(
-          Object.entries(process.env).flatMap(([name, value]) =>
-            /TOKEN|SECRET|PASSWORD|API_KEY|PRIVATE_KEY/.test(name) && value && value.length >= 8
-              ? [value]
-              : [],
-          ),
-        ),
-      );
-    }
-  }
-  orchestration = createOrchestrationIntegration(
-    stores,
+const compute = await wireCompute(dataDir, storage, settings);
+const { resources } = compute;
+// The scheduler and the Work service are built below: what comes first asks for them at each use.
+const planView = createPlanView(storage, resources, () => scheduler);
+const providerHost = createProviderHost({
+  storage,
+  settings,
+  planView,
+  publishers,
+  work: () => work,
+});
+const permissions = githubPermissionPolicy(githubAuth, settings.execution);
+const { checkouts, tools } = wireTools({
+  storage,
+  resources,
+  githubAuth,
+  permissions,
+  providers,
+  providerHost,
+  knowledge,
+  scheduler: () => scheduler,
+});
+guardComputeSettings(storage, settings, compute);
+await connectProviders(providers, providerHost, settings);
+const scheduler: ExecutionScheduler = new ExecutionScheduler(
+  schedulerOptions({
+    storage,
     settings,
-    resources,
-    scheduler,
-    configuration,
-  );
-}
-const work = new UnifiedWorkService(
-  stores,
-  configuration,
+    compute,
+    runtimes,
+    knowledge,
+    checkouts,
+    publishers,
+    gitIdentity: permissions.botIdentity,
+    issueTools: (executionId) => tools.issue(executionId),
+  }),
+);
+const orchestration = createOrchestrationIntegration(
+  storage.stores,
+  settings.startup,
+  resources,
   scheduler,
-  githubToolchainDetector((repository) =>
+  settings.configuration,
+);
+const work: UnifiedWorkService = new UnifiedWorkService(storage.stores, settings.configuration, {
+  scheduler,
+  detectToolchains: githubToolchainDetector((repository) =>
     githubAuth.lease(repository, { permissions: { contents: "read" } }),
   ),
-  backendCatalog,
-);
-if (execution().enabled) {
-  const environments = configuration.current().environments;
-  // Prebuild (and refresh stale) environment images so the first Work does not wait for a build.
-  for (const environment of environments) {
-    const images = backendCatalog.imagesOf(environment.backend);
-    if (images && environment.blueprint)
-      // A failed prebuild must not keep the controller down: the first Work retries the build and
-      // "Environment check" reports the missing image.
-      await images
-        .prepare(environment.blueprint, AbortSignal.timeout(3_600_000), { refresh: true })
-        .catch((error) => console.error(`Image prebuild failed for ${environment.id}:`, error));
-  }
-}
-const providerRoutes = await providers.httpExtensions(providerHost);
-const executionPort = process.env.OVERLORD_EXECUTION_PORT
-  ? Number(process.env.OVERLORD_EXECUTION_PORT)
-  : undefined;
-if (
-  executionPort !== undefined &&
-  (!Number.isInteger(executionPort) || executionPort < 1 || executionPort > 65535)
-)
-  throw new Error("Invalid OVERLORD_EXECUTION_PORT");
-const oidc = oidcFromEnv(process.env);
-const { server, executionServer, close } = createOverlordServer(
-  {
-    apiToken: process.env.OVERLORD_API_TOKEN ?? "",
-    ...(oidc ? { oidc } : {}),
-    ...(executionPort === undefined ? {} : { executionPort }),
+  backends: compute.catalog,
+});
+await prebuildImages(settings, compute.catalog);
+const { server, executionServer, close, host, port, executionPort } = await createHttp({
+  storage,
+  settings,
+  workRoute: {
+    protectedRouter: unifiedWorkHttp(
+      work,
+      resources,
+      new WorkReconciler(storage.stores, publishers),
+    ),
+    close: async () => {},
   },
-  [
-    {
-      protectedRouter: unifiedWorkHttp(work, resources, new WorkReconciler(stores, publishers)),
-      close: async () => {},
-    },
-    { protectedRouter: stepDecisionsHttp(work, approvalStore), close: async () => {} },
-    {
-      protectedRouter: workPlanHttp(planView()),
-      close: async () => {},
-    },
-    { protectedRouter: profilesHttp(profileStore), close: async () => {} },
-    {
-      protectedRouter: registryHttp(registryStore, builtinRuntimes, undefined, () =>
-        profileStore.listProfiles(),
-      ),
-      close: async () => {},
-    },
-    {
-      protectedRouter: routingHttp(configuration, stores, scheduler, backendCatalog),
-      health: () => ({
-        queued: stores.executions.countExecutionsByStatus("queued"),
-        provisioning: stores.executions.countExecutionsByStatus("provisioning"),
-        running: stores.executions.countExecutionsByStatus("running"),
-        unroutable: stores.inbox.countUnroutableEvents(),
-      }),
-      close: async () => {},
-    },
-    orchestration!,
-    tools,
-    runtimeHttp(runtimes, (runtime) => {
-      const heldBy = runtimes.leases.find((lease) => lease.runtime === runtime)?.status().heldBy;
-      return heldBy ? (stores.executions.getExecution(heldBy)?.workId ?? null) : null;
-    }),
-    spawnCheckHttp({
-      backends: backendCatalog,
-      environment: (id) =>
-        configuration.current().environments.find((entry) => entry.id === id) ?? null,
-      agents: () =>
-        agents().map((agent) => ({
-          id: agent.id,
-          name: agent.name ?? agent.id,
-          enabled: agent.enabled !== false,
-          provider: agent.runtime,
-        })),
-      execution: () => configuration.current().execution,
-      runtimes: builtinRuntimes,
-      loggedIn: async (runtime) => (await runtimes.instance(runtime)?.login.ready()) ?? false,
-      githubConfigured: () => githubAuth.status().configured,
-    }),
-    knowledgeHttp(knowledge),
-    providersHttp(providers),
-    {
-      ...automationHttp(configuration, () => providers.statuses(providerHost)),
-    },
-    settingsHttp(configuration, {
-      busy: () =>
-        scheduler.activeJobs() +
-        stores.executions.listExecutionsByStatus(["queued", "provisioning", "running"]).length,
-      restart: () => process.exit(0),
-    }),
-    ...providerRoutes,
-  ],
-);
-const port = Number(process.env.PORT ?? 3000);
-const host = process.env.HOST ?? "127.0.0.1";
-if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Invalid PORT");
+  work,
+  planView,
+  scheduler,
+  catalog: compute.catalog,
+  orchestration,
+  tools,
+  runtimes,
+  githubAuth,
+  knowledge,
+  providers,
+  providerHost,
+});
 server.listen(port, host, () =>
   console.log("Overlord single v2 engine listening on http://" + host + ":" + port),
 );
@@ -533,97 +133,21 @@ if (executionServer && executionPort !== undefined)
 // minutes on a cluster, and /health has to answer meanwhile or the startup probe restarts the Pod.
 await orchestration!.start();
 const stopProviders = providers.start(providerHost);
-/** What the owner is asked about a Work: the plan and requirements, with the modes and decisions in force. */
-function planView(): PlanViewOptions {
-  return {
-    work: (id) => stores.works.getWork(id) ?? undefined,
-    works: (page, statuses) => stores.works.pageWorks(page, statuses),
-    plan: (workId) => taskPlans.getPlan(workId),
-    requirements: (workId) => requirementStore.list(workId),
-    planMode: (entry) => stepMode("plan", liveProfilePolicies(profileStore, entry)?.autonomy),
-    planDecision: (workId, revision) => approvalStore.find(workId, "plan", undefined, revision),
-    requirementsMode: (entry) =>
-      stepMode("requirements", liveProfilePolicies(profileStore, entry)?.autonomy),
-    requirementsDecision: (workId, revision) =>
-      approvalStore.find(workId, "requirements", undefined, revision),
-    publishMode: (entry) =>
-      repositoryPolicy({ profiles: profileStore, approvals: approvalStore }).publishMode(
-        entry,
-        (resources?.workspace(entry.id)?.repositories ?? []).map((item) => item.fullName),
-      ),
-    publishDecision: (workId) => approvalStore.find(workId, "publish"),
-    retryTask: (workId, taskId) => scheduler.retryTask(workId, taskId),
-    updateRequirement: (workId, id, update) =>
-      updateRequirementAndFlag(
-        { uow: database, requirements: requirementStore, plans: taskPlans },
-        workId,
-        id,
-        update,
-        "owner",
-        new Date().toISOString(),
-      ),
-  };
-}
-
-const reminders = new ApprovalReminders({
-  openWorks: () => stores.works.listWorks(OPEN_WORK_STATUSES),
-  plan: (workId) => taskPlans.getPlan(workId),
-  planMode: (entry) => stepMode("plan", liveProfilePolicies(profileStore, entry)?.autonomy),
-  planDecision: (workId, revision) => approvalStore.find(workId, "plan", undefined, revision),
-  afterMs: (entry) =>
-    liveProfilePolicies(profileStore, entry)?.reminderAfterMs ?? PROFILE_DEFAULTS.reminderAfterMs,
-  state: {
-    get: (workId, revision) => approvalStore.reminderState(workId, "plan", revision),
-    save: (workId, revision, state) =>
-      approvalStore.saveReminderState(workId, "plan", revision, state),
-  },
-  remind: (entry, body, key) =>
-    scheduler.queueAction({
-      integrationId: entry.integrationId,
-      workId: entry.id,
-      executionId: stores.executions.listExecutions(entry.id).at(-1)?.id ?? "",
-      kind: "resource.comment",
-      target: {
-        provider: entry.resource.provider,
-        type: entry.resource.type,
-        id: entry.resource.id,
-      },
-      idempotencyKey: key,
-      attributes: { body },
-    }),
+const stopSupervision = startSupervision({
+  storage,
+  scheduler,
+  planView,
+  publishers,
+  providers,
+  providerHost,
 });
-const reminderTimer = setInterval(
-  () => {
-    try {
-      reminders.tick();
-    } catch (error) {
-      console.error("Approval reminders failed:", error);
-    }
-  },
-  10 * 60 * 1000,
-);
-reminderTimer.unref();
-
-// What a tracker shows on the Work's conversation: the plan, the question when a step needs the owner, a sign of life.
-const statusSync = new WorkStatusSync({
-  openWorks: () => stores.works.listWorks(OPEN_WORK_STATUSES),
-  plan: (workId) => taskPlans.getPlan(workId),
-  awaiting: (entry) => awaitingSteps(planView(), entry),
-  executions: (workId) => stores.executions.listExecutions(workId),
-  supports: (integrationId) => publishers.get(integrationId)?.supports("session.plan") ?? false,
-  send: (action, expiresInMs) => scheduler.notify(action, expiresInMs),
-  enabled: (work) => providers.mayWriteBack(providerHost, work),
-});
-const statusTimer = setInterval(() => void statusSync.tick().catch(() => {}), 15 * 1000);
-statusTimer.unref();
 
 async function shutdown() {
-  clearInterval(reminderTimer);
-  clearInterval(statusTimer);
+  stopSupervision();
   stopProviders();
   await close();
-  linearStore.close();
-  database.close();
+  storage.linearStore.close();
+  storage.database.close();
 }
 process.once("SIGINT", () => void shutdown());
 process.once("SIGTERM", () => void shutdown());

@@ -148,7 +148,7 @@ test("a Work pairs workspace and backend through the declared registration", asy
         };
       },
     } as typeof f.configuration;
-    const service = new UnifiedWorkService(f.repository, store, undefined, undefined, catalog());
+    const service = new UnifiedWorkService(f.repository, store, { backends: catalog() });
     const request = { prompt: "x", agentId: "developer", environmentId: "pods" };
     // Without an explicit workspace the one declared for the backend is chosen.
     const work = await service.create({ ...request, idempotencyKey: "p-1" });

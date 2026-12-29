@@ -148,7 +148,9 @@ test("a Profile resolves to a route with default policies, its runtime overrides
   const p = profile({
     runtime: { environmentLifecycle: { mode: "per_execution" }, postExecution: { comment: true } },
   });
-  const decision = snapshotProfile(p, definitions, "why", rule({ repositoryHints: ["a/b"] }));
+  const decision = snapshotProfile(p, definitions, "why", {
+    rule: rule({ repositoryHints: ["a/b"] }),
+  });
   assert.equal(decision.outcome, "routed");
   if (decision.outcome !== "routed") return;
   assert.equal(decision.route.profileId, "careful");
@@ -164,13 +166,9 @@ test("a Profile resolves to a route with default policies, its runtime overrides
 
 test("an integration that answers in place makes the Work comment back, unless the runtime says otherwise", () => {
   const policy = (answerInPlace: boolean | undefined, runtime?: object) => {
-    const decision = snapshotProfile(
-      profile(runtime ? { runtime } : {}),
-      definitions,
-      "why",
-      undefined,
+    const decision = snapshotProfile(profile(runtime ? { runtime } : {}), definitions, "why", {
       answerInPlace,
-    );
+    });
     assert.equal(decision.outcome, "routed");
     return decision.outcome === "routed" ? decision.route.policies.postExecution : undefined;
   };

@@ -17,13 +17,13 @@ test("phase 2 API authenticates allocations/releases, exposes durable resources,
   const directory = await mkdtemp(join(tmpdir(), "overlord-environment-api-"));
   const database = join(directory, "state.db");
   const repository = openStores(database);
-  const resources = new EnvironmentService(
-    repository,
-    new Map([["compute-x", new FakeBackend()]]),
-    new FakeWorkspaces(),
-    randomUUID,
-    (input) => input,
-  );
+  const resources = new EnvironmentService({
+    stores: repository,
+    backends: new Map([["compute-x", new FakeBackend()]]),
+    workspaces: new FakeWorkspaces(),
+    newId: randomUUID,
+    hash: (input) => input,
+  });
   const workId = new IngestEvent(repository, config(), randomUUID).execute(event()).record.workId!;
   const settings = orchestrationConfigSchema.parse({
     ...config(),

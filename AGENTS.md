@@ -14,7 +14,7 @@ terms (Work, Agent, Execution backend, Blueprint, Readiness check...) and avoid 
 | `packages/docker`, `ssh`, `kubernetes` | `ExecutionBackend` implementations (local Docker/DinD, Docker over SSH, native Kubernetes Pods), registered in `src/backend-plugins.ts` (ADR 0034). |
 | `packages/codex`, `claude`, `acp` | Agent runtimes and logins, registered in `src/runtimes.ts` (ADR 0028). |
 | `packages/linear`, `github` | Linear OAuth/webhooks/publisher; GitHub App and PR publisher. |
-| `src/` | Composition root, HTTP API, admin config, spawn/readiness checks. Wires ports to adapters. |
+| `src/` | Composition root (`main.ts` only composes; one module per area in `wiring/`; GitHub credential rules in `permission-policy.ts`), HTTP API, admin config, spawn/readiness checks. |
 | `ui/` | React console (Vite). |
 | `charts/overlord` | Helm chart (wraps `stakater/application`). |
 | `test/` | `node --test` suite, one file per area. |
