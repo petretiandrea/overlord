@@ -348,6 +348,12 @@ export const settingsSections = {
           .min(1000)
           .max(86400000)
           .default(defaultExecutionConfig.runTimeoutMs),
+        resumableIdleMs: z
+          .number()
+          .int()
+          .min(0)
+          .max(86400000)
+          .default(defaultExecutionConfig.resumableIdleMs!),
         maxAttempts: z.number().int().min(1).max(10).default(defaultExecutionConfig.maxAttempts),
         retryBaseMs: z
           .number()
@@ -389,6 +395,7 @@ export const settingsSections = {
       })
       .default(() => ({
         ...structuredClone(defaultExecutionConfig),
+        resumableIdleMs: defaultExecutionConfig.resumableIdleMs!,
         allowedActions: [],
         allowedCredentials: [],
         maxFollowUps: 3,
