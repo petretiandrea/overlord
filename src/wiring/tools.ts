@@ -3,6 +3,7 @@ import { GitCheckouts } from "@overlord/core/adapters/git-checkouts";
 import { WorkRepositories, type ExecutionScheduler } from "@overlord/core/application";
 import { ExecutionFailure } from "@overlord/core/domain";
 import type { GitHubAppAuth } from "@overlord/github";
+import { stepMode } from "../approval.js";
 import { EnvironmentChecks } from "../checks.js";
 import type { KnowledgeStore } from "../knowledge.js";
 import type { githubPermissionPolicy } from "../permission-policy.js";
@@ -82,6 +83,9 @@ export function wireTools(options: {
     github: permissions.agentCredentials,
     checks,
     publishBlocked: policy.publishBlocked,
+    feedbackSignals: (work) =>
+      providers.followsPullRequests(providerHost) &&
+      stepMode("feedback", liveProfilePolicies(profiles, work)?.autonomy) !== "off",
   });
   return { checkouts, tools };
 }

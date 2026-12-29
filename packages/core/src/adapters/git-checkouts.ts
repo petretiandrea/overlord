@@ -55,13 +55,14 @@ process.stdin.on('end',async()=>{try{
      console.log(JSON.stringify({directory:'tasks/'+p.task+'/'+path.basename(c.directory),branch:tbranch,base:await git([...args,'merge-base',tbranch,'HEAD'])}));
    }else{
      if(!await branchExists()){console.log(JSON.stringify({status:'merged',head:await git([...args,'rev-parse','HEAD'])}));return;}
-     const done=async()=>{if(await exists(wt))await git([...args,'worktree','remove','--force','--',wt]);await git([...args,'branch','-D',tbranch]);console.log(JSON.stringify({status:'merged',head:await git([...args,'rev-parse','HEAD'])}))};
+     const done=async(files=[])=>{if(await exists(wt))await git([...args,'worktree','remove','--force','--',wt]);await git([...args,'branch','-D',tbranch]);console.log(JSON.stringify({status:'merged',head:await git([...args,'rev-parse','HEAD']),...(files.length&&{files})}))};
      if(await exists(wt)&&await git(['-C',wt,'status','--porcelain'])){console.log(JSON.stringify({status:'conflict',paths:[],reason:'The Task left uncommitted changes in its worktree'}));return;}
      if(await git([...args,'status','--porcelain'])){console.log(JSON.stringify({status:'conflict',paths:[],reason:'The Work checkout has uncommitted changes'}));return;}
      try{await git([...args,'merge-base','--is-ancestor',tbranch,'HEAD']);await done();return}catch{}
+     let files=[];try{const base=await git([...args,'merge-base','HEAD',tbranch]);files=(await git([...args,'-c','core.quotePath=false','diff','--name-only',base,tbranch])).split('\\n').filter(Boolean).slice(0,200)}catch{}
      try{await git([...args,'merge','--no-ff','--no-edit','-m','Integrate task '+p.task,'--',tbranch])}
      catch{const paths=(await git([...args,'diff','--name-only','--diff-filter=U'])).split('\n').filter(Boolean);await git([...args,'merge','--abort']);console.log(JSON.stringify({status:'conflict',paths}));return}
-     await done();
+     await done(files);
    }
    return;
  }
@@ -114,7 +115,8 @@ export class GitCheckouts implements CheckoutOperations {
   /** Merges the Task branch into the Work branch (no fast-forward, never rebase); aborts and reports paths on conflict. */
   integrate(executionId: string, checkout: RepositoryCheckout, task: string, signal: AbortSignal) {
     return this.invoke<
-      { status: "merged"; head: string } | { status: "conflict"; paths: string[]; reason?: string }
+      | { status: "merged"; head: string; files?: string[] }
+      | { status: "conflict"; paths: string[]; reason?: string }
     >("integrate", executionId, checkout, signal, task);
   }
   private async invoke<T>(

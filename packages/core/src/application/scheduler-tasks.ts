@@ -3,7 +3,8 @@ import { type ScheduledExecution } from "../domain/execution-policy.js";
 import { EnvironmentError } from "../domain/environment-policy.js";
 import { budgetExceeded } from "../domain/execution-policy.js";
 import type { Work } from "../domain/orchestration.js";
-import { blockedByFailure, selectTasksToStart } from "../domain/tasks.js";
+import { FEEDBACK_DEFAULTS } from "../domain/feedback.js";
+import { blockedByFailure, selectTasksToStart, type Task, type TaskPlan } from "../domain/tasks.js";
 
 import type { SchedulerContext } from "./scheduler-part.js";
 import { SchedulerPart, activeStates } from "./scheduler-part.js";
@@ -83,18 +84,26 @@ export class TaskCoordinator extends SchedulerPart {
     if (!isOpenWork(work)) return;
     const plan = plans.getPlan(work.id);
     if (plan.tasks.length === 0) return;
-    if (this.tasks?.mayStart && !this.tasks.mayStart(work, plan)) return;
+    const running = active.filter((execution) => execution.workId === work.id);
     const taken = new Set(
-      active
-        .filter((execution) => execution.workId === work.id && execution.taskId)
-        .map((execution) => execution.taskId),
+      running.filter((execution) => execution.taskId).map((execution) => execution.taskId),
     );
+    // A signal Task works in the Work's own checkouts, so it runs with nothing else of the Work beside it.
+    if (plan.tasks.some((task) => task.signal && taken.has(task.id))) return;
+    const signalled = this.signalTask(work, plans, plan, now);
+    if (signalled && running.length) return;
+    if (!signalled && this.tasks?.mayStart && !this.tasks.mayStart(work, plan)) return;
     const exceeded = budgetExceeded(
       this.budgetOf(work),
       this.stores.executions.listExecutions(work.id),
     );
     const decision = selectTasksToStart(
-      { ...plan, tasks: plan.tasks.filter((task) => !taken.has(task.id)) },
+      {
+        ...plan,
+        tasks: signalled
+          ? [signalled]
+          : plan.tasks.filter((task) => !task.signal && !taken.has(task.id)),
+      },
       {
         globalRunning: active.length,
         globalCap: this.config.maxConcurrent,
@@ -121,6 +130,26 @@ export class TaskCoordinator extends SchedulerPart {
       });
       active.push(execution);
     }
+  }
+
+  /**
+   * The first signal Task that may start now: its coalescing window is over and the `feedback` step lets it. One the
+   * step refuses is skipped.
+   */
+  private signalTask(
+    work: Work,
+    plans: TaskPlanStore,
+    plan: TaskPlan,
+    now: string,
+  ): Task | undefined {
+    for (const task of plan.tasks) {
+      if (task.status !== "ready" || !task.signal) continue;
+      if (this.clock() - Date.parse(task.signal.since) < FEEDBACK_DEFAULTS.coalesceMs) continue;
+      const gate = this.tasks?.feedbackGate?.(work, task) ?? "start";
+      if (gate === "start") return task;
+      if (gate === "skip") plans.moveTask(work.id, task.id, "skipped", now);
+    }
+    return undefined;
   }
 
   /** A Task whose execution was stopped is not finished: it goes back to `ready` for when the Work is reopened. */
@@ -195,7 +224,11 @@ export class TaskCoordinator extends SchedulerPart {
             execution.id,
             AbortSignal.any([this.shutdown.signal, AbortSignal.timeout(120000)]),
           );
-          if (result.outcome === "merged") return "done";
+          if (result.outcome === "merged") {
+            if (result.files?.length)
+              this.tasks?.plans.recordFiles?.(work.id, task.id, result.files);
+            return "done";
+          }
           const finished = this.stores.executions.getExecution(execution.id);
           if (finished) {
             finished.error = `Integration conflict: ${result.message}`.slice(0, 2000);

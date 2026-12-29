@@ -30,7 +30,8 @@ export interface CheckoutOperations {
     task: string,
     signal: AbortSignal,
   ): Promise<
-    { status: "merged"; head: string } | { status: "conflict"; paths: string[]; reason?: string }
+    | { status: "merged"; head: string; files?: string[] }
+    | { status: "conflict"; paths: string[]; reason?: string }
   >;
 }
 export interface CheckoutStores {

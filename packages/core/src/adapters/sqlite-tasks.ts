@@ -92,6 +92,21 @@ export class SqliteTaskRepository {
       .immediate();
   }
 
+  /** Adds the files a Task changed. Not a plan edit: the revision does not change. */
+  recordFiles(workId: string, taskId: string, files: readonly string[]): void {
+    this.database.connection
+      .transaction(() => {
+        const current = this.getPlan(workId);
+        const tasks = current.tasks.map((task) =>
+          task.id === taskId
+            ? { ...task, files: [...new Set([...(task.files ?? []), ...files])].slice(0, 500) }
+            : task,
+        );
+        this.write({ ...current, tasks }, new Date().toISOString());
+      })
+      .immediate();
+  }
+
   /** Flags the Tasks that serve a changed requirement as maybe_stale. The plan revision does not change. */
   flagForRequirement(workId: string, requirementId: string, now: string): TaskPlan {
     return this.database.connection

@@ -7,6 +7,7 @@ import {
   EnvironmentService,
   ExecutionScheduler,
   type ExternalActionPublisher,
+  type SchedulerOptions,
 } from "@overlord/core/application";
 import { DirectoryWorkspaces } from "@overlord/core/adapters/directory-workspaces";
 import { DockerExecutionBackend } from "@overlord/docker";
@@ -19,7 +20,10 @@ import { config } from "./orchestration.js";
 import { FakeBackend } from "./environments.js";
 import { FakeRuntime } from "./executions.js";
 
-export async function fixture(executionOverrides: Record<string, unknown> = {}) {
+export async function fixture(
+  executionOverrides: Record<string, unknown> = {},
+  scheduling: (stores: ReturnType<typeof openStores>) => Partial<SchedulerOptions> = () => ({}),
+) {
   const directory = await mkdtemp(join(tmpdir(), "overlord-single-"));
   const database = join(directory, "execution.db");
   const path = join(directory, "orchestration.json");
@@ -91,6 +95,7 @@ export async function fixture(executionOverrides: Record<string, unknown> = {}) 
     },
     newId: randomUUID,
     config: () => configuration.execution(),
+    ...scheduling(repository),
   });
   const dockerRules = new DockerExecutionBackend("fixture", directory);
   const backends = new BackendCatalog([

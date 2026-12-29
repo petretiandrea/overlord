@@ -7,10 +7,12 @@ export interface ApprovalCommand {
   note?: string;
 }
 
-/** `/approve`, `/reject`, optionally `plan` or `requirements`, then an optional note. Anything else is not a command. */
+/** `/approve`, `/reject`, optionally a step, then an optional note. Anything else is not a command. */
 export function parseApprovalCommand(text: string): ApprovalCommand | null {
   const match =
-    /^\s*\/(approve|reject)(?:\s+(plan|requirements|publish)\b)?(?:\s+([\s\S]*))?$/i.exec(text);
+    /^\s*\/(approve|reject)(?:\s+(plan|requirements|publish|feedback)\b)?(?:\s+([\s\S]*))?$/i.exec(
+      text,
+    );
   if (!match) return null;
   const note = match[3]?.trim();
   return {
@@ -21,7 +23,9 @@ export function parseApprovalCommand(text: string): ApprovalCommand | null {
 }
 
 export interface AwaitingStep {
-  step: "plan" | "requirements" | "publish";
+  step: "plan" | "requirements" | "publish" | "feedback";
+  /** The Task a `feedback` decision is about. */
+  target?: string;
   /** Absent for a step decided once per Work, like publishing. */
   revision?: number;
 }
@@ -71,17 +75,20 @@ export function approvalCommandHandler(deps: {
       type: granted ? "approval.granted" : "approval.rejected",
       workId: work.id,
       step: target.step,
+      ...(target.target !== undefined && { target: target.target }),
       ...(target.revision !== undefined && { revision: target.revision }),
       actor: request.actorId,
       ...(request.command.note && { note: request.command.note }),
       at: (deps.now?.() ?? new Date()).toISOString(),
     });
     if (!result.recorded) return { message: `The ${target.step} was already decided.` };
-    await deps.followUp(
-      work.id,
-      followUpText(target.step, granted, request.command.note),
-      `approval:${work.id}:${target.step}:${target.revision ?? ""}:${request.command.decision}`,
-    );
+    // A feedback decision starts or skips its Task by itself: a turn of the coordinator would repeat it.
+    if (target.step !== "feedback")
+      await deps.followUp(
+        work.id,
+        followUpText(target.step, granted, request.command.note),
+        `approval:${work.id}:${target.step}:${target.revision ?? ""}:${request.command.decision}`,
+      );
     return { message: `${granted ? "Approved" : "Rejected"} the ${target.step}.` };
   };
 }

@@ -74,6 +74,11 @@ export interface TaskExecution {
    */
   agent?(work: Work, task: Task): AgentDefinition | undefined;
   /**
+   * Whether a Task created or reopened by a pull request signal may start (the `feedback` step, ADR 0021);
+   * absent means it may. `mayStart` does not apply to such a Task.
+   */
+  feedbackGate?(work: Work, task: Task): "start" | "wait" | "skip";
+  /**
    * Gives the Task its own worktrees before its agent starts, inside its environment (ADR 0022); absent means the
    * Task works in the Work's checkouts like any other execution.
    */
@@ -95,12 +100,14 @@ export interface TaskExecution {
   ): Promise<TaskIntegrationResult>;
 }
 export type TaskIntegrationResult =
-  { outcome: "merged" } | { outcome: "conflict"; message: string };
+  /** `files`: `owner/name:path` of what the Task changed, when known. */
+  { outcome: "merged"; files?: string[] } | { outcome: "conflict"; message: string };
 /** The slice of the plan store the scheduler needs to start Tasks. */
 export interface TaskPlanStore {
   getPlan(workId: string): TaskPlan;
   worksWithRunningTasks(): string[];
   moveTask(workId: string, taskId: string, to: TaskStatus, now: string): TaskPlan;
+  recordFiles?(workId: string, taskId: string, files: readonly string[]): void;
 }
 
 /** Everything the scheduler is built from. */

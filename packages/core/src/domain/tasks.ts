@@ -27,10 +27,28 @@ export interface Task {
   outcome?: string;
   kind: "plan" | "correction";
   attempts: number;
+  /**
+   * Set while the Task answers a pull request signal (ADR 0021): it works on the Work's own branch and pushes it,
+   * and the `feedback` step gates it instead of the `plan` step. Only signals set it, never a plan edit.
+   */
+  signal?: TaskSignal;
+  /** Correction rounds feedback asked of this Task, counted against the Profile's cap. */
+  corrections?: number;
+  /** `owner/name:path` of the files this Task's commits changed, recorded when it is integrated. */
+  files?: string[];
   /** For example "maybe_stale" when a linked requirement changed. */
   flags: string[];
   createdAt: string;
   updatedAt: string;
+}
+
+export interface TaskSignal {
+  /** `pr:owner/name#number`. */
+  pullRequest: string;
+  /** When the first signal of this round arrived: the Task waits out the coalescing window from here. */
+  since: string;
+  /** Grows with every signal added, so an approval covers only what was there when it was given. */
+  revision: number;
 }
 
 export interface TaskPlan {
@@ -116,6 +134,11 @@ export function hasCycle(tasks: readonly Pick<Task, "id" | "dependsOn">[]): bool
   return tasks.some((task) => visit(task.id));
 }
 
+/** A running signal Task keeps its mark: it is already working on the Work's branch. */
+function dropSignal(task: Task): void {
+  if (task.status !== "running") delete task.signal;
+}
+
 /** Tasks that can start now: ready, with no execution already running for them. */
 export function runnableTasks(plan: TaskPlan): Task[] {
   return plan.tasks.filter((task) => task.status === "ready");
@@ -187,6 +210,8 @@ export function applyPlanOperations(
       if (operation.requirementIds !== undefined) task.requirementIds = operation.requirementIds;
       if (operation.outcome !== undefined) task.outcome = operation.outcome;
       if (operation.status !== undefined) task.status = operation.status;
+      // A rewritten Task is the agent's plan again, not the signal the owner trusts: `plan` gates it.
+      if (operation.title !== undefined || operation.notes !== undefined) dropSignal(task);
       task.updatedAt = now;
     } else if (operation.op === "remove_task") {
       const task = find(operation.id);
@@ -208,6 +233,7 @@ export function applyPlanOperations(
       task.updatedAt = now;
     } else {
       const task = find(operation.id);
+      dropSignal(task);
       if (operation.agentRef === null) delete task.agentRef;
       else task.agentRef = operation.agentRef;
       task.updatedAt = now;

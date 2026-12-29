@@ -63,7 +63,8 @@ export function stepDecisionsHttp(
       at: new Date().toISOString(),
     };
     const result = approvals.record(event);
-    if (result.recorded)
+    // A feedback decision starts or skips its Task by itself: a turn of the coordinator would repeat it.
+    if (result.recorded && body.step !== "feedback")
       await service.followUp(
         id,
         followUpText(body.step, event.type === "approval.granted", body.note),

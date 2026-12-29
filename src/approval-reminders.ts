@@ -40,7 +40,8 @@ export class ApprovalReminders {
     let sent = 0;
     for (const work of this.options.openWorks()) {
       const plan = this.options.plan(work.id);
-      if (!plan.tasks.length) continue;
+      // Signal Tasks are gated by `feedback`, not by the plan.
+      if (!plan.tasks.some((task) => !task.signal)) continue;
       const decision = this.options.planDecision(work.id, plan.revision);
       if (decideStep(this.options.planMode(work), decision).action !== "wait") continue;
       const known = this.options.state.get(work.id, plan.revision);

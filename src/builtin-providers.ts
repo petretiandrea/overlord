@@ -35,6 +35,21 @@ import type {
 } from "./providers.js";
 import type { ExternalActionPublisher } from "@overlord/core/application";
 
+/** The files the annotations of a check run point at (first page). */
+async function checkRunFiles(token: string, repository: string, checkRunId: number) {
+  const response = await fetch(
+    `https://api.github.com/repos/${repository}/check-runs/${checkRunId}/annotations?per_page=100`,
+    {
+      headers: { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json" },
+      signal: AbortSignal.timeout(5000),
+    },
+  );
+  if (!response.ok) return [];
+  return ((await response.json()) as { path?: unknown }[]).flatMap((entry) =>
+    typeof entry.path === "string" ? [entry.path] : [],
+  );
+}
+
 /** GitHub: PR publisher, follow-ups on review/CI, issue intake and the App setup routes. */
 export function githubProvider(auth: GitHubAppAuth): Provider {
   const publisher = (host: ProviderHost) =>
@@ -79,6 +94,7 @@ export function githubProvider(auth: GitHubAppAuth): Provider {
       endpoints: [{ label: "GitHub App webhook", path: "/github/webhook" }],
       activity: [],
     }),
+    followsPullRequests: (host) => !!host.secret("GITHUB_WEBHOOK_SECRET"),
     publishers(host) {
       host.publishers.set("github", publisher(host));
       host.publishers.set(
@@ -112,9 +128,17 @@ export function githubProvider(auth: GitHubAppAuth): Provider {
           ? [
               githubWebhookHttp(
                 [
-                  new PullRequestFollower(host.stores, host.followUp, host.execution, {
+                  new PullRequestFollower(host.stores, host.signal, host.execution, {
                     plans: host.plans,
                     maxCorrections: (work) => host.maxCorrections?.(work),
+                    feedbackMode: (work) => host.feedbackMode?.(work),
+                    annotatedFiles: async (repository, checkRunId) => {
+                      new ScopedCredentials().authorize("github.write", host.execution());
+                      const lease = await auth.lease(`https://github.com/${repository}.git`, {
+                        permissions: { checks: "read", contents: "read" },
+                      });
+                      return lease ? checkRunFiles(lease.token, repository, checkRunId) : [];
+                    },
                   }),
                   new GitHubIssueIntake(host.ingest, host.execution),
                 ],

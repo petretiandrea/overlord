@@ -43,7 +43,9 @@ export function askForStep(
       ? "The requirements of this Work wait for your decision. Nothing starts until you approve them."
       : step.step === "plan"
         ? `The plan (${plan.tasks.length} Task${plan.tasks.length === 1 ? "" : "s"}) waits for your decision. Nothing starts until you approve it.`
-        : "Publishing (push and pull request) waits for your decision. Nothing is published until you approve it.";
+        : step.step === "feedback"
+          ? `Feedback on the pull request waits for your decision: "${plan.tasks.find((task) => task.id === step.target)?.title ?? step.target}". Nothing is changed until you approve it.`
+          : "Publishing (push and pull request) waits for your decision. Nothing is published until you approve it.";
   return {
     body,
     options: [
@@ -124,7 +126,7 @@ export class WorkStatusSync {
     const waiting = this.options.awaiting(work)[0];
     // Only once the agent's last turn has been delivered, so the question is the last thing the conversation says.
     if (waiting && !active.length && now - lastFinished >= SETTLE_MS) {
-      const key = `ask:${work.id}:${waiting.step}:${waiting.revision ?? ""}`;
+      const key = `ask:${work.id}:${waiting.step}:${waiting.target ? waiting.target + ":" : ""}${waiting.revision ?? ""}`;
       if (this.asked.has(key)) return sent;
       const ask = askForStep(waiting, plan);
       await this.send(work, "session.ask", key, {

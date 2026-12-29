@@ -1,11 +1,14 @@
-import { isOpenWork, transitionWork } from "@overlord/core/domain";
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
-import type { UnitOfWork, WorkRepository } from "@overlord/core/application";
+import type { IngestionResult, UnitOfWork, WorkRepository } from "@overlord/core/application";
 import express from "express";
 import {
-  PlanError,
+  addUntrustedSignal,
+  isOpenWork,
   isTrustedSender,
   planCorrection,
+  resolveMode,
+  transitionWork,
+  type AutonomyMode,
   type ExecutionConfig,
   type FeedbackSignal,
   type SignalKind,
@@ -27,19 +30,39 @@ export interface PullRequestStores {
   works: Pick<WorkRepository, "getWork" | "listWorks" | "saveWorkState">;
 }
 
+/** A signal as intake takes it: an event on the Work that owns the pull request. */
+export interface PullRequestEvent {
+  /** Provider delivery id: intake records each one once. */
+  delivery: string;
+  text: string;
+  context: Record<string, string>;
+}
+
+/** Runs intake; `alongside` commits with the event, and only the first time it is routed. */
+export type SignalIntake = (
+  workId: string,
+  event: PullRequestEvent,
+  alongside: () => void,
+) => Promise<IngestionResult>;
+
 /**
- * Turns review/comment/CI events on PRs opened by Overlord into correction Tasks and follow-up turns (ADR 0021).
- * Untrusted senders never start work; the number of correction Tasks per Work is capped.
+ * Turns review, comment and CI events on PRs opened by Overlord into intake events on their Work, which reopen a
+ * Task or create a correction Task (ADR 0021). Untrusted senders never start work: what they wrote is only kept
+ * on the Work. The correction rounds of a Work are capped.
  */
 export class PullRequestFollower {
   constructor(
     private readonly stores: PullRequestStores,
-    private readonly followUp: (workId: string, prompt: string, key: string) => Promise<unknown>,
+    private readonly intake: SignalIntake,
     private readonly config: () => ExecutionConfig,
     private readonly options: {
       plans: Pick<SqliteTaskRepository, "getPlan" | "savePlan">;
-      /** Correction Tasks a Work may get from feedback (ADR 0021); absent means `maxFollowUps` of the config. */
+      /** Correction rounds a Work may get from feedback; absent means `maxFollowUps` of the config. */
       maxCorrections?: (work: Work) => number | undefined;
+      /** How the Work's Team runs the `feedback` step; absent means `auto`. */
+      feedbackMode?: (work: Work) => AutonomyMode | undefined;
+      /** Repository paths a failing check points at; used to find the Task that changed them. */
+      annotatedFiles?: (repository: string, checkRunId: number) => Promise<string[]>;
       newId?: () => string;
       now?: () => Date;
     },
@@ -52,59 +75,111 @@ export class PullRequestFollower {
     if (!repo || !numbers.length || !prompt) return { status: "ignored", reason: "not relevant" };
     const found = this.find(repo, numbers);
     if (!found) return { status: "ignored", reason: "no work owns this pull request" };
-    const { work } = found;
-    return this.handleSignal(this.options.plans, work, event, delivery, payload, prompt);
+    const { work, number } = found;
+    const signal = this.signal(event, delivery, payload, prompt, number);
+    if (!isTrustedSender(signal, { owners: this.config().feedbackOwners ?? [] })) {
+      this.keepUntrusted(work.id, {
+        ...signal,
+        text: String(payload.review?.body ?? payload.comment?.body ?? "").slice(0, 1500),
+      });
+      return { status: "ignored", reason: "untrusted sender", workId: work.id };
+    }
+    if ((this.options.feedbackMode?.(work) ?? resolveMode("feedback", {})) === "off")
+      return { status: "ignored", reason: "feedback step is off", workId: work.id };
+    return this.route(work, signal, await this.files(work.id, repo, event, payload));
   }
 
-  /** ADR 0021: the signal is trusted or it is ignored; a trusted one becomes a correction Task. */
-  private async handleSignal(
-    plans: Pick<SqliteTaskRepository, "getPlan" | "savePlan">,
-    work: Work,
-    event: string,
-    delivery: string,
-    payload: Payload,
-    prompt: string,
-  ): Promise<FollowResult> {
+  private async route(work: Work, signal: FeedbackSignal, files: string[]): Promise<FollowResult> {
     const workId = work.id;
-    const signal = this.signal(event, delivery, payload, prompt);
-    if (!isTrustedSender(signal, { owners: this.config().feedbackOwners ?? [] }))
-      return { status: "ignored", reason: "untrusted sender", workId };
     const now = (this.options.now ?? (() => new Date()))().toISOString();
-    const cap = this.options.maxCorrections?.(work) ?? this.config().maxFollowUps ?? 3;
-    const current = plans.getPlan(workId);
-    const result = planCorrection(current, signal, {
-      now,
-      newId: this.options.newId ?? (() => "fix-" + randomUUID().slice(0, 8)),
-      maxCorrections: cap,
-    });
-    if (result.action === "cap_reached") {
+    const correct = (newId: () => string) =>
+      planCorrection(this.options.plans.getPlan(workId), signal, {
+        now,
+        newId,
+        files,
+        maxCorrections:
+          this.options.maxCorrections?.(work) ?? this.config().maxFollowUps ?? undefined,
+      });
+    const preview = correct(() => "preview");
+    if (preview.action === "cap_reached") {
       this.stores.uow.transaction(() => {
         const fresh = this.stores.works.getWork(workId)!;
         if (isOpenWork(fresh))
           this.stores.works.saveWorkState(transitionWork(fresh, "needs_attention", now));
       });
-      return { status: "ignored", reason: result.reason, workId };
+      return { status: "ignored", reason: preview.reason, workId };
     }
     try {
-      plans.savePlan(result.plan, current.revision, now);
-    } catch (error) {
-      if (error instanceof PlanError)
-        return { status: "ignored", reason: "plan changed meanwhile: retry", workId };
-      throw error;
-    }
-    try {
-      await this.followUp(workId, prompt, "github:" + delivery);
+      const { record } = await this.intake(
+        workId,
+        {
+          delivery: "github:" + signal.delivery,
+          text: signal.text,
+          context: {
+            trigger: "github.signal",
+            repository: signal.repository.toLowerCase(),
+            pullRequest: String(signal.pullRequest),
+            kind: signal.kind,
+          },
+        },
+        () => {
+          const revision = this.options.plans.getPlan(workId).revision;
+          const result = correct(this.options.newId ?? (() => "fix-" + randomUUID().slice(0, 8)));
+          if (result.action !== "cap_reached")
+            this.options.plans.savePlan(result.plan, revision, now);
+        },
+      );
+      return record.status === "routed"
+        ? { status: "followed", workId }
+        : { status: "ignored", reason: record.reason, workId };
     } catch (error) {
       return {
         status: "ignored",
-        reason: error instanceof Error ? error.message : "follow-up failed",
+        reason: error instanceof Error ? error.message : "signal not accepted",
         workId,
       };
     }
-    return { status: "followed", workId };
   }
 
-  private signal(event: string, delivery: string, p: Payload, text: string): FeedbackSignal {
+  private keepUntrusted(workId: string, signal: FeedbackSignal): void {
+    this.stores.uow.transaction(() => {
+      const work = this.stores.works.getWork(workId)!;
+      this.stores.works.saveWorkState({
+        ...work,
+        untrustedSignals: addUntrustedSignal(work.untrustedSignals ?? [], signal),
+      });
+    });
+  }
+
+  /** Asked only when some Task has recorded files to compare with; without them a new Task is made. */
+  private async files(
+    workId: string,
+    repo: string,
+    event: string,
+    payload: Payload,
+  ): Promise<string[]> {
+    const id = Number(payload.check_run?.id);
+    if (event !== "check_run" || !this.options.annotatedFiles || !Number.isSafeInteger(id))
+      return [];
+    if (!this.options.plans.getPlan(workId).tasks.some((task) => task.files?.length)) return [];
+    try {
+      const paths = await this.options.annotatedFiles(repo, id);
+      // GitHub Actions files a failed step with no location under ".github".
+      return [...new Set(paths.filter((path) => path !== ".github"))].map(
+        (path) => `${repo}:${path}`,
+      );
+    } catch {
+      return [];
+    }
+  }
+
+  private signal(
+    event: string,
+    delivery: string,
+    p: Payload,
+    text: string,
+    number: number,
+  ): FeedbackSignal {
     const kind: SignalKind =
       event === "check_run"
         ? "ci_failure"
@@ -113,7 +188,6 @@ export class PullRequestFollower {
           : event === "pull_request_review_comment"
             ? "review_comment"
             : "comment";
-    const number = this.numbers(event, p)[0] ?? 0;
     return {
       repository: String(p.repository?.full_name ?? ""),
       pullRequest: number,
@@ -125,16 +199,16 @@ export class PullRequestFollower {
       },
       text: text.slice(0, 1500),
       delivery,
-      at: new Date().toISOString(),
+      at: (this.options.now ?? (() => new Date()))().toISOString(),
     };
   }
 
   private find(repo: string, numbers: number[]) {
     for (const work of this.stores.works.listWorks()) {
-      const index = (work.pullRequests ?? []).findIndex(
+      const found = (work.pullRequests ?? []).find(
         (pr) => pr.repository === repo && numbers.includes(pr.number),
       );
-      if (index >= 0) return { work, index };
+      if (found) return { work, number: found.number };
     }
     return undefined;
   }
@@ -147,7 +221,8 @@ export class PullRequestFollower {
   }
 
   private describe(event: string, p: Payload): string | null {
-    if (p.sender?.type === "Bot") return null;
+    // A check run is sent by whoever pushed, which on an agent's PR is the App's bot: it is CI all the same.
+    if (p.sender?.type === "Bot" && event !== "check_run") return null;
     const user = p.sender?.login ?? "user";
     const clip = (text: unknown) => String(text ?? "").slice(0, 6000);
     if (event === "pull_request_review" && p.action === "submitted") {

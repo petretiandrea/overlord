@@ -12,6 +12,7 @@ interface PlanView {
   awaitingDecision: boolean;
   publishDecision: ApprovalEvent | null;
   awaitingPublish: boolean;
+  awaitingFeedback: { taskId: string; title: string; revision: number }[];
   requirementsRevision: number;
   requirementsDecision: ApprovalEvent | null;
   awaitingRequirements: boolean;
@@ -32,7 +33,8 @@ export function WorkTasks({ workId, refreshKey }: { workId: string; refreshKey: 
   }, [workId, refreshKey]);
   async function decide(
     decision: "approve" | "reject",
-    step: "plan" | "requirements" | "publish" = "plan",
+    step: "plan" | "requirements" | "publish" | "feedback" = "plan",
+    task?: PlanView["awaitingFeedback"][number],
   ) {
     if (!view) return;
     setBusy(true);
@@ -45,6 +47,7 @@ export function WorkTasks({ workId, refreshKey }: { workId: string; refreshKey: 
           decision,
           ...(step === "plan" && { revision: view.plan.revision }),
           ...(step === "requirements" && { revision: view.requirementsRevision }),
+          ...(task && { target: task.taskId, revision: task.revision }),
           ...(note.trim() && { note: note.trim() }),
         }),
       });
@@ -168,6 +171,29 @@ export function WorkTasks({ workId, refreshKey }: { workId: string; refreshKey: 
           </div>
         </>
       )}
+      {view.awaitingFeedback.map((task) => (
+        <div key={task.taskId}>
+          <Notice tone="ask">
+            Feedback on the pull request waits for your decision: {task.title}.
+          </Notice>
+          <div className="actions-row">
+            <button
+              className="button"
+              disabled={busy}
+              onClick={() => void decide("approve", "feedback", task)}
+            >
+              Approve
+            </button>
+            <button
+              className="button"
+              disabled={busy}
+              onClick={() => void decide("reject", "feedback", task)}
+            >
+              Skip
+            </button>
+          </div>
+        </div>
+      ))}
       {view.publishDecision?.type === "approval.rejected" && (
         <Notice tone="error">
           Publishing was rejected

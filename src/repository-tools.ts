@@ -30,6 +30,8 @@ export interface RepositoryToolsOptions {
   };
   checks?: EnvironmentChecks;
   publishBlocked?: (work: Work, repository?: string) => string | null;
+  /** True when events on the Work's pull requests come back to it (ADR 0021). */
+  feedbackSignals?: (work: Work) => boolean;
 }
 
 export function repositoryTools({
@@ -41,6 +43,7 @@ export function repositoryTools({
   github,
   checks,
   publishBlocked,
+  feedbackSignals,
 }: RepositoryToolsOptions) {
   const tokens = new Map<
     string,
@@ -81,6 +84,7 @@ export function repositoryTools({
       ...(github?.available()
         ? { githubCredentialsUrl: url() + "/execution-github-credentials" }
         : {}),
+      feedbackSignals: work ? (feedbackSignals?.(work) ?? false) : false,
       toolNames: work ? (actions?.list(work).map((tool) => tool.name) ?? []) : [],
       token,
       release: () => {

@@ -1,5 +1,6 @@
 import type { ExternalActionPublisher } from "@overlord/core/application";
 import { approvalCommandHandler } from "../approval-commands.js";
+import { stepMode } from "../approval.js";
 import type { ProviderHost, ProviderRegistry } from "../providers.js";
 import { liveProfilePolicies } from "../task-execution.js";
 import type { UnifiedWorkService } from "../unified-work.js";
@@ -23,10 +24,12 @@ export function createProviderHost(options: {
     execution: settings.execution,
     ingest: (event) => work().ingest(event, event.input),
     followUp,
+    signal: (id, event, alongside) => work().signal(id, event, alongside),
     work,
     stores,
     plans,
     maxCorrections: (entry) => liveProfilePolicies(profiles, entry)?.maxFeedbackCorrections,
+    feedbackMode: (entry) => stepMode("feedback", liveProfilePolicies(profiles, entry)?.autonomy),
     approvals: approvalCommandHandler({
       findWork: (integrationId, resource) =>
         stores.works.findWork(integrationId, resource) ?? undefined,

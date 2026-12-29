@@ -1,5 +1,6 @@
 /** Provider-neutral orchestration model. No persistence, transport or SDK dependencies. */
 import { isOpenWork, needsAttention } from "./works.js";
+import type { UntrustedSignal } from "./feedback.js";
 import { resolveIntake, snapshotProfile, type IntakeRule, type Profile } from "./profiles.js";
 export interface ExternalResourceRef {
   provider: string;
@@ -24,7 +25,11 @@ export interface TriggerEvent {
   context: Readonly<Record<string, string>>;
   input: string;
   /** `close`: the tracker says the work is done; the Work completes once nothing of it runs. */
-  intent?: "input" | "cancel" | "reopen" | "close";
+  /**
+   * `signal`: something happened on a pull request of the Work (ADR 0021). It reopens the Work like `reopen` but
+   * adds no input: the Task it created or reopened does the work.
+   */
+  intent?: "input" | "cancel" | "reopen" | "close" | "signal";
   /** Repositories the request itself names; added to those of the Intake rule when the Work is routed. */
   repositoryHints?: readonly string[];
   /**
@@ -186,6 +191,8 @@ export interface Work {
   question?: WorkQuestion | null;
   verifications?: WorkVerification[];
   pullRequests?: WorkPullRequest[];
+  /** Pull request signals from people who may not start work: shown to the owner, never acted on. */
+  untrustedSignals?: UntrustedSignal[];
 }
 export interface WorkQuestion {
   text: string;

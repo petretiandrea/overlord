@@ -29,6 +29,13 @@ export interface PlanViewOptions {
   planDecision: (workId: string, revision: number) => ApprovalEvent | undefined;
   requirementsMode?: (work: Work) => AutonomyMode;
   requirementsDecision?: (workId: string, revision: number) => ApprovalEvent | undefined;
+  /** Reacting to a pull request signal is decided per Task and round. */
+  feedbackMode?: (work: Work) => AutonomyMode;
+  feedbackDecision?: (
+    workId: string,
+    taskId: string,
+    revision: number,
+  ) => ApprovalEvent | undefined;
   /** Publishing (push, PR, GitHub credentials) is decided once per Work. */
   publishMode?: (work: Work) => AutonomyMode;
   publishDecision?: (workId: string) => ApprovalEvent | undefined;
@@ -49,7 +56,19 @@ export function describePlan(options: PlanViewOptions, work: Work) {
   const revision = requirementsRevision(requirements);
   const requirementsDecision = options.requirementsDecision?.(work.id, revision);
   const publishDecision = options.publishDecision?.(work.id);
+  const awaitingFeedback = plan.tasks.flatMap((task) =>
+    task.signal &&
+    (task.status === "pending" || task.status === "ready") &&
+    options.feedbackMode &&
+    decideStep(
+      options.feedbackMode(work),
+      options.feedbackDecision?.(work.id, task.id, task.signal.revision),
+    ).action === "wait"
+      ? [{ taskId: task.id, title: task.title, revision: task.signal.revision }]
+      : [],
+  );
   return {
+    awaitingFeedback,
     plan,
     requirements,
     requirementsRevision: revision,
@@ -64,7 +83,9 @@ export function describePlan(options: PlanViewOptions, work: Work) {
     awaitingPublish:
       !!options.publishMode &&
       decideStep(options.publishMode(work), publishDecision).action === "wait",
-    awaitingDecision: plan.tasks.length > 0 && decideStep(mode, decision).action === "wait",
+    // Signal Tasks are gated by `feedback`, not by the plan.
+    awaitingDecision:
+      plan.tasks.some((task) => !task.signal) && decideStep(mode, decision).action === "wait",
   };
 }
 
@@ -77,6 +98,11 @@ export function awaitingSteps(options: PlanViewOptions, work: Work): AwaitingSte
       : []),
     ...(view.awaitingDecision ? [{ step: "plan" as const, revision: view.plan.revision }] : []),
     ...(view.awaitingPublish ? [{ step: "publish" as const }] : []),
+    ...view.awaitingFeedback.map(({ taskId, revision }) => ({
+      step: "feedback" as const,
+      target: taskId,
+      revision,
+    })),
   ];
 }
 

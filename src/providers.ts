@@ -1,6 +1,6 @@
 import type { ExternalActionPublisher } from "@overlord/core/application";
-import type { PullRequestStores } from "./pr-follow.js";
-import type { ExecutionConfig, Work } from "@overlord/core/domain";
+import type { PullRequestStores, SignalIntake } from "./pr-follow.js";
+import type { AutonomyMode, ExecutionConfig, Work } from "@overlord/core/domain";
 import type { SqliteTaskRepository } from "@overlord/core/adapters/sqlite-tasks";
 import type { ApprovalRequest } from "./approval-commands.js";
 import type { Ingest } from "./channel-events.js";
@@ -83,11 +83,15 @@ export interface ProviderHost {
   work(): UnifiedWorkService;
   /** Adds a turn to an existing Work. */
   followUp(workId: string, prompt: string, key: string): Promise<unknown>;
+  /** A pull request signal of a Work, through intake. */
+  signal: SignalIntake;
   stores: PullRequestStores;
   /** Task plans: feedback on a PR becomes correction Tasks there. */
   plans: Pick<SqliteTaskRepository, "getPlan" | "savePlan">;
   /** Correction Tasks a Work may get from feedback, from its Profile. */
   maxCorrections?(work: Work): number | undefined;
+  /** How the Work's Team runs the `feedback` step. */
+  feedbackMode?(work: Work): AutonomyMode | undefined;
   /** Records an approval written as a command in a tracker or chat (`/approve`, `/reject`). */
   approvals?: (request: ApprovalRequest) => Promise<{ message: string }>;
   /** Operator secrets live in the controller environment; never in config, DB or agents. */
@@ -118,6 +122,8 @@ export interface Provider {
     host: ProviderHost,
     integrations: OutboundIntegrations,
   ): [string, ExternalActionPublisher][];
+  /** True when events on the pull requests of a Work come back to it, so no agent has to watch them. */
+  followsPullRequests?(host: ProviderHost): boolean;
   /** Read-only snapshot for the administration console. */
   status?(host: ProviderHost): ProviderStatus;
   /** Background work (timers). Returns the function that stops it. */
@@ -218,6 +224,9 @@ export class ProviderRegistry {
         this.configured.set(id, host.publishers.get(id));
         host.publishers.set(id, publisher);
       }
+  }
+  followsPullRequests(host: ProviderHost): boolean {
+    return [...this.providers.values()].some((provider) => provider.followsPullRequests?.(host));
   }
   statuses(host: ProviderHost): ProviderStatus[] {
     return [...this.providers.values()].flatMap((provider) => provider.status?.(host) ?? []);

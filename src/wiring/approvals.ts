@@ -24,6 +24,9 @@ export function createPlanView(
       stepMode("requirements", liveProfilePolicies(profiles, entry)?.autonomy),
     requirementsDecision: (workId, revision) =>
       approvals.atRevision(workId, "requirements", revision),
+    feedbackMode: (entry) => stepMode("feedback", liveProfilePolicies(profiles, entry)?.autonomy),
+    feedbackDecision: (workId, taskId, revision) =>
+      approvals.find(workId, "feedback", taskId, revision),
     publishMode: (entry) =>
       repositoryPolicy({ profiles, approvals }).publishMode(
         entry,

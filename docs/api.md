@@ -38,10 +38,20 @@ pass it back as `?cursor=` to get the next page. An invalid `limit`, `cursor` or
    _Pull requests_, _Issues_ and _Checks_, events `pull_request_review`,
    `pull_request_review_comment`, `issue_comment`, `check_run`, `issues`.
 3. PRs created by Overlord are recorded on the Work. Reviews (with text or change requests),
-   comments and failed checks (`failure`, `timed_out`, `action_required`) from a trusted sender become a
-   correction Task and **reopen the Work** with a new turn. Bot messages and untrusted senders are ignored.
-   Limit: `maxFeedbackCorrections` of the Work's Profile (default 3) correction Tasks per Work; beyond it the
+   comments and failed checks (`failure`, `timed_out`, `action_required`) from a trusted sender go through
+   intake as events of that Work and **reopen it**. A failing check whose annotated files were all changed by
+   one finished Task reopens that Task; anything else becomes a correction Task. The Task waits two minutes to
+   collect the signals of the same push or review, then fixes the PR's branch and pushes it.
+4. Trusted means CI, or a login in `feedbackOwners` (when empty: an owner, member or collaborator of the
+   repository). What others write is kept on the Work, shown as untrusted and never given to an agent. Other
+   bots' comments are ignored.
+5. The Team's `feedback` step decides: `auto` (default), `approve` (the Task waits: console, or
+   `/approve feedback` in the tracker) or `off`.
+6. Limit: `maxFeedbackCorrections` of the Work's Profile (default 3) correction rounds per Work; beyond it the
    Work needs attention.
+
+While the webhook secret is set and `feedback` is not `off`, agents are told to end their turn once the PR is
+open instead of watching CI. Set the webhook up in the GitHub App as well, or nothing comes back.
 
 The App's automatic creation manifest does not yet enable the webhook: configure it by hand.
 
