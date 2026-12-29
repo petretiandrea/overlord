@@ -186,6 +186,11 @@ export interface ExecutionConfig {
    * the Team's idle timeout still applies when it is shorter.
    */
   resumableIdleMs?: number;
+  /**
+   * A Work left `waiting` this long, with no input and nothing running, is completed, so retention can free its
+   * workspace (ADR 0025). New input in the same conversation reopens it. 0 never closes. Default 7 days.
+   */
+  closeWaitingAfterMs?: number;
   maxAttempts: number;
   retryBaseMs: number;
   contextMaxChars: number;
@@ -213,6 +218,7 @@ export const defaultExecutionConfig: Readonly<ExecutionConfig> = {
   leaseMs: 30000,
   runTimeoutMs: 30 * 60000,
   resumableIdleMs: 5 * 60000,
+  closeWaitingAfterMs: 7 * 24 * 60 * 60000,
   maxAttempts: 3,
   retryBaseMs: 1000,
   contextMaxChars: 64000,

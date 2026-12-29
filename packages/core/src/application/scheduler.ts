@@ -417,6 +417,26 @@ export class ExecutionScheduler {
       this.stores.outbox.listOutbox(workId).some((record) => record.status === "pending")
     );
   }
+  private idleSweepAt = 0;
+  /** Completes Works left waiting longer than `closeWaitingAfterMs`; checked at most once a minute. */
+  private closeIdleWorks(): void {
+    const after = this.config.closeWaitingAfterMs ?? defaultExecutionConfig.closeWaitingAfterMs!;
+    const now = this.clock();
+    if (after <= 0 || now - this.idleSweepAt < 60_000) return;
+    this.idleSweepAt = now;
+    for (const work of this.stores.works.listWorks(["waiting"]))
+      this.isolated("close idle Work", { workId: work.id }, () => {
+        const executions = this.stores.executions.listExecutions(work.id);
+        if (this.busy(work.id) || executions.some((execution) => execution.status === "queued"))
+          return;
+        const last = Math.max(
+          Date.parse(work.createdAt),
+          ...this.stores.works.listInputs(work.id).map((input) => Date.parse(input.receivedAt)),
+          ...executions.map((execution) => Date.parse(execution.finishedAt ?? execution.createdAt)),
+        );
+        if (now - last >= after) this.closeWork(work.id);
+      });
+  }
   private closeRequested(): void {
     // A Work parked after a failure is closed too: the tracker says the work is over.
     for (const work of this.stores.works.listWorks([
@@ -550,6 +570,7 @@ export class ExecutionScheduler {
       }
       this.markLeaseWaits();
       this.closeRequested();
+      this.closeIdleWorks();
       // Failed archival/finalization must not starve runnable executions or deliveries.
       for (const work of this.stores.works.listWorksToFinalize()) {
         if (this.jobs.size >= this.config.maxConcurrent) break;
