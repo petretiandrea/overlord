@@ -11,7 +11,7 @@ terms (Work, Agent, Execution backend, Blueprint, Readiness check...) and avoid 
 | Path | What |
 | --- | --- |
 | `packages/core` | Hexagonal core: `domain` (pure), `application` (use cases, ports, scheduler), `adapters` (SQLite, Git workspaces). No SDKs or I/O in domain/application. |
-| `packages/docker`, `ssh`, `kubernetes` | `ExecutionBackend` implementations (local Docker/DinD, Docker over SSH, native Kubernetes Pods). |
+| `packages/docker`, `ssh`, `kubernetes` | `ExecutionBackend` implementations (local Docker/DinD, Docker over SSH, native Kubernetes Pods), registered in `src/backend-plugins.ts` (ADR 0033). |
 | `packages/codex`, `claude`, `acp` | Agent runtimes and logins, registered in `src/runtimes.ts` (ADR 0028). |
 | `packages/linear`, `github` | Linear OAuth/webhooks/publisher; GitHub App and PR publisher. |
 | `src/` | Composition root, HTTP API, admin config, spawn/readiness checks. Wires ports to adapters. |

@@ -152,7 +152,7 @@ reprocessed.
 The settings live in the database (ADR 0023); `orchestration.json` only seeds the first start.
 
 - `GET /settings` → `{ revision, sections, liveExecutionKeys, pendingRestart }` with the editable sections
-  `execution`, `environmentManagement`, `workspaceRetention`, `backends`, `sshBackends`, `outboundIntegrations`.
+  `execution`, `environmentManagement`, `workspaceRetention`, `backends`, `sshBackends`, `outboundIntegrations`, plus `backends` (`[{ id, label }]`, what that section can switch on and off).
 - `PUT /settings/:section` with `{ "expectedRevision": n, "value": … }`. For `execution`, `value` holds only the keys to
   change; for the others it replaces the section. A stale revision answers 409; an invalid value, 400.
 - `GET /settings/audit?limit=50` → the changes, newest first (section, version, revision, before, after, time).
