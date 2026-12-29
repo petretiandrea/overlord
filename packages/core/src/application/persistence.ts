@@ -115,7 +115,6 @@ export interface ExecutionRepository {
 export interface TraceRepository {
   /** Inserts the span, or replaces the one with the same id. */
   saveSpan(span: TraceSpan): void;
-  getSpan(id: string): TraceSpan | null;
   listSpans(workId: string): TraceSpan[];
   listExecutionSpans(executionId: string): TraceSpan[];
   deleteExecutionSpans(executionId: string): void;

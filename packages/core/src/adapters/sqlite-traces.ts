@@ -13,9 +13,6 @@ export class SqliteTraceRepository implements TraceRepository {
       )
       .run(span.id, span.workId, span.executionId, JSON.stringify(span));
   }
-  getSpan(id: string): TraceSpan | null {
-    return this.all("SELECT record FROM trace_spans WHERE id=?", id)[0] ?? null;
-  }
   /** In the order they were first recorded. */
   listSpans(workId: string): TraceSpan[] {
     return this.all("SELECT record FROM trace_spans WHERE work_id=? ORDER BY rowid", workId);
