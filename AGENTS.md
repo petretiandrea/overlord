@@ -32,6 +32,8 @@ More: [package boundaries](docs/package-boundaries.md), [implemented design](doc
   `instanceof DockerExecutionBackend` in core or `src/` (ADR 0007). Add a capability or a port instead.
 - **No runtime id outside its package and `src/runtimes.ts`.** Core, HTTP and console derive from the registered
   descriptor (ADR 0028); `test/runtime-registration.test.ts` checks core.
+- **No provider name in `main.ts` or the work tools.** What a service offers is declared by its `Provider`
+  (ADR 0033); `test/provider-registration.test.ts` checks it.
 - **Every backend must pass the shared contract suite** (`ExecutionBackend`, run on Fake, Docker and
   Kubernetes/kind). A new backend behaviour needs a contract case first.
 - **Secrets:** per-execution variables go over exec stdin, never argv, env of the Pod spec or logs

@@ -121,7 +121,7 @@ test("Codex receives official Linear proxy configuration and only execution-scop
         };
       observed = true;
       const args = command.args.join("\n");
-      assert.match(args, /mcp_servers.linear.url="http:\/\/overlord\/execution-linear"/);
+      assert.match(args, /mcp_servers.linear.url="http:\/\/overlord\/execution-mcp\/linear"/);
       assert.match(args, /mcp_servers.linear.required=true/);
       assert.match(
         args,
@@ -135,7 +135,9 @@ test("Codex receives official Linear proxy configuration and only execution-scop
       authJson: "{}",
       tools: {
         url: "http://overlord/execution-tools",
-        linearUrl: "http://overlord/execution-linear",
+        mcpServers: [
+          { name: "linear", url: "http://overlord/execution-mcp/linear", instructions: "Linear" },
+        ],
         token: "execution-secret-token",
         release() {},
       },

@@ -221,7 +221,8 @@ export interface ExecutionConfig {
   budget?: WorkBudget;
   /** Agent token permissions (default contents+pull_requests write), with per-repository overrides. */
   github?: { permissions: GitHubPermissionSet; repositories?: Record<string, GitHubPermissionSet> };
-  channels?: { github?: ChannelConfig; slack?: ChannelConfig };
+  /** Entry channels by provider id. */
+  channels?: Record<string, ChannelConfig>;
   /** Generic signed webhook sources (any service that signs with HMAC-SHA256). */
   webhooks?: WebhookSourceConfig[];
   /** Recurring Work (cron, UTC). A tick missed while the controller is down is not replayed. */

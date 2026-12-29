@@ -1,3 +1,4 @@
+import type { AgentMcpServer } from "./agent-context.js";
 /** What every agent runtime does inside an environment before and after its own protocol. */
 import {
   EnvironmentError,
@@ -17,7 +18,7 @@ export type RuntimeCommand = (
 
 export interface RuntimeTools {
   url: string;
-  linearUrl?: string;
+  mcpServers?: readonly AgentMcpServer[];
   githubCredentialsUrl?: string;
   toolNames?: readonly string[];
   token: string;

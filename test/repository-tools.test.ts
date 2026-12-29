@@ -1,3 +1,5 @@
+import type { Work } from "@overlord/core/domain";
+import type { McpServer } from "../src/provider-mcp.js";
 import { openStores } from "./fixtures/sqlite.js";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -67,9 +69,7 @@ test("scoped MCP attaches multiple repositories and creates separate authorized 
       repository,
       resources,
       () => scheduler,
-      async () => {
-        throw Error("No Linear tools for this integration");
-      },
+      async () => null,
       undefined,
       undefined,
       undefined,
@@ -98,10 +98,10 @@ test("scoped MCP attaches multiple repositories and creates separate authorized 
   runtime.run = async (request) => {
     const grant = tools.issue(request.executionId);
     token = grant.token;
-    assert.equal(grant.linearUrl, undefined);
+    assert.equal(grant.mcpServers, undefined);
     assert.equal(
       (
-        await fetch("http://127.0.0.1:" + address.port + "/execution-linear", {
+        await fetch("http://127.0.0.1:" + address.port + "/execution-mcp/linear", {
           method: "POST",
           headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
           body: '{"jsonrpc":"2.0","id":1,"method":"tools/list"}',
@@ -345,21 +345,7 @@ test("official Linear MCP works alongside durable plan and linked PR tools", asy
     repository,
     resources,
     () => scheduler,
-    async () => ({
-      async getIssue(id) {
-        assert.equal(id, issue.id);
-        return issue;
-      },
-      async listIssueComments() {
-        return {
-          comments: [{ id: "comment", body: "Please open PR" }],
-          pageInfo: { hasNextPage: false },
-        };
-      },
-      async listIssueStates() {
-        return [{ id: "doing", name: "In progress", type: "started" }];
-      },
-    }),
+    async () => ({ reference: issue.identifier, url: issue.url, provider: "Linear" }),
     undefined,
     undefined,
     undefined,
@@ -370,9 +356,11 @@ test("official Linear MCP works alongside durable plan and linked PR tools", asy
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const url = "http://127.0.0.1:" + (server.address() as { port: number }).port;
   const linearRequests: RequestInit[] = [];
-  const tools = repositoryTools(repository, service, () => url, workTools, {
-    available: (work) => work.integrationId === "linear:org",
-    async forward(work, init) {
+  const linear = (work: Work): McpServer => ({
+    name: "linear",
+    label: "Linear",
+    instructions: "Linear MCP is connected.",
+    async forward(init) {
       assert.equal(work.integrationId, "linear:org");
       linearRequests.push(init);
       if (init.method === "GET")
@@ -421,6 +409,13 @@ test("official Linear MCP works alongside durable plan and linked PR tools", asy
       );
     },
   });
+  const tools = repositoryTools(
+    repository,
+    service,
+    () => url,
+    workTools,
+    (work) => (work.integrationId === "linear:org" ? linear(work) : undefined),
+  );
   app.use(tools.executionRouter);
   let token = "";
   const rpc = async (method: string, params = {}) =>
@@ -435,9 +430,10 @@ test("official Linear MCP works alongside durable plan and linked PR tools", asy
     try {
       const listed = (await (await rpc("tools/list")).json()).result.tools;
       assert.ok(!listed.some((tool: { name: string }) => tool.name.startsWith("linear_")));
-      assert.equal(grant.linearUrl, url + "/execution-linear");
+      const linearUrl = grant.mcpServers![0].url;
+      assert.equal(linearUrl, url + "/execution-mcp/linear");
       const linearRpc = async (method: string, session?: string) =>
-        fetch(grant.linearUrl!, {
+        fetch(linearUrl, {
           method: "POST",
           headers: {
             Authorization: "Bearer " + token,
@@ -464,11 +460,11 @@ test("official Linear MCP works alongside durable plan and linked PR tools", asy
         (await (await linearRpc("tools/call", "session-one")).json()).result.content[0].text,
         /OVL-2/,
       );
-      const streamed = await fetch(grant.linearUrl!, {
+      const streamed = await fetch(linearUrl, {
         headers: { Authorization: "Bearer " + token, "mcp-session-id": "session-one" },
       });
       assert.match(await streamed.text(), /notifications\/tools\/list_changed/);
-      const denied = await fetch(grant.linearUrl!, {
+      const denied = await fetch(linearUrl, {
         method: "POST",
         headers: {
           Authorization: "Bearer " + token,
@@ -522,7 +518,7 @@ test("official Linear MCP works alongside durable plan and linked PR tools", asy
       pushedNatively = true;
       const receipt = await call("create_pull_request", pr);
       assert.equal(receipt.url, "https://github.com/acme/backend/pull/1");
-      assert.equal(receipt.linkedToLinear, true);
+      assert.equal(receipt.linkedToSource, true);
       assert.equal((await call("create_pull_request", pr)).actionId, receipt.actionId);
       await assert.rejects(
         scheduler.performAction(
@@ -546,7 +542,7 @@ test("official Linear MCP works alongside durable plan and linked PR tools", asy
       );
       assert.equal(
         (
-          await fetch(grant.linearUrl!, {
+          await fetch(linearUrl, {
             method: "DELETE",
             headers: { Authorization: "Bearer " + token, "mcp-session-id": "session-one" },
           })
@@ -595,7 +591,7 @@ test("official Linear MCP works alongside durable plan and linked PR tools", asy
     const before = linearRequests.length;
     assert.equal(
       (
-        await fetch(url + "/execution-linear", {
+        await fetch(url + "/execution-mcp/linear", {
           method: "POST",
           headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
           body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),

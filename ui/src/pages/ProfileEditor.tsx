@@ -1,35 +1,38 @@
 import { useEffect, useState } from "react";
 import type { IntakeRule, Profile } from "@overlord/core/domain";
 import { api } from "../api";
+import { useProviders, type Provider } from "../providers";
 import { Notice, Panel } from "../components";
 
 const blankRule = (): IntakeRule => ({
   id: "",
   version: 0,
   enabled: true,
-  integrationId: "linear",
+  integrationId: "",
   match: {},
   priority: 0,
   profileId: "",
 });
 
-interface LinearChoices {
+interface IntakeChoices {
   teams: { id: string; name: string }[];
   projects: { id: string; name: string }[];
 }
 
-/** What Linear offers for the workspaces an integration covers; `linear` alone covers every connected one. */
-async function linearChoices(integrationId: string): Promise<LinearChoices | null> {
-  if (integrationId !== "linear" && !integrationId.startsWith("linear:")) return null;
+const covers = (provider: Provider, integrationId: string) =>
+  integrationId === provider.id || integrationId.startsWith(provider.id + ":");
+
+/** What a provider offers for the organizations an integration covers; its bare id covers them all. */
+async function intakeChoices(provider: Provider, integrationId: string): Promise<IntakeChoices> {
   const { organizations } = await api<{
     organizations: {
       id: string;
       teams: { id: string; key: string; name: string }[];
       projects: { id: string; name: string }[];
     }[];
-  }>("/linear/trigger-catalog");
+  }>(provider.intakeChoicesPath!);
   const covered = organizations.filter(
-    (entry) => integrationId === "linear" || integrationId === "linear:" + entry.id,
+    (entry) => integrationId === provider.id || integrationId === provider.id + ":" + entry.id,
   );
   return {
     teams: covered.flatMap((entry) =>
@@ -39,10 +42,10 @@ async function linearChoices(integrationId: string): Promise<LinearChoices | nul
   };
 }
 
-/** A value saved earlier that Linear no longer lists stays visible, so saving does not silently drop it. */
+/** A value saved earlier that the provider no longer lists stays visible, so saving does not silently drop it. */
 const withCurrent = (choices: { id: string; name: string }[], current: string | undefined) =>
   current && !choices.some((entry) => entry.id === current)
-    ? [...choices, { id: current, name: current + " (not in Linear)" }]
+    ? [...choices, { id: current, name: current + " (no longer listed)" }]
     : choices;
 
 /** Edits Teams and Intake rules through the admin API; every save creates the next version (ADR 0017). */
@@ -62,22 +65,28 @@ export function ProfileEditor({
   const [rule, setRule] = useState<IntakeRule>(blankRule());
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [linear, setLinear] = useState<LinearChoices | null>(null);
-  const [linearError, setLinearError] = useState("");
+  const [choices, setChoices] = useState<IntakeChoices | null>(null);
+  const [choicesError, setChoicesError] = useState("");
+  const providers = useProviders();
+  const trackers = providers.filter((entry) => entry.intakeChoicesPath);
+  const tracker = trackers.find((entry) => covers(entry, rule.integrationId));
+  const fallback = trackers[0]?.id;
+  useEffect(() => {
+    if (fallback)
+      setRule((draft) => ({ ...draft, integrationId: draft.integrationId || fallback }));
+  }, [fallback, rule.integrationId]);
   useEffect(() => {
     let current = true;
-    setLinearError("");
-    linearChoices(rule.integrationId)
-      .then((choices) => current && setLinear(choices))
-      .catch((reason) => {
-        if (!current) return;
-        setLinear(null);
-        setLinearError(String(reason));
-      });
+    setChoicesError("");
+    setChoices(null);
+    if (tracker)
+      intakeChoices(tracker, rule.integrationId)
+        .then((found) => current && setChoices(found))
+        .catch((reason) => current && setChoicesError(String(reason)));
     return () => {
       current = false;
     };
-  }, [rule.integrationId]);
+  }, [tracker, rule.integrationId]);
   async function save(url: string, body: unknown) {
     setBusy(true);
     setError("");
@@ -150,15 +159,16 @@ export function ProfileEditor({
                   <option value={rule.integrationId}>{rule.integrationId} (not configured)</option>
                 )}
               </select>
-              {linearError && (
+              {choicesError && (
                 <small className="helper">
-                  Linear projects and teams are unavailable ({linearError}); type their ids.
+                  {tracker?.name} projects and teams are unavailable ({choicesError}); type their
+                  ids.
                 </small>
               )}
             </label>
             <label>
-              Linear project
-              {linear ? (
+              {tracker?.name ?? "Tracker"} project
+              {choices ? (
                 <select
                   value={rule.match.project ?? ""}
                   onChange={(event) =>
@@ -169,7 +179,7 @@ export function ProfileEditor({
                   }
                 >
                   <option value="">Any project</option>
-                  {withCurrent(linear.projects, rule.match.project).map((entry) => (
+                  {withCurrent(choices.projects, rule.match.project).map((entry) => (
                     <option key={entry.id} value={entry.id}>
                       {entry.name}
                     </option>
@@ -188,8 +198,8 @@ export function ProfileEditor({
               )}
             </label>
             <label>
-              Linear team
-              {linear ? (
+              {tracker?.name ?? "Tracker"} team
+              {choices ? (
                 <select
                   value={rule.match.team ?? ""}
                   onChange={(event) =>
@@ -200,7 +210,7 @@ export function ProfileEditor({
                   }
                 >
                   <option value="">Any team</option>
-                  {withCurrent(linear.teams, rule.match.team).map((entry) => (
+                  {withCurrent(choices.teams, rule.match.team).map((entry) => (
                     <option key={entry.id} value={entry.id}>
                       {entry.name}
                     </option>
