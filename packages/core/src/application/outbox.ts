@@ -40,6 +40,9 @@ export function bounded<T>(operation: Promise<T>, signal: AbortSignal): Promise<
   });
 }
 
+/** An action the platform itself takes on a Work, outside any execution's tools. */
+export type PlatformAction = Omit<ExternalAction, "id">;
+
 export interface OutboxStores {
   uow: UnitOfWork;
   works: Pick<WorkRepository, "getWork">;
@@ -166,6 +169,54 @@ export class OutboxDelivery {
         `Tool action ${result.action.id}: ${result.status}; ${result.error ?? "delivery in progress"}`,
       );
     return { actionId: result.action.id, ...result.receipt };
+  }
+  /**
+   * Records a platform action for durable delivery. Its idempotency key names it for good: queuing
+   * it again, also after a restart, adds nothing. A denied or unsupported action is not recorded.
+   */
+  queue(request: PlatformAction): void {
+    this.stores.uow.transaction(() => {
+      const queued = this.stores.outbox
+        .listOutbox(request.workId)
+        .some((item) => item.action.idempotencyKey === request.idempotencyKey);
+      if (queued) return;
+      const action: ExternalAction = { ...structuredClone(request), id: this.newId() };
+      this.permit(action);
+      this.stores.outbox.saveOutbox({
+        action,
+        status: "pending",
+        attempt: 0,
+        availableAt: this.clock(),
+        lease: null,
+        error: null,
+      });
+    });
+  }
+  /**
+   * Sends a short-lived update: authorised like any other action, but attempted once, dropped when
+   * it expires and not recorded. The idempotency key is its id, so a publisher can tell a repeat.
+   */
+  async notify(request: PlatformAction, expiresInMs: number): Promise<void> {
+    const action: ExternalAction = { ...structuredClone(request), id: request.idempotencyKey };
+    const publisher = this.permit(action);
+    const signal = AbortSignal.any([this.shutdown.signal, AbortSignal.timeout(expiresInMs)]);
+    signal.throwIfAborted();
+    await bounded(publisher.publish(action, signal), signal);
+  }
+  /** The publisher that may take this action now; throws when it is denied or unsupported. */
+  private permit(action: ExternalAction): ExternalActionPublisher {
+    const work = this.stores.works.getWork(action.workId);
+    if (!work) throw new ExecutionFailure("policy_denied", "External action without a Work");
+    this.policies.approval.authorize(
+      action,
+      work,
+      this.config(),
+      this.resources.workspace(work.id),
+    );
+    const publisher = this.publishers.get(action.integrationId);
+    if (!publisher?.supports(action.kind))
+      throw new ExecutionFailure("unsupported_capability", "Outbound action unsupported");
+    return publisher;
   }
   /** Returns the Work, parked when an action cannot be queued; the caller stores it. */
   enqueue(work: Work, execution: ScheduledExecution, workspace: WorkspaceInstance | null): Work {

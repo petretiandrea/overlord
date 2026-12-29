@@ -3,7 +3,8 @@
 **Context.** A delivery to a provider can succeed without Overlord knowing (crash, timeout).
 **Decision.** Every external write is a durable outbox record with a lease, an idempotency key and a
 receipt. If the outcome is uncertain it is not resent automatically (`needs_attention`), except for
-idempotent publishers. A read-only `verify()` and `WorkReconciler` determine whether the delivery
+idempotent publishers. Short-lived status updates are the exception
+(ADR 0035). A read-only `verify()` and `WorkReconciler` determine whether the delivery
 happened.
 **Consequences.** At-least-once guarantee, with duplicates avoided by idempotency; recovery is an
 explicit operator action (`diagnoseRecovery`), never a blind resend.

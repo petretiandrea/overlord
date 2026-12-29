@@ -51,7 +51,7 @@ import type {
   ExternalActionPublisher,
 } from "./execution-ports.js";
 import type { EnvironmentService } from "./environments.js";
-import { OutboxDelivery, bounded } from "./outbox.js";
+import { OutboxDelivery, bounded, type PlatformAction } from "./outbox.js";
 import type {
   ExecutionRepository,
   OutboxRepository,
@@ -297,6 +297,14 @@ export class ExecutionScheduler {
   }
   executions(workId: string) {
     return this.stores.executions.listExecutions(workId);
+  }
+  /** Durable delivery of a platform action, claimed by the next tick. */
+  queueAction(action: PlatformAction): void {
+    this.outboxDelivery.queue(action);
+  }
+  /** A short-lived update: same authorisation, one attempt, no record. */
+  notify(action: PlatformAction, expiresInMs: number): Promise<void> {
+    return this.outboxDelivery.notify(action, expiresInMs);
   }
   outbox(workId: string) {
     return this.stores.outbox.listOutbox(workId);

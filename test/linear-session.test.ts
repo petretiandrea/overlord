@@ -3,7 +3,6 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import type { ExternalActionPublisher } from "@overlord/core/application";
 import type { ExternalAction } from "@overlord/core/domain";
 import { LinearClient, LinearExecutionPublisher, LinearStore } from "@overlord/linear";
 import { WorkStatusSync, askForStep, planSteps } from "../src/work-status-sync.js";
@@ -31,19 +30,15 @@ function setup(options: {
     now: 1_000_000,
   };
   const sent: ExternalAction[] = [];
-  const publisher: ExternalActionPublisher = {
-    deliveryGuarantee: "guarded",
-    supports: (kind) => kind.startsWith("session.") || kind.startsWith("resource."),
-    async publish(action) {
-      sent.push(action);
-    },
-  };
   const sync = new WorkStatusSync({
     openWorks: () => [(options.work ?? work) as never],
     plan: () => ({ workId: "work", revision: 1, tasks: state.tasks }) as never,
     awaiting: () => state.awaiting,
     executions: () => state.executions as never,
-    publisher: () => publisher,
+    supports: () => true,
+    send: async (action) => {
+      sent.push({ ...action, id: action.idempotencyKey });
+    },
     enabled: () => true,
     now: () => state.now,
   });

@@ -28,6 +28,7 @@ test("GitHub issues and Slack mentions start Work only for allowed users", async
     slackHttp({
       signingSecret: "sl",
       botToken: "xoxb-test",
+      mayPost: () => true,
       config: () => f.settings.execution.channels?.slack,
       ingest: (event) => f.service.ingest(event, event.input),
       post: async (_token, _channel, thread, text) => void posted.push(thread + ":" + text),
@@ -204,6 +205,7 @@ test("a channel request without an Intake rule is parked, and the thread is told
     slackHttp({
       signingSecret: "sl",
       botToken: "xoxb-test",
+      mayPost: () => true,
       config: () => ({ allowedUsers: ["U123"] }),
       ingest: (event) => f.service.ingest(event, event.input),
       post: async (_token, _channel, _thread, text) => void posted.push(text),

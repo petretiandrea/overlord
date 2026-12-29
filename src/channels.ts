@@ -100,6 +100,8 @@ export function slackHttp(options: {
   signingSecret: string;
   botToken?: string;
   config: () => ChannelConfig | undefined;
+  /** Whether the settings allow writing to Slack now. */
+  mayPost: () => boolean;
   ingest: Ingest;
   post?: (token: string, channel: string, thread: string, text: string) => Promise<void>;
 }) {
@@ -182,7 +184,7 @@ export function slackHttp(options: {
       );
       const { status, workId, reason } = result.record;
       // Slack redelivers events it thinks were lost: the thread is told only once.
-      if (options.botToken && !result.duplicate && status !== "ignored")
+      if (options.botToken && options.mayPost() && !result.duplicate && status !== "ignored")
         await post(
           options.botToken,
           slackChannel,

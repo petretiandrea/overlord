@@ -7,7 +7,12 @@ import {
 } from "@overlord/linear";
 import type { ExternalActionPublisher } from "@overlord/core/application";
 import { LinearExecutionPublisher, type LinearStore } from "@overlord/linear";
-import { ScopedCredentials, type Integration, type TriggerEvent } from "@overlord/core/domain";
+import {
+  ScopedCredentials,
+  allowsExternalWrite,
+  type Integration,
+  type TriggerEvent,
+} from "@overlord/core/domain";
 import type { UnifiedWorkService } from "./unified-work.js";
 import { parseApprovalCommand, type ApprovalRequest } from "./approval-commands.js";
 
@@ -54,13 +59,12 @@ export function createLinearIntake(
         answerInPlace,
       });
   };
-  /** Answering needs the write credential and the comment action: without them the Work stays quiet instead of failing every reply. */
-  const canAnswer = (execution: {
-    allowedCredentials: readonly string[];
-    allowedActions: readonly string[];
-  }) =>
-    execution.allowedCredentials.includes("linear.write") &&
-    execution.allowedActions.includes("resource.comment");
+  /** A write needs the credential and its action: without them the Work stays quiet instead of failing. */
+  const canWrite = (
+    kind: "resource.comment" | "session.link",
+    execution: { allowedCredentials: readonly string[]; allowedActions: readonly string[] },
+  ) =>
+    execution.allowedCredentials.includes("linear.write") && allowsExternalWrite(kind, execution);
   return {
     async installed(organizationId) {
       for (let attempt = 0; attempt < 3; attempt++) {
@@ -73,7 +77,11 @@ export function createLinearIntake(
         try {
           await work.configuration.updateRouting(
             (next) =>
-              registerIntegration(next.integrations, integrationId, canAnswer(next.execution)),
+              registerIntegration(
+                next.integrations,
+                integrationId,
+                canWrite("resource.comment", next.execution),
+              ),
             config.revision,
           );
           return;
@@ -97,7 +105,11 @@ export function createLinearIntake(
           throw new Error("Integration registration unavailable");
         config = await work.configuration.updateRouting(
           (next) =>
-            registerIntegration(next.integrations, integrationId, canAnswer(next.execution)),
+            registerIntegration(
+              next.integrations,
+              integrationId,
+              canWrite("resource.comment", next.execution),
+            ),
           config.revision,
         );
       }
@@ -183,7 +195,7 @@ export function createLinearIntake(
             ...(typeof actor.id === "string" && { actorId: actor.id }),
             command,
           });
-          if (config.execution.allowedCredentials.includes("linear.write"))
+          if (canWrite("resource.comment", config.execution))
             await (
               await adapter.executionClient(organizationId)
             )
@@ -238,7 +250,7 @@ export function createLinearIntake(
       if (
         agentEvent &&
         agentEvent.action !== "stop" &&
-        config.execution.allowedCredentials.includes("linear.write") &&
+        canWrite("resource.comment", config.execution) &&
         !result.duplicate
       ) {
         const client = await adapter.executionClient(organizationId);
@@ -261,7 +273,7 @@ export function createLinearIntake(
         agentEvent.action !== "stop" &&
         result.record.status === "routed" &&
         result.record.workId &&
-        config.execution.allowedCredentials.includes("linear.write")
+        canWrite("session.link", config.execution)
       ) {
         // Safe on duplicate deliveries: failed metadata updates retry without appending input again.
         await adapter.linkExecutionSession(

@@ -37,8 +37,8 @@ function setup() {
       save: (workId, revision, state: ReminderState) =>
         approvals.saveReminderState(workId, "plan", revision, state),
     },
-    remind: async (_work, body, key) => {
-      if (fail) throw new Error("publisher down");
+    remind: (_work, body, key) => {
+      if (fail) throw new Error("not authorized");
       sent.push(key + "|" + body);
     },
     now: () => now,
@@ -56,15 +56,15 @@ function setup() {
 
 test("a waiting plan is reminded once after the delay, then at most daily", async () => {
   const t = setup();
-  assert.equal(await t.reminders.tick(), 0, "the first sight only starts the wait");
+  assert.equal(t.reminders.tick(), 0, "the first sight only starts the wait");
   t.advance(23 * HOUR);
-  assert.equal(await t.reminders.tick(), 0, "before the delay nothing is sent");
+  assert.equal(t.reminders.tick(), 0, "before the delay nothing is sent");
   t.advance(2 * HOUR);
-  assert.equal(await t.reminders.tick(), 1);
+  assert.equal(t.reminders.tick(), 1);
   t.advance(10 * HOUR);
-  assert.equal(await t.reminders.tick(), 0, "not again within a day");
+  assert.equal(t.reminders.tick(), 0, "not again within a day");
   t.advance(15 * HOUR);
-  assert.equal(await t.reminders.tick(), 1);
+  assert.equal(t.reminders.tick(), 1);
   assert.equal(t.sent.length, 2);
   assert.match(t.sent[0], /revision 1/);
   t.approvals.close();
@@ -72,7 +72,7 @@ test("a waiting plan is reminded once after the delay, then at most daily", asyn
 
 test("a decided, empty, automatic or edited plan is not reminded as the old one", async () => {
   const t = setup();
-  await t.reminders.tick();
+  t.reminders.tick();
   t.advance(25 * HOUR);
   t.approvals.record({
     type: "approval.granted",
@@ -82,29 +82,44 @@ test("a decided, empty, automatic or edited plan is not reminded as the old one"
     actor: "owner",
     at: "2026-01-01T00:00:00.000Z",
   });
-  assert.equal(await t.reminders.tick(), 0, "a decision ends the wait");
+  assert.equal(t.reminders.tick(), 0, "a decision ends the wait");
   t.setPlan(plan(2));
-  assert.equal(await t.reminders.tick(), 0, "an edited plan starts a new wait");
+  assert.equal(t.reminders.tick(), 0, "an edited plan starts a new wait");
   t.advance(25 * HOUR);
-  assert.equal(await t.reminders.tick(), 1);
+  assert.equal(t.reminders.tick(), 1);
   t.setPlan(plan(3, 0));
   t.advance(48 * HOUR);
-  assert.equal(await t.reminders.tick(), 0, "an empty plan waits for nothing");
+  assert.equal(t.reminders.tick(), 0, "an empty plan waits for nothing");
   t.setPlan(plan(4));
   t.setMode("auto");
-  await t.reminders.tick();
+  t.reminders.tick();
   t.advance(48 * HOUR);
-  assert.equal(await t.reminders.tick(), 0, "an automatic plan needs no decision");
+  assert.equal(t.reminders.tick(), 0, "an automatic plan needs no decision");
   t.approvals.close();
 });
 
-test("a reminder that cannot be delivered is tried again on the next tick", async () => {
+test("a reminder that cannot be queued is tried again on the next tick", async () => {
   const t = setup();
-  await t.reminders.tick();
+  t.reminders.tick();
   t.advance(25 * HOUR);
   t.setFail(true);
-  assert.equal(await t.reminders.tick(), 0);
+  assert.equal(t.reminders.tick(), 0);
   t.setFail(false);
-  assert.equal(await t.reminders.tick(), 1);
+  assert.equal(t.reminders.tick(), 1);
+  t.approvals.close();
+});
+
+test("a reminder queued before a stop keeps its key, so it is not queued as a new one", () => {
+  const t = setup();
+  t.reminders.tick();
+  t.advance(25 * HOUR);
+  t.reminders.tick();
+  const first = t.sent[0].split("|")[0];
+  assert.equal(first, "reminder:w1:1:first");
+  // The stop: queued, but the state was never saved.
+  t.approvals.saveReminderState("w1", "plan", 1, { waitingSince: 1_000_000 });
+  t.advance(HOUR);
+  t.reminders.tick();
+  assert.equal(t.sent[1].split("|")[0], first);
   t.approvals.close();
 });

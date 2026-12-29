@@ -56,6 +56,11 @@ export class LinearExecutionPublisher implements ExternalActionPublisher {
       throw new ExecutionFailure("policy_denied", "Linear tool requires issue context");
     const client = await this.client();
     signal.throwIfAborted();
+    // A status is ephemeral and sent once: keeping a claim for each would grow the store forever.
+    if (action.kind === "session.status") {
+      await this.publishSession(action, client);
+      return { externalId: action.id };
+    }
     const state = this.store.claimExecutionReply(action.id, fingerprint);
     if (state === "delivered") return { externalId: action.id };
     if (state === "uncertain")

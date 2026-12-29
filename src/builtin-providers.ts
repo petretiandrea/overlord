@@ -1,6 +1,11 @@
 import { join } from "node:path";
 import { z } from "zod";
-import { ExecutionFailure, ScopedCredentials, type Work } from "@overlord/core/domain";
+import {
+  ExecutionFailure,
+  ScopedCredentials,
+  allowsExternalWrite,
+  type Work,
+} from "@overlord/core/domain";
 import {
   createGitHubAuthIntegration,
   GitHubIssueReplyPublisher,
@@ -168,6 +173,9 @@ export function slackProvider(): Provider {
         signingSecret,
         botToken: host.secret("SLACK_BOT_TOKEN"),
         config: () => host.execution().channels?.slack,
+        mayPost: () =>
+          host.execution().allowedCredentials.includes("slack.write") &&
+          allowsExternalWrite("reply.post", host.execution()),
         ingest: host.ingest,
       });
     },

@@ -36,3 +36,4 @@ One short page per decision: context, decision, consequences. New decisions: a n
 - [0032 A Work waiting with no reply for a week is completed](0032-chiusura-dei-work-in-attesa.md)
 - [0033 A Provider declares its config, what its Works get and how the console shows it](0033-provider-contratto-completo.md)
 - [0034 Execution backends are registered plugins](0034-backend-registrati.md)
+- [0035 Every external write passes one policy](0035-scritture-esterne.md)

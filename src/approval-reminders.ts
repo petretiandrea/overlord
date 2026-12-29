@@ -25,14 +25,17 @@ export class ApprovalReminders {
         get(workId: string, revision: number): ReminderState | undefined;
         save(workId: string, revision: number, state: ReminderState): void;
       };
-      /** Posts the comment; throws when it cannot. */
-      remind: (work: Work, body: string, key: string) => Promise<void>;
+      /**
+       * Queues the comment for delivery; throws when it may not be sent. A key already queued adds
+       * nothing.
+       */
+      remind: (work: Work, body: string, key: string) => void;
       now?: () => number;
     },
   ) {}
 
-  /** Returns how many reminders were sent; a failed delivery is retried on the next tick. */
-  async tick(): Promise<number> {
+  /** Returns how many reminders were queued; a refused one is tried again on the next tick. */
+  tick(): number {
     const now = (this.options.now ?? Date.now)();
     let sent = 0;
     for (const work of this.options.openWorks()) {
@@ -46,12 +49,13 @@ export class ApprovalReminders {
         continue;
       }
       if (!shouldRemind(known, now, this.options.afterMs(work))) continue;
-      const count = known.lastReminderAt === undefined ? 1 : 2;
       try {
-        await this.options.remind(
+        this.options.remind(
           work,
           `The plan of this Work (revision ${plan.revision}, ${plan.tasks.length} Tasks) is waiting for your approval. Open the Work in Overlord to approve or reject it; nothing starts until you decide.`,
-          `reminder:${work.id}:${plan.revision}:${now}:${count}`,
+          // Named after the reminder before it, not after the clock: a stop between queuing and saving
+          // the state below cannot queue it twice.
+          `reminder:${work.id}:${plan.revision}:${known.lastReminderAt ?? "first"}`,
         );
       } catch {
         continue;
