@@ -1421,3 +1421,30 @@ test("an identical failure is written again only after five minutes", () => {
   record();
   assert.equal(lines.length, 2);
 });
+
+test("a session kept on the workspace resumes in a new environment; one kept in the environment is rebuilt", async () => {
+  for (const scope of ["workspace", "environment"] as const) {
+    const f = fixture("per_execution");
+    f.runtime.resumeScope = scope;
+    try {
+      await step(f.scheduler);
+      f.add("second turn");
+      await step(f.scheduler);
+      const [first, second] = f.runtime.calls;
+      assert.equal(first.mode, "start");
+      // One environment per execution: the second turn runs on fresh compute.
+      assert.notEqual(second.request.environment.id, first.request.environment.id);
+      assert.equal(second.request.workspace.id, first.request.workspace.id);
+      if (scope === "workspace") {
+        assert.equal(second.mode, "resume");
+        assert.equal(f.repository.listExecutions().at(-1)?.continuity, "resume");
+      } else {
+        assert.equal(second.mode, "start");
+        assert.equal(f.repository.listExecutions().at(-1)?.continuity, "rehydrate");
+      }
+    } finally {
+      await f.scheduler.close();
+      await f.resources.close();
+    }
+  }
+});

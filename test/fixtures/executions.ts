@@ -242,12 +242,14 @@ export class FakeRuntime implements AgentRuntime {
   calls: { mode: "start" | "resume"; request: AgentRunRequest }[] = [];
   nativeResume = true;
   handleValid = true;
+  /** `workspace`: the session files live on the workspace, so any environment of the Work can resume it. */
+  resumeScope: "environment" | "workspace" = "environment";
   run?: (request: AgentRunRequest, signal: AbortSignal) => Promise<AgentRunResult>;
   capabilities() {
     return {
       nativeSessionResume: this.nativeResume,
       cancellation: true,
-      resumeScope: "environment" as const,
+      resumeScope: this.resumeScope,
       requiresNetwork: false,
     };
   }
