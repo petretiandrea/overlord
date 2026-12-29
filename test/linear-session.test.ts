@@ -22,6 +22,7 @@ function setup(options: {
   tasks?: ReturnType<typeof task>[];
   awaiting?: { step: "plan" | "requirements" | "publish"; revision?: number }[];
   executions?: unknown[];
+  work?: object;
 }) {
   const state = {
     tasks: options.tasks ?? [],
@@ -38,7 +39,7 @@ function setup(options: {
     },
   };
   const sync = new WorkStatusSync({
-    openWorks: () => [work],
+    openWorks: () => [(options.work ?? work) as never],
     plan: () => ({ workId: "work", revision: 1, tasks: state.tasks }) as never,
     awaiting: () => state.awaiting,
     executions: () => state.executions as never,
@@ -106,6 +107,47 @@ test("a step that needs the owner is asked once, after the agent's turn has ende
   ]);
   await sync.tick();
   assert.equal(sent.filter((action) => action.kind === "session.ask").length, 1);
+});
+
+test("the agent's question is asked once its turn is over, with its answers as choices", async () => {
+  const finished = {
+    id: "e1",
+    status: "succeeded",
+    createdAt: new Date(900_000).toISOString(),
+    finishedAt: new Date(990_000).toISOString(),
+  };
+  const asked = {
+    ...(work as object),
+    status: "waiting",
+    question: {
+      text: "Which database should the import use?",
+      options: ["Postgres", "SQLite"],
+      executionId: "e1",
+      askedAt: "2026-12-29T10:00:00.000Z",
+    },
+  };
+  const { state, sent, sync } = setup({ work: asked, executions: [finished] });
+  await sync.tick();
+  assert.equal(sent.length, 0, "the agent's last message is still being delivered");
+  state.now += 30_000;
+  await sync.tick();
+  await sync.tick();
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].kind, "session.ask");
+  assert.equal(sent[0].id, "question:work:2026-12-29T10:00:00.000Z");
+  assert.equal(sent[0].attributes.body, "Which database should the import use?");
+  assert.deepEqual(JSON.parse(sent[0].attributes.options), [
+    { label: "Postgres", value: "Postgres" },
+    { label: "SQLite", value: "SQLite" },
+  ]);
+  // A step waiting for approval is asked first; the question waits for it.
+  const both = setup({ work: asked, executions: [finished], awaiting: [{ step: "publish" }] });
+  both.state.now += 30_000;
+  await both.sync.tick();
+  assert.deepEqual(
+    both.sent.map((action) => action.id),
+    ["ask:work:publish:"],
+  );
 });
 
 test("the choices are the commands the approval handler understands", async () => {

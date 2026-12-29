@@ -140,9 +140,9 @@ export class IngestEvent {
       this.workControl.requestClose(existing.id);
       return { event, status: "routed", workId: existing.id, reason: "Closed by the tracker" };
     }
-    // New input after the tracker closed it means the work goes on.
-    if (existing?.closeRequestedAt) {
-      existing = { ...existing, closeRequestedAt: null };
+    // New input after the tracker closed it means the work goes on; it also answers the agent's question.
+    if (existing?.closeRequestedAt || existing?.question) {
+      existing = { ...existing, closeRequestedAt: null, question: null };
       this.stores.works.saveWorkState(existing);
     }
     if (
