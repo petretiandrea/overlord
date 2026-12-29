@@ -1492,3 +1492,38 @@ test("a Work left waiting with no reply is completed after closeWaitingAfterMs; 
     }
   }
 });
+
+test("each attempt records where its time went: queue, environment, preparation, agent, finish", async () => {
+  const f = fixture("per_work", { leaseMs: 300_000 });
+  try {
+    f.backend.provisionGate = async () => f.advance(20_000);
+    f.runtime.run = async () => {
+      f.advance(90_000);
+      return { output: "done", handle: null };
+    };
+    await step(f.scheduler);
+    const [execution] = f.repository.listExecutions(f.work.id);
+    assert.equal(execution.status, "succeeded");
+    const timings = execution.timings!;
+    assert.equal(timings.queuedMs, 0, "it started on the tick that created it");
+    assert.ok(timings.environmentMs! >= 20_000 && timings.environmentMs! < 21_000);
+    assert.ok(timings.agentMs! >= 90_000 && timings.agentMs! < 91_000);
+    assert.ok(timings.prepareMs! < 1_000);
+    assert.ok(timings.finishMs !== undefined && timings.finishMs < 1_000);
+
+    // A failed attempt keeps the phases it reached.
+    f.add("again");
+    f.runtime.run = async () => {
+      f.advance(5_000);
+      throw new Error("agent crashed");
+    };
+    await step(f.scheduler);
+    const failed = f.repository.listExecutions(f.work.id).at(-1)!;
+    assert.notEqual(failed.status, "succeeded");
+    assert.ok(failed.timings?.environmentMs !== undefined);
+    assert.equal(failed.timings?.agentMs, undefined, "the agent phase did not finish");
+  } finally {
+    await f.scheduler.close();
+    await f.resources.close();
+  }
+});

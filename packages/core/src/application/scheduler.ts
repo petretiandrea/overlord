@@ -27,6 +27,7 @@ import {
   type OutboxRecord,
   type PostExecutionPolicy,
   type RetryPolicy,
+  type ExecutionTimings,
   type ScheduledExecution,
   type SessionContinuityPolicy,
 } from "../domain/execution-policy.js";
@@ -153,6 +154,7 @@ interface ExecutionRun {
   progressTail: Promise<void>;
   settle: "done" | "failed" | null;
   stopped: boolean;
+  timings: ExecutionTimings;
 }
 
 export class ExecutionScheduler {
@@ -911,6 +913,7 @@ export class ExecutionScheduler {
       progressTail: Promise.resolve(),
       settle: null,
       stopped: false,
+      timings: {},
     };
   }
 
@@ -1115,6 +1118,7 @@ export class ExecutionScheduler {
         );
       }
       current.finishedAt = new Date(this.clock()).toISOString();
+      current.timings = { ...run.timings };
       current.lease = null;
       this.stores.executions.saveExecution(current);
       this.saveSessionOf(session, execution);
@@ -1197,6 +1201,7 @@ export class ExecutionScheduler {
       current.error = run.stopped ? "Execution canceled" : failure.message;
       current.failureClass = failure.failureClass;
       current.finishedAt = new Date(this.clock()).toISOString();
+      current.timings = { ...run.timings };
       current.lease = null;
       session.status = "interrupted";
       session.handle = null;
@@ -1255,6 +1260,11 @@ export class ExecutionScheduler {
         void run.runtime.cancel(execution.id, AbortSignal.timeout(30000)).catch(() => {});
     };
     signal.addEventListener("abort", abortRuntime, { once: true });
+    const attemptStartedAt = this.clock();
+    run.timings.queuedMs = Math.max(
+      0,
+      attemptStartedAt - Math.max(Date.parse(execution.createdAt) || 0, execution.availableAt),
+    );
     try {
       const stored = this.stores.works.getWork(execution.workId)!;
       // The Task's own agent applies to this run only: the stored Work keeps the agent it was routed with.
@@ -1298,6 +1308,7 @@ export class ExecutionScheduler {
             "Execution lease lost before instructions snapshot",
           );
       }
+      const allocationStartedAt = this.clock();
       const prepared = await this.resources.allocate(
         work.id,
         execution.id,
@@ -1305,6 +1316,7 @@ export class ExecutionScheduler {
         execution.taskId,
       );
       run.allocated = true;
+      run.timings.environmentMs = this.clock() - allocationStartedAt;
       const worktrees =
         execution.taskId && this.tasks?.prepare
           ? await this.bounded(
@@ -1356,6 +1368,10 @@ export class ExecutionScheduler {
         worktrees,
       );
       request.context = context.text;
+      run.timings.prepareMs = Math.max(
+        0,
+        this.clock() - attemptStartedAt - (run.timings.environmentMs ?? 0),
+      );
       if (
         !this.stores.executions.withExecutionClaim(execution.id, owner, this.clock(), () => {
           const current = this.stores.executions.getExecution(execution.id)!;
@@ -1369,6 +1385,7 @@ export class ExecutionScheduler {
           current.error = null;
           current.environmentInstanceId = prepared.environment.id;
           current.continuity = continuity;
+          current.timings = { ...run.timings };
           current.decision = `${continuity}; input=${execution.inputWatermark}; context_chars=${context.text.length}${historyNote(context)}`;
           this.stores.executions.saveExecution(current);
         })
@@ -1379,6 +1396,7 @@ export class ExecutionScheduler {
         );
       signal.throwIfAborted();
       run.invoked = true;
+      const agentStartedAt = this.clock();
       const result = await this.invokeRuntime({
         runtime,
         request,
@@ -1391,6 +1409,8 @@ export class ExecutionScheduler {
         signal,
         activity,
       });
+      run.timings.agentMs = this.clock() - agentStartedAt;
+      const finishStartedAt = this.clock();
       signal.throwIfAborted();
       await this.bounded(run.progressTail, signal);
       // The Task's environment still mounts the Work's workspace: merge its branch before releasing it.
@@ -1404,6 +1424,7 @@ export class ExecutionScheduler {
           : undefined,
       );
       run.allocated = false;
+      run.timings.finishMs = this.clock() - finishStartedAt;
       this.recordSuccess({
         execution,
         owner,
