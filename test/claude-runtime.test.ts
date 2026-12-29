@@ -124,7 +124,7 @@ test("Claude Code runtime runs a turn, reports activity, stores handle and redac
     activity.map((entry) =>
       entry.kind === "tool" ? `${entry.status}:${entry.label}` : entry.kind,
     ),
-    ["message", "running:Terminal", "completed:Agent tool"],
+    ["setup", "setup", "message", "running:Terminal", "completed:Agent tool"],
   );
 });
 
@@ -149,7 +149,12 @@ test("Claude Code runtime says what a tool works on, without secrets", async () 
     },
     happy.at(-1)!,
   ]).start(request(), signal(), (entry) => activity.push(entry));
-  const details = activity.map((entry) => (entry.kind === "tool" ? entry.detail : null));
+  const tools = activity.filter((entry) => entry.kind === "tool");
+  assert.deepEqual(
+    tools.map((entry) => entry.tool),
+    [undefined, "Read", "Edit", "Write", undefined, "Grep", undefined],
+  );
+  const details = tools.map((entry) => entry.detail);
   assert.equal(details[0], "npm test --token=[REDACTED] [REDACTED]");
   assert.equal(details[1]!.length, 120);
   assert.ok(details[1]!.startsWith("…") && details[1]!.endsWith("/a.ts"));

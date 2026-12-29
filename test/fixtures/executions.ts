@@ -3,6 +3,7 @@ import {
   sumUsage,
   type ExecutionSession,
   type OutboxRecord,
+  type RuntimeActivity,
   type ScheduledExecution,
 } from "@overlord/core/domain";
 import type {
@@ -244,7 +245,11 @@ export class FakeRuntime implements AgentRuntime {
   handleValid = true;
   /** `workspace`: the session files live on the workspace, so any environment of the Work can resume it. */
   resumeScope: "environment" | "workspace" = "environment";
-  run?: (request: AgentRunRequest, signal: AbortSignal) => Promise<AgentRunResult>;
+  run?: (
+    request: AgentRunRequest,
+    signal: AbortSignal,
+    activity?: (event: RuntimeActivity) => void,
+  ) => Promise<AgentRunResult>;
   capabilities() {
     return {
       nativeSessionResume: this.nativeResume,
@@ -264,18 +269,27 @@ export class FakeRuntime implements AgentRuntime {
     signal.throwIfAborted();
     this.active.get(_id)?.abort();
   }
-  start(request: AgentRunRequest, signal: AbortSignal) {
-    return this.invoke("start", request, signal);
+  start(
+    request: AgentRunRequest,
+    signal: AbortSignal,
+    activity?: (event: RuntimeActivity) => void,
+  ) {
+    return this.invoke("start", request, signal, activity);
   }
-  resume(request: AgentRunRequest, signal: AbortSignal) {
+  resume(
+    request: AgentRunRequest,
+    signal: AbortSignal,
+    activity?: (event: RuntimeActivity) => void,
+  ) {
     if (!request.session.handle)
       return Promise.reject(new ExecutionFailure("runtime", "Session handle unavailable"));
-    return this.invoke("resume", request, signal);
+    return this.invoke("resume", request, signal, activity);
   }
   private async invoke(
     mode: "start" | "resume",
     request: AgentRunRequest,
     signal: AbortSignal,
+    activity?: (event: RuntimeActivity) => void,
   ): Promise<AgentRunResult> {
     signal.throwIfAborted();
     const controller = new AbortController();
@@ -284,7 +298,7 @@ export class FakeRuntime implements AgentRuntime {
     this.calls.push({ mode, request: structuredClone(request) });
     try {
       const result = this.run
-        ? await this.run(request, signal)
+        ? await this.run(request, signal, activity)
         : {
             output: `result-${this.calls.length}`,
             handle: this.nativeResume

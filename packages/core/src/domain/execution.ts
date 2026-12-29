@@ -113,7 +113,13 @@ export type RuntimeActivity =
       /** What the tool works on, already redacted and short. */
       detail?: string;
       status: "running" | "completed";
-    };
+      /** The tool's own name, when the label is too general to tell steps apart. */
+      tool?: string;
+      /** On completion: the tool reported an error. */
+      failed?: boolean;
+    }
+  /** What a runtime does inside the environment before the agent itself starts. */
+  | { kind: "setup"; status: "running" | "completed" };
 
 export type FailureClass =
   "infrastructure" | "runtime" | "policy_denied" | "task" | "unsupported_capability";

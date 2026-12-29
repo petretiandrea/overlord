@@ -1571,3 +1571,43 @@ test("an attempt is traced phase by phase, and the step that failed or waited fo
     stores.close();
   }
 });
+
+test("what the runtime reports is traced under the Agent phase", async () => {
+  const stores = openStores(":memory:");
+  const f = fixture("per_work", { leaseMs: 300_000 }, stores.traces);
+  try {
+    f.runtime.run = async (_request, _signal, activity) => {
+      activity!({ kind: "setup", status: "running" });
+      f.advance(2_000);
+      activity!({ kind: "setup", status: "completed" });
+      const tool = { kind: "tool" as const, label: "Terminal" };
+      activity!({ ...tool, id: "a", detail: "npm test", status: "running" });
+      f.advance(3_000);
+      activity!({ ...tool, id: "a", status: "completed", failed: true });
+      activity!({ ...tool, id: "b", tool: "file_change", status: "completed" });
+      activity!({ ...tool, id: "c", status: "running" });
+      for (let i = 0; i < 500; i++) activity!({ ...tool, id: "n" + i, status: "running" });
+      return { output: "done", handle: null };
+    };
+    await step(f.scheduler);
+    const spans = stores.traces.listSpans(f.work.id);
+    const agent = spans.find((span) => span.name === "Agent")!;
+    const inside = spans.filter((span) => span.parentId === agent.id);
+    assert.equal(agent.detail, "3 more tool calls not recorded");
+    assert.equal(inside.length, 501, "setup and 500 tool calls");
+    assert.deepEqual(
+      inside.slice(0, 4).map((span) => [span.name, span.detail, span.status]),
+      [
+        ["Runtime setup", undefined, "ok"],
+        ["Terminal", "npm test", "failed"],
+        ["file_change", undefined, "ok"],
+        ["Terminal", undefined, "canceled"],
+      ],
+    );
+    assert.equal(inside[1].endedAt! - inside[1].startedAt >= 3_000, true);
+  } finally {
+    await f.scheduler.close();
+    await f.resources.close();
+    stores.close();
+  }
+});

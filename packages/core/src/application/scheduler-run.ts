@@ -1,4 +1,5 @@
 import type { ExecutionTimings } from "../domain/execution-policy.js";
+import type { TraceSpan } from "../domain/trace.js";
 import { isClosedWork, isOpenWork } from "../domain/works.js";
 import type { BuiltContext } from "../domain/context-window.js";
 import {
@@ -38,7 +39,15 @@ interface ExecutionRun {
   settle: "done" | "failed" | null;
   stopped: boolean;
   timings: ExecutionTimings;
+  /** The open Agent phase, and what the runtime has reported inside it. */
+  agentSpan?: TraceSpan;
+  setupSpan?: TraceSpan;
+  toolSpans: Map<string, TraceSpan>;
+  untracedTools: number;
 }
+
+/** Tool calls kept in one execution's trace; the rest are only counted. */
+const MAX_TOOL_SPANS = 500;
 
 export interface ExecutionRunnerOptions {
   runtimes: ReadonlyMap<string, AgentRuntime>;
@@ -110,7 +119,45 @@ export class ExecutionRunner extends SchedulerPart {
       settle: null,
       stopped: false,
       timings: {},
+      toolSpans: new Map(),
+      untracedTools: 0,
     };
+  }
+
+  /** Turns what the runtime reports into steps under the Agent phase. */
+  private traceActivity(
+    execution: ScheduledExecution,
+    run: ExecutionRun,
+    event: Exclude<RuntimeActivity, { kind: "message" }>,
+  ): void {
+    const agent = run.agentSpan;
+    if (!agent) return;
+    const step = { workId: execution.workId, executionId: execution.id, parentId: agent.id };
+    if (event.kind === "setup") {
+      if (event.status === "running")
+        run.setupSpan = this.trace.start({ ...step, kind: "step", name: "Runtime setup" });
+      else if (run.setupSpan) this.trace.end(run.setupSpan);
+      return;
+    }
+    let span = run.toolSpans.get(event.id);
+    if (!span) {
+      if (run.toolSpans.size >= MAX_TOOL_SPANS) {
+        // A call past the cap is counted once, when it starts.
+        if (event.status === "running")
+          this.trace.note(agent, `${++run.untracedTools} more tool calls not recorded`);
+        return;
+      }
+      // Some tools only report that they finished.
+      span = this.trace.start({
+        ...step,
+        kind: "tool",
+        name: event.tool ?? event.label,
+        detail: event.detail,
+      });
+      run.toolSpans.set(event.id, span);
+    }
+    if (event.status === "completed" && span.status === "running")
+      this.trace.end(span, event.failed ? "failed" : "ok");
   }
 
   /** Records what the runtime reports and forwards agent messages as progress comments. */
@@ -136,6 +183,8 @@ export class ExecutionRunner extends SchedulerPart {
             messages: [],
           });
           snapshot.updatedAt = new Date(this.clock()).toISOString();
+          if (event.kind !== "message") this.traceActivity(execution, run, event);
+          if (event.kind === "setup") return;
           if (event.kind === "tool")
             snapshot.tool = {
               label: event.label,
@@ -611,6 +660,7 @@ export class ExecutionRunner extends SchedulerPart {
       run.invoked = true;
       const agentStartedAt = this.clock();
       const working = phase("Agent");
+      run.agentSpan = working;
       const result = await this.invokeRuntime({
         runtime,
         request,
@@ -624,7 +674,11 @@ export class ExecutionRunner extends SchedulerPart {
         activity,
       });
       run.timings.agentMs = this.clock() - agentStartedAt;
+      // A tool the runtime never reported back on did not finish.
+      for (const span of run.toolSpans.values())
+        if (span.status === "running") this.trace.end(span, "canceled");
       this.trace.end(working);
+      run.agentSpan = undefined;
       const finishStartedAt = this.clock();
       const finishing = phase("Finish");
       signal.throwIfAborted();
