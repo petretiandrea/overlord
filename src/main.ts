@@ -11,9 +11,6 @@ import {
   type AgentRunRequest,
   type Command,
   type ExternalActionPublisher,
-  type EnvironmentImages,
-  type ExecutionBackend,
-  type WorkspaceManager,
 } from "@overlord/core/application";
 import {
   ArchiveClosedWorkspaces,
@@ -23,7 +20,6 @@ import {
   resolveMode,
   ScopedCredentials,
 } from "@overlord/core/domain";
-import { DirectoryWorkspaces } from "@overlord/core/adapters/directory-workspaces";
 import { UnifiedWorkService, unifiedWorkHttp } from "./unified-work.js";
 import { ProviderRegistry, providersHttp, type ProviderHost } from "./providers.js";
 import {
@@ -34,15 +30,15 @@ import {
   webhookProvider,
 } from "./builtin-providers.js";
 import { KnowledgeInstructions, KnowledgeStore, knowledgeHttp } from "./knowledge.js";
-import { prepareExecutionImages } from "./images.js";
-import { BackendCatalog, backendEntry } from "./backend-catalog.js";
+import type { BackendCatalog } from "./backend-catalog.js";
+import { builtinBackends } from "./backend-plugins.js";
+import { composeBackends } from "./compose-backends.js";
 import { spawnCheckHttp } from "./spawn-check.js";
 import { githubToolchainDetector } from "./toolchain.js";
 import { routingHttp } from "./routing-http.js";
 import { automationHttp } from "./automation-http.js";
 import { WorkspaceRegistry } from "@overlord/core/adapters/workspace-registry";
 import { SshBackends } from "./ssh-backends.js";
-import { createKubernetes, parseKubernetesConfig } from "@overlord/kubernetes";
 import { DatabaseConfigurationStore } from "./orchestration-config-store.js";
 import { settingsHttp } from "./settings-http.js";
 import { SqliteDatabase } from "@overlord/core/adapters/sqlite-database";
@@ -74,24 +70,19 @@ import {
 } from "./registry-agents.js";
 import { ApprovalReminders } from "./approval-reminders.js";
 import { WorkStatusSync } from "./work-status-sync.js";
-import { run } from "@overlord/core";
 import { oidcFromEnv } from "./oidc.js";
 import { createOverlordServer } from "./server.js";
-import { DockerExecutionBackend } from "@overlord/docker";
 import { createTaskExecution, liveProfilePolicies } from "./task-execution.js";
 import { GitHubAppAuth, GitHubAppApiError, type GitHubPermissions } from "@overlord/github";
 import { LinearStore } from "@overlord/linear";
 import { builtinRuntimes, createRuntimes } from "./runtimes.js";
 import { runtimeHttp } from "./runtime-http.js";
-import { probeSharedPaths, verifyRuntimeWorker } from "./runtime-preflight.js";
 import { createOrchestrationIntegration } from "./orchestration.js";
 import { orchestrationConfigSchema } from "./orchestration-config.js";
 
 const dataDir = resolve(process.env.OVERLORD_DATA_DIR ?? ".overlord");
 
 await mkdir(dataDir, { recursive: true, mode: 0o700 });
-const workerDocker = await verifyRuntimeWorker(dataDir);
-const backendCatalog = new BackendCatalog();
 
 const runtimes = createRuntimes(builtinRuntimes, dataDir);
 const knowledge = new KnowledgeStore(dataDir);
@@ -101,6 +92,7 @@ const databasePath = join(dataDir, "execution.db");
 // The one connection to execution.db: every store is composed on it (ADR 0027).
 const database = new SqliteDatabase(databasePath);
 const stores = sqliteStores(database);
+let backendCatalog!: BackendCatalog;
 let orchestration: ReturnType<typeof createOrchestrationIntegration> | undefined;
 let taskPlans!: SqliteTaskRepository;
 let requirementStore!: SqliteRequirementRepository;
@@ -179,73 +171,24 @@ let providerHost!: ProviderHost;
       secret: (name) => process.env[name],
       publishers,
     };
-    const workspaceRoot = join(dataDir, "v2-workspaces");
     const owner = createHash("sha256").update(dataDir).digest("hex");
-    const localDocker = new DockerExecutionBackend(owner, workspaceRoot, workerDocker, {
-      allowNetworkEgress,
-      sharedPathProbe: workerDocker
-        ? (signal) => probeSharedPaths(dataDir, workerDocker, signal)
-        : undefined,
-      // Execution may be enabled after startup, so the startup prebuild cannot be relied on.
-      prepareBase: (blueprint) =>
-        prepareExecutionImages(
-          [{ backend: "docker", blueprint }],
-          workerDocker ?? ((args: string[], s: AbortSignal) => run("docker", args, { signal: s })),
-        ),
-    });
-    // A backend that is switched off in the settings is not registered at all: it is never asked for anything.
-    const backends = new Map<string, ExecutionBackend>();
-    // Image ports registered per backend key beside the backend (ADR 0007, point 2).
-    const backendImages = new Map<string, EnvironmentImages>();
-    // Backend key → workspace provider key, declared where each backend is registered.
-    const backendWorkspaces = new Map<string, string>();
-    if (settings.backends.docker.enabled) {
-      backends.set("docker", localDocker);
-      backendImages.set("docker", {
-        check: (blueprint, tools, signal) => localDocker.checkImage(blueprint, tools, signal),
-        prepare: async (blueprint, signal, options) => {
-          // The bundled base image is built by the controller's own Docker.
-          await prepareExecutionImages(
-            [{ backend: "docker", blueprint }],
-            workerDocker ??
-              ((args: string[], s: AbortSignal) => run("docker", args, { signal: s })),
-          );
-          await localDocker.prepareImage(blueprint, signal, options);
+    const composed = await composeBackends(
+      builtinBackends,
+      {
+        owner,
+        dataDir,
+        workspaceRoot: join(dataDir, "v2-workspaces"),
+        bundledImage: {
+          tag: "overlord-default:codex-node24",
+          directory: resolve(import.meta.dirname, "../packages/codex/default"),
         },
-      });
-      backendWorkspaces.set("docker", "directory");
-    }
-    // Backends that cannot install toolchains swap the agent image for its variant instead.
-    const backendToolchainVariants = new Map<string, { agentImage: string }>();
-    const workspaceProviders = new Map<string, WorkspaceManager>([
-      ["directory", new DirectoryWorkspaces(workspaceRoot, join(dataDir, "v2-archives"))],
-    ]);
-    // Kubernetes is opt-in: it exists only with a valid kubernetes.json, read at every start (ADR 0014).
-    const kubernetesConfig = await readFile(join(dataDir, "kubernetes.json"), "utf8").then(
-      (text) => parseKubernetesConfig(JSON.parse(text)),
-      (error: NodeJS.ErrnoException) => {
-        if (error.code === "ENOENT") return undefined;
-        throw error;
+        allowNetworkEgress,
+        env: (name) => process.env[name],
       },
+      (id) => settings.backends[id]?.enabled !== false,
     );
-    if (kubernetesConfig && settings.backends.kubernetes.enabled) {
-      const kubernetes = createKubernetes(kubernetesConfig, { owner });
-      backends.set(kubernetes.key, kubernetes.backend);
-      workspaceProviders.set(kubernetes.workspaceProvider, kubernetes.workspaces);
-      backendWorkspaces.set(kubernetes.key, kubernetes.workspaceProvider);
-      backendImages.set(kubernetes.key, kubernetes.images);
-      if (kubernetes.toolchainVariants)
-        backendToolchainVariants.set(kubernetes.key, kubernetes.toolchainVariants);
-    }
-    // Each backend declares at registration which workspace provider it works with.
-    for (const [key, backend] of backends)
-      backendCatalog.register(
-        backendEntry(key, backend, {
-          workspaceProvider: backendWorkspaces.get(key) ?? key,
-          images: backendImages.get(key),
-          toolchainVariants: backendToolchainVariants.get(key),
-        }),
-      );
+    const { backends, workspaces: workspaceProviders } = composed;
+    backendCatalog = composed.catalog;
     const ssh = new SshBackends({
       dataDir,
       owner,

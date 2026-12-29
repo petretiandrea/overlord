@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { BackendCatalog, backendEntry } from "../src/backend-catalog.js";
-import { createKubernetes, parseKubernetesConfig } from "@overlord/kubernetes";
+import { createKubernetes, kubernetesBackend, parseKubernetesConfig } from "@overlord/kubernetes";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { composeBackends } from "../src/compose-backends.js";
 import { FakeKube } from "./fixtures/kube-fake.js";
 
 test("kubernetes.json: defaults fill what the file leaves out", () => {
@@ -154,12 +158,38 @@ test("the catalog entry of the kubernetes backend carries the image port and the
   assert.equal(entry.workspaceProvider, "kubernetes");
 });
 
-test("main registers the image port and the variants of the kubernetes backend", async () => {
-  const { readFile } = await import("node:fs/promises");
-  const main = await readFile(new URL("../src/main.ts", import.meta.url), "utf8");
-  assert.match(main, /backendImages\.set\(kubernetes\.key, kubernetes\.images\)/);
-  assert.match(main, /backendToolchainVariants\.set\(kubernetes\.key, /);
-  assert.match(main, /backendEntry\(key, backend,/);
+test("composing from kubernetes.json registers the image port and the variants", async () => {
+  const dataDir = await mkdtemp(join(tmpdir(), "overlord-kube-compose-"));
+  try {
+    const tokenFile = join(dataDir, "token");
+    await writeFile(tokenFile, "token");
+    await writeFile(
+      join(dataDir, "kubernetes.json"),
+      JSON.stringify({
+        namespace: "agents",
+        agentImage: "ghcr.io/acme/agent:1.0.0",
+        apiServer: { url: "http://127.0.0.1:1", tokenFile },
+      }),
+    );
+    const { backends, workspaces, catalog } = await composeBackends(
+      [kubernetesBackend],
+      {
+        owner: "owner-a",
+        dataDir,
+        workspaceRoot: join(dataDir, "v2-workspaces"),
+        bundledImage: { tag: "base:test", directory: dataDir },
+        allowNetworkEgress: () => false,
+        env: () => undefined,
+      },
+      () => true,
+    );
+    const entry = catalog.get("kubernetes")!;
+    assert.ok(backends.has("kubernetes") && workspaces.has("kubernetes"));
+    assert.ok(entry.images);
+    assert.deepEqual(entry.toolchainVariants, { agentImage: "ghcr.io/acme/agent:1.0.0" });
+  } finally {
+    await rm(dataDir, { recursive: true, force: true });
+  }
 });
 
 test("kubernetes.json: a fraction of a CPU is accepted, as 0.5 or 500m", () => {

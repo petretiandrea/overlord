@@ -6,8 +6,9 @@
 | core/application | Use cases, ports, scheduler and lifecycle |
 | core/adapters | SQLite, agent catalog, Git workspaces and folders |
 | codex, claude | Runtime descriptor, login, model catalog and AgentRuntime |
-| docker | ExecutionBackend |
-| ssh | Verified transport and remote workspace |
+| kubernetes | Backend plugin: Pods, PVC workspaces and images |
+| docker | Backend plugin: ExecutionBackend, images and the separate Docker worker |
+| ssh | Remote backend plugin: verified transport and remote workspace, on the docker backend |
 | linear | OAuth, webhook signature, inbox and publisher |
 | github | App credentials and PR publisher |
 | src | Composition, API and admin configuration |

@@ -1,6 +1,7 @@
 import express from "express";
 import { ZodError } from "zod";
 import { EnvironmentError } from "@overlord/core/domain";
+import { builtinBackends } from "./backend-plugins.js";
 import {
   editableSections,
   type DatabaseConfigurationStore,
@@ -26,6 +27,8 @@ export function settingsHttp(configuration: DatabaseConfigurationStore, control:
       revision: settings.revision,
       sections: Object.fromEntries(editableSections.map((section) => [section, settings[section]])),
       pendingRestart: configuration.pendingRestart(),
+      /** What the `backends` section can switch on and off. */
+      backends: builtinBackends.map(({ id, label }) => ({ id, label })),
     };
   };
   protectedRouter.get("/settings", async (_request, response) => {

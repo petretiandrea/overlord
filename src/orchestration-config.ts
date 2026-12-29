@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { parseCron } from "./schedules.js";
+import { builtinBackends, remoteBackend, type RemoteMachine } from "./backend-plugins.js";
 import { defaultExecutionConfig, readStoredProfile, type Profile } from "@overlord/core/domain";
 
 const id = z.string().trim().min(1);
@@ -184,6 +185,14 @@ const uniqueById = <T extends z.ZodType<{ id: string }[]>>(
     });
   });
 
+/** One on/off switch per registered backend, on unless the owner turns it off. */
+export function backendSwitches(ids: readonly string[]) {
+  const toggle = z.strictObject({ enabled: z.boolean().default(true) }).default({ enabled: true });
+  return z
+    .strictObject(Object.fromEntries(ids.map((id) => [id, toggle])))
+    .default(() => Object.fromEntries(ids.map((id) => [id, { enabled: true }])));
+}
+
 interface SettingsSection {
   schema: z.ZodType;
   /** True when the section is read only as the controller starts, so a change waits for a restart. */
@@ -294,38 +303,13 @@ export const settingsSections = {
   backends: {
     restart: true,
     editedBy: "settings",
-    schema: z
-      .strictObject({
-        docker: z.strictObject({ enabled: z.boolean().default(true) }).default({ enabled: true }),
-        kubernetes: z
-          .strictObject({ enabled: z.boolean().default(true) })
-          .default({ enabled: true }),
-      })
-      .default({ docker: { enabled: true }, kubernetes: { enabled: true } }),
+    schema: backendSwitches(builtinBackends.map((plugin) => plugin.id)),
   },
   sshBackends: {
     restart: false,
     editedBy: "settings",
     schema: uniqueById(
-      z
-        .array(
-          z.strictObject({
-            id: z
-              .string()
-              .regex(/^[A-Za-z][A-Za-z0-9_-]{0,63}$/)
-              .refine((value) => value !== "docker" && value !== "git", "Reserved adapter key"),
-            destination: z.string().regex(/^[A-Za-z0-9_.-]+@[A-Za-z0-9_.-]+$/),
-            port: z.number().int().min(1).max(65535).default(22),
-            identityFileEnv: z.string().regex(/^[A-Z][A-Z0-9_]+$/),
-            knownHostsFileEnv: z.string().regex(/^[A-Z][A-Z0-9_]+$/),
-            workspaceRoot: z.string().regex(/^\/[A-Za-z0-9_./-]+$/),
-            dockerSocket: z
-              .string()
-              .regex(/^unix:\/\/\/[A-Za-z0-9_./-]+\.sock$/)
-              .default("unix:///var/run/docker.sock"),
-          }),
-        )
-        .default([]),
+      z.array(remoteBackend.configSchema as z.ZodType<RemoteMachine>).default([]),
       "Duplicate SSH backend key",
       [],
     ),
@@ -449,10 +433,7 @@ export const orchestrationConfigSchema = z
         message: "Execution requires environment management",
       });
     config.environments.forEach((environment, index) => {
-      if (
-        (environment.backend === "docker" && !config.backends.docker.enabled) ||
-        (environment.backend === "kubernetes" && !config.backends.kubernetes.enabled)
-      )
+      if (config.backends[environment.backend]?.enabled === false)
         context.addIssue({
           code: "custom",
           path: ["environments", index, "backend"],
