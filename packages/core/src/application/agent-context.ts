@@ -90,6 +90,10 @@ export function trustedAgentContext(request: AgentRunRequest, tools?: AgentToolI
   governance.push(
     "Use record_verification only for checks you actually ran, with the command and evidence; mark not_run otherwise. Never invent tests or progress. Ask for clarification only when requirements or scope are unclear, and return concrete results with confirmed links.",
   );
+  if (has("ask_owner"))
+    governance.push(
+      "When only the owner can decide or provide something, call ask_owner with the question (and short options when there are a few answers), then end your turn instead of guessing or waiting; do not poll for a reply.",
+    );
   sections.push(governance.join(" "));
   return sections.join("\n\n") + "\n\n";
 }

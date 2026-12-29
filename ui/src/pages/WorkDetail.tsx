@@ -132,6 +132,12 @@ export function workState(detail: WorkDetail): {
       description: "New message recorded. It will be processed in the next turn.",
       tone: "queued",
     };
+  if (last?.status === "succeeded" && detail.work.question)
+    return {
+      label: "Waiting for your reply",
+      description: detail.work.question.text,
+      tone: "succeeded",
+    };
   if (last?.status === "succeeded")
     return {
       label: "Response available",
