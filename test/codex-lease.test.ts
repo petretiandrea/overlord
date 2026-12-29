@@ -42,29 +42,28 @@ function fixture(lease = new AgentLoginLease("codex", { name: "Codex" })) {
     return work;
   });
   const runtimes = { codex: new FakeRuntime(), claude: new FakeRuntime() };
-  const resources = new EnvironmentService(
-    memoryStores(repository),
-    new Map([["compute-x", new FakeBackend()]]),
-    new FakeWorkspaces(),
-    randomUUID,
-    (value) => value,
-    () => now,
-  );
-  const scheduler = new ExecutionScheduler(
-    memoryStores(repository),
+  const resources = new EnvironmentService({
+    stores: memoryStores(repository),
+    backends: new Map([["compute-x", new FakeBackend()]]),
+    workspaces: new FakeWorkspaces(),
+    newId: randomUUID,
+    hash: (value) => value,
+    clock: () => now,
+  });
+  const scheduler = new ExecutionScheduler({
+    stores: memoryStores(repository),
     resources,
-    new Map([
+    runtimes: new Map([
       ["codex", runtimes.codex],
       ["claude", runtimes.claude],
     ]),
-    new Map(),
-    { load: async () => "instructions" },
-    randomUUID,
-    { ...structuredClone(defaultExecutionConfig), maxConcurrent: 3, leaseMs: 5000 },
-    () => now,
-    undefined,
-    [lease],
-  );
+    publishers: new Map(),
+    instructions: { load: async () => "instructions" },
+    newId: randomUUID,
+    config: { ...structuredClone(defaultExecutionConfig), maxConcurrent: 3, leaseMs: 5000 },
+    clock: () => now,
+    loginLeases: [lease],
+  });
   const close = async () => {
     await scheduler.close();
     await resources.close();

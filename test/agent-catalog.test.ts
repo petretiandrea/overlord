@@ -143,7 +143,7 @@ test("the console saves agents as versions, disables them and deletes only unuse
   const named = [{ coordinator: "default", allowedAgents: [] as string[] }];
   const app = createOverlordServer({ apiToken: "t" }, [
     {
-      protectedRouter: registryHttp(registry, builtinRuntimes, undefined, () => named),
+      protectedRouter: registryHttp(registry, builtinRuntimes, { profiles: () => named }),
       close: async () => {},
     },
   ]);

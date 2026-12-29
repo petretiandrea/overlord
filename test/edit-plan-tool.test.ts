@@ -16,19 +16,15 @@ test("edit_plan edits the Task plan with compare-and-set and reports a stale rev
     join(mkdtempSync(join(tmpdir(), "overlord-plan-")), "p.db"),
     (db) => new SqliteTaskRepository(db),
   );
-  const tools = new WorkTools(
-    f.repository,
-    { workspace: () => undefined } as unknown as EnvironmentService,
-    () => f.scheduler,
-    async () => {
+  const tools = new WorkTools({
+    stores: f.repository,
+    resources: { workspace: () => undefined } as unknown as EnvironmentService,
+    scheduler: () => f.scheduler,
+    source: async () => {
       throw Error("no linear");
     },
-    undefined,
-    undefined,
-    undefined,
-    undefined,
     plans,
-  );
+  });
   const work = await f.service.create({
     prompt: "Plan it",
     agentId: "developer",
@@ -103,24 +99,19 @@ test("edit_plan refuses an agent the registry or the Profile does not allow, as 
     join(mkdtempSync(join(tmpdir(), "overlord-plan-")), "p.db"),
     (db) => new SqliteTaskRepository(db),
   );
-  const tools = new WorkTools(
-    f.repository,
-    { workspace: () => undefined } as unknown as EnvironmentService,
-    () => f.scheduler,
-    async () => {
+  const tools = new WorkTools({
+    stores: f.repository,
+    resources: { workspace: () => undefined } as unknown as EnvironmentService,
+    scheduler: () => f.scheduler,
+    source: async () => {
       throw Error("no linear");
     },
-    undefined,
-    undefined,
-    undefined,
-    undefined,
     plans,
-    undefined,
-    (operations) =>
+    agentProblem: (operations) =>
       operations.some((operation) => operation.op === "set_agent" && operation.agentRef)
         ? "Profile p does not allow agent rev"
         : null,
-  );
+  });
   const work = await f.service.create({
     prompt: "Plan it",
     agentId: "developer",

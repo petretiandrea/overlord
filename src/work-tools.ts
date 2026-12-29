@@ -132,35 +132,56 @@ export interface WorkToolStores {
   executions: Pick<ExecutionRepository, "getExecution">;
 }
 
+export interface WorkToolsOptions {
+  stores: WorkToolStores;
+  resources: EnvironmentService;
+  scheduler: () => ExecutionScheduler;
+  source: SourceResolver;
+  checks?: EnvironmentChecks;
+  /** Why publishing (push, PR, GitHub credentials) may not happen for this Work now (`publish` step), or null. */
+  publishBlocked?: (work: Work, repository?: string) => string | null;
+  knowledge?: KnowledgeStore;
+  publication?: (
+    executionId: string,
+    checkoutId: string,
+    signal: AbortSignal,
+  ) => Promise<RepositoryCheckout>;
+  plans?: Pick<SqliteTaskRepository, "getPlan" | "editPlan" | "flagForRequirement">;
+  requirements?: Pick<SqliteRequirementRepository, "list" | "propose" | "update">;
+  /** Why an edit may not assign these agents to Tasks (registry and Profile), or null. */
+  agentProblem?: (operations: PlanOperation[], work: Work) => string | null;
+  /** Why the `pr` step may not run for this Work now (ADR 0016), or null. */
+  prBlocked?: (work: Work, repository?: string) => string | null;
+}
+
 /** Context comes from execution grant, never an issue ID or provider token supplied by model. */
 export class WorkTools {
-  constructor(
-    private readonly stores: WorkToolStores,
-    private readonly resources: EnvironmentService,
-    private readonly scheduler: () => ExecutionScheduler,
-    private readonly source: SourceResolver,
-    private readonly checks?: EnvironmentChecks,
-    /** Why publishing (push, PR, GitHub credentials) may not happen for this Work now (`publish` step), or null. */
-    private readonly publishBlocked?: (work: Work, repository?: string) => string | null,
-    private readonly knowledge?: KnowledgeStore,
-    private readonly publication?: (
-      executionId: string,
-      checkoutId: string,
-      signal: AbortSignal,
-    ) => Promise<RepositoryCheckout>,
-    private readonly plans?: Pick<
-      SqliteTaskRepository,
-      "getPlan" | "editPlan" | "flagForRequirement"
-    >,
-    private readonly requirements?: Pick<
-      SqliteRequirementRepository,
-      "list" | "propose" | "update"
-    >,
-    /** Why an edit may not assign these agents to Tasks (registry and Profile), or null. */
-    private readonly agentProblem?: (operations: PlanOperation[], work: Work) => string | null,
-    /** Why the `pr` step may not run for this Work now (ADR 0016), or null. */
-    private readonly prBlocked?: (work: Work, repository?: string) => string | null,
-  ) {}
+  private readonly stores: WorkToolStores;
+  private readonly resources: EnvironmentService;
+  private readonly scheduler: () => ExecutionScheduler;
+  private readonly source: SourceResolver;
+  private readonly checks?: WorkToolsOptions["checks"];
+  private readonly publishBlocked?: WorkToolsOptions["publishBlocked"];
+  private readonly knowledge?: WorkToolsOptions["knowledge"];
+  private readonly publication?: WorkToolsOptions["publication"];
+  private readonly plans?: WorkToolsOptions["plans"];
+  private readonly requirements?: WorkToolsOptions["requirements"];
+  private readonly agentProblem?: WorkToolsOptions["agentProblem"];
+  private readonly prBlocked?: WorkToolsOptions["prBlocked"];
+  constructor(options: WorkToolsOptions) {
+    this.stores = options.stores;
+    this.resources = options.resources;
+    this.scheduler = options.scheduler;
+    this.source = options.source;
+    this.checks = options.checks;
+    this.publishBlocked = options.publishBlocked;
+    this.knowledge = options.knowledge;
+    this.publication = options.publication;
+    this.plans = options.plans;
+    this.requirements = options.requirements;
+    this.agentProblem = options.agentProblem;
+    this.prBlocked = options.prBlocked;
+  }
   list(_work: Work): ExecutionTool[] {
     return [
       ...progressTools,

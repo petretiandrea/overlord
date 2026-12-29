@@ -238,15 +238,13 @@ export class DeterministicRoutingPolicy implements RoutingPolicy {
   resolve(event: TriggerEvent, config: OrchestrationConfig): RouteDecision {
     const decision = resolveIntake(event, config.intakeRules, config.profiles);
     if (decision.outcome !== "routed") return decision;
-    const routed = snapshotProfile(
-      decision.profile,
-      config,
-      decision.reason,
-      decision.rule,
-      config.integrations.find((integration) => integration.id === event.integrationId)
-        ?.answerInPlace,
-      [...(decision.rule.repositoryHints ?? []), ...(event.repositoryHints ?? [])],
-    );
+    const routed = snapshotProfile(decision.profile, config, decision.reason, {
+      rule: decision.rule,
+      answerInPlace: config.integrations.find(
+        (integration) => integration.id === event.integrationId,
+      )?.answerInPlace,
+      repositories: [...(decision.rule.repositoryHints ?? []), ...(event.repositoryHints ?? [])],
+    });
     if (routed.outcome === "routed" && event.reply !== undefined)
       routed.route.policies.postExecution = structuredClone({
         comment: false,

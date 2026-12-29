@@ -40,9 +40,18 @@ export class SqliteApprovalRepository {
     target?: string,
     revision?: number,
   ): ApprovalEvent | undefined {
+    return this.read({ workId, step, target, revision });
+  }
+
+  /** The decision on one revision of a step that has no target (plan, requirements). */
+  atRevision(workId: string, step: AutonomyStep, revision: number): ApprovalEvent | undefined {
+    return this.read({ workId, step, revision });
+  }
+
+  private read(key: Parameters<typeof approvalKey>[0]): ApprovalEvent | undefined {
     const row = this.database.connection
       .prepare("SELECT record FROM orchestration_approvals WHERE key=?")
-      .get(approvalKey({ workId, step, target, revision })) as { record: string } | undefined;
+      .get(approvalKey(key)) as { record: string } | undefined;
     return row ? (JSON.parse(row.record) as ApprovalEvent) : undefined;
   }
 

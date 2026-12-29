@@ -59,38 +59,35 @@ function fixture(
   const backend = new FakeBackend();
   const workspaces = new FakeWorkspaces();
   const runtime = new FakeRuntime();
-  const resources = new EnvironmentService(
-    memoryStores(repository),
-    new Map([["compute-x", backend]]),
+  const resources = new EnvironmentService({
+    stores: memoryStores(repository),
+    backends: new Map([["compute-x", backend]]),
     workspaces,
-    randomUUID,
-    (value) => value,
-    () => now,
-  );
+    newId: randomUUID,
+    hash: (value) => value,
+    clock: () => now,
+  });
   const executionConfig = {
     ...structuredClone(defaultExecutionConfig),
     leaseMs: 1000,
     retryBaseMs: 100,
     ...overrides,
   };
-  const scheduler = new ExecutionScheduler(
-    memoryStores(repository),
+  const scheduler = new ExecutionScheduler({
+    stores: memoryStores(repository),
     resources,
-    new Map([["runtime-x", runtime]]),
-    new Map(),
-    {
+    runtimes: new Map([["runtime-x", runtime]]),
+    publishers: new Map(),
+    instructions: {
       async load() {
         return "Trusted instructions";
       },
     },
-    randomUUID,
-    executionConfig,
-    () => now,
-    undefined,
-    undefined,
-    undefined,
-    createFailureLogger(["s3cr3t-value"], (line) => logged.push(line)),
-  );
+    newId: randomUUID,
+    config: executionConfig,
+    clock: () => now,
+    failures: createFailureLogger(["s3cr3t-value"], (line) => logged.push(line)),
+  });
   const add = (text: string) =>
     repository.inputs.push({
       id: randomUUID(),
@@ -674,25 +671,24 @@ function withPlan(
 ): ReturnType<typeof fixture> & { plan: ReturnType<typeof planFixture> } {
   const f = fixture("per_work", overrides);
   const plan = planFixture(f, tasks);
-  const scheduler = new ExecutionScheduler(
-    memoryStores(f.repository),
-    f.resources,
-    new Map([
+  const scheduler = new ExecutionScheduler({
+    stores: memoryStores(f.repository),
+    resources: f.resources,
+    runtimes: new Map([
       ["runtime-x", f.runtime],
       ["runtime-y", f.runtime],
     ]),
-    new Map(),
-    {
+    publishers: new Map(),
+    instructions: {
       async load(work) {
         return "Trusted instructions for " + work.route.agent.id;
       },
     },
-    randomUUID,
-    f.executionConfig,
-    f.clock,
-    undefined,
-    [],
-    {
+    newId: randomUUID,
+    config: f.executionConfig,
+    clock: f.clock,
+    loginLeases: [],
+    tasks: {
       plans: plan.store,
       context: (_work, entry) => `TASK ${entry.id}`,
       integrate,
@@ -700,7 +696,7 @@ function withPlan(
       budget,
       agent,
     },
-  );
+  });
   const session = f.repository.getExecutionSession(f.work.id);
   session.consumedThrough = 1;
   f.repository.saveExecutionSession(session);
@@ -1086,22 +1082,21 @@ test("a Task agent is prepared in its environment and its prompt carries the wor
   const prepared: Array<{ executionId: string; active: boolean }> = [];
   const contexts: string[] = [];
   const f: ReturnType<typeof withPlan> = withPlan([task("a", "ready")]);
-  const scheduler = new ExecutionScheduler(
-    memoryStores(f.repository),
-    f.resources,
-    new Map([["runtime-x", f.runtime]]),
-    new Map(),
-    {
+  const scheduler = new ExecutionScheduler({
+    stores: memoryStores(f.repository),
+    resources: f.resources,
+    runtimes: new Map([["runtime-x", f.runtime]]),
+    publishers: new Map(),
+    instructions: {
       async load() {
         return "Trusted instructions";
       },
     },
-    randomUUID,
-    f.executionConfig,
-    f.clock,
-    undefined,
-    [],
-    {
+    newId: randomUUID,
+    config: f.executionConfig,
+    clock: f.clock,
+    loginLeases: [],
+    tasks: {
       plans: f.plan.store,
       context: (_work, entry, _plan, worktrees) => {
         contexts.push(`${entry.id}:${worktrees.map((tree) => tree.directory).join(",")}`);
@@ -1115,7 +1110,7 @@ test("a Task agent is prepared in its environment and its prompt carries the wor
         return [{ fullName: "acme/api", directory: "tasks/k/api" }];
       },
     },
-  );
+  });
   const session = f.repository.getExecutionSession(f.work.id);
   session.consumedThrough = 1;
   f.repository.saveExecutionSession(session);
@@ -1155,23 +1150,22 @@ test("a workspace that cannot be shared runs one Task at a time whatever the par
 test("a plan that may not start yet runs no Task until it may", async () => {
   let allowed = false;
   const f: ReturnType<typeof withPlan> = withPlan([task("a", "ready")]);
-  const scheduler = new ExecutionScheduler(
-    memoryStores(f.repository),
-    f.resources,
-    new Map([["runtime-x", f.runtime]]),
-    new Map(),
-    {
+  const scheduler = new ExecutionScheduler({
+    stores: memoryStores(f.repository),
+    resources: f.resources,
+    runtimes: new Map([["runtime-x", f.runtime]]),
+    publishers: new Map(),
+    instructions: {
       async load() {
         return "Trusted instructions";
       },
     },
-    randomUUID,
-    f.executionConfig,
-    f.clock,
-    undefined,
-    [],
-    { plans: f.plan.store, context: () => "TASK", mayStart: () => allowed },
-  );
+    newId: randomUUID,
+    config: f.executionConfig,
+    clock: f.clock,
+    loginLeases: [],
+    tasks: { plans: f.plan.store, context: () => "TASK", mayStart: () => allowed },
+  });
   const session = f.repository.getExecutionSession(f.work.id);
   session.consumedThrough = 1;
   f.repository.saveExecutionSession(session);

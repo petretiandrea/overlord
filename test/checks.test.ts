@@ -192,15 +192,15 @@ test("verification gate is off when the Profile does not require it or without c
     await checks.assertVerified(execution.id, checkout, signal());
     assert.equal(checks.requiresVerification(work.id), false);
     const tools = (r?: EnvironmentChecks) =>
-      new WorkTools(
-        f.repository,
-        {} as EnvironmentService,
-        () => f.scheduler,
-        async () => {
+      new WorkTools({
+        stores: f.repository,
+        resources: {} as EnvironmentService,
+        scheduler: () => f.scheduler,
+        source: async () => {
           throw Error("x");
         },
-        r,
-      )
+        checks: r,
+      })
         .list(f.repository.works.getWork(work.id)!)
         .map((t) => t.name);
     assert.ok(tools(checks).includes("run_verification"));

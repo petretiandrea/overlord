@@ -150,17 +150,17 @@ test("a registered runtime runs, one execution at a time when its login says so"
   const authorized: string[] = [];
   const gate = Promise.withResolvers<void>();
   const policy = { allowedCredentials: ["parrot.login"] };
-  const resources = new EnvironmentService(
-    memoryStores(repository),
-    new Map([["compute-x", new FakeBackend()]]),
-    new FakeWorkspaces(),
-    randomUUID,
-    (value) => value,
-  );
-  const scheduler = new ExecutionScheduler(
-    memoryStores(repository),
+  const resources = new EnvironmentService({
+    stores: memoryStores(repository),
+    backends: new Map([["compute-x", new FakeBackend()]]),
+    workspaces: new FakeWorkspaces(),
+    newId: randomUUID,
+    hash: (value) => value,
+  });
+  const scheduler = new ExecutionScheduler({
+    stores: memoryStores(repository),
     resources,
-    runtimes.start({
+    runtimes: runtimes.start({
       execute: async (_request, command) => {
         commands.push(command);
         await gate.promise;
@@ -176,14 +176,16 @@ test("a registered runtime runs, one execution at a time when its login says so"
       gitIdentity: async () => null,
       tools: () => undefined,
     }),
-    new Map(),
-    { load: async () => "instructions" },
-    randomUUID,
-    { ...structuredClone(defaultExecutionConfig), maxConcurrent: 3, allowNetworkEgress: true },
-    undefined,
-    undefined,
-    runtimes.leases,
-  );
+    publishers: new Map(),
+    instructions: { load: async () => "instructions" },
+    newId: randomUUID,
+    config: {
+      ...structuredClone(defaultExecutionConfig),
+      maxConcurrent: 3,
+      allowNetworkEgress: true,
+    },
+    loginLeases: runtimes.leases,
+  });
   try {
     await scheduler.tick();
     for (let i = 0; i < 200 && commands.length === 0; i++)

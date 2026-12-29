@@ -402,12 +402,15 @@ export function snapshotProfile(
   profile: Profile,
   definitions: ProfileRouteDefinitions,
   reason: string,
-  rule?: IntakeRule,
-  /** The integration answers requests in place: the Work comments back unless the Team's runtime says otherwise. */
-  answerInPlace?: boolean,
-  /** The repositories known when the Work is routed; their overrides choose the environment. */
-  repositories: readonly string[] = rule?.repositoryHints ?? [],
+  options: {
+    rule?: IntakeRule;
+    /** The integration answers requests in place: the Work comments back unless the Team's runtime says otherwise. */
+    answerInPlace?: boolean;
+    /** The repositories known when the Work is routed; their overrides choose the environment. */
+    repositories?: readonly string[];
+  } = {},
 ): RouteDecision {
+  const { rule, answerInPlace, repositories = rule?.repositoryHints ?? [] } = options;
   const agent = definitions.agents.find((item) => item.id === profile.coordinator);
   const chosen = environmentFor(profile, repositories);
   if ("conflict" in chosen) return { outcome: "unroutable", reason: chosen.conflict };

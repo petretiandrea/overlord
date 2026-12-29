@@ -24,36 +24,36 @@ test("two SQLite workers claim one execution; restart preserves outputs, instruc
   const backend = new FakeBackend();
   const workspaces = new FakeWorkspaces();
   const runtime = new FakeRuntime();
-  const resourceOne = new EnvironmentService(
-    one,
-    new Map([["compute-x", backend]]),
+  const resourceOne = new EnvironmentService({
+    stores: one,
+    backends: new Map([["compute-x", backend]]),
     workspaces,
-    randomUUID,
-    (value) => value,
-  );
-  const resourceTwo = new EnvironmentService(
-    two,
-    new Map([["compute-x", backend]]),
+    newId: randomUUID,
+    hash: (value) => value,
+  });
+  const resourceTwo = new EnvironmentService({
+    stores: two,
+    backends: new Map([["compute-x", backend]]),
     workspaces,
-    randomUUID,
-    (value) => value,
-  );
+    newId: randomUUID,
+    hash: (value) => value,
+  });
   let instructionLoads = 0;
   const make = (repository: TestStores, resources: EnvironmentService) =>
-    new ExecutionScheduler(
-      repository,
+    new ExecutionScheduler({
+      stores: repository,
       resources,
-      new Map([["runtime-x", runtime]]),
-      new Map(),
-      {
+      runtimes: new Map([["runtime-x", runtime]]),
+      publishers: new Map(),
+      instructions: {
         async load() {
           instructionLoads++;
           return "Pinned instructions";
         },
       },
-      randomUUID,
-      { ...structuredClone(defaultExecutionConfig), leaseMs: 1000 },
-    );
+      newId: randomUUID,
+      config: { ...structuredClone(defaultExecutionConfig), leaseMs: 1000 },
+    });
   let schedulerOne = make(one, resourceOne);
   const schedulerTwo = make(two, resourceTwo);
   try {
@@ -107,8 +107,10 @@ test("durable stop event does not append task text or create another Work", () =
       ...settings.integrations[0].eventTypes,
       "work.cancel.requested",
     ];
-    const intake = new IngestEvent(repository, settings, randomUUID, undefined, {
-      cancelWork: (workId) => stopWork(repository, workId, "canceled"),
+    const intake = new IngestEvent(repository, settings, randomUUID, {
+      workControl: {
+        cancelWork: (workId) => stopWork(repository, workId, "canceled"),
+      },
     });
     const initial = intake.execute(event());
     const canceled = intake.execute(

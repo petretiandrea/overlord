@@ -113,7 +113,7 @@ export class KubernetesWorkspaces implements WorkspaceManager {
 
   async restore(work: Work, workspace: WorkspaceInstance, signal: AbortSignal) {
     const definition = work.route.workspace;
-    const pvc = await this.existing(work, workspace, definition, signal);
+    const pvc = await this.existing(work, definition, signal, workspace);
     if (pvc.metadata.labels[archivedLabel] === "true")
       await this.api.patchPvcLabels(pvc.metadata.name, { [archivedLabel]: "false" }, signal);
     return this.instance(work.id, definition.id, pvc.metadata.name, false);
@@ -122,7 +122,7 @@ export class KubernetesWorkspaces implements WorkspaceManager {
   /** Marks the claim as archived; the data stays until it is released. */
   async archive(work: Work, workspace: WorkspaceInstance, signal: AbortSignal) {
     const definition = work.route.workspace;
-    const pvc = await this.existing(work, workspace, definition, signal);
+    const pvc = await this.existing(work, definition, signal, workspace);
     if (pvc.metadata.labels[archivedLabel] !== "true")
       await this.api.patchPvcLabels(pvc.metadata.name, { [archivedLabel]: "true" }, signal);
     return this.instance(work.id, definition.id, pvc.metadata.name, true);
@@ -145,14 +145,14 @@ export class KubernetesWorkspaces implements WorkspaceManager {
 
   /** Nothing to release here: the claim outlives the Work until it is archived and then released. */
   async finalize(work: Work, signal: AbortSignal) {
-    await this.existing(work, undefined, work.route.workspace, signal);
+    await this.existing(work, work.route.workspace, signal);
   }
 
   private async existing(
     work: Work,
-    workspace: WorkspaceInstance | undefined,
     definition: WorkspaceDefinition,
     signal: AbortSignal,
+    workspace?: WorkspaceInstance,
   ) {
     signal.throwIfAborted();
     const name = claimName(work.id);

@@ -7,14 +7,14 @@ import { fixture } from "./fixtures/engine.js";
 test("ask_owner keeps the agent's question on the Work until the owner answers", async () => {
   const f = await fixture();
   try {
-    const tools = new WorkTools(
-      f.repository,
-      { workspace: () => undefined } as unknown as EnvironmentService,
-      () => f.scheduler,
-      async () => {
+    const tools = new WorkTools({
+      stores: f.repository,
+      resources: { workspace: () => undefined } as unknown as EnvironmentService,
+      scheduler: () => f.scheduler,
+      source: async () => {
         throw Error("no linear");
       },
-    );
+    });
     f.runtime.run = async (request) => {
       assert.ok(tools.list(request.work).some((tool) => tool.name === "ask_owner"));
       await assert.rejects(

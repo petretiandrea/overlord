@@ -36,32 +36,32 @@ function fixture(publisher: ExternalActionPublisher, allow = true) {
   });
   const runtime = new FakeRuntime(),
     workspaces = new FakeWorkspaces();
-  const resources = new EnvironmentService(
-    memoryStores(repository),
-    new Map([["compute-x", new FakeBackend()]]),
+  const resources = new EnvironmentService({
+    stores: memoryStores(repository),
+    backends: new Map([["compute-x", new FakeBackend()]]),
     workspaces,
-    randomUUID,
-    (value) => value,
-    () => now,
-  );
-  const scheduler = new ExecutionScheduler(
-    memoryStores(repository),
+    newId: randomUUID,
+    hash: (value) => value,
+    clock: () => now,
+  });
+  const scheduler = new ExecutionScheduler({
+    stores: memoryStores(repository),
     resources,
-    new Map([["runtime-x", runtime]]),
-    new Map([["main", publisher]]),
-    {
+    runtimes: new Map([["runtime-x", runtime]]),
+    publishers: new Map([["main", publisher]]),
+    instructions: {
       async load() {
         return "Instructions";
       },
     },
-    randomUUID,
-    {
+    newId: randomUUID,
+    config: {
       ...structuredClone(defaultExecutionConfig),
       allowedActions: allow ? ["resource.comment"] : [],
       leaseMs: 1000,
     },
-    () => now,
-  );
+    clock: () => now,
+  });
   return {
     work,
     repository,

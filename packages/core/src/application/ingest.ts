@@ -40,26 +40,30 @@ export interface IngestionPolicies {
   failure: RoutingFailurePolicy;
 }
 
+interface WorkControl {
+  cancelWork(workId: string): void;
+  reopenWork?(workId: string): void;
+  /** Completes the Work now, or once its running execution and deliveries are over. */
+  requestClose?(workId: string): void;
+}
 export class IngestEvent {
   private config: OrchestrationConfig;
+  private readonly policies: IngestionPolicies;
+  private readonly workControl?: WorkControl;
 
   constructor(
     private readonly stores: IngestionStores,
     config: OrchestrationConfig,
     private readonly newId: () => string,
-    private readonly policies: IngestionPolicies = {
+    options: { policies?: IngestionPolicies; workControl?: WorkControl } = {},
+  ) {
+    this.policies = options.policies ?? {
       eligibility: new SubscribedTriggerPolicy(),
       creation: new PerExternalResourcePolicy(),
       routing: new DeterministicRoutingPolicy(),
       failure: new ParkUnroutablePolicy(),
-    },
-    private readonly workControl?: {
-      cancelWork(workId: string): void;
-      reopenWork?(workId: string): void;
-      /** Completes the Work now, or once its running execution and deliveries are over. */
-      requestClose?(workId: string): void;
-    },
-  ) {
+    };
+    this.workControl = options.workControl;
     this.config = structuredClone(config);
   }
 

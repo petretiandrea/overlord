@@ -46,29 +46,25 @@ async function failedTask(t: TestContext) {
     stores.database.connection.exec(
       `CREATE TRIGGER broken BEFORE ${operation} ON ${table} BEGIN SELECT RAISE(ABORT, 'disk full'); END`,
     );
-  const scheduler = new ExecutionScheduler(
+  const scheduler = new ExecutionScheduler({
     stores,
-    new EnvironmentService(
+    resources: new EnvironmentService({
       stores,
-      new Map([["fake", new FakeBackend()]]),
-      new FakeWorkspaces(),
-      randomUUID,
-      (value) => value,
-    ),
-    new Map([["runtime-x", new FakeRuntime()]]),
-    new Map(),
-    {
+      backends: new Map([["fake", new FakeBackend()]]),
+      workspaces: new FakeWorkspaces(),
+      newId: randomUUID,
+      hash: (value) => value,
+    }),
+    runtimes: new Map([["runtime-x", new FakeRuntime()]]),
+    publishers: new Map(),
+    instructions: {
       async load() {
         return "";
       },
     },
-    randomUUID,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    { plans, context: () => "" },
-  );
+    newId: randomUUID,
+    tasks: { plans, context: () => "" },
+  });
   return { stores, plans, requirements, scheduler, workId, committed, breakWrites };
 }
 

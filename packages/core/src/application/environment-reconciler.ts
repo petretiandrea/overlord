@@ -1,0 +1,175 @@
+import {
+  EnvironmentError,
+  type CleanupPolicy,
+  type EnvironmentRecord,
+  type TimeoutPolicy,
+} from "../domain/environment-policy.js";
+import type { ExecutionBackend } from "./execution-ports.js";
+
+import type { EnvironmentStores, ReconciliationReport } from "./environment-ports.js";
+
+import { EnvironmentLocks } from "./environment-locks.js";
+import { EnvironmentRecords } from "./environment-records.js";
+
+/** Brings durable records and provider resources back in line. */
+export class EnvironmentReconciler {
+  private readonly stores: EnvironmentStores;
+  private readonly backends: ReadonlyMap<string, ExecutionBackend>;
+  private readonly clock: () => number;
+  private readonly cleanup: CleanupPolicy;
+  private readonly timeouts: TimeoutPolicy;
+  private readonly locks: EnvironmentLocks;
+  private readonly records: EnvironmentRecords;
+  constructor(options: {
+    stores: EnvironmentStores;
+    backends: ReadonlyMap<string, ExecutionBackend>;
+    clock: () => number;
+    cleanup: CleanupPolicy;
+    timeouts: TimeoutPolicy;
+    locks: EnvironmentLocks;
+    records: EnvironmentRecords;
+  }) {
+    this.stores = options.stores;
+    this.backends = options.backends;
+    this.clock = options.clock;
+    this.cleanup = options.cleanup;
+    this.timeouts = options.timeouts;
+    this.locks = options.locks;
+    this.records = options.records;
+  }
+
+  reconcile(signal: AbortSignal): Promise<ReconciliationReport> {
+    this.locks.shutdown.signal.throwIfAborted();
+    const operation = this.reconcileAll(
+      AbortSignal.any([
+        signal,
+        this.locks.shutdown.signal,
+        AbortSignal.timeout(this.timeouts.limits().operationMs),
+      ]),
+    );
+    return this.locks.track(operation);
+  }
+
+  private async reconcileAll(signal: AbortSignal): Promise<ReconciliationReport> {
+    const report: ReconciliationReport = { terminated: [], orphans: [], errors: [] };
+    for (const record of this.stores.environments.listUnsettledEnvironments())
+      await this.reconcileEnvironment(record, report, signal);
+    await this.destroyOrphans(report, signal);
+    return report;
+  }
+
+  /** Brings one environment in line with what the provider reports: terminates it if gone, unhealthy or expired. */
+  private async reconcileEnvironment(
+    record: EnvironmentRecord,
+    report: ReconciliationReport,
+    signal: AbortSignal,
+  ): Promise<void> {
+    if (
+      record.instance.state === "terminated" &&
+      !this.stores.environments
+        .allocationsForEnvironment(record.instance.id)
+        .some((allocation) => ["active", "allocating"].includes(allocation.status))
+    )
+      return;
+    try {
+      await this.locks.locked(
+        record.workId,
+        signal,
+        async (lease, operationSignal) => {
+          const current = this.stores.environments.getEnvironment(record.instance.id)!;
+          if (current.instance.state === "terminated") {
+            this.records.failAllocations(current, lease);
+            return;
+          }
+          const observed = await this.records
+            .backend(current.instance.backend)
+            .inspect(current.instance, operationSignal);
+          const decision = this.cleanup.decide(
+            current,
+            this.stores.works.getWork(current.workId),
+            this.clock(),
+          );
+          const releasedExecution =
+            (current.instance.scope.kind === "execution" || current.instance.state === "busy") &&
+            !this.stores.environments
+              .allocationsForEnvironment(current.instance.id)
+              .some((allocation) => ["active", "allocating"].includes(allocation.status));
+          if (
+            observed.state === "terminated" ||
+            decision.terminate ||
+            observed.state !== "ready" ||
+            releasedExecution
+          ) {
+            await this.records.terminate(
+              current,
+              lease,
+              operationSignal,
+              observed.state === "terminated"
+                ? "Provider resource absent"
+                : decision.terminate
+                  ? decision.reason
+                  : releasedExecution
+                    ? "Execution already released"
+                    : "Provider resource unhealthy",
+            );
+            report.terminated.push(current.instance.id);
+          }
+        },
+        record.taskId,
+      );
+    } catch (error) {
+      if (!(error instanceof EnvironmentError && error.code === "conflict")) {
+        const reason = "Environment reconciliation failed; retry required";
+        this.records.audit(record, "reconcile.failed", reason);
+        report.errors.push({
+          instanceId: record.instance.id,
+          reason,
+          cause: (error instanceof Error ? `${error.name}: ${error.message}` : String(error)).slice(
+            0,
+            300,
+          ),
+        });
+      }
+    }
+  }
+
+  /** Destroys resources a backend owns that have no live durable record. */
+  private async destroyOrphans(report: ReconciliationReport, signal: AbortSignal): Promise<void> {
+    for (const [key, backend] of this.backends) {
+      try {
+        for (const instance of await backend.listManaged(signal)) {
+          // Re-read after provider I/O: provisioning always commits its record before creating compute.
+          const record = this.stores.environments.getEnvironment(instance.id);
+          if (!record || record.instance.state === "terminated") {
+            await backend.destroy(instance, signal);
+            this.stores.environments.auditEnvironment(
+              record?.workId ?? "",
+              instance.id,
+              "orphan.terminate",
+              "Owned resource without live durable allocation",
+              new Date(this.clock()).toISOString(),
+            );
+            report.orphans.push(instance.id);
+          }
+        }
+      } catch (error) {
+        const reason = "Managed resource inventory/cleanup failed; retry required";
+        this.stores.environments.auditEnvironment(
+          "",
+          null,
+          "inventory.failed",
+          reason,
+          new Date(this.clock()).toISOString(),
+        );
+        report.errors.push({
+          instanceId: key,
+          reason,
+          cause: (error instanceof Error ? `${error.name}: ${error.message}` : String(error)).slice(
+            0,
+            300,
+          ),
+        });
+      }
+    }
+  }
+}

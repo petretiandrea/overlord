@@ -36,14 +36,14 @@ function fixture(mode: "per_work" | "per_execution" = "per_work") {
   repository.works.set(work.id, work);
   const backend = new FakeBackend();
   const workspaces = new FakeWorkspaces();
-  const service = new EnvironmentService(
-    memoryStores(repository),
-    new Map([["compute-x", backend]]),
+  const service = new EnvironmentService({
+    stores: memoryStores(repository),
+    backends: new Map([["compute-x", backend]]),
     workspaces,
-    ids,
-    (text) => text,
-    () => now,
-  );
+    newId: ids,
+    hash: (text) => text,
+    clock: () => now,
+  });
   return {
     work,
     repository,

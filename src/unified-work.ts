@@ -68,13 +68,22 @@ export type UnifiedWorkStores = IngestionStores &
   };
 
 export class UnifiedWorkService {
+  private readonly scheduler?: ExecutionScheduler;
+  private readonly detectToolchains?: ToolchainDetector;
+  private readonly backends: BackendCatalog;
   constructor(
     readonly stores: UnifiedWorkStores,
     readonly configuration: ConfigurationStore,
-    private readonly scheduler?: ExecutionScheduler,
-    private readonly detectToolchains?: ToolchainDetector,
-    private readonly backends: BackendCatalog = new BackendCatalog(),
-  ) {}
+    options: {
+      scheduler?: ExecutionScheduler;
+      detectToolchains?: ToolchainDetector;
+      backends?: BackendCatalog;
+    } = {},
+  ) {
+    this.scheduler = options.scheduler;
+    this.detectToolchains = options.detectToolchains;
+    this.backends = options.backends ?? new BackendCatalog();
+  }
   /**
    * The configuration with each Docker environment extended by the toolchains the request's
    * repositories ask for. The Work snapshots the result, so its image is the one it needs.
@@ -126,12 +135,16 @@ export class UnifiedWorkService {
       );
     return this.stores.uow.transaction(() => {
       this.stores.inbox.savePayload(event.payloadRef, raw);
-      return new IngestEvent(this.stores, settings, randomUUID, undefined, {
-        cancelWork: (id) =>
-          this.scheduler ? this.scheduler.cancelWork(id) : stopWork(this.stores, id, "canceled"),
-        reopenWork: this.scheduler ? (id) => this.scheduler!.retryWork(id) : undefined,
-        requestClose: (id) =>
-          this.scheduler ? this.scheduler.requestClose(id) : stopWork(this.stores, id, "completed"),
+      return new IngestEvent(this.stores, settings, randomUUID, {
+        workControl: {
+          cancelWork: (id) =>
+            this.scheduler ? this.scheduler.cancelWork(id) : stopWork(this.stores, id, "canceled"),
+          reopenWork: this.scheduler ? (id) => this.scheduler!.retryWork(id) : undefined,
+          requestClose: (id) =>
+            this.scheduler
+              ? this.scheduler.requestClose(id)
+              : stopWork(this.stores, id, "completed"),
+        },
       }).execute(event);
     });
   }

@@ -143,13 +143,12 @@ test("its Works get its MCP server, only while the policy allows it", async () =
   };
   const app = express();
   const server = await listen(app);
-  const tools = repositoryTools(
-    stores as never,
-    {} as never,
-    () => server.url,
-    undefined,
-    (entry) => providers.mcp(host, entry),
-  );
+  const tools = repositoryTools({
+    stores: stores as never,
+    repositories: {} as never,
+    url: () => server.url,
+    mcp: (entry) => providers.mcp(host, entry),
+  });
   app.use(tools.executionRouter);
   try {
     const grant = tools.issue(execution.id);
@@ -195,22 +194,22 @@ test("its source item is referenced by the pull request of the Work", async () =
     initialHead: "a",
     publishedHead: "b",
   };
-  const workTools = new WorkTools(
-    {
+  const workTools = new WorkTools({
+    stores: {
       uow: { transaction: (run: () => unknown) => run() },
       works: { getWork: () => structuredClone(work), saveWorkState: () => {} },
       executions: { getExecution: () => execution },
     } as never,
-    { workspace: () => ({ repositories: [checkout] }) } as never,
-    () =>
+    resources: { workspace: () => ({ repositories: [checkout] }) } as never,
+    scheduler: () =>
       ({
         performAction: async (_id: string, action: (typeof actions)[number]) => {
           actions.push(action);
           return { actionId: "a", url: "https://github.com/acme/app/pull/1" };
         },
       }) as never,
-    (entry) => providers.sourceLink(host, entry),
-  );
+    source: (entry) => providers.sourceLink(host, entry),
+  });
   const receipt = await workTools.call(
     execution.id,
     "create_pull_request",

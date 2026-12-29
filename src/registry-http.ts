@@ -55,10 +55,13 @@ export function registryHttp(
     | "deleteAgent"
   >,
   runtimes: RuntimeCatalog,
-  github: GithubFiles = fetchGithubFiles(),
-  /** Profiles that name agents: they are listed with each agent and keep it from being deleted. */
-  profiles: () => { coordinator: string; allowedAgents: readonly string[] }[] = () => [],
+  options: {
+    github?: GithubFiles;
+    /** Profiles that name agents: they are listed with each agent and keep it from being deleted. */
+    profiles?: () => { coordinator: string; allowedAgents: readonly string[] }[];
+  } = {},
 ) {
+  const { github = fetchGithubFiles(), profiles = () => [] } = options;
   const router = express.Router();
   const kindOf = (value: unknown): RegistryKind => {
     const kind = KINDS[String(value)];

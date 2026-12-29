@@ -19,7 +19,7 @@ interface InstallationToken {
 }
 
 export type GitHubPermissions = Readonly<Record<string, "read" | "write">>;
-interface RepositoryLease extends InstallationToken {
+export interface RepositoryLease extends InstallationToken {
   gitIdentity: { name: string; email: string };
   /** Present for fresh leases: invalidates the token at GitHub. */
   revoke?: () => Promise<void>;
@@ -181,12 +181,7 @@ export class GitHubAppAuth {
               default_branch: string;
               archived?: boolean;
             }[];
-          }>(
-            `/installation/repositories?per_page=100&page=${repoPage}`,
-            this.settings,
-            "GET",
-            token,
-          );
+          }>(`/installation/repositories?per_page=100&page=${repoPage}`, this.settings, { token });
           for (const repo of result.repositories) {
             try {
               if (repo.archived) continue;
@@ -323,8 +318,7 @@ export class GitHubAppAuth {
       const bot = await this.api<{ id: number; login: string; type: string }>(
         `/users/${encodeURIComponent(login)}`,
         this.settings,
-        "GET",
-        token,
+        { token },
       );
       if (!Number.isSafeInteger(bot.id) || bot.id <= 0 || bot.login !== login || bot.type !== "Bot")
         throw new Error("Invalid GitHub App bot identity");
@@ -362,14 +356,16 @@ export class GitHubAppAuth {
     const result = await this.api<{ token: string; expires_at: string }>(
       `/app/installations/${id}/access_tokens`,
       settings,
-      "POST",
-      undefined,
-      repository || permissions
-        ? {
-            ...(repository ? { repositories: [repository] } : {}),
-            ...(permissions ? { permissions } : {}),
-          }
-        : undefined,
+      {
+        method: "POST",
+        body:
+          repository || permissions
+            ? {
+                ...(repository ? { repositories: [repository] } : {}),
+                ...(permissions ? { permissions } : {}),
+              }
+            : undefined,
+      },
     );
     const expiresAt = Date.parse(result.expires_at);
     if (!result.token || !Number.isFinite(expiresAt) || expiresAt <= Date.now())
@@ -399,9 +395,7 @@ export class GitHubAppAuth {
   private async api<T>(
     path: string,
     settings: GitHubAppSettings,
-    method = "GET",
-    token?: string,
-    body?: object,
+    { method = "GET", token, body }: { method?: string; token?: string; body?: object } = {},
   ): Promise<T> {
     const response = await this.request(`${this.apiBase}${path}`, {
       method,

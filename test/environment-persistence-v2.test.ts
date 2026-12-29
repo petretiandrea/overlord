@@ -17,13 +17,13 @@ test("SQLite preserves workspace/environment definitions and allocations after r
   const backend = new FakeBackend();
   const workspaces = new FakeWorkspaces();
   const makeService = () =>
-    new EnvironmentService(
-      repository,
-      new Map([["compute-x", backend]]),
+    new EnvironmentService({
+      stores: repository,
+      backends: new Map([["compute-x", backend]]),
       workspaces,
-      randomUUID,
-      (input) => input,
-    );
+      newId: randomUUID,
+      hash: (input) => input,
+    });
   let service = makeService();
   try {
     const workId = new IngestEvent(repository, config(), randomUUID).execute(event()).record
@@ -94,14 +94,14 @@ test("restart cleans abandoned provisioning, failed cleanup and owned orphans wi
   const backend = new FakeBackend();
   const workspaces = new FakeWorkspaces();
   let now = Date.now();
-  const service = new EnvironmentService(
-    repository,
-    new Map([["compute-x", backend]]),
+  const service = new EnvironmentService({
+    stores: repository,
+    backends: new Map([["compute-x", backend]]),
     workspaces,
-    randomUUID,
-    (input) => input,
-    () => now,
-  );
+    newId: randomUUID,
+    hash: (input) => input,
+    clock: () => now,
+  });
   try {
     const workId = new IngestEvent(repository, config(), randomUUID).execute(event()).record
       .workId!;
@@ -126,13 +126,13 @@ test("restart cleans abandoned provisioning, failed cleanup and owned orphans wi
 
 test("failed release transaction preserves active allocation and busy compute for safe retry", async () => {
   const repository = openStores(":memory:");
-  const service = new EnvironmentService(
-    repository,
-    new Map([["compute-x", new FakeBackend()]]),
-    new FakeWorkspaces(),
-    randomUUID,
-    (input) => input,
-  );
+  const service = new EnvironmentService({
+    stores: repository,
+    backends: new Map([["compute-x", new FakeBackend()]]),
+    workspaces: new FakeWorkspaces(),
+    newId: randomUUID,
+    hash: (input) => input,
+  });
   try {
     const workId = new IngestEvent(repository, config(), randomUUID).execute(event()).record
       .workId!;
@@ -210,13 +210,13 @@ test("leases and active allocations are keyed by Work and Task; the workspace is
 
 test("an environment can hold one active allocation per Task of a Work", async () => {
   const repository = openStores(":memory:");
-  const service = new EnvironmentService(
-    repository,
-    new Map([["compute-x", new FakeBackend()]]),
-    new FakeWorkspaces(),
-    randomUUID,
-    (input) => input,
-  );
+  const service = new EnvironmentService({
+    stores: repository,
+    backends: new Map([["compute-x", new FakeBackend()]]),
+    workspaces: new FakeWorkspaces(),
+    newId: randomUUID,
+    hash: (input) => input,
+  });
   try {
     const workId = new IngestEvent(repository, config(), randomUUID).execute(event()).record
       .workId!;
@@ -268,13 +268,13 @@ test("an execution refused for lack of room allocates again under the same ID", 
     if (full) throw new CapacityUnavailable("quota is full");
     return provision(spec, signal);
   };
-  const service = new EnvironmentService(
-    repository,
-    new Map([["compute-x", backend]]),
-    new FakeWorkspaces(),
-    randomUUID,
-    (input) => input,
-  );
+  const service = new EnvironmentService({
+    stores: repository,
+    backends: new Map([["compute-x", backend]]),
+    workspaces: new FakeWorkspaces(),
+    newId: randomUUID,
+    hash: (input) => input,
+  });
   try {
     const workId = new IngestEvent(repository, config(), randomUUID).execute(event()).record
       .workId!;
@@ -297,13 +297,13 @@ test("two Tasks of one Work run in separate environments that share the Work's w
   const repository = openStores(":memory:");
   const backend = new FakeBackend();
   const workspaces = new FakeWorkspaces();
-  const service = new EnvironmentService(
-    repository,
-    new Map([["compute-x", backend]]),
+  const service = new EnvironmentService({
+    stores: repository,
+    backends: new Map([["compute-x", backend]]),
     workspaces,
-    randomUUID,
-    (input) => input,
-  );
+    newId: randomUUID,
+    hash: (input) => input,
+  });
   const signal = () => AbortSignal.timeout(5000);
   try {
     const workId = new IngestEvent(repository, config(), randomUUID).execute(event()).record
@@ -354,13 +354,13 @@ test("two Tasks of one Work run in separate environments that share the Work's w
 test("closing a Work stops the environments of every Task", async () => {
   const repository = openStores(":memory:");
   const backend = new FakeBackend();
-  const service = new EnvironmentService(
-    repository,
-    new Map([["compute-x", backend]]),
-    new FakeWorkspaces(),
-    randomUUID,
-    (input) => input,
-  );
+  const service = new EnvironmentService({
+    stores: repository,
+    backends: new Map([["compute-x", backend]]),
+    workspaces: new FakeWorkspaces(),
+    newId: randomUUID,
+    hash: (input) => input,
+  });
   const signal = () => AbortSignal.timeout(5000);
   try {
     const workId = new IngestEvent(repository, config(), randomUUID).execute(event()).record

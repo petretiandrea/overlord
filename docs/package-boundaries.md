@@ -14,4 +14,8 @@
 | src | Composition, API and admin configuration |
 
 Domain and application do not import SDKs, filesystem, database or transports.
-Adapters implement ports; the root wires up dependencies.
+Adapters implement ports; the root wires up dependencies. `src/main.ts` only composes the modules in `src/wiring/`
+(storage, settings, compute, providers, tools, execution, approvals, supervision, HTTP).
+
+In core/application, `ExecutionScheduler` and `EnvironmentService` are the public surface; their responsibilities
+live in the `scheduler-*.ts` and `environment-*.ts` modules beside them. Both take one options object.

@@ -69,30 +69,29 @@ export async function fixture(executionOverrides: Record<string, unknown> = {}) 
   const repository = openStores(database);
   const linearStore = new LinearStore(join(directory, "state.db"));
   const files = new DirectoryWorkspaces(join(directory, "files"), join(directory, "archives"));
-  const resources = new EnvironmentService(
-    repository,
-    new Map([["docker", new FakeBackend("docker")]]),
-    files,
-    randomUUID,
-    (value) => value,
-  );
+  const resources = new EnvironmentService({
+    stores: repository,
+    backends: new Map([["docker", new FakeBackend("docker")]]),
+    workspaces: files,
+    newId: randomUUID,
+    hash: (value) => value,
+  });
   const runtime = new FakeRuntime();
   /** Shared with the Linear intake, which registers its publisher here the way the composition root does. */
   const publishers = new Map<string, ExternalActionPublisher>();
-  const scheduler = new ExecutionScheduler(
-    repository,
+  const scheduler = new ExecutionScheduler({
+    stores: repository,
     resources,
-    new Map([["runtime-x", runtime]]),
+    runtimes: new Map([["runtime-x", runtime]]),
     publishers,
-    {
+    instructions: {
       async load() {
         return "Trusted instructions";
       },
     },
-    randomUUID,
-    // As the composition root wires it: saved changes reach the scheduler without a restart.
-    () => configuration.execution(),
-  );
+    newId: randomUUID,
+    config: () => configuration.execution(),
+  });
   const dockerRules = new DockerExecutionBackend("fixture", directory);
   const backends = new BackendCatalog([
     {
@@ -107,7 +106,7 @@ export async function fixture(executionOverrides: Record<string, unknown> = {}) 
       validateDefinition: (definition) => dockerRules.validateDefinition(definition),
     },
   ]);
-  const service = new UnifiedWorkService(repository, configuration, scheduler, undefined, backends);
+  const service = new UnifiedWorkService(repository, configuration, { scheduler, backends });
   return {
     directory,
     database,
