@@ -651,3 +651,91 @@ test("fresh Linear prompt resumes same closed Work; stale deliveries and duplica
     await f.close();
   }
 });
+
+test("Linear Done completes the Work once its run is over; Canceled cancels it; other issues are left alone", async () => {
+  const f = await fixture();
+  f.linearStore.saveCredential("org", "fixture", null, null);
+  const bridge = createLinearIntake(f.service, f.linearStore, new Map());
+  const issue = (id: string) => ({
+    id,
+    identifier: "OVL-" + id,
+    title: "Fix",
+    description: "Fix",
+    team: { id: "team" },
+    project: null,
+  });
+  const adapter = new LinearAdapter(
+    f.linearStore,
+    { clientId: "fixture", clientSecret: "fixture", redirectUri: "https://example.com/cb" },
+    bridge,
+    undefined,
+    () =>
+      ({
+        async getSession(id: string) {
+          return { id, issue: issue(id === "s2" ? "issue-2" : "issue-1") };
+        },
+      }) as LinearAgentClient,
+  );
+  adapter.executionClient = async () =>
+    ({
+      async createActivity() {},
+      async addSessionExternalUrl() {},
+    }) as Awaited<ReturnType<LinearAdapter["executionClient"]>>;
+  const created = (sessionId: string, issueId: string) => ({
+    type: "AgentSessionEvent",
+    action: "created",
+    organizationId: "org",
+    agentSession: { id: sessionId, issue: { id: issueId } },
+    promptContext: "Fix issue",
+  });
+  const moved = (issueId: string, type: string, changed = true) => ({
+    type: "Issue",
+    action: "update",
+    organizationId: "org",
+    data: { id: issueId, state: { id: "state", type } },
+    updatedFrom: changed ? { stateId: "before" } : { title: "old" },
+  });
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  let entered!: () => void;
+  const running = new Promise<void>((resolve) => (entered = resolve));
+  f.runtime.run = async () => {
+    entered();
+    await gate;
+    return { output: "done", handle: null };
+  };
+  try {
+    await bridge.ingest(created("s1", "issue-1"), "d1", adapter);
+    await f.scheduler.tick();
+    await running;
+    const work = f.repository.works.listWorks()[0];
+    // The agent itself often marks the issue Done before its run ends: the Work waits for the run.
+    await bridge.ingest(moved("issue-1", "completed"), "d2", adapter);
+    assert.notEqual(f.repository.works.getWork(work.id)?.status, "completed");
+    assert.ok(f.repository.works.getWork(work.id)?.closeRequestedAt);
+    release();
+    await f.scheduler.drain();
+    for (let round = 0; round < 3; round++) {
+      await f.scheduler.tick();
+      await f.scheduler.drain();
+    }
+    assert.equal(f.repository.executions.listExecutions(work.id)[0].status, "succeeded");
+    assert.equal(f.repository.works.getWork(work.id)?.status, "completed");
+    assert.equal(f.repository.works.listInputs(work.id).length, 1);
+    // An update that does not change the state, or an issue without a Work, changes nothing.
+    f.runtime.run = async () => ({ output: "done", handle: null });
+    await bridge.ingest(created("s2", "issue-2"), "d3", adapter);
+    await f.scheduler.tick();
+    await f.scheduler.drain();
+    const second = f.repository.works.listWorks().find((entry) => entry.id !== work.id)!;
+    await bridge.ingest(moved("issue-2", "completed", false), "d4", adapter);
+    await bridge.ingest(moved("issue-9", "completed"), "d5", adapter);
+    assert.ok(!["completed", "canceled"].includes(f.repository.works.getWork(second.id)!.status));
+    assert.equal(f.repository.works.getWork(second.id)?.closeRequestedAt, undefined);
+    await bridge.ingest(moved("issue-2", "canceled"), "d6", adapter);
+    assert.equal(f.repository.works.getWork(second.id)?.status, "canceled");
+  } finally {
+    await adapter.close();
+    await f.close();
+  }
+});

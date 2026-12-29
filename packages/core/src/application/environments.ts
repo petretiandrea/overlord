@@ -227,7 +227,17 @@ export class EnvironmentService {
             "policy_denied",
             "Persistent scope is owned by another Work; cross-work reuse denied",
           );
-        const prior = this.stores.environments.getAllocation(executionId);
+        const found = this.stores.environments.getAllocation(executionId);
+        // A failed allocation of the same execution (no room on the backend) may be tried again from scratch.
+        if (
+          found?.status === "failed" &&
+          (found.workId !== workId || (found.taskId ?? "") !== (taskId ?? ""))
+        )
+          throw new EnvironmentError(
+            "conflict",
+            "Execution allocation is not active for this Work",
+          );
+        const prior = found?.status === "failed" ? null : found;
         if (prior) {
           if (
             prior.workId !== workId ||

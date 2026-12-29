@@ -1,5 +1,6 @@
 import {
   OPEN_WORK_STATUSES,
+  ATTENTION_WORK_STATUSES,
   isClosedWork,
   isOpenWork,
   needsAttention,
@@ -393,6 +394,38 @@ export class ExecutionScheduler {
   closeWork(workId: string) {
     stopWork(this.stores, workId, "completed");
   }
+  /** Completes the Work now, or once its running execution and pending deliveries are over (`tick`). */
+  requestClose(workId: string) {
+    this.stores.uow.transaction(() => {
+      const work = this.stores.works.getWork(workId);
+      if (!work || isClosedWork(work)) return;
+      if (this.busy(workId)) {
+        if (!work.closeRequestedAt)
+          this.stores.works.saveWorkState({
+            ...work,
+            closeRequestedAt: new Date(this.clock()).toISOString(),
+          });
+      } else this.closeWork(workId);
+    });
+  }
+  /** Something of the Work still runs or still has to be delivered. A queued execution does not count. */
+  private busy(workId: string): boolean {
+    return (
+      this.stores.executions
+        .listExecutions(workId)
+        .some((execution) => ["provisioning", "running"].includes(execution.status)) ||
+      this.stores.outbox.listOutbox(workId).some((record) => record.status === "pending")
+    );
+  }
+  private closeRequested(): void {
+    // A Work parked after a failure is closed too: the tracker says the work is over.
+    for (const work of this.stores.works.listWorks([
+      ...OPEN_WORK_STATUSES,
+      ...ATTENTION_WORK_STATUSES,
+    ]))
+      if (work.closeRequestedAt && !this.busy(work.id))
+        this.isolated("close Work", { workId: work.id }, () => this.closeWork(work.id));
+  }
   retryWork(workId: string): void {
     this.resources.withConfigurationLock(workId, () =>
       this.stores.uow.transaction(() => {
@@ -516,6 +549,7 @@ export class ExecutionScheduler {
         break;
       }
       this.markLeaseWaits();
+      this.closeRequested();
       // Failed archival/finalization must not starve runnable executions or deliveries.
       for (const work of this.stores.works.listWorksToFinalize()) {
         if (this.jobs.size >= this.config.maxConcurrent) break;
@@ -1117,6 +1151,27 @@ export class ExecutionScheduler {
       let work = this.stores.works.getWork(current.workId)!;
       const session = this.sessionOf(execution);
       run.stopped = current.cancelRequested || !isOpenWork(work);
+      // No room on the backend is not an attempt: the same execution waits, keeping its session handle.
+      const roomDelay =
+        !run.stopped &&
+        failure.waitsForCapacity &&
+        !run.invoked &&
+        !recovering &&
+        !run.cleanupFailed &&
+        (!signal.aborted || this.shutdown.signal.aborted)
+          ? this.policies.retry.delay(failure, current.attempt, this.config)
+          : null;
+      if (roomDelay !== null) {
+        current.status = "queued";
+        current.error = failure.message;
+        current.failureClass = null;
+        current.lease = null;
+        current.environmentInstanceId = null;
+        current.availableAt = this.clock() + roomDelay;
+        this.stores.executions.saveExecution(current);
+        this.stores.works.saveWorkState(this.moved(work, "waiting"));
+        return;
+      }
       current.status = run.stopped ? "canceled" : timeout.aborted ? "timed_out" : "failed";
       current.error = run.stopped ? "Execution canceled" : failure.message;
       current.failureClass = failure.failureClass;
@@ -1289,6 +1344,8 @@ export class ExecutionScheduler {
               "Execution canceled before runtime invocation",
             );
           current.status = "running";
+          // The reason a capacity wait left on it no longer applies once it runs.
+          current.error = null;
           current.environmentInstanceId = prepared.environment.id;
           current.continuity = continuity;
           current.decision = `${continuity}; input=${execution.inputWatermark}; context_chars=${context.text.length}${historyNote(context)}`;

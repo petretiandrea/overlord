@@ -301,10 +301,18 @@ test("a full backend makes the execution wait, past the attempt limit, and never
       assert.equal(f.runtime.calls.length, 0);
       f.advance(CAPACITY_RETRY_MS);
     }
+    // Waiting for room is not a failed attempt: the same execution stays queued, with the reason on it.
+    const waiting = f.repository.listExecutions();
+    assert.equal(waiting.length, 1, "a capacity wait must not add an execution per retry");
+    assert.equal(waiting[0].status, "queued");
+    assert.equal(waiting[0].attempt, 1);
+    assert.match(waiting[0].error ?? "", /quota is full/);
     // Five refusals is more than maxAttempts (3): it still runs once there is room.
     await step(f.scheduler);
     assert.equal(f.runtime.calls.length, 1);
+    assert.equal(f.repository.listExecutions().length, 1);
     assert.equal(f.repository.listExecutions().at(-1)?.status, "succeeded");
+    assert.equal(f.repository.listExecutions().at(-1)?.error, null);
   } finally {
     await f.scheduler.close();
     await f.resources.close();

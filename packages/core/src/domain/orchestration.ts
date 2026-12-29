@@ -23,7 +23,8 @@ export interface TriggerEvent {
   payloadRef: string;
   context: Readonly<Record<string, string>>;
   input: string;
-  intent?: "input" | "cancel" | "reopen";
+  /** `close`: the tracker says the work is done; the Work completes once nothing of it runs. */
+  intent?: "input" | "cancel" | "reopen" | "close";
   /** Repositories the request itself names; added to those of the Intake rule when the Work is routed. */
   repositoryHints?: readonly string[];
   /**
@@ -179,6 +180,8 @@ export interface Work {
     "open" | "in_progress" | "waiting" | "completed" | "failed" | "canceled" | "needs_attention";
   createdAt: string;
   closedAt?: string | null;
+  /** The tracker marked the work done while something of it still ran: it completes once that is over. */
+  closeRequestedAt?: string | null;
   verifications?: WorkVerification[];
   pullRequests?: WorkPullRequest[];
 }
