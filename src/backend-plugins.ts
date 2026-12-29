@@ -1,5 +1,5 @@
 /**
- * The execution backends of this installation (ADR 0033). A new backend is its package plus one entry
+ * The execution backends of this installation (ADR 0034). A new backend is its package plus one entry
  * here: composition, the on/off setting and the console derive from it.
  */
 import type { BackendPlugin } from "@overlord/core/application";

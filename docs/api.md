@@ -151,6 +151,7 @@ reprocessed.
 
 The settings live in the database (ADR 0023); `orchestration.json` only seeds the first start.
 
+- `GET /providers` → `{ providers }`, each registered provider's `id` and console descriptor.
 - `GET /settings` → `{ revision, sections, liveExecutionKeys, pendingRestart }` with the editable sections
   `execution`, `environmentManagement`, `workspaceRetention`, `backends`, `sshBackends`, `outboundIntegrations`, plus `backends` (`[{ id, label }]`, what that section can switch on and off).
 - `PUT /settings/:section` with `{ "expectedRevision": n, "value": … }`. For `execution`, `value` holds only the keys to

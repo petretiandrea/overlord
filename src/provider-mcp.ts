@@ -2,16 +2,15 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { Request, Response } from "express";
 import type { Work } from "@overlord/core/domain";
+import type { ProviderRegistry } from "./providers.js";
 
-export interface LinearMcpBridge {
-  available(work: Work): boolean;
-  forward(work: Work, init: RequestInit): Promise<globalThis.Response>;
-}
+/** The MCP server a Work may use now (`ProviderRegistry.mcp`). */
+export type McpServer = NonNullable<ReturnType<ProviderRegistry["mcp"]>>;
+export type McpResolver = (work: Work) => McpServer | undefined;
 
-/** Relay official MCP protocol. App credentials never enter agent compute. */
-export async function relayLinearMcp(
-  bridge: LinearMcpBridge,
-  work: Work,
+/** Relay official MCP protocol. Provider credentials never enter agent compute. */
+export async function relayMcp(
+  server: McpServer,
   session: { id?: string },
   request: Request,
   response: Response,
@@ -19,7 +18,9 @@ export async function relayLinearMcp(
 ) {
   const sessionId = request.get("mcp-session-id");
   if (sessionId && sessionId !== session.id) {
-    response.status(403).json({ error: "Linear MCP session belongs to another execution" });
+    response
+      .status(403)
+      .json({ error: `${server.label} MCP session belongs to another execution` });
     return;
   }
   const headers = new Headers({ accept: "application/json, text/event-stream" });
@@ -27,7 +28,7 @@ export async function relayLinearMcp(
   if (version) headers.set("mcp-protocol-version", version);
   if (sessionId) headers.set("mcp-session-id", sessionId);
   if (request.method === "POST") headers.set("content-type", "application/json");
-  const upstream = await bridge.forward(work, {
+  const upstream = await server.forward({
     method: request.method,
     headers,
     ...(request.method === "POST" ? { body: JSON.stringify(request.body) } : {}),
@@ -37,8 +38,8 @@ export async function relayLinearMcp(
     await upstream.body?.cancel();
     response.status(upstream.status).json({
       error: [401, 403].includes(upstream.status)
-        ? `Linear MCP authorization failed (${upstream.status}); check App installation and permissions in Overlord`
-        : `Linear MCP request failed (${upstream.status}); inspect provider before retrying writes`,
+        ? `${server.label} MCP authorization failed (${upstream.status}); check App installation and permissions in Overlord`
+        : `${server.label} MCP request failed (${upstream.status}); inspect provider before retrying writes`,
     });
     return;
   }

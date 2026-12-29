@@ -34,4 +34,5 @@ One short page per decision: context, decision, consequences. New decisions: a n
 - [0030 The registry is the only agent catalog](0030-catalogo-agenti-unico.md)
 - [0031 The runtime session lives on the workspace, not in the environment](0031-sessione-runtime-sul-workspace.md)
 - [0032 A Work waiting with no reply for a week is completed](0032-chiusura-dei-work-in-attesa.md)
-- [0033 Execution backends are registered plugins](0033-backend-registrati.md)
+- [0033 A Provider declares its config, what its Works get and how the console shows it](0033-provider-contratto-completo.md)
+- [0034 Execution backends are registered plugins](0034-backend-registrati.md)

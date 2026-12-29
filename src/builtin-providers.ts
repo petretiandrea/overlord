@@ -1,5 +1,6 @@
 import { join } from "node:path";
-import { ExecutionFailure, ScopedCredentials } from "@overlord/core/domain";
+import { z } from "zod";
+import { ExecutionFailure, ScopedCredentials, type Work } from "@overlord/core/domain";
 import {
   createGitHubAuthIntegration,
   GitHubIssueReplyPublisher,
@@ -20,7 +21,13 @@ import { nextRun, SchedulePoller } from "./schedules.js";
 import { githubReplyPublisher, slackReplyPublisher } from "./replies.js";
 import { SlackReplyPublisher } from "./slack-reply.js";
 import { webhookSourcesHttp } from "./webhook-source.js";
-import type { OutboundIntegrations, Provider, ProviderHost, ProviderStatus } from "./providers.js";
+import type {
+  OutboundIntegrations,
+  Provider,
+  ProviderHost,
+  ProviderStatus,
+  WorkIntegration,
+} from "./providers.js";
 import type { ExternalActionPublisher } from "@overlord/core/application";
 
 /** GitHub: PR publisher, follow-ups on review/CI, issue intake and the App setup routes. */
@@ -40,6 +47,19 @@ export function githubProvider(auth: GitHubAppAuth): Provider {
     });
   return {
     id: "github",
+    descriptor: {
+      name: "GitHub",
+      channel: {
+        title: "GitHub (/overlord comment or overlord label)",
+        usersLabel: "Allowed GitHub logins",
+        replyWhere: "comment on the issue",
+        ruleLabel: "GitHub issues",
+        repositories: true,
+      },
+    },
+    config: {
+      outbound: z.strictObject({ id: z.string().min(1), provider: z.literal("github") }),
+    },
     status: (host) => ({
       id: "github",
       label: "GitHub",
@@ -73,9 +93,7 @@ export function githubProvider(auth: GitHubAppAuth): Provider {
       );
     },
     outbound: (host, integrations) =>
-      integrations
-        .filter((integration) => integration.provider === "github")
-        .map((integration) => [integration.id, publisher(host)]),
+      integrations.map((integration) => [integration.id, publisher(host)]),
     http(host) {
       const secret = host.secret("GITHUB_WEBHOOK_SECRET");
       return [
@@ -108,6 +126,15 @@ export function githubProvider(auth: GitHubAppAuth): Provider {
 export function slackProvider(): Provider {
   return {
     id: "slack",
+    descriptor: {
+      name: "Slack",
+      channel: {
+        title: "Slack (bot mention)",
+        usersLabel: "Allowed Slack user IDs",
+        replyWhere: "thread",
+        ruleLabel: "Slack mentions",
+      },
+    },
     status: (host) => ({
       id: "slack",
       label: "Slack",
@@ -152,6 +179,7 @@ export function webhookProvider(): Provider {
   const seen = new Map<string, { at: string; result: string }>();
   return {
     id: "webhooks",
+    descriptor: { name: "Generic webhooks" },
     status: (host) => {
       const sources = host.execution().webhooks ?? [];
       return {
@@ -186,6 +214,7 @@ export function scheduleProvider(): Provider {
   let poller: SchedulePoller | undefined;
   return {
     id: "schedules",
+    descriptor: { name: "Schedules" },
     status: (host) => {
       const schedules = host.execution().schedules ?? [];
       return {
@@ -213,6 +242,18 @@ export function scheduleProvider(): Provider {
 /** Linear: managed OAuth app, intake of issue events, comment publishers. */
 export class LinearProvider implements Provider {
   readonly id = "linear";
+  readonly descriptor = {
+    name: "Linear",
+    requestTag: "user-request",
+    intakeChoicesPath: "/linear/trigger-catalog",
+  };
+  readonly config = {
+    outbound: z.strictObject({
+      id: z.string().min(1),
+      provider: z.literal("linear"),
+      tokenEnv: z.string().regex(/^[A-Z][A-Z0-9_]+$/),
+    }),
+  };
   status(_host: ProviderHost): ProviderStatus {
     const organizations = this.store.installedOrganizations().length;
     return {
@@ -240,10 +281,38 @@ export class LinearProvider implements Provider {
     if (!this.managed) throw new Error("Linear provider not started");
     return this.managed;
   }
+  work(host: ProviderHost): WorkIntegration {
+    const organization = (work: Work) => work.integrationId.slice("linear:".length);
+    const authorize = () => new ScopedCredentials().authorize("linear.read", host.execution());
+    return {
+      owns: (work) =>
+        work.resource.provider === "linear" && work.integrationId.startsWith("linear:"),
+      writeCredential: "linear.write",
+      mcp: {
+        instructions:
+          "Linear: the official Linear MCP is already authenticated through the Overlord App for the source organization. Start by reading the source issue and its comments, resolve team/project from real provider data, inspect whether a write already succeeded before repeating it, and report the exact error if a tool fails. Attach confirmed PR URLs to the issue.",
+        available: () => host.execution().allowedCredentials.includes("linear.read"),
+        forward: (work, init) => {
+          authorize();
+          const readOnly =
+            !host.execution().allowedCredentials.includes("linear.write") ||
+            !host.execution().allowedActions.includes("linear.mcp");
+          return this.integration.executionMcpRequest(organization(work), init, readOnly);
+        },
+      },
+      sourceLink: async (work) => {
+        if (work.resource.type !== "issue") return null;
+        authorize();
+        const client = await this.integration.executionClient(organization(work));
+        const issue = await client.getIssue(work.resource.id);
+        return { reference: issue.identifier, url: issue.url };
+      },
+    };
+  }
   outbound(host: ProviderHost, integrations: OutboundIntegrations) {
     const publishers: [string, ExternalActionPublisher][] = [];
-    for (const integration of integrations) {
-      if (integration.provider !== "linear") continue;
+    for (const entry of integrations) {
+      const integration = this.config.outbound.parse(entry);
       const client = () => {
         new ScopedCredentials().authorize("linear.write", host.execution());
         const token = host.secret(integration.tokenEnv);

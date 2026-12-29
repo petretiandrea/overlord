@@ -211,14 +211,14 @@ export class CodexRuntime implements AgentRuntime {
           "--config",
           'mcp_servers.overlord_repositories.bearer_token_env_var="OVERLORD_REPOSITORY_TOOLS_TOKEN"',
         );
-      if (credentials.tools?.linearUrl)
+      for (const server of credentials.tools?.mcpServers ?? [])
         args.push(
           "--config",
-          `mcp_servers.linear.url=${JSON.stringify(credentials.tools.linearUrl)}`,
+          `mcp_servers.${server.name}.url=${JSON.stringify(server.url)}`,
           "--config",
-          'mcp_servers.linear.bearer_token_env_var="OVERLORD_REPOSITORY_TOOLS_TOKEN"',
+          `mcp_servers.${server.name}.bearer_token_env_var="OVERLORD_REPOSITORY_TOOLS_TOKEN"`,
           "--config",
-          "mcp_servers.linear.required=true",
+          `mcp_servers.${server.name}.required=true`,
         );
       if (browser)
         args.push(

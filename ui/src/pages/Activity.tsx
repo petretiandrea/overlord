@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { Work, OrchestrationConfig } from "@overlord/core/domain";
+import { useProviders } from "../providers";
 import { api, list, stream, type BackendInfo } from "../api";
 import { Notice, PageHeader, Panel } from "../components";
 import type { BoardEntry } from "../board";
@@ -15,6 +16,7 @@ const matchesBackend = (backends: BackendInfo[], provider: string | undefined, b
   (provider ?? "directory") ===
   (backends.find((entry) => entry.key === backend)?.workspaceProvider ?? backend);
 export function ActivityPage({ board }: { board: readonly BoardEntry[] }) {
+  const providers = useProviders();
   const [rows, setRows] = useState<Row[]>([]),
     [done, setDone] = useState<{ board: BoardEntry[]; more: boolean }>({ board: [], more: false }),
     [doneCount, setDoneCount] = useState(DONE_PAGE),
@@ -165,7 +167,11 @@ export function ActivityPage({ board }: { board: readonly BoardEntry[] }) {
   const cards = rows.map((row) => ({
     id: row.id,
     title: row.title,
-    source: row.resource.provider === "manual" ? "Manual" : "Linear",
+    source:
+      row.resource.provider === "manual"
+        ? "Manual"
+        : (providers.find((entry) => entry.id === row.resource.provider)?.name ??
+          row.resource.provider),
     team:
       catalog?.profiles.find((profile) => profile.id === row.route.profileId)?.name ?? "No team",
   }));

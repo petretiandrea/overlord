@@ -21,7 +21,7 @@ import {
   ScopedCredentials,
 } from "@overlord/core/domain";
 import { UnifiedWorkService, unifiedWorkHttp } from "./unified-work.js";
-import { ProviderRegistry, type ProviderHost } from "./providers.js";
+import { ProviderRegistry, providersHttp, type ProviderHost } from "./providers.js";
 import {
   githubProvider,
   LinearProvider,
@@ -115,7 +115,6 @@ const retentionPolicy = () => {
 };
 const providers = new ProviderRegistry();
 const agents = () => registryAgentDefinitions(registryStore);
-let linearProvider!: LinearProvider;
 let providerHost!: ProviderHost;
 {
   const orchestrationPath = join(dataDir, "orchestration.json");
@@ -147,10 +146,9 @@ let providerHost!: ProviderHost;
       database,
       () => "req-" + randomUUID().slice(0, 8),
     );
-    linearProvider = new LinearProvider(dataDir, linearStore);
     providers
       .register(githubProvider(githubAuth))
-      .register(linearProvider)
+      .register(new LinearProvider(dataDir, linearStore))
       .register(slackProvider())
       .register(webhookProvider())
       .register(scheduleProvider());
@@ -266,14 +264,7 @@ let providerHost!: ProviderHost;
         stores,
         resources,
         () => scheduler,
-        async (work) => {
-          new ScopedCredentials().authorize("linear.read", execution());
-          if (work.resource.provider !== "linear" || !work.integrationId.startsWith("linear:"))
-            throw new ExecutionFailure("policy_denied", "Linear issue context required");
-          return linearProvider.integration.executionClient(
-            work.integrationId.slice("linear:".length),
-          );
-        },
+        (work) => providers.sourceLink(providerHost, work),
         checks,
         policy.publishBlocked,
         knowledge,
@@ -287,23 +278,7 @@ let providerHost!: ProviderHost;
           ),
         policy.prBlocked,
       ),
-      {
-        available: (work) =>
-          work.resource.provider === "linear" &&
-          work.integrationId.startsWith("linear:") &&
-          execution().allowedCredentials.includes("linear.read"),
-        forward: (work, init) => {
-          new ScopedCredentials().authorize("linear.read", execution());
-          const readOnly =
-            !execution().allowedCredentials.includes("linear.write") ||
-            !execution().allowedActions.includes("linear.mcp");
-          return linearProvider.integration.executionMcpRequest(
-            work.integrationId.slice("linear:".length),
-            init,
-            readOnly,
-          );
-        },
-      },
+      (work) => providers.mcp(providerHost, work),
       {
         available: () =>
           execution().allowedCredentials.includes("github.write") &&
@@ -375,6 +350,8 @@ let providerHost!: ProviderHost;
           throw error;
         }
       };
+      providers.checkSettings(configuration.current());
+      configuration.onValidate((next) => providers.checkSettings(next));
       await providers.registerPublishers(providerHost);
       const applyOutbound = () =>
         providers.applyOutbound(providerHost, configuration.current().outboundIntegrations);
@@ -528,6 +505,7 @@ const { server, executionServer, close } = createOverlordServer(
       githubConfigured: () => githubAuth.status().configured,
     }),
     knowledgeHttp(knowledge),
+    providersHttp(providers),
     {
       ...automationHttp(configuration, () => providers.statuses(providerHost)),
     },
@@ -632,7 +610,7 @@ const statusSync = new WorkStatusSync({
   awaiting: (entry) => awaitingSteps(planView(), entry),
   executions: (workId) => stores.executions.listExecutions(workId),
   publisher: (integrationId) => publishers.get(integrationId),
-  enabled: () => execution().allowedCredentials.includes("linear.write"),
+  enabled: (work) => providers.mayWriteBack(providerHost, work),
 });
 const statusTimer = setInterval(() => void statusSync.tick().catch(() => {}), 15 * 1000);
 statusTimer.unref();

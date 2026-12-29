@@ -6,6 +6,7 @@ import type {
   PersistentScope,
   Work,
 } from "@overlord/core/domain";
+import { useProviders } from "../providers";
 import { api, ApiError, list } from "../api";
 import { Badge, Empty, Notice, PageHeader, Panel } from "../components";
 import { EnvironmentDefinitions } from "./EnvironmentDefinitions";
@@ -23,6 +24,7 @@ interface Envelope {
 const path = (value: string) => encodeURIComponent(value);
 const ENVIRONMENTS_PAGE = 50;
 export function OrchestrationPage({ view }: { view: "profiles" | "rules" | "environments" }) {
+  const providers = useProviders();
   const [catalog, setCatalog] = useState<Envelope>();
   const [channels, setChannels] = useState<{ id: string; label: string }[]>([]);
   const [works, setWorks] = useState<Work[]>([]);
@@ -51,8 +53,6 @@ export function OrchestrationPage({ view }: { view: "profiles" | "rules" | "envi
         "/automation",
       );
       setChannels([
-        { id: "github", label: "GitHub issues" },
-        { id: "slack", label: "Slack mentions" },
         { id: "webhook", label: "Every webhook" },
         ...automation.webhooks.map(({ id }) => ({ id: "webhook:" + id, label: "Webhook " + id })),
         { id: "schedule", label: "Every schedule" },
@@ -214,6 +214,9 @@ export function OrchestrationPage({ view }: { view: "profiles" | "rules" | "envi
                     id: entry.id,
                     label: entry.id,
                   })),
+                  ...providers.flatMap(({ id, channel }) =>
+                    channel ? [{ id, label: channel.ruleLabel }] : [],
+                  ),
                   ...channels,
                 ]}
                 onSaved={refresh}
