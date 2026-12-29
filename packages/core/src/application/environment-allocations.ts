@@ -1,3 +1,4 @@
+import type { StageReporter } from "./execution-ports.js";
 import { isOpenWork } from "../domain/works.js";
 import {
   allocationFingerprintInput,
@@ -255,7 +256,9 @@ export class EnvironmentAllocations {
     workspace,
     lease,
     signal: operationSignal,
+    stage,
   }: {
+    stage?: StageReporter;
     decision: ReturnType<EnvironmentLifecyclePolicy["decide"]>["action"];
     record: EnvironmentRecord;
     allocation: Allocation;
@@ -275,7 +278,7 @@ export class EnvironmentAllocations {
           expiresAt: record.instance.expiresAt,
           workspace,
         };
-        const provisioned = await backend.provision(spec, operationSignal);
+        const provisioned = await backend.provision(spec, operationSignal, stage);
         if (
           provisioned.id !== record.instance.id ||
           !provisioned.providerResourceId ||
@@ -327,6 +330,7 @@ export class EnvironmentAllocations {
     executionId: string,
     signal: AbortSignal,
     taskId?: string,
+    stage?: StageReporter,
   ): Promise<AllocatedEnvironment> {
     if (!executionId.trim())
       return Promise.reject(new EnvironmentError("policy_denied", "Execution ID required"));
@@ -383,7 +387,9 @@ export class EnvironmentAllocations {
             )
         )
           throw new EnvironmentError("conflict", "Work already has an active allocation");
+        stage?.("Workspace and repositories");
         const workspace = await this.prepareWorkspace(work, taskId, lease, operationSignal);
+        stage?.("Look for an environment to reuse");
         const fingerprint = this.fingerprint(work, workspace, backendConfiguration);
         const candidates: EnvironmentRecord[] = [];
         for (const record of records) {
@@ -458,6 +464,7 @@ export class EnvironmentAllocations {
             error: null,
           };
         }
+        stage?.(decision.action === "reuse" ? "Reuse environment" : "New environment");
         const allocation: Allocation = {
           executionId,
           workId,
@@ -474,6 +481,7 @@ export class EnvironmentAllocations {
           this.records.audit(record, decision.action, decision.reason);
         });
         return this.provision({
+          stage,
           decision: decision.action,
           record,
           allocation,

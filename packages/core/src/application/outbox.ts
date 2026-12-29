@@ -1,3 +1,4 @@
+import type { Tracer } from "./trace.js";
 import { transitionWork } from "../domain/works.js";
 import {
   ExecutionFailure,
@@ -62,6 +63,7 @@ export interface OutboxDeps {
   config: () => ExecutionConfig;
   clock: () => number;
   newId: () => string;
+  trace: Tracer;
   shutdown: AbortSignal;
   launch: (job: Promise<void>) => void;
 }
@@ -75,6 +77,7 @@ export class OutboxDelivery {
   private readonly config: () => ExecutionConfig;
   private readonly clock: () => number;
   private readonly newId: () => string;
+  private readonly trace: Tracer;
   private readonly shutdown: { signal: AbortSignal };
   private readonly launch: (job: Promise<void>) => void;
   constructor(deps: OutboxDeps) {
@@ -85,6 +88,7 @@ export class OutboxDelivery {
     this.config = deps.config;
     this.clock = deps.clock;
     this.newId = deps.newId;
+    this.trace = deps.trace;
     this.shutdown = { signal: deps.shutdown };
     this.launch = deps.launch;
   }
@@ -218,6 +222,21 @@ export class OutboxDelivery {
       throw new ExecutionFailure("unsupported_capability", "Outbound action unsupported");
     return publisher;
   }
+  /**
+   * A step for a delivery that follows a run. What the agent sends while it runs is already one
+   * of its tool calls.
+   */
+  private traced({ executionId, workId, kind, integrationId }: ExternalAction) {
+    const execution = this.stores.executions.getExecution(executionId);
+    if (!execution || execution.status === "running") return undefined;
+    return this.trace.start({
+      workId,
+      executionId,
+      kind: "publish",
+      name: "Publish: " + kind.replaceAll(/[._]/g, " "),
+      detail: integrationId,
+    });
+  }
   /** Returns the Work, parked when an action cannot be queued; the caller stores it. */
   enqueue(work: Work, execution: ScheduledExecution, workspace: WorkspaceInstance | null): Work {
     const parked = () =>
@@ -312,6 +331,7 @@ export class OutboxDelivery {
       Math.max(100, Math.floor(leaseMs / 3)),
     );
     const publisher = this.publishers.get(record.action.integrationId);
+    const span = this.traced(record.action);
     try {
       const work = this.stores.works.getWork(record.action.workId)!;
       this.policies.approval.authorize(
@@ -323,6 +343,7 @@ export class OutboxDelivery {
       if (!publisher?.supports(record.action.kind))
         throw new ExecutionFailure("unsupported_capability", "Outbound action unsupported");
       const receipt = await bounded(publisher.publish(record.action, signal), signal);
+      if (span) this.trace.end(span);
       this.stores.outbox.withOutboxClaim(record.action.id, owner, this.clock(), () => {
         record.status = "succeeded";
         record.receipt = receipt ?? undefined;
@@ -331,6 +352,7 @@ export class OutboxDelivery {
         this.stores.outbox.saveOutbox(record);
       });
     } catch (error) {
+      if (span) this.trace.end(span, "failed");
       this.stores.outbox.withOutboxClaim(record.action.id, owner, this.clock(), () => {
         const retryable =
           publisher?.deliveryGuarantee === "idempotent" &&

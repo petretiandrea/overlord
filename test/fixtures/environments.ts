@@ -1,3 +1,4 @@
+import type { StageReporter } from "@overlord/core/application";
 import type { PageRequest } from "@overlord/core/application";
 import { randomUUID } from "node:crypto";
 import type { PersistentScope } from "@overlord/core/domain";
@@ -61,8 +62,13 @@ export class FakeBackend implements ExecutionBackend {
     signal.throwIfAborted();
     if (this.unavailable) throw new EnvironmentError("infrastructure", "Backend unavailable");
   }
-  async provision(spec: EnvironmentSpec, signal: AbortSignal): Promise<EnvironmentInstance> {
+  async provision(
+    spec: EnvironmentSpec,
+    signal: AbortSignal,
+    stage?: StageReporter,
+  ): Promise<EnvironmentInstance> {
     this.available(signal);
+    stage?.("Start environment");
     await this.provisionGate?.(signal);
     const previous = this.resources.get(spec.instanceId);
     if (previous) {

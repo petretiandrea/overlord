@@ -1,3 +1,4 @@
+import type { StageReporter } from "@overlord/core/application";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { spawn, spawnSync } from "node:child_process";
@@ -87,8 +88,10 @@ export function executionBackendContract(
     { skip: !enabled },
     () =>
       withBackend(async ({ backend }, request, signal) => {
-        const instance = await backend.provision(request, signal);
+        const stages: string[] = [];
+        const instance = await backend.provision(request, signal, (name) => stages.push(name));
         assert.equal(instance.state, "ready");
+        assert.ok(stages.length > 0 && stages.every(Boolean), "it names where the time goes");
         assert.equal(
           (await backend.provision(request, signal)).providerResourceId,
           instance.providerResourceId,
@@ -247,8 +250,8 @@ function killWindowsProcessGroup(winpid: number, knownGroup?: string): string | 
  */
 export class ProcessFakeBackend extends FakeBackend {
   private readonly folders = new Map<string, string>();
-  override async provision(spec: EnvironmentSpec, signal: AbortSignal) {
-    const instance = await super.provision(spec, signal);
+  override async provision(spec: EnvironmentSpec, signal: AbortSignal, stage?: StageReporter) {
+    const instance = await super.provision(spec, signal, stage);
     this.folders.set(instance.id, spec.workspace.location);
     return instance;
   }

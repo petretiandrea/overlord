@@ -15,6 +15,9 @@ import type {
   RuntimeActivity,
 } from "../domain/execution.js";
 
+/** Names the stretch that starts now and ends the one before. It never throws. */
+export type StageReporter = (name: string) => void;
+
 export interface EnvironmentSpec {
   instanceId: string;
   definition: EnvironmentDefinition;
@@ -38,7 +41,12 @@ export interface ExecutionBackend {
   capabilities(): BackendCapabilities;
   /** Opaque compatibility key covering effective defaults and enforcement version. */
   configurationKey(definition: EnvironmentDefinition): string;
-  provision(spec: EnvironmentSpec, signal: AbortSignal): Promise<EnvironmentInstance>;
+  /** `stage` is told when a new stretch of the work starts, to show where the time goes. */
+  provision(
+    spec: EnvironmentSpec,
+    signal: AbortSignal,
+    stage?: StageReporter,
+  ): Promise<EnvironmentInstance>;
   inspect(instance: EnvironmentInstance, signal: AbortSignal): Promise<EnvironmentInstance>;
   exec(
     instance: EnvironmentInstance,

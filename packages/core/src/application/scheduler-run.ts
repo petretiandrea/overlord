@@ -124,6 +124,27 @@ export class ExecutionRunner extends SchedulerPart {
     };
   }
 
+  /** Steps one after the other inside a phase: each ends where the next begins. */
+  private stagesOf(phase: TraceSpan) {
+    const spans: TraceSpan[] = [];
+    const close = () => {
+      const last = spans.at(-1);
+      if (last?.status === "running") this.trace.end(last);
+    };
+    return {
+      next: (name: string) => {
+        close();
+        const { workId, executionId, id: parentId } = phase;
+        spans.push(this.trace.start({ workId, executionId, parentId, kind: "step", name }));
+      },
+      /** `failed` names a step that returned a failure instead of throwing one. */
+      done: (failed = "") => {
+        close();
+        for (const span of spans) if (span.name === failed) this.trace.end(span, "failed");
+      },
+    };
+  }
+
   /** Turns what the runtime reports into steps under the Agent phase. */
   private traceActivity(
     execution: ScheduledExecution,
@@ -568,14 +589,17 @@ export class ExecutionRunner extends SchedulerPart {
       }
       const allocationStartedAt = this.clock();
       const allocating = phase("Environment");
+      const stages = this.stagesOf(allocating);
       const prepared = await this.resources.allocate(
         work.id,
         execution.id,
         signal,
         execution.taskId,
+        stages.next,
       );
       run.allocated = true;
       run.timings.environmentMs = this.clock() - allocationStartedAt;
+      stages.done();
       this.trace.end(allocating);
       const preparing = phase("Preparation");
       const worktrees =
@@ -683,8 +707,11 @@ export class ExecutionRunner extends SchedulerPart {
       const finishing = phase("Finish");
       signal.throwIfAborted();
       await this.bounded(run.progressTail, signal);
+      const finishStages = this.stagesOf(finishing);
       // The Task's environment still mounts the Work's workspace: merge its branch before releasing it.
+      if (execution.taskId) finishStages.next("Merge Task branch");
       const integrated = execution.taskId ? await this.taskRuns.integrate(execution) : undefined;
+      finishStages.next("Release environment");
       // A session kept on the workspace resumes anywhere: the environment need not wait long for the next turn.
       await this.resources.release(
         execution.id,
@@ -695,6 +722,9 @@ export class ExecutionRunner extends SchedulerPart {
       );
       run.allocated = false;
       run.timings.finishMs = this.clock() - finishStartedAt;
+      finishStages.done(
+        integrated === "conflict" || integrated === "failed" ? "Merge Task branch" : "",
+      );
       this.trace.end(finishing);
       this.recordSuccess({
         execution,
