@@ -497,7 +497,8 @@ export class EnvironmentService {
     );
   }
 
-  release(executionId: string, signal: AbortSignal): Promise<void> {
+  /** With `idleTimeoutMs`, a shared environment that goes idle stops after that, if sooner than its own limit. */
+  release(executionId: string, signal: AbortSignal, idleTimeoutMs?: number): Promise<void> {
     const allocation = this.stores.environments.getAllocation(executionId);
     if (!allocation)
       return Promise.reject(new EnvironmentError("not_found", "Allocation not found"));
@@ -538,6 +539,8 @@ export class EnvironmentService {
           }
           record.instance.state = "idle";
           record.idleSince = new Date(this.clock()).toISOString();
+          if (idleTimeoutMs !== undefined && idleTimeoutMs < record.idleTimeoutMs)
+            record.idleTimeoutMs = idleTimeoutMs;
           this.stores.uow.transaction(() => {
             this.save(record, lease);
             this.stores.environments.saveAllocation(current, lease, this.clock());

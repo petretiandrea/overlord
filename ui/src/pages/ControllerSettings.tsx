@@ -13,6 +13,7 @@ interface ExecutionSettings {
   enabled: boolean;
   maxConcurrent: number;
   runTimeoutMs: number;
+  resumableIdleMs: number;
   maxAttempts: number;
   allowNetworkEgress: boolean;
   maxFollowUps: number;
@@ -401,6 +402,7 @@ export function LimitsSettings() {
                   enabled: limits.enabled,
                   maxConcurrent: limits.maxConcurrent,
                   runTimeoutMs: limits.runTimeoutMs,
+                  resumableIdleMs: limits.resumableIdleMs,
                   maxAttempts: limits.maxAttempts,
                   allowNetworkEgress: limits.allowNetworkEgress,
                   maxFollowUps: limits.maxFollowUps,
@@ -435,6 +437,12 @@ export function LimitsSettings() {
           </label>
           {number("maxConcurrent", "Works at once", 1, 1)}
           {number("runTimeoutMs", "Minutes before an execution is stopped", 60000, 1)}
+          {number(
+            "resumableIdleMs",
+            "Minutes an environment stays up after a run that a new one can resume",
+            60000,
+            0,
+          )}
           {number("maxAttempts", "Attempts per execution", 1, 1)}
           {number("maxFollowUps", "Follow-ups on a pull request", 1, 0)}
           <label>

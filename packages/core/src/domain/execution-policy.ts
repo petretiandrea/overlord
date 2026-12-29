@@ -180,6 +180,12 @@ export interface ExecutionConfig {
   maxParallelTasks?: number;
   leaseMs: number;
   runTimeoutMs: number;
+  /**
+   * How long an environment stays up after a run whose runtime keeps its session on the workspace
+   * (ADR 0031): a new environment resumes it, so the old one only saves start-up time. Default 5 minutes;
+   * the Team's idle timeout still applies when it is shorter.
+   */
+  resumableIdleMs?: number;
   maxAttempts: number;
   retryBaseMs: number;
   contextMaxChars: number;
@@ -206,6 +212,7 @@ export const defaultExecutionConfig: Readonly<ExecutionConfig> = {
   maxConcurrent: 2,
   leaseMs: 30000,
   runTimeoutMs: 30 * 60000,
+  resumableIdleMs: 5 * 60000,
   maxAttempts: 3,
   retryBaseMs: 1000,
   contextMaxChars: 64000,

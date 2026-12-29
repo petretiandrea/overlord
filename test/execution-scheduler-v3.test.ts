@@ -1448,3 +1448,23 @@ test("a session kept on the workspace resumes in a new environment; one kept in 
     }
   }
 });
+
+test("after a run that a new environment can resume, the environment stays up only briefly", async () => {
+  for (const scope of ["workspace", "environment"] as const) {
+    const f = fixture("per_work", { resumableIdleMs: 120_000 });
+    f.runtime.resumeScope = scope;
+    try {
+      await step(f.scheduler);
+      const [environment] = f.repository.listEnvironments(f.work.id);
+      assert.equal(environment.instance.state, "idle");
+      // The Team's idle timeout (30 minutes by default) is kept when the session lives in the environment.
+      assert.equal(
+        environment.idleTimeoutMs,
+        scope === "workspace" ? 120_000 : defaultPolicySet.environmentLifecycle.idleTimeoutMs,
+      );
+    } finally {
+      await f.scheduler.close();
+      await f.resources.close();
+    }
+  }
+});

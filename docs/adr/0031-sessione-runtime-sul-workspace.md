@@ -35,8 +35,11 @@ not reach the workspace.
 
 ## Consequences
 
-- An environment can be stopped as soon as a run ends without losing the conversation; shorter environment lifetimes
-  become a policy choice, not a loss.
+- An environment can be stopped as soon as a run ends without losing the conversation. After a run whose runtime
+  resumes from the workspace, the environment stays up for `execution.resumableIdleMs` (default 5 minutes, a
+  setting) instead of the Team's idle timeout, when that is shorter: a quick follow-up still finds it warm, and a
+  Work waiting for its owner holds no CPU, memory or Pod. Runtimes that resume only in their environment keep the
+  Team's timeout.
 - The working directory must stay `/workspace`: Claude files a session under the path it was started in.
 - Transcripts are sensitive (they hold tool output). They share the Work's volume, so they are released with it
   (ADR 0025) and are readable by every agent of the same Work: isolation between agents of one Work is a folder,

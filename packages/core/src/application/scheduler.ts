@@ -1374,7 +1374,14 @@ export class ExecutionScheduler {
       await this.bounded(run.progressTail, signal);
       // The Task's environment still mounts the Work's workspace: merge its branch before releasing it.
       const integrated = execution.taskId ? await this.integrate(execution) : undefined;
-      await this.resources.release(execution.id, AbortSignal.timeout(120000));
+      // A session kept on the workspace resumes anywhere: the environment need not wait long for the next turn.
+      await this.resources.release(
+        execution.id,
+        AbortSignal.timeout(120000),
+        run.runtime?.capabilities().resumeScope === "workspace"
+          ? (this.config.resumableIdleMs ?? defaultExecutionConfig.resumableIdleMs)
+          : undefined,
+      );
       run.allocated = false;
       this.recordSuccess({
         execution,
