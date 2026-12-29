@@ -80,8 +80,22 @@ export function budgetExceeded(
     return `time (${budget.maxMinutes} min)`;
   return null;
 }
+/** Where an attempt's time went, in milliseconds; a phase the attempt did not reach is absent. */
+export interface ExecutionTimings {
+  /** From when it could start (created, or retried) until this attempt began. */
+  queuedMs?: number;
+  /** Getting an environment with the workspace mounted: a new one, or one kept from an earlier run. */
+  environmentMs?: number;
+  /** Everything else before the agent starts: instructions, Task worktree, skills, session check, context. */
+  prepareMs?: number;
+  /** The agent's run, with its runtime setup inside the environment. */
+  agentMs?: number;
+  /** After the agent: a Task's merge and releasing the environment. */
+  finishMs?: number;
+}
 export interface ScheduledExecution extends Execution {
   usage?: ExecutionUsage;
+  timings?: ExecutionTimings;
   createdAt: string;
   availableAt: number;
   finishedAt: string | null;

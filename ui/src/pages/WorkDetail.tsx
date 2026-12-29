@@ -30,6 +30,26 @@ const time = (value?: string | null) =>
         minute: "2-digit",
       })
     : "";
+const seconds = (ms: number) =>
+  ms < 60_000
+    ? `${Math.round(ms / 1000)}s`
+    : `${Math.floor(ms / 60_000)}m ${Math.round((ms % 60_000) / 1000)}s`;
+/** Where a turn's time went, for the phases it reached. */
+export function timingSummary(timings?: ScheduledExecution["timings"]): string {
+  if (!timings) return "";
+  return (
+    [
+      ["Queue", timings.queuedMs],
+      ["Environment", timings.environmentMs],
+      ["Preparation", timings.prepareMs],
+      ["Agent", timings.agentMs],
+      ["Finish", timings.finishMs],
+    ] as const
+  )
+    .filter(([, ms]) => ms !== undefined)
+    .map(([label, ms]) => `${label} ${seconds(ms!)}`)
+    .join(" · ");
+}
 const safeUrl = (value?: string) => {
   try {
     const url = new URL(value ?? "");
@@ -305,6 +325,9 @@ export function WorkDetailView({
                             <time>{time(execution.finishedAt ?? execution.createdAt)}</time>
                             <Badge value={execution.status} />
                           </header>
+                          {execution.timings && execution.status !== "running" && (
+                            <small className="helper">{timingSummary(execution.timings)}</small>
+                          )}
                           {execution.activity?.messages
                             .filter((message) => message.text !== execution.output)
                             .map((message) => (

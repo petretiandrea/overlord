@@ -113,3 +113,27 @@ test("every guided-setup toolchain produces a blueprint the configuration accept
       roles.reviewer.instructions.includes("Do not modify"),
   );
 });
+
+test("a turn shows where its time went, for the phases it reached", async () => {
+  const { timingSummary, workState } = await import("../ui/src/pages/WorkDetail.js");
+  assert.equal(
+    timingSummary({
+      queuedMs: 0,
+      environmentMs: 42_000,
+      prepareMs: 3_000,
+      agentMs: 250_000,
+      finishMs: 2_400,
+    }),
+    "Queue 0s · Environment 42s · Preparation 3s · Agent 4m 10s · Finish 2s",
+  );
+  assert.equal(timingSummary({ environmentMs: 61_000 }), "Environment 1m 1s");
+  assert.equal(timingSummary(undefined), "");
+  const asked = workState({
+    work: { status: "waiting", question: { text: "Which database?" } },
+    inputs: [],
+    executions: [{ id: "e", status: "succeeded", inputWatermark: 0 }],
+    outbox: [],
+  } as never);
+  assert.equal(asked.label, "Waiting for your reply");
+  assert.equal(asked.description, "Which database?");
+});
