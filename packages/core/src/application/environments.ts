@@ -227,7 +227,17 @@ export class EnvironmentService {
             "policy_denied",
             "Persistent scope is owned by another Work; cross-work reuse denied",
           );
-        const prior = this.stores.environments.getAllocation(executionId);
+        const found = this.stores.environments.getAllocation(executionId);
+        // A failed allocation of the same execution (no room on the backend) may be tried again from scratch.
+        if (
+          found?.status === "failed" &&
+          (found.workId !== workId || (found.taskId ?? "") !== (taskId ?? ""))
+        )
+          throw new EnvironmentError(
+            "conflict",
+            "Execution allocation is not active for this Work",
+          );
+        const prior = found?.status === "failed" ? null : found;
         if (prior) {
           if (
             prior.workId !== workId ||
@@ -487,7 +497,8 @@ export class EnvironmentService {
     );
   }
 
-  release(executionId: string, signal: AbortSignal): Promise<void> {
+  /** With `idleTimeoutMs`, a shared environment that goes idle stops after that, if sooner than its own limit. */
+  release(executionId: string, signal: AbortSignal, idleTimeoutMs?: number): Promise<void> {
     const allocation = this.stores.environments.getAllocation(executionId);
     if (!allocation)
       return Promise.reject(new EnvironmentError("not_found", "Allocation not found"));
@@ -528,6 +539,8 @@ export class EnvironmentService {
           }
           record.instance.state = "idle";
           record.idleSince = new Date(this.clock()).toISOString();
+          if (idleTimeoutMs !== undefined && idleTimeoutMs < record.idleTimeoutMs)
+            record.idleTimeoutMs = idleTimeoutMs;
           this.stores.uow.transaction(() => {
             this.save(record, lease);
             this.stores.environments.saveAllocation(current, lease, this.clock());

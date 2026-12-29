@@ -13,10 +13,10 @@ import {
 } from "@overlord/core/domain";
 import type { SqliteTaskRepository } from "@overlord/core/adapters/sqlite-tasks";
 import type { SqliteRequirementRepository } from "@overlord/core/adapters/sqlite-requirements";
-import type { LinearClient } from "@overlord/linear";
 import type { EnvironmentChecks } from "./checks.js";
 import { updateRequirementAndFlag } from "./requirement-update.js";
 import type { KnowledgeStore } from "./knowledge.js";
+import type { ProviderRegistry } from "./providers.js";
 
 export interface ExecutionTool {
   name: string;
@@ -95,7 +95,7 @@ const requirementTools: ExecutionTool[] = [
 const pullRequestTool: ExecutionTool = {
   name: "create_pull_request",
   description:
-    "Create or find PR for an attached, published checkout. Returns actual GitHub URL immediately. For Linear Work, also attaches PR to issue. Commit and git push the assigned branch first; Overlord verifies the push and that commits are by the App bot.",
+    "Create or find PR for an attached, published checkout. Returns actual GitHub URL immediately. When the Work comes from a tracker item, also links the PR to it. Commit and git push the assigned branch first; Overlord verifies the push and that commits are by the App bot.",
   inputSchema: schema({ checkoutId: string, title: string, body: string }, [
     "checkoutId",
     "title",
@@ -108,13 +108,23 @@ const noteTool: ExecutionTool = {
     "Save a durable, short fact about a repository for FUTURE Works (build/test commands, conventions, pitfalls). Not for task status. Notes are shown to later agents as unverified hints. Never include secrets.",
   inputSchema: schema({ note: string, repository: string }, ["note"]),
 };
+const askTool: ExecutionTool = {
+  name: "ask_owner",
+  description:
+    "Ask the person who owns this Work a question only they can answer (a choice, a missing fact, an access you lack), instead of guessing. Ask it, then end your turn: their reply starts the next one, in the same session. A later call replaces the question. options: up to 5 short answers the tracker may show as buttons.",
+  inputSchema: schema(
+    { question: string, options: { type: "array", items: string, maxItems: 5 } },
+    ["question"],
+  ),
+};
 const verificationTool: ExecutionTool = {
   name: "run_verification",
   description:
     "Run the administrator-configured checks (tests, lint, build) for an attached checkout. Overlord executes them and records authoritative results with the commit SHA; this is not self-reported. Commit first. When verification is required, PRs are denied unless every check passed on the current commit.",
   inputSchema: schema({ checkoutId: string }, ["checkoutId"]),
 };
-type IssueClient = Pick<LinearClient, "getIssue">;
+/** The item the Work comes from, or null when there is none to link (`ProviderRegistry.sourceLink`). */
+type SourceResolver = (work: Work) => ReturnType<ProviderRegistry["sourceLink"]>;
 
 export interface WorkToolStores {
   uow: UnitOfWork;
@@ -128,7 +138,7 @@ export class WorkTools {
     private readonly stores: WorkToolStores,
     private readonly resources: EnvironmentService,
     private readonly scheduler: () => ExecutionScheduler,
-    private readonly linear: (work: Work) => Promise<IssueClient>,
+    private readonly source: SourceResolver,
     private readonly checks?: EnvironmentChecks,
     /** Why publishing (push, PR, GitHub credentials) may not happen for this Work now (`publish` step), or null. */
     private readonly publishBlocked?: (work: Work, repository?: string) => string | null,
@@ -158,15 +168,9 @@ export class WorkTools {
       ...(this.plans ? [editPlanTool] : []),
       ...(this.requirements ? requirementTools : []),
       ...(this.knowledge ? [noteTool] : []),
+      askTool,
       pullRequestTool,
     ];
-  }
-  private isLinearIssue(work: Work) {
-    return (
-      work.resource.provider === "linear" &&
-      work.resource.type === "issue" &&
-      work.integrationId.startsWith("linear:")
-    );
   }
   private work(id: string) {
     const execution = this.stores.executions.getExecution(id);
@@ -276,6 +280,27 @@ export class WorkTools {
         throw error;
       }
     }
+    if (name === "ask_owner") {
+      const text = field("question", true, 2000)!.trim();
+      const options = args.options ?? [];
+      if (
+        !Array.isArray(options) ||
+        options.length > 5 ||
+        options.some((item) => typeof item !== "string" || !item.trim() || item.length > 80)
+      )
+        throw new Error("Invalid options");
+      return this.stores.uow.transaction(() => {
+        const fresh = this.work(executionId);
+        fresh.question = {
+          text,
+          options: (options as string[]).map((item) => item.trim()),
+          executionId,
+          askedAt: new Date().toISOString(),
+        };
+        this.stores.works.saveWorkState(fresh);
+        return { asked: true, next: "End your turn now; the owner's reply starts the next one." };
+      });
+    }
     if (name === "remember_note") {
       const note = field("note", true, 1500);
       const repository = field("repository", false, 200)?.trim() || null;
@@ -352,9 +377,7 @@ export class WorkTools {
       await this.checks?.assertVerified(executionId, checkout, signal);
       const title = field("title", true, 256)!,
         body = field("body", true, 30000)!;
-      const issue = this.isLinearIssue(work)
-        ? await (await this.linear(work)).getIssue(work.resource.id)
-        : null;
+      const source = await this.source(work);
       signal.throwIfAborted();
       this.work(executionId);
       const receipt = await this.scheduler().performAction(
@@ -369,10 +392,10 @@ export class WorkTools {
             head: checkout.branch,
             base: checkout.ref,
             title:
-              issue && !title.includes(issue.identifier) ? issue.identifier + ": " + title : title,
+              source && !title.includes(source.reference) ? source.reference + ": " + title : title,
             body:
               body +
-              (issue ? "\n\nRelated issue: [" + issue.identifier + "](" + issue.url + ")" : ""),
+              (source ? "\n\nRelated issue: [" + source.reference + "](" + source.url + ")" : ""),
           },
         },
         signal,
@@ -394,24 +417,27 @@ export class WorkTools {
             ];
           this.stores.works.saveWorkState(fresh);
         });
-      if (issue) {
+      if (source) {
         try {
           await perform(
             "resource.link",
-            { url: receipt.url, title: issue.identifier + " · Pull request" },
-            "linear-link:" + hash(receipt.url),
+            { url: receipt.url, title: source.reference + " · Pull request" },
+            // Part of the delivery key: it must not change for a released provider.
+            work.resource.provider + "-link:" + hash(receipt.url),
           );
         } catch (error) {
           throw new Error(
             "PR created: " +
               receipt.url +
-              ". Linear link failed: " +
+              ". " +
+              source.provider +
+              " link failed: " +
               (error instanceof Error ? error.message : "unknown error") +
               ". Retry same create_pull_request arguments to complete link.",
           );
         }
       }
-      return { ...receipt, linkedToLinear: !!issue };
+      return { ...receipt, linkedToSource: !!source };
     }
     throw new Error("Unknown tool");
   }

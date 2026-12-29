@@ -38,9 +38,17 @@ export function skillIndex(skills: readonly AgentSkill[] = [], dir: string): str
   );
 }
 
+/** A provider's MCP server relayed by the controller, reached with the execution token. */
+export interface AgentMcpServer {
+  name: string;
+  url: string;
+  /** Trusted instructions for the agent. */
+  instructions: string;
+}
+
 export interface AgentToolInfo {
   githubCredentialsUrl?: string;
-  linearUrl?: string;
+  mcpServers?: readonly AgentMcpServer[];
   /** Names of Overlord MCP tools exposed for this execution; sections appear only for what exists. */
   toolNames?: readonly string[];
 }
@@ -67,13 +75,14 @@ export function trustedAgentContext(request: AgentRunRequest, tools?: AgentToolI
     );
   else
     sections.push(
-      "GitHub: commit with Git, then call create_pull_request when a PR is requested; it returns the confirmed URL and attaches it to the current Linear issue.",
+      "GitHub: commit with Git, then call create_pull_request when a PR is requested; it returns the confirmed URL and links it to the item the Work comes from.",
     );
-  sections.push(
-    tools?.linearUrl
-      ? "Linear: the official Linear MCP is already authenticated through the Overlord App for the source organization. Start by reading the source issue and its comments, resolve team/project from real provider data, inspect whether a write already succeeded before repeating it, and report the exact error if a tool fails. Attach confirmed PR URLs to the issue."
-      : "No Linear MCP is configured for this execution. Report a missing capability if asked; do not claim access.",
-  );
+  if (tools?.mcpServers?.length)
+    sections.push(...tools.mcpServers.map((server) => server.instructions));
+  else
+    sections.push(
+      "No external service MCP is configured for this execution. Report a missing capability if asked; do not claim access.",
+    );
   if (browserMcpServer(request))
     sections.push(
       "Browser: a headless browser is available through the playwright MCP server; start the app in the checkout first to verify UI changes. Screenshots go under " +
@@ -90,6 +99,10 @@ export function trustedAgentContext(request: AgentRunRequest, tools?: AgentToolI
   governance.push(
     "Use record_verification only for checks you actually ran, with the command and evidence; mark not_run otherwise. Never invent tests or progress. Ask for clarification only when requirements or scope are unclear, and return concrete results with confirmed links.",
   );
+  if (has("ask_owner"))
+    governance.push(
+      "When only the owner can decide or provide something, call ask_owner with the question (and short options when there are a few answers), then end your turn instead of guessing or waiting; do not poll for a reply.",
+    );
   sections.push(governance.join(" "));
   return sections.join("\n\n") + "\n\n";
 }

@@ -1,4 +1,4 @@
-# 0031 Every external write passes one policy
+# 0035 Every external write passes one policy
 
 **Context.** Agent actions went through the outbox and `ApprovalPolicy`, but approval reminders, status
 updates on a tracker's conversation and intake acknowledgements called the provider directly.

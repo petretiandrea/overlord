@@ -111,7 +111,7 @@ The OAuth outbox uses a ledger: an uncertain write is not automatically duplicat
 The runtime receives an MCP endpoint `/execution-tools` with a temporary token limited to the active execution.
 Tools: `list_repositories`, `list_checkouts`, `checkout_repository`; publication is native `git push`, verified by `create_pull_request`.
 The agent also receives `create_pull_request`. For Linear Work, the official `linear` MCP server
-is linked automatically through the `/execution-linear` proxy, with a temporary token
+is linked automatically through the `/execution-mcp/linear` proxy, with a temporary token
 revoked at the end of the execution. Overlord authenticates requests to `https://mcp.linear.app/mcp`
 with the App's OAuth token for the source organization, renewing it when necessary.
 No additional personal login; App credentials stay on the server.

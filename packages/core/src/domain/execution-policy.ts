@@ -80,8 +80,22 @@ export function budgetExceeded(
     return `time (${budget.maxMinutes} min)`;
   return null;
 }
+/** Where an attempt's time went, in milliseconds; a phase the attempt did not reach is absent. */
+export interface ExecutionTimings {
+  /** From when it could start (created, or retried) until this attempt began. */
+  queuedMs?: number;
+  /** Getting an environment with the workspace mounted: a new one, or one kept from an earlier run. */
+  environmentMs?: number;
+  /** Everything else before the agent starts: instructions, Task worktree, skills, session check, context. */
+  prepareMs?: number;
+  /** The agent's run, with its runtime setup inside the environment. */
+  agentMs?: number;
+  /** After the agent: a Task's merge and releasing the environment. */
+  finishMs?: number;
+}
 export interface ScheduledExecution extends Execution {
   usage?: ExecutionUsage;
+  timings?: ExecutionTimings;
   createdAt: string;
   availableAt: number;
   finishedAt: string | null;
@@ -180,6 +194,17 @@ export interface ExecutionConfig {
   maxParallelTasks?: number;
   leaseMs: number;
   runTimeoutMs: number;
+  /**
+   * How long an environment stays up after a run whose runtime keeps its session on the workspace
+   * (ADR 0031): a new environment resumes it, so the old one only saves start-up time. Default 5 minutes;
+   * the Team's idle timeout still applies when it is shorter.
+   */
+  resumableIdleMs?: number;
+  /**
+   * A Work left `waiting` this long, with no input and nothing running, is completed, so retention can free its
+   * workspace (ADR 0025). New input in the same conversation reopens it. 0 never closes. Default 7 days.
+   */
+  closeWaitingAfterMs?: number;
   maxAttempts: number;
   retryBaseMs: number;
   contextMaxChars: number;
@@ -196,7 +221,8 @@ export interface ExecutionConfig {
   budget?: WorkBudget;
   /** Agent token permissions (default contents+pull_requests write), with per-repository overrides. */
   github?: { permissions: GitHubPermissionSet; repositories?: Record<string, GitHubPermissionSet> };
-  channels?: { github?: ChannelConfig; slack?: ChannelConfig };
+  /** Entry channels by provider id. */
+  channels?: Record<string, ChannelConfig>;
   /** Generic signed webhook sources (any service that signs with HMAC-SHA256). */
   webhooks?: WebhookSourceConfig[];
   /** Recurring Work (cron, UTC). A tick missed while the controller is down is not replayed. */
@@ -206,6 +232,8 @@ export const defaultExecutionConfig: Readonly<ExecutionConfig> = {
   maxConcurrent: 2,
   leaseMs: 30000,
   runTimeoutMs: 30 * 60000,
+  resumableIdleMs: 5 * 60000,
+  closeWaitingAfterMs: 7 * 24 * 60 * 60000,
   maxAttempts: 3,
   retryBaseMs: 1000,
   contextMaxChars: 64000,

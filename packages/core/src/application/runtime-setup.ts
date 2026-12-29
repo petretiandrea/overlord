@@ -1,3 +1,4 @@
+import type { AgentMcpServer } from "./agent-context.js";
 /** What every agent runtime does inside an environment before and after its own protocol. */
 import {
   EnvironmentError,
@@ -17,7 +18,7 @@ export type RuntimeCommand = (
 
 export interface RuntimeTools {
   url: string;
-  linearUrl?: string;
+  mcpServers?: readonly AgentMcpServer[];
   githubCredentialsUrl?: string;
   toolNames?: readonly string[];
   token: string;
@@ -72,8 +73,10 @@ export function sessionEnvironment(home: string, session: RuntimeSession): Recor
 }
 
 /**
- * Writes the runtime's private files; input is {home, skills, script, mcp?}. Runs inside the environment.
+ * Writes the runtime's private files; input is {home, skills, script, mcp?, links?}. Runs inside the environment.
  * The MCP config is a private file, so a bearer token never appears in argv.
+ * Each link makes `path` a symlink to the directory `target` (created if missing), moving in what a
+ * previous run left at `path`: a runtime keeps its session files on the workspace through it.
  */
 export const prepareRuntimeScript = String.raw`
 const fs=require('node:fs'),path=require('node:path');let d='';
@@ -81,6 +84,15 @@ process.stdin.on('data',x=>d+=x);
 process.stdin.on('end',()=>{
   const p=JSON.parse(d);
   for(const dir of [p.home,process.env.HOME])fs.mkdirSync(dir,{recursive:true,mode:448});
+  for(const l of p.links||[]){
+    fs.mkdirSync(l.target,{recursive:true,mode:448});
+    let s=null;try{s=fs.lstatSync(l.path)}catch{}
+    if(s&&s.isSymbolicLink()&&fs.readlinkSync(l.path)===l.target)continue;
+    if(s&&s.isDirectory()){fs.cpSync(l.path,l.target,{recursive:true,force:false,errorOnExist:false});fs.rmSync(l.path,{recursive:true,force:true});}
+    else if(s)fs.rmSync(l.path,{force:true});
+    fs.mkdirSync(path.dirname(l.path),{recursive:true,mode:448});
+    fs.symlinkSync(l.target,l.path);
+  }
   if(p.mcp)fs.writeFileSync(p.home+'/overlord-mcp.json',JSON.stringify({mcpServers:p.mcp}),{mode:384});
   for(const f of p.skills||[]){const t=path.join(p.home,'skills',f.path);fs.mkdirSync(path.dirname(t),{recursive:true,mode:448});fs.writeFileSync(t,f.content,{mode:384});}
   if(p.script){

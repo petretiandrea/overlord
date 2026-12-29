@@ -13,6 +13,8 @@ interface ExecutionSettings {
   enabled: boolean;
   maxConcurrent: number;
   runTimeoutMs: number;
+  resumableIdleMs: number;
+  closeWaitingAfterMs: number;
   maxAttempts: number;
   allowNetworkEgress: boolean;
   maxFollowUps: number;
@@ -27,11 +29,13 @@ interface SettingsView {
     execution: ExecutionSettings;
     environmentManagement: { enabled: boolean };
     workspaceRetention: { enabled: boolean; archiveAfterMs: number; releaseAfterMs: number };
-    backends: { docker: { enabled: boolean }; kubernetes: { enabled: boolean } };
+    backends: Record<string, { enabled: boolean }>;
     sshBackends: unknown[];
     outboundIntegrations: unknown[];
   };
   pendingRestart: string[];
+  /** The backends the `backends` section switches on and off. */
+  backends: { id: string; label: string }[];
 }
 interface AuditEntry {
   id: number;
@@ -345,10 +349,7 @@ export function LimitsSettings() {
     releaseAfterMs: 604800000,
   });
   const [management, setManagement] = useState(false);
-  const [backends, setBackends] = useState({
-    docker: { enabled: true },
-    kubernetes: { enabled: true },
-  });
+  const [backends, setBackends] = useState<Record<string, { enabled: boolean }>>({});
   const [ssh, setSsh] = useState("[]");
   const [outbound, setOutbound] = useState("[]");
   const [problem, setProblem] = useState("");
@@ -401,6 +402,8 @@ export function LimitsSettings() {
                   enabled: limits.enabled,
                   maxConcurrent: limits.maxConcurrent,
                   runTimeoutMs: limits.runTimeoutMs,
+                  resumableIdleMs: limits.resumableIdleMs,
+                  closeWaitingAfterMs: limits.closeWaitingAfterMs,
                   maxAttempts: limits.maxAttempts,
                   allowNetworkEgress: limits.allowNetworkEgress,
                   maxFollowUps: limits.maxFollowUps,
@@ -435,6 +438,18 @@ export function LimitsSettings() {
           </label>
           {number("maxConcurrent", "Works at once", 1, 1)}
           {number("runTimeoutMs", "Minutes before an execution is stopped", 60000, 1)}
+          {number(
+            "resumableIdleMs",
+            "Minutes an environment stays up after a run that a new one can resume",
+            60000,
+            0,
+          )}
+          {number(
+            "closeWaitingAfterMs",
+            "Days a waiting Work stays open with no reply (0: never closed)",
+            86_400_000,
+            0,
+          )}
           {number("maxAttempts", "Attempts per execution", 1, 1)}
           {number("maxFollowUps", "Follow-ups on a pull request", 1, 0)}
           <label>
@@ -479,26 +494,18 @@ export function LimitsSettings() {
           />
           <span>Manage environments (required to run Works)</span>
         </label>
-        <label className="checkbox-row">
-          <input
-            type="checkbox"
-            checked={backends.docker.enabled}
-            onChange={(event) =>
-              setBackends({ ...backends, docker: { enabled: event.target.checked } })
-            }
-          />
-          <span>Use Docker on this machine (switch off when the controller has no Docker)</span>
-        </label>
-        <label className="checkbox-row">
-          <input
-            type="checkbox"
-            checked={backends.kubernetes.enabled}
-            onChange={(event) =>
-              setBackends({ ...backends, kubernetes: { enabled: event.target.checked } })
-            }
-          />
-          <span>Use Kubernetes (needs kubernetes.json in the data folder)</span>
-        </label>
+        {view.backends.map((backend) => (
+          <label className="checkbox-row" key={backend.id}>
+            <input
+              type="checkbox"
+              checked={backends[backend.id]?.enabled !== false}
+              onChange={(event) =>
+                setBackends({ ...backends, [backend.id]: { enabled: event.target.checked } })
+              }
+            />
+            <span>{backend.label}</span>
+          </label>
+        ))}
         <label className="checkbox-row">
           <input
             type="checkbox"

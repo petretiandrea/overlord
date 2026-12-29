@@ -9,7 +9,7 @@ import type { WorkRepositories } from "@overlord/core/application";
 import type { Work } from "@overlord/core/domain";
 import type { WorkTools } from "./work-tools.js";
 import type { EnvironmentChecks } from "./checks.js";
-import { relayLinearMcp, type LinearMcpBridge } from "./linear-mcp.js";
+import { relayMcp, type McpResolver } from "./provider-mcp.js";
 
 /** Execution-scoped MCP endpoint. Administrative API token never enters compute. */
 export function repositoryTools(
@@ -21,7 +21,7 @@ export function repositoryTools(
   repositories: WorkRepositories,
   url: () => string,
   actions?: Pick<WorkTools, "list" | "call">,
-  linear?: LinearMcpBridge,
+  mcp?: McpResolver,
   github?: {
     available(): boolean;
     issue(
@@ -36,7 +36,7 @@ export function repositoryTools(
     {
       executionId: string;
       controller: AbortController;
-      linearSession: { id?: string };
+      mcpSession: { id?: string };
       revokers: (() => Promise<void>)[];
     }
   >();
@@ -47,15 +47,26 @@ export function repositoryTools(
     const grant: {
       executionId: string;
       controller: AbortController;
-      linearSession: { id?: string };
+      mcpSession: { id?: string };
       revokers: (() => Promise<void>)[];
-    } = { executionId, controller, linearSession: {}, revokers: [] };
+    } = { executionId, controller, mcpSession: {}, revokers: [] };
     tokens.set(token, grant);
     const execution = stores.executions.getExecution(executionId);
     const work = execution && stores.works.getWork(execution.workId);
+    const server = work && mcp?.(work);
     return {
       url: endpoint,
-      ...(work && linear?.available(work) ? { linearUrl: url() + "/execution-linear" } : {}),
+      ...(server
+        ? {
+            mcpServers: [
+              {
+                name: server.name,
+                url: url() + "/execution-mcp/" + server.name,
+                instructions: server.instructions,
+              },
+            ],
+          }
+        : {}),
       ...(github?.available()
         ? { githubCredentialsUrl: url() + "/execution-github-credentials" }
         : {}),
@@ -159,7 +170,7 @@ export function repositoryTools(
       }
     },
   );
-  executionRouter.all("/execution-linear", express.json({ limit: "1mb" }), async (req, res) => {
+  executionRouter.all("/execution-mcp/:name", express.json({ limit: "1mb" }), async (req, res) => {
     const token = req.headers.authorization?.replace(/^Bearer /i, "") ?? "";
     const grant = tokens.get(token);
     const execution = grant && stores.executions.getExecution(grant.executionId);
@@ -176,8 +187,9 @@ export function repositoryTools(
       res.status(401).json({ error: "Execution tool authorization expired" });
       return;
     }
-    if (!linear?.available(work)) {
-      res.status(403).json({ error: "Linear MCP unavailable for this Work integration" });
+    const server = mcp?.(work);
+    if (!server || server.name !== req.params.name) {
+      res.status(403).json({ error: "MCP server unavailable for this Work integration" });
       return;
     }
     if (!["POST", "GET", "DELETE"].includes(req.method)) {
@@ -194,13 +206,14 @@ export function repositoryTools(
       AbortSignal.timeout(120000),
     ]);
     try {
-      await relayLinearMcp(linear, work, grant.linearSession, req, res, signal);
+      await relayMcp(server, grant.mcpSession, req, res, signal);
     } catch {
       if (res.headersSent) res.destroy();
       else
         res.status(502).json({
           error:
-            "Linear MCP unavailable; check App installation and provider. Inspect provider before retrying writes.",
+            server.label +
+            " MCP unavailable; check App installation and provider. Inspect provider before retrying writes.",
         });
     }
   });

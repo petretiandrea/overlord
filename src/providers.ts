@@ -5,10 +5,57 @@ import type { SqliteTaskRepository } from "@overlord/core/adapters/sqlite-tasks"
 import type { ApprovalRequest } from "./approval-commands.js";
 import type { Ingest } from "./channel-events.js";
 import type { HttpExtension } from "./server.js";
+import express from "express";
+import { z } from "zod";
 import type { UnifiedWorkService } from "./unified-work.js";
 import type { OrchestrationSettings } from "./orchestration-config.js";
 
 export type OutboundIntegrations = OrchestrationSettings["outboundIntegrations"];
+export type OutboundIntegration = OutboundIntegrations[number];
+
+/** How the console presents a provider. Data only: it is served as is by `GET /providers`. */
+export interface ProviderDescriptor {
+  name: string;
+  /** Tag around the user's own words in an input that also carries context read from the service. */
+  requestTag?: string;
+  /** Present when the provider is an entry channel, configured in `execution.channels.<id>`. */
+  channel?: {
+    title: string;
+    /** What the ids in `allowedUsers` are, e.g. "Allowed Slack user IDs". */
+    usersLabel: string;
+    /** Where the reply lands, e.g. "thread". */
+    replyWhere: string;
+    /** The integration as an Intake rule offers it. */
+    ruleLabel: string;
+    /** True when `allowedRepositories` applies. */
+    repositories?: boolean;
+  };
+  /** Teams and projects an Intake rule can match, for integrations `<id>` and `<id>:<organization>`. */
+  intakeChoicesPath?: string;
+}
+
+/** The item a Work comes from, to reference it in what the Work publishes. */
+export interface SourceLink {
+  reference: string;
+  url: string;
+}
+
+/** An MCP server relayed to the agent. Its credentials stay in the controller. */
+export interface ProviderMcp {
+  /** Trusted instructions given to the agent when the server is connected. */
+  instructions: string;
+  available(work: Work): boolean;
+  forward(work: Work, init: RequestInit): Promise<Response>;
+}
+
+/** What a provider gives the Works that come from it. */
+export interface WorkIntegration {
+  owns(work: Work): boolean;
+  /** Credential the policy must allow before anything is written back to the service. */
+  writeCredential?: string;
+  mcp?: ProviderMcp;
+  sourceLink?(work: Work): Promise<SourceLink | null>;
+}
 
 /**
  * What the controller offers to a provider. Everything is lazy: a provider is built before the
@@ -51,11 +98,19 @@ export interface ProviderHost {
 
 /**
  * One external system. A provider may offer any of: inbound events (webhooks, OAuth), outbound
- * publishers (comments, PRs). The core never names a provider: registering one is the only
- * place that knows it exists.
+ * publishers (comments, PRs), what its Works can use (tools over MCP, a source link), a config
+ * schema and a console descriptor. Core and work tools never name a provider (ADR 0033).
  */
 export interface Provider {
   readonly id: string;
+  readonly descriptor?: ProviderDescriptor;
+  /** Schemas of the settings this provider owns. */
+  readonly config?: {
+    /** An `outboundIntegrations` entry of this provider, `id` and `provider` included. */
+    outbound?: z.ZodType<OutboundIntegration>;
+  };
+  /** Asked at every use, so it follows the policy in force. */
+  work?(host: ProviderHost): WorkIntegration;
   /** Outbound side: register publishers (synchronously, before the scheduler starts). */
   publishers?(host: ProviderHost): void | Promise<void>;
   /** Publishers of the configured `outboundIntegrations` this provider serves, by integration id. */
@@ -82,6 +137,9 @@ export class ProviderRegistry {
   /** Configured publishers now registered, each with the one it took the place of. */
   private readonly configured = new Map<string, ExternalActionPublisher | undefined>();
   register(provider: Provider): this {
+    // The id names the provider's MCP server in the agent's configuration.
+    if (!/^[a-z][a-z0-9_-]*$/.test(provider.id) || provider.id === "playwright")
+      throw new Error(`Invalid provider id ${provider.id}`);
     if (this.providers.has(provider.id))
       throw new Error(`Provider ${provider.id} already registered`);
     this.providers.set(provider.id, provider);
@@ -89,6 +147,59 @@ export class ProviderRegistry {
   }
   ids(): string[] {
     return [...this.providers.keys()];
+  }
+  descriptors(): (ProviderDescriptor & { id: string })[] {
+    return [...this.providers.values()].flatMap(({ id, descriptor }) =>
+      descriptor ? [{ id, ...descriptor }] : [],
+    );
+  }
+  /** What the provider the Work comes from gives it, if any. */
+  private integration(host: ProviderHost, work: Work) {
+    for (const provider of this.providers.values()) {
+      const found = provider.work?.(host);
+      if (found?.owns(work))
+        return { id: provider.id, name: provider.descriptor?.name ?? provider.id, found };
+    }
+    return undefined;
+  }
+  /** The MCP server the Work's agent may use now. */
+  mcp(host: ProviderHost, work: Work) {
+    const owner = this.integration(host, work);
+    const mcp = owner?.found.mcp;
+    if (!owner || !mcp?.available(work)) return undefined;
+    return {
+      name: owner.id,
+      label: owner.name,
+      instructions: mcp.instructions,
+      forward: (init: RequestInit) => mcp.forward(work, init),
+    };
+  }
+  async sourceLink(host: ProviderHost, work: Work) {
+    const owner = this.integration(host, work);
+    const link = await owner?.found.sourceLink?.(work);
+    return link ? { ...link, provider: owner!.name } : null;
+  }
+  mayWriteBack(host: ProviderHost, work: Work): boolean {
+    const credential = this.integration(host, work)?.found.writeCredential;
+    return !credential || host.execution().allowedCredentials.includes(credential);
+  }
+  /** Refuses settings no registered provider accepts: on every save and at startup. */
+  checkSettings(settings: OrchestrationSettings): void {
+    const issues: z.core.$ZodIssue[] = [];
+    const invalid = (path: PropertyKey[], message: string) =>
+      issues.push({ code: "custom", path, message, input: undefined });
+    settings.outboundIntegrations.forEach((entry, index) => {
+      const path = ["outboundIntegrations", index];
+      const schema = this.providers.get(entry.provider)?.config?.outbound;
+      if (!schema) invalid(path, `No outbound provider "${entry.provider}"`);
+      else
+        for (const issue of schema.safeParse(entry).error?.issues ?? [])
+          invalid([...path, ...issue.path], issue.message);
+    });
+    for (const id of Object.keys(settings.execution.channels ?? {}))
+      if (!this.providers.get(id)?.descriptor?.channel)
+        invalid(["execution", "channels", id], `No channel "${id}"`);
+    if (issues.length) throw new z.ZodError(issues);
   }
   async registerPublishers(host: ProviderHost): Promise<void> {
     for (const provider of this.providers.values()) await provider.publishers?.(host);
@@ -100,7 +211,10 @@ export class ProviderRegistry {
       else host.publishers.delete(id);
     this.configured.clear();
     for (const provider of this.providers.values())
-      for (const [id, publisher] of provider.outbound?.(host, integrations) ?? []) {
+      for (const [id, publisher] of provider.outbound?.(
+        host,
+        integrations.filter((entry) => entry.provider === provider.id),
+      ) ?? []) {
         this.configured.set(id, host.publishers.get(id));
         host.publishers.set(id, publisher);
       }
@@ -121,4 +235,11 @@ export class ProviderRegistry {
     }
     return extensions;
   }
+}
+
+/** The registered providers as the console presents them. */
+export function providersHttp(registry: ProviderRegistry) {
+  const protectedRouter = express.Router();
+  protectedRouter.get("/providers", (_req, res) => res.json({ providers: registry.descriptors() }));
+  return { protectedRouter, close: async () => {} };
 }

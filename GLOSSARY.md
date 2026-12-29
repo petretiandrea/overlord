@@ -94,6 +94,14 @@ _Avoid_: binding, route
 A conversation on the tracker side that continues the same Work; a new one reopens a completed or cancelled Work.
 _Avoid_: run
 
+**Owner question**:
+What the agent asks the owner of a Work at the end of a turn, when only they can decide or provide something; the Work waits for the reply, and the next input answers it.
+_Avoid_: suspension, interrupt
+
+**Runtime session**:
+The agent runtime's own conversation for one Overlord session (a Work's or a Task's), resumed natively in later executions; it is kept on the Workspace, so any environment of the Work can continue it.
+_Avoid_: agent session (that is the tracker's conversation), checkpoint
+
 **Workspace**:
 The file space of a Work, holding zero or more repository checkouts, distinct from the temporary environment that runs the agent.
 _Avoid_: sandbox, checkout (a checkout is one repository inside it)

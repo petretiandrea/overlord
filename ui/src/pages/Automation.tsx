@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { WebhookFilter, WebhookSourceConfig, ScheduleConfig } from "@overlord/core/domain";
 import type { ChannelConfig, ReplyConfig } from "@overlord/core/domain";
 import { api } from "../api";
+import { useProviders, type Provider } from "../providers";
 import { Badge, Empty, Notice, PageHeader, Panel } from "../components";
 
 interface ProviderStatus {
@@ -14,7 +15,7 @@ interface ProviderStatus {
 }
 interface Automation {
   revision: number;
-  channels: { github?: ChannelConfig; slack?: ChannelConfig };
+  channels: Record<string, ChannelConfig>;
   webhooks: WebhookSourceConfig[];
   schedules: ScheduleConfig[];
   providers: ProviderStatus[];
@@ -642,12 +643,20 @@ function Channels({
   onSave: (channels: Automation["channels"]) => Promise<void>;
 }) {
   const [state, setState] = useState(channels);
-  const set = (name: "github" | "slack", channel: ChannelConfig | undefined) =>
-    setState({ ...state, [name]: channel });
-  const block = (name: "github" | "slack", title: string, users: string) => {
+  const providers = useProviders();
+  const set = (name: string, channel: ChannelConfig | undefined) => {
+    const next = { ...state };
+    if (channel) next[name] = channel;
+    else delete next[name];
+    setState(next);
+  };
+  const block = (
+    name: string,
+    { title, usersLabel, replyWhere, repositories }: NonNullable<Provider["channel"]>,
+  ) => {
     const channel = state[name];
     return (
-      <Panel title={title}>
+      <Panel key={name} title={title}>
         <label>
           <input
             type="checkbox"
@@ -659,13 +668,13 @@ function Channels({
         {channel && (
           <div className="form-grid">
             <label>
-              {users} (one per line; empty = nobody can start Works)
+              {usersLabel} (one per line; empty = nobody can start Works)
               <textarea
                 value={channel.allowedUsers.join("\n")}
                 onChange={(e) => set(name, { ...channel, allowedUsers: lines(e.target.value) })}
               />
             </label>
-            {name === "github" && (
+            {repositories && (
               <label>
                 Allowed repositories (one per line, empty = all)
                 <textarea
@@ -687,8 +696,7 @@ function Channels({
                 checked={channel.reply !== false}
                 onChange={(e) => set(name, { ...channel, reply: e.target.checked })}
               />{" "}
-              Reply where the request started (
-              {name === "slack" ? "thread" : "comment on the issue"})
+              Reply where the request started ({replyWhere})
             </label>
           </div>
         )}
@@ -697,8 +705,7 @@ function Channels({
   };
   return (
     <>
-      {block("slack", "Slack (bot mention)", "Allowed Slack user IDs")}
-      {block("github", "GitHub (/overlord comment or overlord label)", "Allowed GitHub logins")}
+      {providers.map(({ id, channel }) => channel && block(id, channel))}
       <button
         className="button button-primary"
         disabled={busy}

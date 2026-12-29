@@ -6,6 +6,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { EnvironmentService, IngestEvent } from "@overlord/core/application";
+import { CapacityUnavailable } from "@overlord/core/domain";
 import { config, event } from "./fixtures/orchestration.js";
 import { FakeBackend, FakeWorkspaces } from "./fixtures/environments.js";
 
@@ -251,6 +252,40 @@ test("an environment can hold one active allocation per Task of a Work", async (
           Date.now(),
         ),
       /ownership mismatch/,
+    );
+  } finally {
+    await service.close();
+    repository.close();
+  }
+});
+
+test("an execution refused for lack of room allocates again under the same ID", async () => {
+  const repository = openStores(":memory:");
+  const backend = new FakeBackend();
+  const provision = backend.provision.bind(backend);
+  let full = true;
+  backend.provision = async (spec, signal) => {
+    if (full) throw new CapacityUnavailable("quota is full");
+    return provision(spec, signal);
+  };
+  const service = new EnvironmentService(
+    repository,
+    new Map([["compute-x", backend]]),
+    new FakeWorkspaces(),
+    randomUUID,
+    (input) => input,
+  );
+  try {
+    const workId = new IngestEvent(repository, config(), randomUUID).execute(event()).record
+      .workId!;
+    await assert.rejects(service.allocate(workId, "exec-1", AbortSignal.timeout(5000)), /quota/);
+    assert.equal(repository.environments.getAllocation("exec-1")?.status, "failed");
+    full = false;
+    const again = await service.allocate(workId, "exec-1", AbortSignal.timeout(5000));
+    assert.equal(again.allocation.status, "active");
+    assert.equal(
+      repository.environments.getAllocation("exec-1")?.environmentId,
+      again.environment.id,
     );
   } finally {
     await service.close();

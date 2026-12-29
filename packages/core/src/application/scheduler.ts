@@ -1,5 +1,6 @@
 import {
   OPEN_WORK_STATUSES,
+  ATTENTION_WORK_STATUSES,
   isClosedWork,
   isOpenWork,
   needsAttention,
@@ -26,6 +27,7 @@ import {
   type OutboxRecord,
   type PostExecutionPolicy,
   type RetryPolicy,
+  type ExecutionTimings,
   type ScheduledExecution,
   type SessionContinuityPolicy,
 } from "../domain/execution-policy.js";
@@ -152,6 +154,7 @@ interface ExecutionRun {
   progressTail: Promise<void>;
   settle: "done" | "failed" | null;
   stopped: boolean;
+  timings: ExecutionTimings;
 }
 
 export class ExecutionScheduler {
@@ -401,6 +404,58 @@ export class ExecutionScheduler {
   closeWork(workId: string) {
     stopWork(this.stores, workId, "completed");
   }
+  /** Completes the Work now, or once its running execution and pending deliveries are over (`tick`). */
+  requestClose(workId: string) {
+    this.stores.uow.transaction(() => {
+      const work = this.stores.works.getWork(workId);
+      if (!work || isClosedWork(work)) return;
+      if (this.busy(workId)) {
+        if (!work.closeRequestedAt)
+          this.stores.works.saveWorkState({
+            ...work,
+            closeRequestedAt: new Date(this.clock()).toISOString(),
+          });
+      } else this.closeWork(workId);
+    });
+  }
+  /** Something of the Work still runs or still has to be delivered. A queued execution does not count. */
+  private busy(workId: string): boolean {
+    return (
+      this.stores.executions
+        .listExecutions(workId)
+        .some((execution) => ["provisioning", "running"].includes(execution.status)) ||
+      this.stores.outbox.listOutbox(workId).some((record) => record.status === "pending")
+    );
+  }
+  private idleSweepAt = 0;
+  /** Completes Works left waiting longer than `closeWaitingAfterMs`; checked at most once a minute. */
+  private closeIdleWorks(): void {
+    const after = this.config.closeWaitingAfterMs ?? defaultExecutionConfig.closeWaitingAfterMs!;
+    const now = this.clock();
+    if (after <= 0 || now - this.idleSweepAt < 60_000) return;
+    this.idleSweepAt = now;
+    for (const work of this.stores.works.listWorks(["waiting"]))
+      this.isolated("close idle Work", { workId: work.id }, () => {
+        const executions = this.stores.executions.listExecutions(work.id);
+        if (this.busy(work.id) || executions.some((execution) => execution.status === "queued"))
+          return;
+        const last = Math.max(
+          Date.parse(work.createdAt),
+          ...this.stores.works.listInputs(work.id).map((input) => Date.parse(input.receivedAt)),
+          ...executions.map((execution) => Date.parse(execution.finishedAt ?? execution.createdAt)),
+        );
+        if (now - last >= after) this.closeWork(work.id);
+      });
+  }
+  private closeRequested(): void {
+    // A Work parked after a failure is closed too: the tracker says the work is over.
+    for (const work of this.stores.works.listWorks([
+      ...OPEN_WORK_STATUSES,
+      ...ATTENTION_WORK_STATUSES,
+    ]))
+      if (work.closeRequestedAt && !this.busy(work.id))
+        this.isolated("close Work", { workId: work.id }, () => this.closeWork(work.id));
+  }
   retryWork(workId: string): void {
     this.resources.withConfigurationLock(workId, () =>
       this.stores.uow.transaction(() => {
@@ -524,6 +579,8 @@ export class ExecutionScheduler {
         break;
       }
       this.markLeaseWaits();
+      this.closeRequested();
+      this.closeIdleWorks();
       // Failed archival/finalization must not starve runnable executions or deliveries.
       for (const work of this.stores.works.listWorksToFinalize()) {
         if (this.jobs.size >= this.config.maxConcurrent) break;
@@ -864,6 +921,7 @@ export class ExecutionScheduler {
       progressTail: Promise.resolve(),
       settle: null,
       stopped: false,
+      timings: {},
     };
   }
 
@@ -1068,6 +1126,7 @@ export class ExecutionScheduler {
         );
       }
       current.finishedAt = new Date(this.clock()).toISOString();
+      current.timings = { ...run.timings };
       current.lease = null;
       this.stores.executions.saveExecution(current);
       this.saveSessionOf(session, execution);
@@ -1125,10 +1184,32 @@ export class ExecutionScheduler {
       let work = this.stores.works.getWork(current.workId)!;
       const session = this.sessionOf(execution);
       run.stopped = current.cancelRequested || !isOpenWork(work);
+      // No room on the backend is not an attempt: the same execution waits, keeping its session handle.
+      const roomDelay =
+        !run.stopped &&
+        failure.waitsForCapacity &&
+        !run.invoked &&
+        !recovering &&
+        !run.cleanupFailed &&
+        (!signal.aborted || this.shutdown.signal.aborted)
+          ? this.policies.retry.delay(failure, current.attempt, this.config)
+          : null;
+      if (roomDelay !== null) {
+        current.status = "queued";
+        current.error = failure.message;
+        current.failureClass = null;
+        current.lease = null;
+        current.environmentInstanceId = null;
+        current.availableAt = this.clock() + roomDelay;
+        this.stores.executions.saveExecution(current);
+        this.stores.works.saveWorkState(this.moved(work, "waiting"));
+        return;
+      }
       current.status = run.stopped ? "canceled" : timeout.aborted ? "timed_out" : "failed";
       current.error = run.stopped ? "Execution canceled" : failure.message;
       current.failureClass = failure.failureClass;
       current.finishedAt = new Date(this.clock()).toISOString();
+      current.timings = { ...run.timings };
       current.lease = null;
       session.status = "interrupted";
       session.handle = null;
@@ -1187,6 +1268,11 @@ export class ExecutionScheduler {
         void run.runtime.cancel(execution.id, AbortSignal.timeout(30000)).catch(() => {});
     };
     signal.addEventListener("abort", abortRuntime, { once: true });
+    const attemptStartedAt = this.clock();
+    run.timings.queuedMs = Math.max(
+      0,
+      attemptStartedAt - Math.max(Date.parse(execution.createdAt) || 0, execution.availableAt),
+    );
     try {
       const stored = this.stores.works.getWork(execution.workId)!;
       // The Task's own agent applies to this run only: the stored Work keeps the agent it was routed with.
@@ -1230,6 +1316,7 @@ export class ExecutionScheduler {
             "Execution lease lost before instructions snapshot",
           );
       }
+      const allocationStartedAt = this.clock();
       const prepared = await this.resources.allocate(
         work.id,
         execution.id,
@@ -1237,6 +1324,7 @@ export class ExecutionScheduler {
         execution.taskId,
       );
       run.allocated = true;
+      run.timings.environmentMs = this.clock() - allocationStartedAt;
       const worktrees =
         execution.taskId && this.tasks?.prepare
           ? await this.bounded(
@@ -1288,6 +1376,10 @@ export class ExecutionScheduler {
         worktrees,
       );
       request.context = context.text;
+      run.timings.prepareMs = Math.max(
+        0,
+        this.clock() - attemptStartedAt - (run.timings.environmentMs ?? 0),
+      );
       if (
         !this.stores.executions.withExecutionClaim(execution.id, owner, this.clock(), () => {
           const current = this.stores.executions.getExecution(execution.id)!;
@@ -1297,8 +1389,11 @@ export class ExecutionScheduler {
               "Execution canceled before runtime invocation",
             );
           current.status = "running";
+          // The reason a capacity wait left on it no longer applies once it runs.
+          current.error = null;
           current.environmentInstanceId = prepared.environment.id;
           current.continuity = continuity;
+          current.timings = { ...run.timings };
           current.decision = `${continuity}; input=${execution.inputWatermark}; context_chars=${context.text.length}${historyNote(context)}`;
           this.stores.executions.saveExecution(current);
         })
@@ -1309,6 +1404,7 @@ export class ExecutionScheduler {
         );
       signal.throwIfAborted();
       run.invoked = true;
+      const agentStartedAt = this.clock();
       const result = await this.invokeRuntime({
         runtime,
         request,
@@ -1321,12 +1417,22 @@ export class ExecutionScheduler {
         signal,
         activity,
       });
+      run.timings.agentMs = this.clock() - agentStartedAt;
+      const finishStartedAt = this.clock();
       signal.throwIfAborted();
       await this.bounded(run.progressTail, signal);
       // The Task's environment still mounts the Work's workspace: merge its branch before releasing it.
       const integrated = execution.taskId ? await this.integrate(execution) : undefined;
-      await this.resources.release(execution.id, AbortSignal.timeout(120000));
+      // A session kept on the workspace resumes anywhere: the environment need not wait long for the next turn.
+      await this.resources.release(
+        execution.id,
+        AbortSignal.timeout(120000),
+        run.runtime?.capabilities().resumeScope === "workspace"
+          ? (this.config.resumableIdleMs ?? defaultExecutionConfig.resumableIdleMs)
+          : undefined,
+      );
       run.allocated = false;
+      run.timings.finishMs = this.clock() - finishStartedAt;
       this.recordSuccess({
         execution,
         owner,

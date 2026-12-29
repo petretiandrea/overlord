@@ -57,7 +57,7 @@ export function askForStep(
  * Keeps what a tracker shows on a Work's own conversation true while the Work runs: the plan and how far it got,
  * the question that makes the conversation wait when a step needs the owner (so it is not shown as still
  * thinking), and a sign of life while the agent is quiet or runs a long tool. It only reads the Work's state and
- * sends short-lived updates (ADR 0031); nothing is decided here. Plan and question have a key that does not change
+ * sends short-lived updates (ADR 0035); nothing is decided here. Plan and question have a key that does not change
  * while their content does not, so the publisher can tell a repeat after a restart.
  */
 export class WorkStatusSync {
@@ -75,22 +75,21 @@ export class WorkStatusSync {
       supports: (integrationId: string) => boolean;
       /** Sends one update under the external write policy; throws when it is denied or fails. */
       send: (action: PlatformAction, expiresInMs: number) => Promise<void>;
-      /** False when the tracker may not be written to (credential not granted). */
-      enabled: () => boolean;
+      /** False when the Work's tracker may not be written to (credential not granted). */
+      enabled: (work: Work) => boolean;
       now?: () => number;
     },
   ) {}
 
   /** Returns how many messages were sent; one that could not be delivered is retried on the next pass. */
   async tick(): Promise<number> {
-    if (!this.options.enabled()) return 0;
     const now = (this.options.now ?? Date.now)();
     let sent = 0;
     const open = this.options.openWorks();
     const ids = new Set(open.map((work) => work.id));
     for (const key of [...this.planned.keys()]) if (!ids.has(key)) this.planned.delete(key);
     for (const work of open) {
-      if (!this.options.supports(work.integrationId)) continue;
+      if (!this.options.supports(work.integrationId) || !this.options.enabled(work)) continue;
       try {
         sent += await this.syncWork(work, now);
       } catch {
@@ -131,6 +130,18 @@ export class WorkStatusSync {
       await this.send(work, "session.ask", key, {
         body: ask.body,
         options: JSON.stringify(ask.options),
+      });
+      this.asked.add(key);
+      return sent + 1;
+    }
+    // The agent's own question, once its turn is over, so the conversation waits for the person.
+    const question = work.question;
+    if (!waiting && question && !active.length && now - lastFinished >= SETTLE_MS) {
+      const key = `question:${work.id}:${question.askedAt}`;
+      if (this.asked.has(key)) return sent;
+      await this.send(work, "session.ask", key, {
+        body: question.text,
+        options: JSON.stringify(question.options.map((label) => ({ label, value: label }))),
       });
       this.asked.add(key);
       return sent + 1;

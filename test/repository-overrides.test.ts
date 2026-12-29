@@ -179,9 +179,7 @@ test("publish: off on a repository blocks its credentials, push and PR but not a
       repository,
       resources,
       () => scheduler,
-      async () => {
-        throw Error("No Linear tools for this integration");
-      },
+      async () => null,
       undefined,
       policy.publishBlocked,
       undefined,

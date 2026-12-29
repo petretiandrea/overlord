@@ -27,6 +27,14 @@ export interface ClaudeRuntimeCredentials extends RuntimeSession {
 }
 
 const home = "/tmp/overlord-claude";
+/**
+ * Claude Code keeps a conversation in `$CLAUDE_CONFIG_DIR/projects`. That folder alone lives on the workspace,
+ * one per Overlord session (so per agent and Task), so a new environment resumes the same conversation; the
+ * rest of the config dir, which holds the MCP bearer tokens, stays in the environment's temporary storage.
+ */
+const sessionsRoot = "/workspace/.overlord/sessions/claude";
+const transcripts = (request: AgentRunRequest) =>
+  sessionsRoot + "/" + createHash("sha256").update(request.session.id).digest("hex").slice(0, 24);
 const authKey = "CLAUDE_CODE_OAUTH_TOKEN";
 const sessionId = /^[A-Za-z0-9-]{1,128}$/;
 interface StreamEvent {
@@ -59,7 +67,7 @@ export class ClaudeCodeRuntime implements AgentRuntime {
     return {
       nativeSessionResume: true,
       cancellation: true,
-      resumeScope: "environment" as const,
+      resumeScope: "workspace" as const,
       requiresNetwork: true,
     };
   }
@@ -89,12 +97,13 @@ export class ClaudeCodeRuntime implements AgentRuntime {
         executable: "sh",
         args: [
           "-c",
-          'test -n "$(find "$CLAUDE_CONFIG_DIR/projects" -type f -name "$1.jsonl" -print -quit 2>/dev/null)"',
+          'test -n "$(find "$2" -type f -name "$1.jsonl" -print -quit 2>/dev/null)"',
           "overlord",
           handle.value,
+          transcripts(request),
         ],
         cwd: "/workspace",
-        environment: { CLAUDE_CONFIG_DIR: home },
+        environment: {},
       },
       signal,
     );
@@ -148,8 +157,8 @@ export class ClaudeCodeRuntime implements AgentRuntime {
       if (credentials.tools) {
         const headers = { Authorization: "Bearer " + credentials.tools.token };
         mcp.overlord_repositories = { type: "http", url: credentials.tools.url, headers };
-        if (credentials.tools.linearUrl)
-          mcp.linear = { type: "http", url: credentials.tools.linearUrl, headers };
+        for (const server of credentials.tools.mcpServers ?? [])
+          mcp[server.name] = { type: "http", url: server.url, headers };
       }
       const prepared = await this.execute(
         request,
@@ -160,6 +169,7 @@ export class ClaudeCodeRuntime implements AgentRuntime {
           environment,
           input: JSON.stringify({
             home,
+            links: [{ path: home + "/projects", target: transcripts(request) }],
             mcp,
             script: credentials.tools?.githubCredentialsUrl ? githubAccessScript : null,
             skills: skillFiles(request.skills),

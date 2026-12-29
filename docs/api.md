@@ -17,7 +17,7 @@ pass it back as `?cursor=` to get the next page. An invalid `limit`, `cursor` or
 | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `POST /work`                       | Creates a Work: `{prompt, agentId, environmentId, workspaceId?, profileId?, idempotencyKey?, repositoryHints?}`. With the same `idempotencyKey` and the same body it returns the same Work; a different body → 409. |
 | `GET /work`                        | List of Works, paginated; `?state=open\|closed` (closed: completed or canceled).                                                                                                                                    |
-| `GET /work/:id`                    | Detail: inputs, executions (with `usage`), outbox, workspace, `recovery`.                                                                                                                                           |
+| `GET /work/:id`                    | Detail: inputs, executions (with `usage` and `timings`), outbox, workspace, `recovery`.                                                                                                                             |
 | `GET /work/:id/events`             | SSE stream: sends the whole detail on every change (activity, plan, status). Heartbeat every 15 s. Use `curl -N` or `fetch` with an authorization header.                                                           |
 | `GET /work/:id/diff`               | Changes (`git status`/`diff`) of the workspace repositories, read-only. Only while an execution is in progress (409 otherwise).                                                                                     |
 | `POST /work/:id/turns`             | Next message `{prompt, idempotencyKey?}`. If the agent is working it is queued and read at the next turn (it does not interrupt the turn in progress).                                                              |
@@ -151,8 +151,9 @@ reprocessed.
 
 The settings live in the database (ADR 0023); `orchestration.json` only seeds the first start.
 
+- `GET /providers` → `{ providers }`, each registered provider's `id` and console descriptor.
 - `GET /settings` → `{ revision, sections, liveExecutionKeys, pendingRestart }` with the editable sections
-  `execution`, `environmentManagement`, `workspaceRetention`, `backends`, `sshBackends`, `outboundIntegrations`.
+  `execution`, `environmentManagement`, `workspaceRetention`, `backends`, `sshBackends`, `outboundIntegrations`, plus `backends` (`[{ id, label }]`, what that section can switch on and off).
 - `PUT /settings/:section` with `{ "expectedRevision": n, "value": … }`. For `execution`, `value` holds only the keys to
   change; for the others it replaces the section. A stale revision answers 409; an invalid value, 400.
 - `GET /settings/audit?limit=50` → the changes, newest first (section, version, revision, before, after, time).
