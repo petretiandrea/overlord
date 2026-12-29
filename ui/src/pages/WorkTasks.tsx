@@ -19,7 +19,15 @@ interface PlanView {
 }
 
 /** The Tasks of a Work and its requirements; the owner approves or rejects the current plan revision here. */
-export function WorkTasks({ workId, refreshKey }: { workId: string; refreshKey: unknown }) {
+export function WorkTasks({
+  workId,
+  refreshKey,
+  durations,
+}: {
+  workId: string;
+  refreshKey: unknown;
+  durations?: ReadonlyMap<string, string>;
+}) {
   const [view, setView] = useState<PlanView>();
   const [note, setNote] = useState("");
   const [error, setError] = useState("");
@@ -209,7 +217,12 @@ export function WorkTasks({ workId, refreshKey }: { workId: string; refreshKey: 
       {view.plan.tasks.length > 0 && (
         <>
           <p className="helper">Each Task waits for the ones on its left.</p>
-          <TaskGraph tasks={view.plan.tasks} busy={busy} onRetry={(id) => void retry(id)} />
+          <TaskGraph
+            tasks={view.plan.tasks}
+            durations={durations}
+            busy={busy}
+            onRetry={(id) => void retry(id)}
+          />
           {view.plan.tasks.some((task) => task.outcome) && (
             <ul className="task-outcomes">
               {view.plan.tasks

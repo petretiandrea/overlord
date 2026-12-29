@@ -32,6 +32,10 @@
       "types": "./dist/adapters/sqlite-works.d.ts",
       "default": "./dist/adapters/sqlite-works.js"
     },
+    "./adapters/sqlite-traces": {
+      "types": "./dist/adapters/sqlite-traces.d.ts",
+      "default": "./dist/adapters/sqlite-traces.js"
+    },
     "./adapters/sqlite-sessions": {
       "types": "./dist/adapters/sqlite-sessions.d.ts",
       "default": "./dist/adapters/sqlite-sessions.js"

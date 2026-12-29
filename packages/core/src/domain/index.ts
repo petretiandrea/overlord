@@ -1,4 +1,5 @@
 export * from "./orchestration.js";
+export * from "./trace.js";
 export * from "./execution.js";
 export * from "./environment-policy.js";
 export * from "./execution-policy.js";

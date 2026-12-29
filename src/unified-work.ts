@@ -10,6 +10,7 @@ import {
   type InboxRepository,
   type IngestionStores,
   type OutboxRepository,
+  TraceRepository,
   type SessionRepository,
   type StopWorkStores,
   type WorkRepository,
@@ -65,6 +66,7 @@ export type UnifiedWorkStores = IngestionStores &
     inbox: Pick<InboxRepository, "savePayload" | "getEvent" | "pageUnassignedEvents">;
     executions: Pick<ExecutionRepository, "listExecutions" | "usageByAgent">;
     outbox: Pick<OutboxRepository, "listOutbox">;
+    traces: Pick<TraceRepository, "listSpans">;
   };
 
 export class UnifiedWorkService {
@@ -465,6 +467,13 @@ export function unifiedWorkHttp(
       return;
     }
     response.json(detail(work));
+  });
+  // The timed steps, apart from the detail: they are many and only read when the trace is open.
+  router.get("/work/:id/trace", (request, response) => {
+    const id = String(request.params.id);
+    if (!service.stores.works.getWork(id))
+      throw new EnvironmentError("not_found", "Work not found");
+    response.json({ spans: service.stores.traces.listSpans(id) });
   });
   // Server-sent events: pushes the full detail whenever it changes (activity, plan, status).
   router.get("/work/:id/events", (request, response) => {

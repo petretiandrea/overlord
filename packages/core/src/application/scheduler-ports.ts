@@ -19,6 +19,7 @@ import type { EnvironmentService } from "./environments.js";
 import type {
   ExecutionRepository,
   OutboxRepository,
+  TraceRepository,
   SessionRepository,
   UnitOfWork,
   WorkRepository,
@@ -42,6 +43,8 @@ export interface SchedulerStores {
   >;
   executions: ExecutionRepository;
   outbox: OutboxRepository;
+  /** Without it nothing is traced. */
+  traces?: TraceRepository;
 }
 export interface AgentInstructions {
   load(work: Work, signal: AbortSignal): Promise<string>;

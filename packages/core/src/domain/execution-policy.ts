@@ -96,6 +96,8 @@ export interface ExecutionTimings {
 export interface ScheduledExecution extends Execution {
   usage?: ExecutionUsage;
   timings?: ExecutionTimings;
+  /** When it first could start, kept while it waits for room so that the whole wait counts as queue. */
+  queuedSince?: number;
   createdAt: string;
   availableAt: number;
   finishedAt: string | null;

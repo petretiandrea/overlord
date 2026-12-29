@@ -24,6 +24,10 @@ import { TaskCoordinator } from "./scheduler-tasks.js";
 /** Appended to an execution's decision when its prompt does not carry the whole history. */
 const historyNote = ({ omitted }: BuiltContext) => (omitted ? `; history: ${omitted}` : "");
 
+/** When the execution first could start: created, retried, or first left waiting for room. */
+const queuedSince = (execution: ScheduledExecution) =>
+  execution.queuedSince ?? Math.max(Date.parse(execution.createdAt) || 0, execution.availableAt);
+
 /** What one execution call shares with the pieces `execute` is split into. */
 interface ExecutionRun {
   runtime?: AgentRuntime;
@@ -384,17 +388,22 @@ export class ExecutionRunner extends SchedulerPart {
         current.failureClass = null;
         current.lease = null;
         current.environmentInstanceId = null;
+        current.queuedSince = queuedSince(execution);
         current.availableAt = this.clock() + roomDelay;
         this.stores.executions.saveExecution(current);
         this.stores.works.saveWorkState(this.moved(work, "waiting"));
+        // Its steps go with it: the wait shows as one stretch of queue when it does run.
+        this.trace.discard(current.id);
         return;
       }
       current.status = run.stopped ? "canceled" : timeout.aborted ? "timed_out" : "failed";
       current.error = run.stopped ? "Execution canceled" : failure.message;
       current.failureClass = failure.failureClass;
       current.finishedAt = new Date(this.clock()).toISOString();
-      current.timings = { ...run.timings };
+      // A recovery reached no phase of its own and must not erase the ones already saved.
+      current.timings = { ...current.timings, ...run.timings };
       current.lease = null;
+      this.trace.endOpen(current.id, run.stopped ? "canceled" : "failed");
       session.status = "interrupted";
       session.handle = null;
       session.handleEnvironmentId = null;
@@ -449,10 +458,20 @@ export class ExecutionRunner extends SchedulerPart {
     };
     signal.addEventListener("abort", abortRuntime, { once: true });
     const attemptStartedAt = this.clock();
-    run.timings.queuedMs = Math.max(
-      0,
-      attemptStartedAt - Math.max(Date.parse(execution.createdAt) || 0, execution.availableAt),
-    );
+    const phase = (name: string, startedAt?: number) =>
+      this.trace.start({
+        workId: execution.workId,
+        executionId: execution.id,
+        kind: "phase",
+        name,
+        startedAt,
+      });
+    // A recovery is not another attempt: what the lost run recorded is left as it was.
+    if (!recovering) {
+      const since = queuedSince(execution);
+      run.timings.queuedMs = Math.max(0, attemptStartedAt - since);
+      this.trace.end(phase("Queued", Math.min(since, attemptStartedAt)));
+    }
     try {
       const stored = this.stores.works.getWork(execution.workId)!;
       // The Task's own agent applies to this run only: the stored Work keeps the agent it was routed with.
@@ -483,6 +502,7 @@ export class ExecutionRunner extends SchedulerPart {
       const runStartedAt = this.clock();
       let session = this.sessionOf(execution);
       if (session.instructionsSnapshot === null) {
+        const loading = phase("Instructions");
         const snapshot = await this.bounded(this.instructions.load(work, signal), signal);
         if (
           !this.stores.executions.withExecutionClaim(execution.id, owner, this.clock(), () => {
@@ -495,8 +515,10 @@ export class ExecutionRunner extends SchedulerPart {
             "infrastructure",
             "Execution lease lost before instructions snapshot",
           );
+        this.trace.end(loading);
       }
       const allocationStartedAt = this.clock();
+      const allocating = phase("Environment");
       const prepared = await this.resources.allocate(
         work.id,
         execution.id,
@@ -505,6 +527,8 @@ export class ExecutionRunner extends SchedulerPart {
       );
       run.allocated = true;
       run.timings.environmentMs = this.clock() - allocationStartedAt;
+      this.trace.end(allocating);
+      const preparing = phase("Preparation");
       const worktrees =
         execution.taskId && this.tasks?.prepare
           ? await this.bounded(
@@ -583,8 +607,10 @@ export class ExecutionRunner extends SchedulerPart {
           "Execution lease lost before runtime invocation",
         );
       signal.throwIfAborted();
+      this.trace.end(preparing);
       run.invoked = true;
       const agentStartedAt = this.clock();
+      const working = phase("Agent");
       const result = await this.invokeRuntime({
         runtime,
         request,
@@ -598,7 +624,9 @@ export class ExecutionRunner extends SchedulerPart {
         activity,
       });
       run.timings.agentMs = this.clock() - agentStartedAt;
+      this.trace.end(working);
       const finishStartedAt = this.clock();
+      const finishing = phase("Finish");
       signal.throwIfAborted();
       await this.bounded(run.progressTail, signal);
       // The Task's environment still mounts the Work's workspace: merge its branch before releasing it.
@@ -613,6 +641,7 @@ export class ExecutionRunner extends SchedulerPart {
       );
       run.allocated = false;
       run.timings.finishMs = this.clock() - finishStartedAt;
+      this.trace.end(finishing);
       this.recordSuccess({
         execution,
         owner,

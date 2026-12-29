@@ -78,7 +78,7 @@ test("an unversioned execution database is upgraded without losing data", async 
   plans.close();
 
   const after = inspect(path);
-  assert.equal(after.version, 4);
+  assert.equal(after.version, 5);
   assert.deepEqual(
     before.objects.filter((name) => !after.objects.includes(name)),
     [],
