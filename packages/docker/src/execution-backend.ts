@@ -11,7 +11,12 @@ import {
   type ReadinessCheck,
   type WorkspaceInstance,
 } from "@overlord/core/domain";
-import type { Command, EnvironmentSpec, ExecutionBackend } from "@overlord/core/application";
+import type {
+  StageReporter,
+  Command,
+  EnvironmentSpec,
+  ExecutionBackend,
+} from "@overlord/core/application";
 
 export type DockerCommand = (
   args: string[],
@@ -194,7 +199,11 @@ export class DockerExecutionBackend implements ExecutionBackend {
     return JSON.stringify({ enforcementVersion: 3, ...this.options(definition) });
   }
 
-  async provision(spec: EnvironmentSpec, signal: AbortSignal): Promise<EnvironmentInstance> {
+  async provision(
+    spec: EnvironmentSpec,
+    signal: AbortSignal,
+    stage?: StageReporter,
+  ): Promise<EnvironmentInstance> {
     signal.throwIfAborted();
     if (
       !spec.instanceId ||
@@ -209,7 +218,9 @@ export class DockerExecutionBackend implements ExecutionBackend {
         "Valid unexpired environment identity and scope required",
       );
     const options = this.options(spec.definition);
+    stage?.("Prepare image");
     await this.prepareImage(spec.definition.blueprint!, signal);
+    stage?.("Start container");
     const workspace = this.optionsPolicy.mountResolver
       ? await this.optionsPolicy.mountResolver(spec.workspace, signal)
       : await this.validateWorkspace(spec.workspace.location);

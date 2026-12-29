@@ -91,7 +91,11 @@ export function TraceView({ clusters }: { clusters: readonly TraceCluster[] }) {
           {cluster.groups.map((group) => (
             <details
               key={group.execution.id}
-              open={group === clusters.at(-1)?.groups.at(-1) || group.status !== "ok"}
+              open={
+                group === clusters.at(-1)?.groups.at(-1) ||
+                group.status !== "ok" ||
+                group.rows.some((row) => row.status === "failed")
+              }
             >
               <summary>
                 <span className={`trace-mark trace-${group.status}`} aria-hidden="true">

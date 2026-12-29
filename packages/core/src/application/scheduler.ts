@@ -86,6 +86,7 @@ export class ExecutionScheduler extends SchedulerPart {
       config: configuration,
       clock: this.clock,
       newId: this.newId,
+      trace: this.context.trace,
       shutdown: this.shutdown.signal,
       launch: (job) => this.launch(job),
     });

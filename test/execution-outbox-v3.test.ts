@@ -1,3 +1,5 @@
+import { openStores } from "./fixtures/sqlite.js";
+import type { TraceRepository } from "@overlord/core/application";
 import { memoryStores } from "./fixtures/memory.js";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -18,7 +20,7 @@ import {
 import { FakeBackend, FakeWorkspaces } from "./fixtures/environments.js";
 import { FakeRuntime, MemoryExecutionRepository } from "./fixtures/executions.js";
 
-function fixture(publisher: ExternalActionPublisher, allow = true) {
+function fixture(publisher: ExternalActionPublisher, allow = true, traces?: TraceRepository) {
   let now = Date.now();
   const intake = new MemoryIngestionRepository();
   const settings = config();
@@ -45,7 +47,7 @@ function fixture(publisher: ExternalActionPublisher, allow = true) {
     clock: () => now,
   });
   const scheduler = new ExecutionScheduler({
-    stores: memoryStores(repository),
+    stores: { ...memoryStores(repository), traces },
     resources,
     runtimes: new Map([["runtime-x", runtime]]),
     publishers: new Map([["main", publisher]]),
@@ -74,6 +76,44 @@ function fixture(publisher: ExternalActionPublisher, allow = true) {
     },
   };
 }
+test("a delivery after the run is traced, with whether it succeeded", async () => {
+  const stores = openStores(":memory:");
+  let fail = true;
+  const f = fixture(
+    {
+      deliveryGuarantee: "idempotent",
+      supports: () => true,
+      async publish() {
+        if (fail) throw new Error("tracker down");
+        return { externalId: "1" };
+      },
+    },
+    true,
+    stores.traces,
+  );
+  try {
+    await step(f.scheduler); // the run
+    await step(f.scheduler); // the first delivery
+    fail = false;
+    f.advance();
+    await step(f.scheduler);
+    assert.deepEqual(
+      stores.traces
+        .listSpans(f.work.id)
+        .filter((span) => span.kind === "publish")
+        .map((span) => [span.name, span.detail, span.status]),
+      [
+        ["Publish: resource comment", "main", "failed"],
+        ["Publish: resource comment", "main", "ok"],
+      ],
+    );
+  } finally {
+    await f.scheduler.close();
+    await f.resources.close();
+    stores.close();
+  }
+});
+
 async function step(scheduler: ExecutionScheduler) {
   await scheduler.tick();
   await scheduler.drain();

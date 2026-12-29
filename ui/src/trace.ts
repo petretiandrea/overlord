@@ -122,7 +122,10 @@ export function buildTrace(
     if (!rows.length) continue;
     const status = statusOf(execution);
     if (execution.error && status === "failed") {
-      const failed = [...rows].reverse().find((row) => row.status === "failed");
+      // The run's error belongs to a step of the run, not to a delivery that failed after it.
+      const failed = [...rows]
+        .reverse()
+        .find((row) => row.status === "failed" && !row.name.startsWith("Publish:"));
       if (failed) failed.error = execution.error;
     }
     const start = own.length

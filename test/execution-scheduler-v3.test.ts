@@ -1545,13 +1545,29 @@ test("an attempt is traced phase by phase, and the step that failed or waited fo
     };
     await step(f.scheduler);
     const traced = () => stores.traces.listSpans(f.work.id);
+    assert.ok(traced().every((span) => span.status === "ok"));
     assert.deepEqual(
-      traced().map((span) => [span.name, span.status]),
+      traced()
+        .filter((span) => !span.parentId)
+        .map((span) => [span.name, span.status]),
       ["Queued", "Instructions", "Environment", "Preparation", "Agent", "Finish"].map((name) => [
         name,
         "ok",
       ]),
     );
+    const stepsOf = (name: string) => {
+      const phase = traced().find((span) => span.name === name)!;
+      return traced()
+        .filter((span) => span.parentId === phase.id)
+        .map((span) => span.name);
+    };
+    assert.deepEqual(stepsOf("Environment"), [
+      "Workspace and repositories",
+      "Look for an environment to reuse",
+      "New environment",
+      "Start environment",
+    ]);
+    assert.deepEqual(stepsOf("Finish"), ["Release environment"]);
     const agent = traced().find((span) => span.name === "Agent")!;
     assert.ok(agent.endedAt! - agent.startedAt >= 90_000);
 
@@ -1562,7 +1578,10 @@ test("an attempt is traced phase by phase, and the step that failed or waited fo
     };
     await step(f.scheduler);
     const failed = f.repository.listExecutions(f.work.id).at(-1)!;
-    const last = stores.traces.listExecutionSpans(failed.id).at(-1)!;
+    const last = stores.traces
+      .listExecutionSpans(failed.id)
+      .filter((span) => !span.parentId)
+      .at(-1)!;
     assert.deepEqual([last.name, last.status], ["Agent", "failed"]);
     assert.ok(last.endedAt! - last.startedAt >= 5_000);
   } finally {

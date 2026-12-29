@@ -1,3 +1,4 @@
+import type { StageReporter } from "./execution-ports.js";
 import { isClosedWork } from "../domain/works.js";
 import {
   ArchiveClosedWorkspaces,
@@ -253,8 +254,9 @@ export class EnvironmentService {
     executionId: string,
     signal: AbortSignal,
     taskId?: string,
+    stage?: StageReporter,
   ): Promise<AllocatedEnvironment> {
-    return this.allocations.allocate(workId, executionId, signal, taskId);
+    return this.allocations.allocate(workId, executionId, signal, taskId, stage);
   }
   /** With `idleTimeoutMs`, a shared environment that goes idle stops after that, if sooner than its own limit. */
   release(executionId: string, signal: AbortSignal, idleTimeoutMs?: number): Promise<void> {

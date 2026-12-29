@@ -9,7 +9,12 @@ import {
   type EnvironmentInstance,
   type ReadinessCheck,
 } from "@overlord/core/domain";
-import type { Command, EnvironmentSpec, ExecutionBackend } from "@overlord/core/application";
+import type {
+  StageReporter,
+  Command,
+  EnvironmentSpec,
+  ExecutionBackend,
+} from "@overlord/core/application";
 import {
   KubeError,
   type AccessAttributes,
@@ -300,7 +305,11 @@ export class KubernetesExecutionBackend implements ExecutionBackend {
     ];
   }
 
-  async provision(spec: EnvironmentSpec, signal: AbortSignal): Promise<EnvironmentInstance> {
+  async provision(
+    spec: EnvironmentSpec,
+    signal: AbortSignal,
+    stage?: StageReporter,
+  ): Promise<EnvironmentInstance> {
     signal.throwIfAborted();
     if (
       !spec.instanceId ||
@@ -337,6 +346,7 @@ export class KubernetesExecutionBackend implements ExecutionBackend {
     const name = expected.providerResourceId;
     const secretData = this.options.workSecret?.(spec) ?? {};
     const hasSecret = Object.keys(secretData).length > 0;
+    stage?.("Create Pod");
     let pod = await this.api.getPod(name, signal);
     if (!pod) {
       const manifest = buildPod({
@@ -388,7 +398,7 @@ export class KubernetesExecutionBackend implements ExecutionBackend {
       );
     this.owned(pod, expected);
     if (hasSecret) await this.adoptSecret(pod, signal);
-    pod = await this.waitReady(name, signal);
+    pod = await this.waitReady(name, signal, stage);
     return this.instanceOf(pod, expected);
   }
 
@@ -422,7 +432,13 @@ export class KubernetesExecutionBackend implements ExecutionBackend {
     );
   }
 
-  private async waitReady(name: string, signal: AbortSignal): Promise<PodManifest> {
+  private async waitReady(
+    name: string,
+    signal: AbortSignal,
+    stage?: StageReporter,
+  ): Promise<PodManifest> {
+    let scheduled = false;
+    stage?.("Wait for a node");
     const deadline = Date.now() + (this.options.readyTimeoutMs ?? 300_000);
     for (;;) {
       const pod = await this.api.getPod(name, signal);
@@ -431,6 +447,13 @@ export class KubernetesExecutionBackend implements ExecutionBackend {
           "infrastructure",
           "Kubernetes Pod disappeared during provisioning",
         );
+      if (
+        !scheduled &&
+        pod.status?.conditions?.some((c) => c.type === "PodScheduled" && c.status === "True")
+      ) {
+        scheduled = true;
+        stage?.("Pull image and start container");
+      }
       if (podState(pod) === "ready") return pod;
       const failure = podFailure(pod);
       if (failure) throw new EnvironmentError("infrastructure", failure);
