@@ -24,7 +24,7 @@ import type {
 export interface IngestionStores {
   uow: UnitOfWork;
   inbox: Pick<InboxRepository, "findEvent" | "saveEvent">;
-  works: Pick<WorkRepository, "findWork" | "insertWork" | "appendInput">;
+  works: Pick<WorkRepository, "findWork" | "insertWork" | "appendInput" | "saveWorkState">;
   sessions: Pick<SessionRepository, "insertSession">;
 }
 
@@ -56,6 +56,8 @@ export class IngestEvent {
     private readonly workControl?: {
       cancelWork(workId: string): void;
       reopenWork?(workId: string): void;
+      /** Completes the Work now, or once its running execution and deliveries are over. */
+      requestClose?(workId: string): void;
     },
   ) {
     this.config = structuredClone(config);
@@ -87,7 +89,12 @@ export class IngestEvent {
       const ineligible = this.policies.eligibility.decide(event, integration);
       const record = this.resolve(event, ineligible);
       this.stores.inbox.saveEvent(record);
-      if (record.status === "routed" && record.workId && event.intent !== "cancel")
+      if (
+        record.status === "routed" &&
+        record.workId &&
+        event.intent !== "cancel" &&
+        event.intent !== "close"
+      )
         this.stores.works.appendInput({
           id: this.newId(),
           workId: record.workId,
@@ -119,6 +126,24 @@ export class IngestEvent {
         workId: existing.id,
         reason: "Durable cancellation requested",
       };
+    }
+    if (event.intent === "close") {
+      if (!existing || isClosedWork(existing) || !this.workControl?.requestClose)
+        return {
+          event,
+          status: "ignored",
+          workId: existing?.id ?? null,
+          reason: existing
+            ? "Work already closed or close handler unavailable"
+            : "No Work for this resource",
+        };
+      this.workControl.requestClose(existing.id);
+      return { event, status: "routed", workId: existing.id, reason: "Closed by the tracker" };
+    }
+    // New input after the tracker closed it means the work goes on.
+    if (existing?.closeRequestedAt) {
+      existing = { ...existing, closeRequestedAt: null };
+      this.stores.works.saveWorkState(existing);
     }
     if (
       existing &&

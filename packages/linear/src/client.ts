@@ -66,6 +66,29 @@ export function parseAgentEvent(payload: unknown): LinearAgentEvent | null {
   return result;
 }
 
+export interface LinearIssueStateChange {
+  issueId: string;
+  organizationId: string;
+  /** Linear's workflow state category the issue moved to. */
+  stateType: "completed" | "canceled";
+  deliveryId?: string;
+}
+
+/** An issue moved to a completed or canceled state; any other Issue webhook is ignored. */
+export function parseIssueStateChange(payload: unknown): LinearIssueStateChange | null {
+  const event = object(payload);
+  if (event.type !== "Issue" || event.action !== "update") return null;
+  if (!("stateId" in object(event.updatedFrom))) return null;
+  const data = object(event.data);
+  const issueId = string(data.id);
+  const organizationId = string(event.organizationId);
+  const stateType = string(object(data.state).type);
+  if (!issueId || !organizationId || (stateType !== "completed" && stateType !== "canceled"))
+    return null;
+  const deliveryId = string(event.deliveryId) ?? string(event.webhookId);
+  return { issueId, organizationId, stateType, ...(deliveryId && { deliveryId }) };
+}
+
 export function parseProjectCommentMention(payload: unknown): LinearProjectCommentMention | null {
   const event = object(payload);
   if (event.type !== "AppUserNotification" || event.action !== "projectCommentMention") return null;
