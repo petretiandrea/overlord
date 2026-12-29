@@ -289,7 +289,8 @@ export class MemoryEnvironmentRepository implements EnvironmentRepository {
     const prior = this.allocations.get(allocation.executionId);
     if (
       prior &&
-      (prior.workId !== allocation.workId || prior.environmentId !== allocation.environmentId)
+      (prior.workId !== allocation.workId ||
+        (prior.environmentId !== allocation.environmentId && prior.status !== "failed"))
     )
       throw new EnvironmentError("conflict", "Allocation identity mismatch");
     this.allocations.set(allocation.executionId, structuredClone(allocation));

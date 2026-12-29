@@ -240,8 +240,9 @@ export class SqliteEnvironmentRepository implements EnvironmentRepository {
       const changed = this.database.connection
         .prepare(
           `INSERT INTO orchestration_allocations(execution_id,work_id,environment_id,status,task_id) VALUES (?,?,?,?,?)
-        ON CONFLICT(execution_id) DO UPDATE SET status=excluded.status
-        WHERE work_id=excluded.work_id AND environment_id=excluded.environment_id`,
+        ON CONFLICT(execution_id) DO UPDATE SET status=excluded.status, environment_id=excluded.environment_id
+        WHERE work_id=excluded.work_id
+          AND (environment_id=excluded.environment_id OR orchestration_allocations.status='failed')`,
         )
         .run(
           allocation.executionId,

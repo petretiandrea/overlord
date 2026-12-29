@@ -301,10 +301,18 @@ test("a full backend makes the execution wait, past the attempt limit, and never
       assert.equal(f.runtime.calls.length, 0);
       f.advance(CAPACITY_RETRY_MS);
     }
+    // Waiting for room is not a failed attempt: the same execution stays queued, with the reason on it.
+    const waiting = f.repository.listExecutions();
+    assert.equal(waiting.length, 1, "a capacity wait must not add an execution per retry");
+    assert.equal(waiting[0].status, "queued");
+    assert.equal(waiting[0].attempt, 1);
+    assert.match(waiting[0].error ?? "", /quota is full/);
     // Five refusals is more than maxAttempts (3): it still runs once there is room.
     await step(f.scheduler);
     assert.equal(f.runtime.calls.length, 1);
+    assert.equal(f.repository.listExecutions().length, 1);
     assert.equal(f.repository.listExecutions().at(-1)?.status, "succeeded");
+    assert.equal(f.repository.listExecutions().at(-1)?.error, null);
   } finally {
     await f.scheduler.close();
     await f.resources.close();
@@ -1412,4 +1420,110 @@ test("an identical failure is written again only after five minutes", () => {
   now = 5 * 60_000;
   record();
   assert.equal(lines.length, 2);
+});
+
+test("a session kept on the workspace resumes in a new environment; one kept in the environment is rebuilt", async () => {
+  for (const scope of ["workspace", "environment"] as const) {
+    const f = fixture("per_execution");
+    f.runtime.resumeScope = scope;
+    try {
+      await step(f.scheduler);
+      f.add("second turn");
+      await step(f.scheduler);
+      const [first, second] = f.runtime.calls;
+      assert.equal(first.mode, "start");
+      // One environment per execution: the second turn runs on fresh compute.
+      assert.notEqual(second.request.environment.id, first.request.environment.id);
+      assert.equal(second.request.workspace.id, first.request.workspace.id);
+      if (scope === "workspace") {
+        assert.equal(second.mode, "resume");
+        assert.equal(f.repository.listExecutions().at(-1)?.continuity, "resume");
+      } else {
+        assert.equal(second.mode, "start");
+        assert.equal(f.repository.listExecutions().at(-1)?.continuity, "rehydrate");
+      }
+    } finally {
+      await f.scheduler.close();
+      await f.resources.close();
+    }
+  }
+});
+
+test("after a run that a new environment can resume, the environment stays up only briefly", async () => {
+  for (const scope of ["workspace", "environment"] as const) {
+    const f = fixture("per_work", { resumableIdleMs: 120_000 });
+    f.runtime.resumeScope = scope;
+    try {
+      await step(f.scheduler);
+      const [environment] = f.repository.listEnvironments(f.work.id);
+      assert.equal(environment.instance.state, "idle");
+      // The Team's idle timeout (30 minutes by default) is kept when the session lives in the environment.
+      assert.equal(
+        environment.idleTimeoutMs,
+        scope === "workspace" ? 120_000 : defaultPolicySet.environmentLifecycle.idleTimeoutMs,
+      );
+    } finally {
+      await f.scheduler.close();
+      await f.resources.close();
+    }
+  }
+});
+
+test("a Work left waiting with no reply is completed after closeWaitingAfterMs; 0 never closes it", async () => {
+  const day = 24 * 60 * 60_000;
+  for (const after of [day, 0]) {
+    const f = fixture("per_work", { closeWaitingAfterMs: after });
+    try {
+      await step(f.scheduler);
+      assert.equal(f.repository.getWork(f.work.id)?.status, "waiting");
+      f.advance(day - 60_000);
+      await step(f.scheduler);
+      assert.equal(f.repository.getWork(f.work.id)?.status, "waiting");
+      f.advance(2 * 60_000);
+      await step(f.scheduler);
+      assert.equal(
+        f.repository.getWork(f.work.id)?.status,
+        after ? "completed" : "waiting",
+        "only a configured limit closes the Work",
+      );
+    } finally {
+      await f.scheduler.close();
+      await f.resources.close();
+    }
+  }
+});
+
+test("each attempt records where its time went: queue, environment, preparation, agent, finish", async () => {
+  const f = fixture("per_work", { leaseMs: 300_000 });
+  try {
+    f.backend.provisionGate = async () => f.advance(20_000);
+    f.runtime.run = async () => {
+      f.advance(90_000);
+      return { output: "done", handle: null };
+    };
+    await step(f.scheduler);
+    const [execution] = f.repository.listExecutions(f.work.id);
+    assert.equal(execution.status, "succeeded");
+    const timings = execution.timings!;
+    assert.equal(timings.queuedMs, 0, "it started on the tick that created it");
+    assert.ok(timings.environmentMs! >= 20_000 && timings.environmentMs! < 21_000);
+    assert.ok(timings.agentMs! >= 90_000 && timings.agentMs! < 91_000);
+    assert.ok(timings.prepareMs! < 1_000);
+    assert.ok(timings.finishMs !== undefined && timings.finishMs < 1_000);
+
+    // A failed attempt keeps the phases it reached.
+    f.add("again");
+    f.runtime.run = async () => {
+      f.advance(5_000);
+      throw new Error("agent crashed");
+    };
+    await step(f.scheduler);
+    const failed = f.repository.listExecutions(f.work.id).at(-1)!;
+    assert.notEqual(failed.status, "succeeded");
+    assert.ok(failed.timings?.environmentMs !== undefined);
+    assert.equal(failed.timings?.agentMs, undefined, "the agent phase did not finish");
+  } finally {
+    await f.scheduler.close();
+    await f.resources.close();
+  }
 });

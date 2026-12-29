@@ -99,7 +99,7 @@ export interface ProviderHost {
 /**
  * One external system. A provider may offer any of: inbound events (webhooks, OAuth), outbound
  * publishers (comments, PRs), what its Works can use (tools over MCP, a source link), a config
- * schema and a console descriptor. Core and work tools never name a provider (ADR 0031).
+ * schema and a console descriptor. Core and work tools never name a provider (ADR 0033).
  */
 export interface Provider {
   readonly id: string;

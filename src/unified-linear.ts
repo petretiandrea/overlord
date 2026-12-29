@@ -1,10 +1,25 @@
 import { createHash, randomUUID } from "node:crypto";
-import { parseAgentEvent, parseProjectCommentMention, type LinearIntake } from "@overlord/linear";
+import {
+  parseAgentEvent,
+  parseIssueStateChange,
+  parseProjectCommentMention,
+  type LinearIntake,
+} from "@overlord/linear";
 import type { ExternalActionPublisher } from "@overlord/core/application";
 import { LinearExecutionPublisher, type LinearStore } from "@overlord/linear";
 import { ScopedCredentials, type Integration, type TriggerEvent } from "@overlord/core/domain";
 import type { UnifiedWorkService } from "./unified-work.js";
 import { parseApprovalCommand, type ApprovalRequest } from "./approval-commands.js";
+
+/** Every event type a Linear integration handles; the first install and later upgrades register them all. */
+const LINEAR_EVENT_TYPES = [
+  "work.requested",
+  "input.received",
+  "work.cancel.requested",
+  "work.close.requested",
+] as const;
+const upToDate = (integration: Integration) =>
+  LINEAR_EVENT_TYPES.every((type) => integration.eventTypes.includes(type));
 
 export function createLinearIntake(
   work: UnifiedWorkService,
@@ -25,12 +40,16 @@ export function createLinearIntake(
     answerInPlace: boolean,
   ) => {
     const existing = integrations.find((entry) => entry.id === integrationId);
-    if (existing) existing.answerInPlace ??= answerInPlace;
-    else
+    if (existing) {
+      existing.answerInPlace ??= answerInPlace;
+      // An integration registered by an older release learns the event types added since.
+      const missing = LINEAR_EVENT_TYPES.filter((type) => !existing.eventTypes.includes(type));
+      if (missing.length) existing.eventTypes = [...existing.eventTypes, ...missing];
+    } else
       integrations.push({
         id: integrationId,
         provider: "linear",
-        eventTypes: ["work.requested", "input.received", "work.cancel.requested"],
+        eventTypes: [...LINEAR_EVENT_TYPES],
         createWorkOn: ["work.requested"],
         answerInPlace,
       });
@@ -48,7 +67,7 @@ export function createLinearIntake(
         const config = await work.configuration.load();
         const integrationId = integrationFor(organizationId);
         const registered = config.integrations.find((entry) => entry.id === integrationId);
-        if (registered && registered.answerInPlace !== undefined) return;
+        if (registered && registered.answerInPlace !== undefined && upToDate(registered)) return;
         if (!work.configuration.updateRouting)
           throw new Error("Integration registration unavailable");
         try {
@@ -72,9 +91,8 @@ export function createLinearIntake(
       if (!organizationId || !adapter.installedOrganizations().includes(organizationId)) return;
       let config = await work.configuration.load();
       const integrationId = integrationFor(organizationId);
-      if (
-        config.integrations.find((entry) => entry.id === integrationId)?.answerInPlace === undefined
-      ) {
+      const registered = config.integrations.find((entry) => entry.id === integrationId);
+      if (registered?.answerInPlace === undefined || !upToDate(registered)) {
         if (!work.configuration.updateRouting)
           throw new Error("Integration registration unavailable");
         config = await work.configuration.updateRouting(
@@ -111,7 +129,21 @@ export function createLinearIntake(
       const mention = parseProjectCommentMention(payload);
       let event: TriggerEvent;
       const agentEvent = parseAgentEvent(payload);
-      if (mention)
+      const stateChange = parseIssueStateChange(payload);
+      if (stateChange)
+        // Done in Linear completes the Work, Canceled cancels it; only a Work Overlord already has is touched.
+        event = {
+          ...base,
+          eventType:
+            stateChange.stateType === "completed"
+              ? "work.close.requested"
+              : "work.cancel.requested",
+          resource: { provider: "linear", type: "issue", id: stateChange.issueId },
+          context: { organization: organizationId, trigger: "linear.issue-state" },
+          input: "",
+          intent: stateChange.stateType === "completed" ? "close" : "cancel",
+        };
+      else if (mention)
         event = {
           ...base,
           eventType: "work.requested",

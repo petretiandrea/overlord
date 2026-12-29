@@ -137,6 +137,18 @@ export class WorkStatusSync {
       this.asked.add(key);
       return sent + 1;
     }
+    // The agent's own question, once its turn is over, so the conversation waits for the person.
+    const question = work.question;
+    if (!waiting && question && !active.length && now - lastFinished >= SETTLE_MS) {
+      const key = `question:${work.id}:${question.askedAt}`;
+      if (this.asked.has(key)) return sent;
+      await this.send(publisher, work, "session.ask", key, {
+        body: question.text,
+        options: JSON.stringify(question.options.map((label) => ({ label, value: label }))),
+      });
+      this.asked.add(key);
+      return sent + 1;
+    }
 
     for (const execution of active) {
       if (execution.status !== "running") continue;

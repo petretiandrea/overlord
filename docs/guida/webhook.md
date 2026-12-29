@@ -73,7 +73,7 @@ interface Provider {
 
 GitHub, Linear, Slack and generic webhooks are built-in providers (`src/builtin-providers.ts`).
 It is controller code, not a plugin: see [ADR 0006](../adr/0006-provider.md) and
-[ADR 0031](../adr/0031-provider-contratto-completo.md).
+[ADR 0033](../adr/0033-provider-contratto-completo.md).
 
 ## Scheduled Works
 

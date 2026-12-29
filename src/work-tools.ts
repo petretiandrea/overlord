@@ -108,6 +108,15 @@ const noteTool: ExecutionTool = {
     "Save a durable, short fact about a repository for FUTURE Works (build/test commands, conventions, pitfalls). Not for task status. Notes are shown to later agents as unverified hints. Never include secrets.",
   inputSchema: schema({ note: string, repository: string }, ["note"]),
 };
+const askTool: ExecutionTool = {
+  name: "ask_owner",
+  description:
+    "Ask the person who owns this Work a question only they can answer (a choice, a missing fact, an access you lack), instead of guessing. Ask it, then end your turn: their reply starts the next one, in the same session. A later call replaces the question. options: up to 5 short answers the tracker may show as buttons.",
+  inputSchema: schema(
+    { question: string, options: { type: "array", items: string, maxItems: 5 } },
+    ["question"],
+  ),
+};
 const verificationTool: ExecutionTool = {
   name: "run_verification",
   description:
@@ -159,6 +168,7 @@ export class WorkTools {
       ...(this.plans ? [editPlanTool] : []),
       ...(this.requirements ? requirementTools : []),
       ...(this.knowledge ? [noteTool] : []),
+      askTool,
       pullRequestTool,
     ];
   }
@@ -269,6 +279,27 @@ export class WorkTools {
           return { ok: false, code: error.code, message: error.message, plan: error.plan ?? null };
         throw error;
       }
+    }
+    if (name === "ask_owner") {
+      const text = field("question", true, 2000)!.trim();
+      const options = args.options ?? [];
+      if (
+        !Array.isArray(options) ||
+        options.length > 5 ||
+        options.some((item) => typeof item !== "string" || !item.trim() || item.length > 80)
+      )
+        throw new Error("Invalid options");
+      return this.stores.uow.transaction(() => {
+        const fresh = this.work(executionId);
+        fresh.question = {
+          text,
+          options: (options as string[]).map((item) => item.trim()),
+          executionId,
+          askedAt: new Date().toISOString(),
+        };
+        this.stores.works.saveWorkState(fresh);
+        return { asked: true, next: "End your turn now; the owner's reply starts the next one." };
+      });
     }
     if (name === "remember_note") {
       const note = field("note", true, 1500);

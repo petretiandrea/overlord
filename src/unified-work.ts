@@ -130,6 +130,8 @@ export class UnifiedWorkService {
         cancelWork: (id) =>
           this.scheduler ? this.scheduler.cancelWork(id) : stopWork(this.stores, id, "canceled"),
         reopenWork: this.scheduler ? (id) => this.scheduler!.retryWork(id) : undefined,
+        requestClose: (id) =>
+          this.scheduler ? this.scheduler.requestClose(id) : stopWork(this.stores, id, "completed"),
       }).execute(event);
     });
   }

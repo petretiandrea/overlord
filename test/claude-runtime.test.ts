@@ -2,10 +2,14 @@ import { memoryStores } from "./fixtures/memory.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { randomUUID } from "node:crypto";
+import { spawn } from "node:child_process";
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { ClaudeCodeRuntime } from "@overlord/claude";
 import { CodexRuntime } from "@overlord/codex";
 import type { AgentRunRequest } from "@overlord/core/application";
-import { IngestEvent } from "@overlord/core/application";
+import { IngestEvent, prepareRuntimeScript } from "@overlord/core/application";
 import { ExecutionFailure, SessionUnavailable } from "@overlord/core/domain";
 import type { RuntimeActivity } from "@overlord/core/domain";
 import { config, event, MemoryIngestionRepository } from "./fixtures/orchestration.js";
@@ -323,4 +327,85 @@ test("browser capability adds the playwright MCP server in Claude Code and Codex
   );
   await codex.start(withBrowser(), signal());
   assert.ok(codexArgs.includes('mcp_servers.playwright.command="playwright-mcp"'));
+});
+
+test("Claude Code keeps each session's transcripts on the workspace and nothing else there", async () => {
+  const commands: { args: readonly string[]; input?: string }[] = [];
+  const recording = new ClaudeCodeRuntime(
+    async (_request, command) => {
+      commands.push({ args: command.args, input: command.input });
+      if (command.executable === "claude" && command.args[0] === "-p") {
+        happy.forEach((entry) => command.onLine?.(JSON.stringify(entry)));
+        return { exitCode: 0, output: "" };
+      }
+      return { exitCode: 0, output: "" };
+    },
+    async () => ({ env: { CLAUDE_CODE_OAUTH_TOKEN: token } }),
+  );
+  assert.equal(recording.capabilities().resumeScope, "workspace");
+  const one = request();
+  const other = request();
+  await recording.start(one, signal());
+  await recording.start(other, signal());
+  const links = commands
+    .filter((entry) => entry.input?.includes('"links"'))
+    .map((entry) => JSON.parse(entry.input!).links[0] as { path: string; target: string });
+  assert.equal(links.length, 2);
+  for (const link of links) {
+    assert.equal(link.path, "/tmp/overlord-claude/projects");
+    assert.match(link.target, /^\/workspace\/\.overlord\/sessions\/claude\/[0-9a-f]{24}$/);
+  }
+  // Two sessions never share a folder; the MCP config with its tokens stays outside the workspace.
+  assert.notEqual(links[0].target, links[1].target);
+  const prepare = commands.find((entry) => entry.input?.includes('"links"'))!;
+  assert.equal(JSON.parse(prepare.input!).home, "/tmp/overlord-claude");
+  one.session.handle = { namespace: "claude", value: sessionValue };
+  commands.length = 0;
+  await recording.validateHandle(one, signal());
+  assert.equal(commands[0].args.at(-1), links[0].target);
+});
+
+test("the link to the workspace transcripts moves in what a run left and is idempotent", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "overlord-links-"));
+  try {
+    const home = join(root, "home");
+    const target = join(root, "workspace", ".overlord", "sessions", "claude", "abc");
+    await mkdir(join(home, "projects", "-workspace"), { recursive: true });
+    await writeFile(join(home, "projects", "-workspace", "old.jsonl"), "{}");
+    const prepare = () =>
+      new Promise<number>((resolve, reject) => {
+        const child = spawn(process.execPath, ["-e", prepareRuntimeScript], {
+          env: { ...process.env, HOME: join(root, "user") },
+          stdio: ["pipe", "ignore", "pipe"],
+        });
+        let stderr = "";
+        child.stderr.on("data", (chunk) => (stderr += chunk));
+        child.on("error", reject);
+        child.on("close", (code) => (code === 0 ? resolve(code) : reject(new Error(stderr))));
+        child.stdin.end(
+          JSON.stringify({
+            home,
+            mcp: { a: { type: "http", url: "https://x", headers: { Authorization: "secret" } } },
+            links: [{ path: join(home, "projects"), target }],
+          }),
+        );
+      });
+    try {
+      await prepare();
+    } catch (error) {
+      // Windows without developer mode cannot create symlinks; the environments run Linux.
+      if (/EPERM/.test(String(error))) return t.skip("symlinks not permitted here");
+      throw error;
+    }
+    await prepare();
+    assert.equal(await readFile(join(target, "-workspace", "old.jsonl"), "utf8"), "{}");
+    assert.equal(await realpath(join(home, "projects")), await realpath(target));
+    // The MCP config, with its token, is written in the home, not next to the transcripts.
+    assert.ok((await readFile(join(home, "overlord-mcp.json"), "utf8")).includes("secret"));
+    assert.deepEqual(await readdir(join(root, "workspace", ".overlord", "sessions", "claude")), [
+      "abc",
+    ]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
