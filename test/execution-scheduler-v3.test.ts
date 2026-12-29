@@ -1468,3 +1468,27 @@ test("after a run that a new environment can resume, the environment stays up on
     }
   }
 });
+
+test("a Work left waiting with no reply is completed after closeWaitingAfterMs; 0 never closes it", async () => {
+  const day = 24 * 60 * 60_000;
+  for (const after of [day, 0]) {
+    const f = fixture("per_work", { closeWaitingAfterMs: after });
+    try {
+      await step(f.scheduler);
+      assert.equal(f.repository.getWork(f.work.id)?.status, "waiting");
+      f.advance(day - 60_000);
+      await step(f.scheduler);
+      assert.equal(f.repository.getWork(f.work.id)?.status, "waiting");
+      f.advance(2 * 60_000);
+      await step(f.scheduler);
+      assert.equal(
+        f.repository.getWork(f.work.id)?.status,
+        after ? "completed" : "waiting",
+        "only a configured limit closes the Work",
+      );
+    } finally {
+      await f.scheduler.close();
+      await f.resources.close();
+    }
+  }
+});

@@ -14,6 +14,7 @@ interface ExecutionSettings {
   maxConcurrent: number;
   runTimeoutMs: number;
   resumableIdleMs: number;
+  closeWaitingAfterMs: number;
   maxAttempts: number;
   allowNetworkEgress: boolean;
   maxFollowUps: number;
@@ -403,6 +404,7 @@ export function LimitsSettings() {
                   maxConcurrent: limits.maxConcurrent,
                   runTimeoutMs: limits.runTimeoutMs,
                   resumableIdleMs: limits.resumableIdleMs,
+                  closeWaitingAfterMs: limits.closeWaitingAfterMs,
                   maxAttempts: limits.maxAttempts,
                   allowNetworkEgress: limits.allowNetworkEgress,
                   maxFollowUps: limits.maxFollowUps,
@@ -441,6 +443,12 @@ export function LimitsSettings() {
             "resumableIdleMs",
             "Minutes an environment stays up after a run that a new one can resume",
             60000,
+            0,
+          )}
+          {number(
+            "closeWaitingAfterMs",
+            "Days a waiting Work stays open with no reply (0: never closed)",
+            86_400_000,
             0,
           )}
           {number("maxAttempts", "Attempts per execution", 1, 1)}
