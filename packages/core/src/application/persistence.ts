@@ -1,3 +1,4 @@
+import type { TraceSpan } from "../domain/trace.js";
 import type {
   ExecutionSession,
   OutboxRecord,
@@ -111,6 +112,13 @@ export interface ExecutionRepository {
 }
 
 /** External actions waiting for, or done with, delivery. */
+export interface TraceRepository {
+  /** Inserts the span, or replaces the one with the same id. */
+  saveSpan(span: TraceSpan): void;
+  listSpans(workId: string): TraceSpan[];
+  listExecutionSpans(executionId: string): TraceSpan[];
+  deleteExecutionSpans(executionId: string): void;
+}
 export interface OutboxRepository {
   listOutbox(workId?: string): OutboxRecord[];
   saveOutbox(record: OutboxRecord): void;

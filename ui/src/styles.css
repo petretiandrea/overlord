@@ -2179,3 +2179,103 @@ input[type="checkbox"] {
   display: grid;
   gap: 0.25rem;
 }
+
+.trace {
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+  font-size: 0.8125rem;
+}
+.trace summary {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.4rem 0;
+  cursor: pointer;
+  border-top: 1px solid #e2e3e4;
+}
+.trace-row {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) 4.5rem minmax(0, 3fr);
+  align-items: center;
+  gap: 0.75rem;
+  min-height: 1.75rem;
+}
+.trace-axis {
+  color: #5f6368;
+  font-size: 0.75rem;
+}
+.trace-scale {
+  display: flex;
+  justify-content: space-between;
+}
+.trace-name {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-width: 0;
+}
+.trace-toggle {
+  flex: none;
+  width: 1rem;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #4a4e52;
+}
+.trace-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.trace-text code {
+  margin-left: 0.5rem;
+  color: #5f6368;
+}
+.trace-duration {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.trace-track {
+  position: relative;
+  height: 0.6rem;
+  background: #f3f3f2;
+  border-radius: 3px;
+}
+.trace-bar {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  min-width: 2px;
+  border-radius: 3px;
+  background: currentColor;
+}
+.trace-ok {
+  color: #0f6b5c;
+}
+.trace-failed {
+  color: #b8402f;
+}
+.trace-running {
+  color: #2b6cb0;
+}
+.trace-canceled {
+  color: #8a9096;
+}
+.trace-error {
+  margin: 0 0 0.4rem 2.4rem;
+  color: #b8402f;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 700px) {
+  .trace-row {
+    grid-template-columns: minmax(0, 1fr) 4.5rem;
+  }
+  .trace-track,
+  .trace-scale {
+    display: none;
+  }
+}
+.trace summary .helper {
+  margin: 0;
+}

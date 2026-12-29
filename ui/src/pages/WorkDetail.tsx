@@ -13,6 +13,8 @@ import { useProviders } from "../providers";
 import { Badge, Empty, Panel, Notice } from "../components";
 import { WorkProgress } from "./WorkProgress";
 import { WorkTasks } from "./WorkTasks";
+import { WorkTrace } from "./WorkTrace";
+import { duration, taskDurations } from "../trace";
 
 export type WorkDetail = {
   work: Work;
@@ -31,10 +33,6 @@ const time = (value?: string | null) =>
         minute: "2-digit",
       })
     : "";
-const seconds = (ms: number) =>
-  ms < 60_000
-    ? `${Math.round(ms / 1000)}s`
-    : `${Math.floor(ms / 60_000)}m ${Math.round((ms % 60_000) / 1000)}s`;
 /** Where a turn's time went, for the phases it reached. */
 export function timingSummary(timings?: ScheduledExecution["timings"]): string {
   if (!timings) return "";
@@ -48,7 +46,7 @@ export function timingSummary(timings?: ScheduledExecution["timings"]): string {
     ] as const
   )
     .filter(([, ms]) => ms !== undefined)
-    .map(([label, ms]) => `${label} ${seconds(ms!)}`)
+    .map(([label, ms]) => `${label} ${duration(ms!)}`)
     .join(" · ");
 }
 const safeUrl = (value?: string) => {
@@ -286,6 +284,13 @@ export function WorkDetailView({
       <WorkTasks
         workId={detail.work.id}
         refreshKey={`${detail.work.status}:${detail.executions.length}`}
+        durations={taskDurations(detail.executions)}
+      />
+      <WorkTrace
+        key={detail.work.id}
+        workId={detail.work.id}
+        executions={detail.executions}
+        live={active || detail.outbox.some((item) => ["pending", "sending"].includes(item.status))}
       />
       {!!detail.work.untrustedSignals?.length && (
         <Panel title="Untrusted pull request comments">

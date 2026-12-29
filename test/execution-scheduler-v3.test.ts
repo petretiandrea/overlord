@@ -1,4 +1,6 @@
 import { memoryStores } from "./fixtures/memory.js";
+import { openStores } from "./fixtures/sqlite.js";
+import type { TraceRepository } from "@overlord/core/application";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { randomUUID } from "node:crypto";
@@ -37,6 +39,7 @@ import { FakeRuntime, MemoryExecutionRepository } from "./fixtures/executions.js
 function fixture(
   mode: "per_work" | "per_execution" = "per_work",
   overrides: Partial<ExecutionConfig> = {},
+  traces?: TraceRepository,
 ) {
   const logged: string[] = [];
   let now = Date.now();
@@ -74,7 +77,7 @@ function fixture(
     ...overrides,
   };
   const scheduler = new ExecutionScheduler({
-    stores: memoryStores(repository),
+    stores: { ...memoryStores(repository), traces },
     resources,
     runtimes: new Map([["runtime-x", runtime]]),
     publishers: new Map(),
@@ -310,6 +313,10 @@ test("a full backend makes the execution wait, past the attempt limit, and never
     assert.equal(f.repository.listExecutions().length, 1);
     assert.equal(f.repository.listExecutions().at(-1)?.status, "succeeded");
     assert.equal(f.repository.listExecutions().at(-1)?.error, null);
+    assert.ok(
+      f.repository.listExecutions()[0].timings!.queuedMs! >= 5 * CAPACITY_RETRY_MS,
+      "the whole wait for room is queue time",
+    );
   } finally {
     await f.scheduler.close();
     await f.resources.close();
@@ -372,6 +379,7 @@ test("expired execution lease stops old compute and parks uncertain work rather 
       cancelRequested: false,
       continuity: null,
       decision: null,
+      timings: { environmentMs: 7, prepareMs: 3 },
     };
     const allocated = await f.resources.allocate(
       f.work.id,
@@ -385,6 +393,10 @@ test("expired execution lease stops old compute and parks uncertain work rather 
     assert.equal(f.runtime.calls.length, 0);
     assert.equal(f.repository.getWork(f.work.id)?.status, "needs_attention");
     assert.match(f.repository.getExecution("crashed")!.error!, /outcome uncertain/);
+    assert.deepEqual(f.repository.getExecution("crashed")!.timings, {
+      environmentMs: 7,
+      prepareMs: 3,
+    });
     await step(f.scheduler);
     assert.equal(f.runtime.calls.length, 0);
   } finally {
@@ -1519,5 +1531,43 @@ test("each attempt records where its time went: queue, environment, preparation,
   } finally {
     await f.scheduler.close();
     await f.resources.close();
+  }
+});
+
+test("an attempt is traced phase by phase, and the step that failed or waited for room is told apart", async () => {
+  const stores = openStores(":memory:");
+  const f = fixture("per_work", { leaseMs: 300_000 }, stores.traces);
+  try {
+    f.backend.provisionGate = async () => f.advance(20_000);
+    f.runtime.run = async () => {
+      f.advance(90_000);
+      return { output: "done", handle: null };
+    };
+    await step(f.scheduler);
+    const traced = () => stores.traces.listSpans(f.work.id);
+    assert.deepEqual(
+      traced().map((span) => [span.name, span.status]),
+      ["Queued", "Instructions", "Environment", "Preparation", "Agent", "Finish"].map((name) => [
+        name,
+        "ok",
+      ]),
+    );
+    const agent = traced().find((span) => span.name === "Agent")!;
+    assert.ok(agent.endedAt! - agent.startedAt >= 90_000);
+
+    f.add("again");
+    f.runtime.run = async () => {
+      f.advance(5_000);
+      throw new Error("agent crashed");
+    };
+    await step(f.scheduler);
+    const failed = f.repository.listExecutions(f.work.id).at(-1)!;
+    const last = stores.traces.listExecutionSpans(failed.id).at(-1)!;
+    assert.deepEqual([last.name, last.status], ["Agent", "failed"]);
+    assert.ok(last.endedAt! - last.startedAt >= 5_000);
+  } finally {
+    await f.scheduler.close();
+    await f.resources.close();
+    stores.close();
   }
 });

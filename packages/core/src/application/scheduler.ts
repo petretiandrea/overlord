@@ -1,3 +1,4 @@
+import { Tracer } from "./trace.js";
 import { OPEN_WORK_STATUSES, isOpenWork } from "../domain/works.js";
 import {
   ConfiguredPostExecution,
@@ -52,14 +53,17 @@ export class ExecutionScheduler extends SchedulerPart {
       const copy = structuredClone(config);
       configuration = () => copy;
     }
+    const clock = options.clock ?? Date.now;
+    const failures = options.failures ?? createFailureLogger();
     super({
       stores: options.stores,
       resources: options.resources,
       newId: options.newId,
-      clock: options.clock ?? Date.now,
+      clock,
       configuration,
       tasks: options.tasks,
-      failures: options.failures ?? createFailureLogger(),
+      failures,
+      trace: new Tracer(options.stores.traces, clock, options.newId, failures),
       shutdown: new AbortController(),
       state: { lastError: null, draining: false },
     });

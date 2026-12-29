@@ -16,8 +16,11 @@ export function TaskGraph({
   tasks,
   busy,
   onRetry,
+  durations,
 }: {
   tasks: readonly Task[];
+  /** How long each Task's executions took, by Task id. */
+  durations?: ReadonlyMap<string, string>;
   busy: boolean;
   onRetry: (id: string) => void;
 }) {
@@ -53,6 +56,7 @@ export function TaskGraph({
               <span className="task-state">
                 <span className="task-dot" style={{ background: look.rail }} aria-hidden="true" />
                 {look.label}
+                {durations?.has(task.id) && ` · ${durations.get(task.id)}`}
                 {task.flags.includes("maybe_stale") && " · may be stale"}
                 {failed && (
                   <button

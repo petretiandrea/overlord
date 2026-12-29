@@ -390,10 +390,22 @@ const agentRegistry: Migration = (db) => {
   }
 };
 
+/** Version 5: the timed steps of each execution, apart from its record so that they can grow. */
+const traceSpans: Migration = (db) => {
+  db.exec(`
+    CREATE TABLE trace_spans (
+      id TEXT PRIMARY KEY, work_id TEXT NOT NULL, execution_id TEXT NOT NULL, record TEXT NOT NULL
+    );
+    CREATE INDEX trace_spans_work ON trace_spans(work_id);
+    CREATE INDEX trace_spans_execution ON trace_spans(execution_id);
+  `);
+};
+
 /** Schema of `execution.db`, shared by every store that opens it. */
 export const EXECUTION_MIGRATIONS: readonly Migration[] = [
   baseline,
   liveQueries,
   channelRouting,
   agentRegistry,
+  traceSpans,
 ];

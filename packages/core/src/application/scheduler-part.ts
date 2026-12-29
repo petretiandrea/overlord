@@ -4,6 +4,7 @@ import { type FailureIds, type FailureLogger } from "./failure-log.js";
 import { type WorkBudget } from "../domain/execution-policy.js";
 import type { AgentDefinition, Work } from "../domain/orchestration.js";
 import type { EnvironmentService } from "./environments.js";
+import type { Tracer } from "./trace.js";
 
 import type { SchedulerStores, TaskExecution } from "./scheduler-ports.js";
 
@@ -19,6 +20,7 @@ export interface SchedulerContext {
   readonly configuration: () => ExecutionConfig;
   readonly tasks?: TaskExecution;
   readonly failures: FailureLogger;
+  readonly trace: Tracer;
   readonly shutdown: AbortController;
   /** Mutable: every part reports failures into it, and draining stops all of them from starting work. */
   readonly state: { lastError: string | null; draining: boolean };
@@ -40,6 +42,9 @@ export abstract class SchedulerPart {
   }
   protected get tasks() {
     return this.context.tasks;
+  }
+  protected get trace() {
+    return this.context.trace;
   }
   protected get failures() {
     return this.context.failures;
