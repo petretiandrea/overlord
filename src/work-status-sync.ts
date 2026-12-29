@@ -1,12 +1,6 @@
 import { createHash } from "node:crypto";
-import type { ExternalActionPublisher } from "@overlord/core/application";
-import type {
-  ExternalAction,
-  ScheduledExecution,
-  Task,
-  TaskPlan,
-  Work,
-} from "@overlord/core/domain";
+import type { PlatformAction } from "@overlord/core/application";
+import type { ScheduledExecution, Task, TaskPlan, Work } from "@overlord/core/domain";
 import type { AwaitingStep } from "./approval-commands.js";
 
 type PlanStatus = "pending" | "inProgress" | "completed" | "canceled";
@@ -14,6 +8,7 @@ type PlanStatus = "pending" | "inProgress" | "completed" | "canceled";
 const STILL_WORKING_AFTER_MS = 8 * 60 * 1000;
 const TOOL_THROTTLE_MS = 20 * 1000;
 const SETTLE_MS = 20 * 1000;
+const EXPIRES_AFTER_MS = 30 * 1000;
 const ACTIVE = ["queued", "provisioning", "running"];
 
 /** How a Task is shown in a tracker's plan. A failed Task waits for a retry, so it is not shown as running. */
@@ -62,8 +57,8 @@ export function askForStep(
  * Keeps what a tracker shows on a Work's own conversation true while the Work runs: the plan and how far it got,
  * the question that makes the conversation wait when a step needs the owner (so it is not shown as still
  * thinking), and a sign of life while the agent is quiet or runs a long tool. It only reads the Work's state and
- * publishes through the tracker's publisher; nothing is decided here. Every message has a key that does not change
- * while its content does not, so a restart or a repeated pass never says anything twice.
+ * sends short-lived updates (ADR 0031); nothing is decided here. Plan and question have a key that does not change
+ * while their content does not, so the publisher can tell a repeat after a restart.
  */
 export class WorkStatusSync {
   private readonly planned = new Map<string, string>();
@@ -76,7 +71,10 @@ export class WorkStatusSync {
       plan: (workId: string) => TaskPlan;
       awaiting: (work: Work) => AwaitingStep[];
       executions: (workId: string) => readonly ScheduledExecution[];
-      publisher: (integrationId: string) => ExternalActionPublisher | undefined;
+      /** Whether this integration has a conversation to keep up to date. */
+      supports: (integrationId: string) => boolean;
+      /** Sends one update under the external write policy; throws when it is denied or fails. */
+      send: (action: PlatformAction, expiresInMs: number) => Promise<void>;
       /** False when the tracker may not be written to (credential not granted). */
       enabled: () => boolean;
       now?: () => number;
@@ -92,10 +90,9 @@ export class WorkStatusSync {
     const ids = new Set(open.map((work) => work.id));
     for (const key of [...this.planned.keys()]) if (!ids.has(key)) this.planned.delete(key);
     for (const work of open) {
-      const publisher = this.options.publisher(work.integrationId);
-      if (!publisher?.supports("session.plan")) continue;
+      if (!this.options.supports(work.integrationId)) continue;
       try {
-        sent += await this.syncWork(work, publisher, now);
+        sent += await this.syncWork(work, now);
       } catch {
         // the next pass tries again
       }
@@ -103,7 +100,7 @@ export class WorkStatusSync {
     return sent;
   }
 
-  private async syncWork(work: Work, publisher: ExternalActionPublisher, now: number) {
+  private async syncWork(work: Work, now: number) {
     let sent = 0;
     const executions = this.options.executions(work.id);
     const active = executions.filter((entry) => ACTIVE.includes(entry.status));
@@ -113,7 +110,7 @@ export class WorkStatusSync {
       const steps = planSteps(plan);
       const digest = hash(JSON.stringify(steps));
       if (this.planned.get(work.id) !== digest) {
-        await this.send(publisher, work, "session.plan", `plan:${work.id}:${digest}`, {
+        await this.send(work, "session.plan", `plan:${work.id}:${digest}`, {
           steps: JSON.stringify(steps),
         });
         this.planned.set(work.id, digest);
@@ -131,7 +128,7 @@ export class WorkStatusSync {
       const key = `ask:${work.id}:${waiting.step}:${waiting.revision ?? ""}`;
       if (this.asked.has(key)) return sent;
       const ask = askForStep(waiting, plan);
-      await this.send(publisher, work, "session.ask", key, {
+      await this.send(work, "session.ask", key, {
         body: ask.body,
         options: JSON.stringify(ask.options),
       });
@@ -146,7 +143,6 @@ export class WorkStatusSync {
       const last = this.beat.get(execution.id) ?? 0;
       if (tool?.status === "running" && now - last >= TOOL_THROTTLE_MS) {
         await this.send(
-          publisher,
           work,
           "session.status",
           `tool:${execution.id}:${tool.label}:${hash(tool.detail ?? "")}:${Math.floor(now / TOOL_THROTTLE_MS)}`,
@@ -160,7 +156,6 @@ export class WorkStatusSync {
         now - last >= STILL_WORKING_AFTER_MS
       ) {
         await this.send(
-          publisher,
           work,
           "session.status",
           `beat:${execution.id}:${Math.floor(now / STILL_WORKING_AFTER_MS)}`,
@@ -176,28 +171,23 @@ export class WorkStatusSync {
     return sent;
   }
 
-  private async send(
-    publisher: ExternalActionPublisher,
-    work: Work,
-    kind: string,
-    key: string,
-    attributes: Record<string, string>,
-  ) {
-    const action: ExternalAction = {
-      id: key,
-      integrationId: work.integrationId,
-      workId: work.id,
-      executionId: this.options.executions(work.id).at(-1)?.id ?? "",
-      kind,
-      target: {
-        provider: work.resource.provider,
-        type: work.resource.type,
-        id: work.resource.id,
+  private async send(work: Work, kind: string, key: string, attributes: Record<string, string>) {
+    await this.options.send(
+      {
+        integrationId: work.integrationId,
+        workId: work.id,
+        executionId: this.options.executions(work.id).at(-1)?.id ?? "",
+        kind,
+        target: {
+          provider: work.resource.provider,
+          type: work.resource.type,
+          id: work.resource.id,
+        },
+        idempotencyKey: key,
+        attributes,
       },
-      idempotencyKey: key,
-      attributes,
-    };
-    await publisher.publish(action, AbortSignal.timeout(30000));
+      EXPIRES_AFTER_MS,
+    );
   }
 }
 

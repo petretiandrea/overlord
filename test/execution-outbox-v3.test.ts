@@ -363,3 +363,72 @@ test("stale completion cannot overwrite delivery status after another worker tak
     await f.resources.close();
   }
 });
+
+const platformAction = (
+  work: { id: string; integrationId: string; resource: object },
+  kind: string,
+) => ({
+  integrationId: work.integrationId,
+  workId: work.id,
+  executionId: "",
+  kind,
+  target: work.resource as { provider: string; type: string; id: string },
+  idempotencyKey: kind + ":key",
+  attributes: { body: "hello" },
+});
+
+test("a queued platform action is delivered once, with a receipt, however often it is queued", async () => {
+  const delivered: string[] = [];
+  const f = fixture({
+    deliveryGuarantee: "idempotent",
+    supports: () => true,
+    async publish(action) {
+      delivered.push(action.idempotencyKey);
+      return { externalId: "receipt" };
+    },
+  });
+  const action = platformAction(f.work, "resource.comment");
+  f.scheduler.queueAction(action);
+  f.scheduler.queueAction(action);
+  await step(f.scheduler);
+  await step(f.scheduler);
+  f.scheduler.queueAction(action);
+  const records = f.scheduler
+    .outbox(f.work.id)
+    .filter((r) => r.action.idempotencyKey === action.idempotencyKey);
+  assert.equal(records.length, 1);
+  assert.equal(records[0].receipt?.externalId, "receipt");
+  assert.equal(delivered.filter((key) => key === action.idempotencyKey).length, 1);
+});
+
+test("a status update needs the comment permission and leaves no outbox record", async () => {
+  const delivered: string[] = [];
+  const publisher: ExternalActionPublisher = {
+    deliveryGuarantee: "guarded",
+    supports: () => true,
+    async publish(action) {
+      delivered.push(action.kind);
+    },
+  };
+  const denied = fixture(publisher, false);
+  await assert.rejects(
+    denied.scheduler.notify(platformAction(denied.work, "session.status"), 1000),
+    /not authorized/,
+  );
+  assert.throws(
+    () => denied.scheduler.queueAction(platformAction(denied.work, "resource.comment")),
+    /not authorized/,
+  );
+  assert.deepEqual(denied.scheduler.outbox(denied.work.id), []);
+  assert.deepEqual(delivered, []);
+
+  const f = fixture(publisher);
+  const status = platformAction(f.work, "session.status");
+  await f.scheduler.notify(status, 1000);
+  assert.deepEqual(delivered, ["session.status"]);
+  assert.deepEqual(f.scheduler.outbox(f.work.id), []);
+  await assert.rejects(
+    f.scheduler.notify({ ...status, target: { ...status.target, id: "another" } }, 1000),
+    /scope mismatch/,
+  );
+});

@@ -32,3 +32,4 @@ One short page per decision: context, decision, consequences. New decisions: a n
 - [0028 Agent runtimes are registered descriptors](0028-runtime-registrati.md)
 - [0029 A single controller: coordination is held in memory](0029-controller-singolo.md)
 - [0030 The registry is the only agent catalog](0030-catalogo-agenti-unico.md)
+- [0031 Every external write passes one policy](0031-scritture-esterne.md)

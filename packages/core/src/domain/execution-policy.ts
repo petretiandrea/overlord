@@ -333,6 +333,16 @@ export interface ApprovalPolicy {
     workspace?: WorkspaceInstance | null,
   ): void;
 }
+/** What a tracker shows on a Work's conversation is a comment on it: the same permission covers both. */
+const permissionFor = (kind: string) => (kind.startsWith("session.") ? "resource.comment" : kind);
+/**
+ * Whether the settings allow this kind of external write. Writes that belong to a Work go through
+ * `ApprovalPolicy`; this is for those made before there is one (an intake acknowledgement).
+ */
+export const allowsExternalWrite = (
+  kind: string,
+  config: Pick<ExecutionConfig, "allowedActions">,
+) => config.allowedActions.includes(permissionFor(kind));
 export class ExplicitExternalWrites implements ApprovalPolicy {
   authorize(
     action: ExternalAction,
@@ -342,7 +352,7 @@ export class ExplicitExternalWrites implements ApprovalPolicy {
   ) {
     if (isClosedWork(work))
       throw new ExecutionFailure("policy_denied", "External delivery denied for closed Work");
-    if (!config.allowedActions.includes(action.kind))
+    if (!allowsExternalWrite(action.kind, config))
       throw new ExecutionFailure("policy_denied", `External action not authorized: ${action.kind}`);
     if (
       action.workId !== work.id ||
@@ -350,7 +360,9 @@ export class ExplicitExternalWrites implements ApprovalPolicy {
         (action.integrationId !== work.route.policies.postExecution?.reply?.publisher ||
           JSON.stringify(action.target) !==
             JSON.stringify(work.route.policies.postExecution.reply.target))) ||
-      (["resource.comment", "resource.link", "resource.update"].includes(action.kind) &&
+      (["resource.comment", "resource.link", "resource.update"].includes(
+        permissionFor(action.kind),
+      ) &&
         (action.integrationId !== work.integrationId ||
           action.target.id !== work.resource.id ||
           action.target.provider !== work.resource.provider))

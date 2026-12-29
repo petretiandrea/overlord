@@ -14,3 +14,4 @@ export * from "./persistence.js";
 export * from "./work-state.js";
 export * from "./runtime-setup.js";
 export * from "./runtime-registration.js";
+export type { PlatformAction } from "./outbox.js";

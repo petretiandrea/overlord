@@ -656,30 +656,31 @@ const reminders = new ApprovalReminders({
     save: (workId, revision, state) =>
       approvalStore.saveReminderState(workId, "plan", revision, state),
   },
-  remind: async (entry, body, key) => {
-    const publisher = publishers.get(entry.integrationId);
-    if (!publisher?.supports("resource.comment"))
-      throw new Error("No publisher can comment on this Work");
-    await publisher.publish(
-      {
-        id: key,
-        integrationId: entry.integrationId,
-        workId: entry.id,
-        executionId: stores.executions.listExecutions(entry.id).at(-1)?.id ?? "",
-        kind: "resource.comment",
-        target: {
-          provider: entry.resource.provider,
-          type: entry.resource.type,
-          id: entry.resource.id,
-        },
-        idempotencyKey: key,
-        attributes: { body },
+  remind: (entry, body, key) =>
+    scheduler.queueAction({
+      integrationId: entry.integrationId,
+      workId: entry.id,
+      executionId: stores.executions.listExecutions(entry.id).at(-1)?.id ?? "",
+      kind: "resource.comment",
+      target: {
+        provider: entry.resource.provider,
+        type: entry.resource.type,
+        id: entry.resource.id,
       },
-      AbortSignal.timeout(30000),
-    );
-  },
+      idempotencyKey: key,
+      attributes: { body },
+    }),
 });
-const reminderTimer = setInterval(() => void reminders.tick().catch(() => {}), 10 * 60 * 1000);
+const reminderTimer = setInterval(
+  () => {
+    try {
+      reminders.tick();
+    } catch (error) {
+      console.error("Approval reminders failed:", error);
+    }
+  },
+  10 * 60 * 1000,
+);
 reminderTimer.unref();
 
 // What a tracker shows on the Work's conversation: the plan, the question when a step needs the owner, a sign of life.
@@ -688,7 +689,8 @@ const statusSync = new WorkStatusSync({
   plan: (workId) => taskPlans.getPlan(workId),
   awaiting: (entry) => awaitingSteps(planView(), entry),
   executions: (workId) => stores.executions.listExecutions(workId),
-  publisher: (integrationId) => publishers.get(integrationId),
+  supports: (integrationId) => publishers.get(integrationId)?.supports("session.plan") ?? false,
+  send: (action, expiresInMs) => scheduler.notify(action, expiresInMs),
   enabled: () => execution().allowedCredentials.includes("linear.write"),
 });
 const statusTimer = setInterval(() => void statusSync.tick().catch(() => {}), 15 * 1000);
