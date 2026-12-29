@@ -73,7 +73,7 @@ UI / manual API / Linear webhook
 
 ### Official Linear MCP
 
-- The runtime exposes the `linear` MCP server through the `/execution-linear` proxy.
+- The runtime exposes the `linear` MCP server through the `/execution-mcp/linear` proxy.
 - The proxy uses the App's OAuth for the Work's organization; the App token stays in the controller. A temporary grant identifies the active execution.
 - The official catalog allows searching, creating and editing issues/projects/comments; the old set limited to the current issue only was removed.
 - `linear.read` enables the connection. Writes require `linear.write` and the `linear.mcp` action; otherwise the official endpoint is read-only.

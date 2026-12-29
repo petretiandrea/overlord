@@ -229,7 +229,9 @@ test("Claude Code runtime writes MCP config privately and never puts tool tokens
       env: { CLAUDE_CODE_OAUTH_TOKEN: "oauth-secret-123" },
       tools: {
         url: "http://overlord/execution-tools",
-        linearUrl: "http://overlord/execution-linear",
+        mcpServers: [
+          { name: "linear", url: "http://overlord/execution-mcp/linear", instructions: "Linear" },
+        ],
         token: "tool-grant-token",
         release: () => {
           released = true;

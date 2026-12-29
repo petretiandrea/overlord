@@ -62,6 +62,9 @@ implement the `Provider` contract (`src/providers.ts`) and register it in `src/m
 ```ts
 interface Provider {
   id: string;
+  descriptor?: ProviderDescriptor; // how the console shows it
+  config?: { outbound?: ZodType }; // its outboundIntegrations entries
+  work?(host: ProviderHost): WorkIntegration; // MCP server and source link for its Works
   publishers?(host: ProviderHost): void | Promise<void>; // outbound: outbox
   outbound?(host, integrations): [string, ExternalActionPublisher][]; // from outboundIntegrations
   http?(host: ProviderHost): HttpExtension | HttpExtension[] | undefined; // inbound
@@ -69,7 +72,8 @@ interface Provider {
 ```
 
 GitHub, Linear, Slack and generic webhooks are built-in providers (`src/builtin-providers.ts`).
-It is controller code, not a plugin: see [ADR 0006](../adr/0006-provider.md).
+It is controller code, not a plugin: see [ADR 0006](../adr/0006-provider.md) and
+[ADR 0031](../adr/0031-provider-contratto-completo.md).
 
 ## Scheduled Works
 

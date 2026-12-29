@@ -9,6 +9,7 @@ import type {
   RecoveryItem,
 } from "@overlord/core/domain";
 import { api } from "../api";
+import { useProviders } from "../providers";
 import { Badge, Empty, Panel, Notice } from "../components";
 import { WorkProgress } from "./WorkProgress";
 import { WorkTasks } from "./WorkTasks";
@@ -209,6 +210,7 @@ export function WorkDetailView({
   onCommand: (command: string) => Promise<boolean>;
   onRecover: (item: RecoveryItem) => Promise<boolean>;
 }) {
+  const provider = useProviders().find((entry) => entry.id === detail.work.resource.provider);
   const [reply, setReply] = useState("");
   const [messageKey, setMessageKey] = useState(() => crypto.randomUUID());
   const state = workState(detail),
@@ -267,25 +269,21 @@ export function WorkDetailView({
             </p>
             <div className="work-messages">
               {detail.inputs.map((input) => {
-                const context =
-                  detail.work.resource.provider === "linear"
-                    ? /<user-request>\s*([\s\S]*?)\s*<\/user-request>/.exec(input.input)
-                    : null;
+                const tag = provider?.requestTag;
+                const context = tag
+                  ? new RegExp(`<${tag}>\\s*([\\s\\S]*?)\\s*</${tag}>`).exec(input.input)
+                  : null;
                 return (
                   <div className="work-turn" key={input.id}>
                     <article className="work-message work-message-user">
                       <header>
-                        <strong>
-                          {detail.work.resource.provider === "linear"
-                            ? "Request from Linear"
-                            : "You"}
-                        </strong>
+                        <strong>{provider ? "Request from " + provider.name : "You"}</strong>
                         <time>{time(input.receivedAt)}</time>
                       </header>
                       <Message text={context?.[1] ?? input.input} />
                       {context && (
                         <details>
-                          <summary>Context received from Linear</summary>
+                          <summary>Context received from {provider?.name}</summary>
                           <Message text={input.input} />
                         </details>
                       )}

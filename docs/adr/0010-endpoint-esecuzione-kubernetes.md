@@ -3,7 +3,7 @@
 ## Context
 
 During an execution the agent calls the controller: MCP tools (`/execution-tools`), Linear
-(`/execution-linear`) and the GitHub broker (`/execution-github-credentials`). Today these routes
+(`/execution-linear`, since ADR 0031 `/execution-mcp/<provider>`) and the GitHub broker (`/execution-github-credentials`). Today these routes
 live on the same port as the UI, API and webhooks, protected only by the execution token
 (`OVERLORD_REPOSITORY_TOOLS_TOKEN`), which is created when the execution starts, lives in memory and
 is revoked on release. On Kubernetes the agent runs in a Pod in the agents namespace, started via

@@ -77,15 +77,14 @@ export class WorkStatusSync {
       awaiting: (work: Work) => AwaitingStep[];
       executions: (workId: string) => readonly ScheduledExecution[];
       publisher: (integrationId: string) => ExternalActionPublisher | undefined;
-      /** False when the tracker may not be written to (credential not granted). */
-      enabled: () => boolean;
+      /** False when the Work's tracker may not be written to (credential not granted). */
+      enabled: (work: Work) => boolean;
       now?: () => number;
     },
   ) {}
 
   /** Returns how many messages were sent; one that could not be delivered is retried on the next pass. */
   async tick(): Promise<number> {
-    if (!this.options.enabled()) return 0;
     const now = (this.options.now ?? Date.now)();
     let sent = 0;
     const open = this.options.openWorks();
@@ -93,7 +92,7 @@ export class WorkStatusSync {
     for (const key of [...this.planned.keys()]) if (!ids.has(key)) this.planned.delete(key);
     for (const work of open) {
       const publisher = this.options.publisher(work.integrationId);
-      if (!publisher?.supports("session.plan")) continue;
+      if (!publisher?.supports("session.plan") || !this.options.enabled(work)) continue;
       try {
         sent += await this.syncWork(work, publisher, now);
       } catch {

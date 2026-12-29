@@ -98,7 +98,8 @@ const scheduleFields = z.strictObject({
 });
 const webhookSource = withoutLegacyRoute(webhookSourceFields);
 const schedule = withoutLegacyRoute(scheduleFields);
-const channels = z.strictObject({ github: channel.optional(), slack: channel.optional() });
+/** By provider id. Which providers are channels is checked by `ProviderRegistry.checkSettings`. */
+const channels = z.record(id, channel);
 /** The parts of `execution` that can change while running: who may trigger Work, and from where. */
 export const automationSchema = z.strictObject({
   channels,
@@ -404,18 +405,8 @@ export const settingsSections = {
     restart: false,
     editedBy: "settings",
     schema: uniqueById(
-      z
-        .array(
-          z.discriminatedUnion("provider", [
-            z.strictObject({
-              id,
-              provider: z.literal("linear"),
-              tokenEnv: z.string().regex(/^[A-Z][A-Z0-9_]+$/),
-            }),
-            z.strictObject({ id, provider: z.literal("github") }),
-          ]),
-        )
-        .default([]),
+      /** The rest of an entry belongs to its provider's schema (`ProviderRegistry.checkSettings`). */
+      z.array(z.looseObject({ id, provider: id })).default([]),
       "Duplicate outbound integration ID",
       [],
     ),

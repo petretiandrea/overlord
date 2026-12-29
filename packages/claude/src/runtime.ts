@@ -148,8 +148,8 @@ export class ClaudeCodeRuntime implements AgentRuntime {
       if (credentials.tools) {
         const headers = { Authorization: "Bearer " + credentials.tools.token };
         mcp.overlord_repositories = { type: "http", url: credentials.tools.url, headers };
-        if (credentials.tools.linearUrl)
-          mcp.linear = { type: "http", url: credentials.tools.linearUrl, headers };
+        for (const server of credentials.tools.mcpServers ?? [])
+          mcp[server.name] = { type: "http", url: server.url, headers };
       }
       const prepared = await this.execute(
         request,

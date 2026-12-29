@@ -22,20 +22,20 @@ const request = (overrides: { capabilities?: string[]; verifications?: unknown }
 
 test("context sections appear only for capabilities that exist", () => {
   const bare = trustedAgentContext(request());
-  assert.match(bare, /No Linear MCP is configured/);
+  assert.match(bare, /No external service MCP is configured/);
   assert.doesNotMatch(bare, /playwright|run_verification/);
   assert.doesNotMatch(bare, /gh pr create/);
 
   const full = trustedAgentContext(request({ capabilities: ["exec", "browser"] }), {
     githubCredentialsUrl: "http://x",
-    linearUrl: "http://y",
+    mcpServers: [{ name: "linear", url: "http://y", instructions: "Linear MCP is connected." }],
     toolNames: ["run_verification"],
   });
   assert.match(full, /GitHub: native git/);
-  assert.match(full, /official Linear MCP/);
+  assert.match(full, /Linear MCP is connected/);
   assert.match(full, /playwright MCP/);
   assert.match(full, /call run_verification/);
-  assert.doesNotMatch(full, /No Linear MCP/);
+  assert.doesNotMatch(full, /No external service MCP/);
   // Layered and compact: capability-free base stays much smaller than the full prompt.
   assert.ok(bare.length < full.length);
 });
