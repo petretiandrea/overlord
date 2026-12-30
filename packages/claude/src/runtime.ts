@@ -225,6 +225,7 @@ export class ClaudeCodeRuntime implements AgentRuntime {
       ];
       if (credentials.tools) args.push("--mcp-config", home + "/overlord-mcp.json");
       if (settings.model) args.push("--model", settings.model);
+      if (settings.effort) args.push("--effort", settings.effort);
       if (resume) args.push("--resume", request.session.handle!.value);
 
       let output = "";

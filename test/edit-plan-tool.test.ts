@@ -24,6 +24,9 @@ test("edit_plan edits the Task plan with compare-and-set and reports a stale rev
       throw Error("no linear");
     },
     plans,
+    agents: () => [
+      { id: "rev", version: 1, name: "Reviewer", role: "reviewer", runtime: "claude" },
+    ],
   });
   const work = await f.service.create({
     prompt: "Plan it",
@@ -56,6 +59,10 @@ test("edit_plan edits the Task plan with compare-and-set and reports a stale rev
     seen.push(stale.ok, stale.code, stale.plan.revision);
     const progress = (await call("get_work_progress")) as { tasks: { revision: number } };
     seen.push(progress.tasks.revision);
+    assert.deepEqual(
+      (progress as unknown as { agents: { id: string }[] }).agents.map((entry) => entry.id),
+      ["rev"],
+    );
     await assert.rejects(
       call("edit_plan", {
         expectedRevision: 1,

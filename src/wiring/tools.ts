@@ -10,7 +10,7 @@ import type { githubPermissionPolicy } from "../permission-policy.js";
 import type { ProviderHost, ProviderRegistry } from "../providers.js";
 import { repositoryPolicy } from "../repository-policy.js";
 import { repositoryTools } from "../repository-tools.js";
-import { planAgentProblem } from "../task-agents.js";
+import { assignableAgents, planAgentProblem } from "../task-agents.js";
 import { liveProfilePolicies, worktreeKeyOf } from "../task-execution.js";
 import { WorkTools } from "../work-tools.js";
 import type { Compute } from "./compute.js";
@@ -78,6 +78,8 @@ export function wireTools(options: {
         planAgentProblem(operations, work, storage.registry, (entry) =>
           profiles.getProfile(entry.route.profileId),
         ),
+      agents: (work) =>
+        assignableAgents(storage.registry, profiles.getProfile(work.route.profileId)),
       prBlocked: policy.prBlocked,
     }),
     mcp: (work) => providers.mcp(providerHost, work),
