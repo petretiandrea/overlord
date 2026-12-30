@@ -25,8 +25,13 @@ ends up in the pull request, and verification must judge that combined result.
    input, started by the owner or by the coordinator agent.
 6. **Verification on the integrated result.** `run_verification` still records an outcome with the SHA;
    the gate before the PR (`pr` step, ADR 0016) looks at the Work branch HEAD after integration. If
-   integration changes the HEAD after a verification, it must be rerun. Verification inside a Task is for
-   the agent's own work and does not satisfy the gate.
+   integration changes the HEAD after a verification, it must be rerun. Verification inside a Task runs on
+   the Task's worktree, for the agent's own work, and does not satisfy the gate. After each merge Overlord
+   itself verifies the Work branch of every repository the Task changed, before the next merge. A failure
+   adds a correction Task (one at a time; not a plan edit, so an approval stands), which is verified again
+   when it is merged. These rounds share the Work's correction cap with feedback (ADR 0021); past it the
+   merged Task fails and the Work needs attention. A check that cannot run is recorded on the execution and
+   left to the gate.
 7. **Multiple repositories.** Integration and PR are per checkout. A Task touching several repositories
    is `done` only when integrated in all of them.
 8. **`publishedHead`** is tracked per checkout on the Work's branch, as today.

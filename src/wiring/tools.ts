@@ -11,7 +11,7 @@ import type { ProviderHost, ProviderRegistry } from "../providers.js";
 import { repositoryPolicy } from "../repository-policy.js";
 import { repositoryTools } from "../repository-tools.js";
 import { planAgentProblem } from "../task-agents.js";
-import { liveProfilePolicies } from "../task-execution.js";
+import { liveProfilePolicies, worktreeKeyOf } from "../task-execution.js";
 import { WorkTools } from "../work-tools.js";
 import type { Compute } from "./compute.js";
 import type { Storage } from "./storage.js";
@@ -48,6 +48,7 @@ export function wireTools(options: {
     stores,
     resources,
     (work) => liveProfilePolicies(profiles, work)?.requireVerification ?? false,
+    (execution) => worktreeKeyOf(storage.plans, execution),
   );
   const tools = repositoryTools({
     stores,
@@ -87,5 +88,5 @@ export function wireTools(options: {
       providers.followsPullRequests(providerHost) &&
       stepMode("feedback", liveProfilePolicies(profiles, work)?.autonomy) !== "off",
   });
-  return { checkouts, tools };
+  return { checkouts, checks, tools };
 }

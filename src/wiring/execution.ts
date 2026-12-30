@@ -12,6 +12,7 @@ import { stepMode } from "../approval.js";
 import { KnowledgeInstructions, type KnowledgeStore } from "../knowledge.js";
 import { RegistryInstructions, registryPlaybooks, taskAgent } from "../registry-agents.js";
 import type { createRuntimes, RuntimeController } from "../runtimes.js";
+import type { EnvironmentChecks } from "../checks.js";
 import { createTaskExecution, liveProfilePolicies } from "../task-execution.js";
 import type { Compute } from "./compute.js";
 import type { Settings } from "./settings.js";
@@ -25,6 +26,7 @@ export function schedulerOptions(options: {
   runtimes: ReturnType<typeof createRuntimes>;
   knowledge: KnowledgeStore;
   checkouts: GitCheckouts;
+  checks: EnvironmentChecks;
   publishers: ReadonlyMap<string, ExternalActionPublisher>;
   gitIdentity: RuntimeController["gitIdentity"];
   issueTools: RuntimeController["tools"];
@@ -65,6 +67,12 @@ export function schedulerOptions(options: {
       requirements: (workId) => requirements.list(workId),
       workspace: (workId) => resources.workspace(workId),
       checkouts,
+      verification: {
+        checks: options.checks,
+        savePlan: (plan, revision, now) => plans.savePlan(plan, revision, now),
+        maxCorrections: (work) =>
+          liveProfilePolicies(profiles, work)?.maxFeedbackCorrections ?? execution().maxFollowUps,
+      },
       // The Profile's current version, so a step's mode and the parallelism change on a running Work.
       planMode: (work) => resolveMode("plan", liveProfilePolicies(profiles, work)?.autonomy ?? {}),
       parallelism: (work) => liveProfilePolicies(profiles, work)?.maxParallelTasks,

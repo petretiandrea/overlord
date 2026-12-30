@@ -110,6 +110,18 @@ export interface TaskExecution {
     executionId: string,
     signal: AbortSignal,
   ): Promise<TaskIntegrationResult>;
+  /**
+   * Checks the Work's branch after a Task was merged into it, in the same environment and before the next merge.
+   * `files` is what the Task changed, as in the merge result. A failure it can have repaired (by adding a Task to
+   * the plan) is `ok`; `failed` fails the merged Task, so the Work waits for the owner.
+   */
+  verify?(
+    work: Work,
+    task: Task,
+    executionId: string,
+    files: readonly string[],
+    signal: AbortSignal,
+  ): Promise<{ status: "ok" } | { status: "failed"; message: string }>;
 }
 export type TaskIntegrationResult =
   /** `files`: `owner/name:path` of what the Task changed, when known. */

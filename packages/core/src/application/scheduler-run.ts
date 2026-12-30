@@ -726,7 +726,9 @@ export class ExecutionRunner extends SchedulerPart {
       const finishStages = this.stagesOf(finishing);
       // The Task's environment still mounts the Work's workspace: merge its branch before releasing it.
       if (execution.taskId) finishStages.next("Merge Task branch");
-      const integrated = execution.taskId ? await this.taskRuns.integrate(execution) : undefined;
+      const integrated = execution.taskId
+        ? await this.taskRuns.integrate(execution, signal)
+        : undefined;
       finishStages.next("Release environment");
       // A session kept on the workspace resumes anywhere: the environment need not wait long for the next turn.
       await this.resources.release(

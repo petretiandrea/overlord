@@ -680,6 +680,7 @@ function withPlan(
   maxParallel?: TaskExecution["maxParallel"],
   budget?: TaskExecution["budget"],
   agent?: TaskExecution["agent"],
+  verify?: TaskExecution["verify"],
 ): ReturnType<typeof fixture> & { plan: ReturnType<typeof planFixture> } {
   const f = fixture("per_work", overrides);
   const plan = planFixture(f, tasks);
@@ -707,6 +708,7 @@ function withPlan(
       maxParallel,
       budget,
       agent,
+      verify,
     },
   });
   const session = f.repository.getExecutionSession(f.work.id);
@@ -1301,6 +1303,52 @@ test("a Task whose Work is canceled mid-run goes back to ready instead of stayin
     await f.resources.close();
   }
 });
+
+for (const [name, verify, status, workStatus, error] of [
+  ["passes", async () => ({ status: "ok" as const }), "done", "waiting", /^$/],
+  [
+    "fails past the correction cap",
+    async () => ({ status: "failed" as const, message: "npm test still fails" }),
+    "failed",
+    "needs_attention",
+    /npm test still fails/,
+  ],
+  [
+    "cannot run",
+    async () => {
+      throw new Error("environment gone");
+    },
+    "done",
+    "waiting",
+    /could not run/,
+  ],
+] as const) {
+  test(`a merged Task whose check of the merged HEAD ${name} ends ${status}`, async () => {
+    const seen: (readonly string[])[] = [];
+    const f = withPlan(
+      [task("a", "ready")],
+      {},
+      async () => ({ outcome: "merged", files: ["acme/api:x.ts"] }),
+      undefined,
+      undefined,
+      undefined,
+      async (_work, _task, _executionId, files) => {
+        seen.push(files);
+        return verify();
+      },
+    );
+    try {
+      await step(f.scheduler);
+      assert.deepEqual(seen, [["acme/api:x.ts"]]);
+      assert.equal(f.plan.current().tasks[0].status, status);
+      assert.equal(f.repository.getWork(f.work.id)?.status, workStatus);
+      assert.match(taskExecutions(f)[0].error ?? "", error);
+    } finally {
+      await f.scheduler.close();
+      await f.resources.close();
+    }
+  });
+}
 
 /** Loses the write that moves the Task out of `running`, as a controller stopped between the two writes would. */
 function interruptSettling(f: ReturnType<typeof withPlan>) {
