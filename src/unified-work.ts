@@ -542,13 +542,5 @@ export function unifiedWorkHttp(
     const page = resources.pageWorkspaceInventory(pageRequest(request.query));
     sendPage(response, page, page.items);
   });
-  const errors: express.ErrorRequestHandler = (error, _request, response, next) => {
-    if (error instanceof EnvironmentError)
-      response
-        .status(error.code === "not_found" ? 404 : error.code === "conflict" ? 409 : 422)
-        .json({ error: error.message });
-    else next(error);
-  };
-  router.use(errors);
   return router;
 }

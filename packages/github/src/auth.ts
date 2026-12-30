@@ -1,3 +1,4 @@
+import { EnvironmentError } from "@overlord/core/domain";
 import { createPrivateKey, createSign, randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -135,7 +136,8 @@ export class GitHubAppAuth {
   }
 
   async configureFromManifest(code: string): Promise<{ slug: string }> {
-    if (!/^[A-Za-z0-9_-]+$/.test(code)) throw new Error("Invalid GitHub manifest code");
+    if (!/^[A-Za-z0-9_-]+$/.test(code))
+      throw new EnvironmentError("policy_denied", "Invalid GitHub manifest code");
     const response = await this.request(
       `${this.apiBase}/app-manifests/${encodeURIComponent(code)}/conversions`,
       {
@@ -147,7 +149,8 @@ export class GitHubAppAuth {
         signal: AbortSignal.timeout(10_000),
       },
     );
-    if (!response.ok) throw new Error(`GitHub App conversion failed (${response.status})`);
+    if (!response.ok)
+      throw new GitHubAppApiError(response.status, "/app-manifests/{code}/conversions", false);
     const result = (await response.json()) as { id?: number; pem?: string };
     if (!Number.isSafeInteger(result.id) || !result.pem)
       throw new Error("GitHub App conversion returned incomplete credentials");
@@ -155,7 +158,7 @@ export class GitHubAppAuth {
   }
 
   async installationUrl(): Promise<string> {
-    if (!this.settings) throw new Error("GitHub App not configured");
+    if (!this.settings) throw new EnvironmentError("conflict", "GitHub App not configured");
     this.slug ??= (await this.getApp(this.settings)).slug;
     return `https://github.com/apps/${encodeURIComponent(this.slug)}/installations/new`;
   }
@@ -331,10 +334,18 @@ export class GitHubAppAuth {
   }
 
   private validate(settings: GitHubAppSettings): void {
-    if (!settings || !/^[1-9]\d*$/.test(settings.appId)) throw new Error("Invalid GitHub App ID");
-    if (typeof settings.privateKey !== "string") throw new Error("GitHub private key required");
-    const key = createPrivateKey(settings.privateKey);
-    if (key.asymmetricKeyType !== "rsa") throw new Error("GitHub App requires RSA private key");
+    if (!settings || !/^[1-9]\d*$/.test(settings.appId))
+      throw new EnvironmentError("policy_denied", "Invalid GitHub App ID");
+    if (typeof settings.privateKey !== "string")
+      throw new EnvironmentError("policy_denied", "GitHub private key required");
+    let key;
+    try {
+      key = createPrivateKey(settings.privateKey);
+    } catch {
+      throw new EnvironmentError("policy_denied", "GitHub private key is not a readable PEM key");
+    }
+    if (key.asymmetricKeyType !== "rsa")
+      throw new EnvironmentError("policy_denied", "GitHub App requires RSA private key");
   }
 
   private async getApp(settings: GitHubAppSettings): Promise<{ slug: string }> {

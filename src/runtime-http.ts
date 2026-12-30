@@ -61,15 +61,10 @@ export function runtimeHttp(
     if (!found) return;
     const { login } = found.instance;
     if (!login.save || typeof request.body?.value !== "string") {
-      response.status(400).json({ error: "This engine needs a token value" });
+      response.status(422).json({ error: "This engine needs a token value" });
       return;
     }
-    try {
-      await login.save(request.body.value);
-    } catch (error) {
-      response.status(400).json({ error: error instanceof Error ? error.message : "Invalid" });
-      return;
-    }
+    await login.save(request.body.value);
     response.json(await describe(found.id));
   });
 
@@ -78,7 +73,7 @@ export function runtimeHttp(
     if (!found) return;
     const { login } = found.instance;
     if (!login.clear) {
-      response.status(400).json({ error: "This engine has no stored token" });
+      response.status(422).json({ error: "This engine has no stored token" });
       return;
     }
     await login.clear();

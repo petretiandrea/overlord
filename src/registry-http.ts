@@ -9,7 +9,6 @@ import {
   type RuntimeCatalog,
 } from "@overlord/core/domain";
 import {
-  SourceError,
   catalogOf,
   fetchGithubFiles,
   installSkills,
@@ -236,15 +235,5 @@ export function registryHttp(
     response.json(registry.setState(kind, String(request.params.id), version, body.data.state));
   });
 
-  const errors: express.ErrorRequestHandler = (error, _request, response, next) => {
-    if (error instanceof SourceError)
-      response.status(error.code === "invalid_source" ? 422 : 502).json({ error: error.message });
-    else if (error instanceof RegistryError)
-      response
-        .status(["invalid_transition", "in_use"].includes(error.code) ? 409 : 422)
-        .json({ error: error.message });
-    else next(error);
-  };
-  router.use(errors);
   return router;
 }

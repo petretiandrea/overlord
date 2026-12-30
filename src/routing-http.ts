@@ -36,7 +36,7 @@ export function routingHttp(
         return;
       }
       if (!Number.isSafeInteger(request.body?.expectedRevision)) {
-        response.status(400).json({ error: "expectedRevision required" });
+        response.status(422).json({ error: "expectedRevision required" });
         return;
       }
       const id = String(request.params.id);
@@ -102,13 +102,5 @@ export function routingHttp(
       unroutable: stores.inbox.countUnroutableEvents(),
     });
   });
-  const errors: express.ErrorRequestHandler = (error, _request, response, next) => {
-    if (error instanceof EnvironmentError)
-      response
-        .status(error.code === "conflict" ? 409 : error.code === "not_found" ? 404 : 422)
-        .json({ error: error.message });
-    else next(error);
-  };
-  router.use(errors);
   return router;
 }

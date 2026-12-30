@@ -5,6 +5,7 @@ import { join } from "node:path";
 import express from "express";
 import type { AgentInstructions, AgentSkill } from "@overlord/core/application";
 import {
+  EnvironmentError,
   notesBudget,
   selectNotes,
   type ExecutionConfig,
@@ -41,13 +42,13 @@ export class KnowledgeStore {
   }): KnowledgeNote {
     const text = String(input.text ?? "").trim();
     if (!text || text.length > MAX_NOTE)
-      throw new Error(`Note required, at most ${MAX_NOTE} characters`);
+      throw new EnvironmentError("policy_denied", `Note required, at most ${MAX_NOTE} characters`);
     const repository = input.repository ? String(input.repository).trim().toLowerCase() : null;
     if (repository && !repositoryName.test(repository))
-      throw new Error("Invalid repository (owner/name)");
+      throw new EnvironmentError("policy_denied", "Invalid repository (owner/name)");
     const notes = this.list();
     if (notes.filter((note) => note.repository === repository).length >= MAX_PER_SCOPE)
-      throw new Error("Too many notes for this scope: delete some");
+      throw new EnvironmentError("policy_denied", "Too many notes for this scope: delete some");
     if (notes.some((note) => note.repository === repository && note.text === text))
       return notes.find((note) => note.repository === repository && note.text === text)!;
     const note: KnowledgeNote = {
@@ -67,7 +68,7 @@ export class KnowledgeStore {
     change: { obsolete?: boolean; expiresAt?: string | null },
   ): KnowledgeNote | undefined {
     if (change.expiresAt && Number.isNaN(Date.parse(change.expiresAt)))
-      throw new Error("Invalid expiresAt");
+      throw new EnvironmentError("policy_denied", "Invalid expiresAt");
     const notes = this.list();
     const note = notes.find((candidate) => candidate.id === id);
     if (!note) return undefined;
@@ -189,17 +190,13 @@ export function knowledgeHttp(store: KnowledgeStore): HttpExtension {
   const protectedRouter = express.Router();
   protectedRouter.get("/knowledge", (_request, response) => response.json(store.list()));
   protectedRouter.post("/knowledge", (request, response) => {
-    try {
-      response.status(201).json(
-        store.add({
-          repository: request.body?.repository,
-          text: request.body?.text,
-          source: "admin",
-        }),
-      );
-    } catch (error) {
-      response.status(422).json({ error: error instanceof Error ? error.message : "Invalid note" });
-    }
+    response.status(201).json(
+      store.add({
+        repository: request.body?.repository,
+        text: request.body?.text,
+        source: "admin",
+      }),
+    );
   });
   protectedRouter.patch("/knowledge/:id", (request, response) => {
     const body = request.body ?? {};
@@ -212,18 +209,12 @@ export function knowledgeHttp(store: KnowledgeStore): HttpExtension {
       response.status(422).json({ error: "obsolete must be boolean, expiresAt a date or null" });
       return;
     }
-    try {
-      const note = store.update(String(request.params.id), {
-        obsolete: body.obsolete,
-        expiresAt: body.expiresAt,
-      });
-      if (!note) response.status(404).json({ error: "Note not found" });
-      else response.json(note);
-    } catch (error) {
-      response
-        .status(422)
-        .json({ error: error instanceof Error ? error.message : "Invalid change" });
-    }
+    const note = store.update(String(request.params.id), {
+      obsolete: body.obsolete,
+      expiresAt: body.expiresAt,
+    });
+    if (!note) response.status(404).json({ error: "Note not found" });
+    else response.json(note);
   });
   protectedRouter.delete("/knowledge/:id", (request, response) => {
     if (!store.remove(String(request.params.id)))

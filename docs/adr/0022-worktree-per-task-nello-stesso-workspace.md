@@ -1,6 +1,6 @@
 # 0022 One workspace per Work; each Task works in a git worktree of it
 
-Status: proposed. Clarifies [0018](0018-integrazione-branch-task.md) point 2 and
+Status: accepted. Clarifies [0018](0018-integrazione-branch-task.md) point 2 and
 [0015](0015-work-task-esecuzioni.md); supersedes the per-Task workspace directories introduced while implementing T23.
 
 ## Context

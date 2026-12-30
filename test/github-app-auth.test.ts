@@ -212,7 +212,7 @@ test("GitHub manifest callback configures App without exposing PEM to browser", 
     const callback = await fetch(`${manifest.redirect_url}?code=one-time-code`);
     assert.equal(callback.status, 200);
     assert.equal((await callback.text()).includes(pem), false);
-    assert.equal((await fetch(`${manifest.redirect_url}?code=one-time-code`)).status, 400);
+    assert.equal((await fetch(`${manifest.redirect_url}?code=one-time-code`)).status, 422);
     assert.equal(auth.status().configured, true);
   } finally {
     await app.close();

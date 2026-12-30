@@ -166,7 +166,7 @@ export function webhookSourcesHttp(options: {
         res.json(outcome);
       } catch (error) {
         options.onDelivery?.(source.id, "rejected");
-        res.status(422).json({ error: error instanceof Error ? error.message : "rejected" });
+        throw error;
       }
     },
   );

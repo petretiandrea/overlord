@@ -1,3 +1,5 @@
+import { EnvironmentError } from "@overlord/core/domain";
+
 /**
  * The public address of this Overlord as an HTTPS origin. What people paste is forgiven where the meaning is
  * clear (no scheme, a trailing path or query: only the origin is used) and refused with the reason where it is not
@@ -6,19 +8,30 @@
 export function normalizePublicUrl(input: string): string {
   const text = input.trim();
   const example = "for example https://overlord.example.com";
-  if (!text) throw new Error(`Enter the public HTTPS address of this Overlord, ${example}`);
+  if (!text)
+    throw new EnvironmentError(
+      "policy_denied",
+      `Enter the public HTTPS address of this Overlord, ${example}`,
+    );
   let url: URL;
   try {
     url = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(text) ? text : "https://" + text);
   } catch {
-    throw new Error(`"${text}" is not an address. Use the public HTTPS address, ${example}`);
+    throw new EnvironmentError(
+      "policy_denied",
+      `"${text}" is not an address. Use the public HTTPS address, ${example}`,
+    );
   }
   if (url.protocol !== "https:")
-    throw new Error(
+    throw new EnvironmentError(
+      "policy_denied",
       `The address must start with https:// (Linear only calls HTTPS addresses), not ${url.protocol}//`,
     );
   if (url.username || url.password)
-    throw new Error("The address must not contain a user name or password");
+    throw new EnvironmentError(
+      "policy_denied",
+      "The address must not contain a user name or password",
+    );
   return url.origin;
 }
 

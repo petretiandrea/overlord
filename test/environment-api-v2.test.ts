@@ -50,7 +50,7 @@ test("phase 2 API authenticates allocations/releases, exposes durable resources,
     const headers = { Authorization: "Bearer admin", "Content-Type": "application/json" };
     const endpoint = `${base}/orchestration/works/${workId}/allocations`;
     assert.equal((await fetch(endpoint, { method: "POST" })).status, 401);
-    assert.equal((await fetch(endpoint, { method: "POST", headers, body: "{}" })).status, 400);
+    assert.equal((await fetch(endpoint, { method: "POST", headers, body: "{}" })).status, 422);
     assert.equal(
       (
         await fetch(endpoint, {
@@ -133,7 +133,7 @@ test("phase 2 API authenticates allocations/releases, exposes durable resources,
     assert.equal(
       (await fetch(`${base}/orchestration/scopes/release`, { method: "POST", headers, body: "{}" }))
         .status,
-      400,
+      422,
     );
     assert.equal(
       (

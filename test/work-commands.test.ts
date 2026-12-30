@@ -168,7 +168,7 @@ test("command routes answer with the outcome of each command", async () => {
     assert.equal(await command("retry"), 202);
     assert.equal(await command("close"), 202);
     assert.equal(s.work(id).status, "completed");
-    assert.equal(await command("migrate"), 400);
+    assert.equal(await command("migrate"), 422);
     assert.equal(await command("migrate", { profileId: "missing" }), 404);
     assert.equal(await post(`/work/${id}/turns`, { prompt: "  " }), 422);
     assert.equal(await post(`/work/${id}/turns`, { prompt: "More" }), 202);
