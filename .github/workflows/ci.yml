@@ -198,14 +198,13 @@ jobs:
             sleep 2
           done
           cat "$RUNNER_TEMP/pf.log"; exit 1
-      - name: Upgrade (atomic) runs the drain Job and keeps the API token
+      - name: Upgrade (atomic) replaces the controller without a drain Job and keeps the API token
         run: |
           token() { kubectl -n overlord-ci get secret ovl-secrets -o jsonpath='{.data.OVERLORD_API_TOKEN}'; }
           before=$(token); [ -n "$before" ]
           helm upgrade ovl charts/overlord --namespace overlord-ci $CHART_SET --set maxConcurrent=3 \
             --atomic --timeout 12m
-          kubectl -n overlord-ci logs job/ovl-drain | tee "$RUNNER_TEMP/drain.log"
-          grep -q "Drained" "$RUNNER_TEMP/drain.log"
+          [ -z "$(kubectl -n overlord-ci get jobs -o name)" ]
           [ "$(token)" = "$before" ]
           kubectl -n overlord-ci rollout status deploy/ovl --timeout=5m
           kubectl -n overlord-ci get deploy ovl -o jsonpath='{.spec.template.spec.containers[0].env[?(@.name=="OVERLORD_RELEASE_REVISION")].value}' | grep -x 2

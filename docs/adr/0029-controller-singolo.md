@@ -46,6 +46,9 @@ what only the console displays (last webhook delivery, last scheduled start).
 
 - No high availability: while the controller restarts, the console and the webhooks are unavailable. An upgrade
   drains running Works first (ADR 0014).
+- A Pod deleted or evicted is replaced while it is still draining. The controller takes an exclusive lock on
+  `controller.lock` in the data directory before opening anything, so the replacement waits. This is a guard for the
+  handover, not support for two controllers.
 - Capacity grows with agent Pods and `maxConcurrent`, not with controllers.
 - New coordination state belongs in the database. If it has to stay in memory, add it to the table above.
 - Controllers with separate data directories are separate installations. They must not share an agents namespace with

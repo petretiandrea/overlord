@@ -24,5 +24,6 @@ Enable `networkPolicy.enabled` on a cluster whose CNI enforces them.
 cloudflared is on: point the tunnel at http://{{ include "overlord.controllerName" . }}.{{ .Release.Namespace }}.svc:{{ .Values.networkPolicy.controller.httpPort }} (never the execution port).
 {{- end }}
 
-Upgrade with a timeout longer than upgrade.drainTimeout ({{ .Values.upgrade.drainTimeout }}):
+A stopping controller waits up to upgrade.drainTimeout ({{ .Values.upgrade.drainTimeout }}) for running Works.
+If you upgrade with --wait or --atomic, use a timeout longer than that:
   helm upgrade --atomic --timeout {{ add (include "overlord.drainSeconds" . | int) 600 }}s {{ .Release.Name }} ./charts/overlord

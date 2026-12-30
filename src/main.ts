@@ -14,11 +14,13 @@ import {
   webhookProvider,
 } from "./builtin-providers.js";
 import { KnowledgeStore } from "./knowledge.js";
+import { acquireControllerLock } from "./controller-lock.js";
 import { createOrchestrationIntegration } from "./orchestration.js";
 import { githubPermissionPolicy } from "./permission-policy.js";
 import { ProviderRegistry } from "./providers.js";
 import { builtinRuntimes, createRuntimes } from "./runtimes.js";
 import { githubToolchainDetector } from "./toolchain.js";
+import { drainForShutdown, shutdownDrainMs } from "./shutdown.js";
 import { UnifiedWorkService, unifiedWorkHttp } from "./unified-work.js";
 import { createPlanView } from "./wiring/approvals.js";
 import { guardComputeSettings, prebuildImages, wireCompute } from "./wiring/compute.js";
@@ -32,6 +34,9 @@ import { wireTools } from "./wiring/tools.js";
 
 const dataDir = resolve(process.env.OVERLORD_DATA_DIR ?? ".overlord");
 await mkdir(dataDir, { recursive: true, mode: 0o700 });
+const drainMs = shutdownDrainMs(process.env.OVERLORD_SHUTDOWN_DRAIN_SECONDS);
+// Before anything opens the data: a previous controller may still be finishing its Works.
+const controllerLock = await acquireControllerLock(dataDir);
 
 const runtimes = createRuntimes(builtinRuntimes, dataDir);
 const knowledge = new KnowledgeStore(dataDir);
@@ -143,11 +148,15 @@ const stopSupervision = startSupervision({
 });
 
 async function shutdown() {
+  const running = await drainForShutdown(scheduler, drainMs);
+  if (running) console.log("Stopping with " + running + " job(s) still running");
   stopSupervision();
   stopProviders();
   await close();
   storage.linearStore.close();
   storage.database.close();
+  controllerLock.release();
+  process.exit(0);
 }
 process.once("SIGINT", () => void shutdown());
 process.once("SIGTERM", () => void shutdown());

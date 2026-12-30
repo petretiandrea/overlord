@@ -90,8 +90,9 @@ networkPolicy:
 maxConcurrent: 2
 
 upgrade:
-  # How long `helm upgrade` waits for running Works to finish before it gives up (Go duration).
-  # Run `helm upgrade --atomic --timeout` with MORE than this: Helm's default (5m) would abandon the drain.
+  # How long a stopping controller waits for running Works before it interrupts them (Go duration).
+  # Keep controller.deployment.terminationGracePeriodSeconds longer. With `helm upgrade --wait` or
+  # `--atomic`, use a longer --timeout too: Helm's default (5m) would give up while the old Pod drains.
   drainTimeout: 30m
 
 secrets:
@@ -129,26 +130,9 @@ controller:
       pullPolicy: IfNotPresent
     automountServiceAccountToken: true
     enableServiceLinks: false
-    # Time for the preStop drain: Works in flight are not interrupted by a plain Pod deletion.
-    terminationGracePeriodSeconds: 120
-    lifecycle:
-      preStop:
-        exec:
-          command:
-            - node
-            - -e
-            - |
-              const base = "http://127.0.0.1:" + (process.env.PORT ?? "3000");
-              const headers = { authorization: "Bearer " + (process.env.OVERLORD_API_TOKEN ?? "") };
-              const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
-              (async () => {
-                await fetch(base + "/engine/drain", { method: "POST", headers });
-                for (let i = 0; i < 20; i++) {
-                  const status = await (await fetch(base + "/engine/status", { headers })).json();
-                  if (status.active === 0) return;
-                  await sleep(5000);
-                }
-              })().catch(() => {});
+    # On SIGTERM the controller starts no new execution and waits up to upgrade.drainTimeout for the
+    # running ones, so this must be at least 60s longer than it (the chart checks).
+    terminationGracePeriodSeconds: 1920
     # Pod Security `restricted` without hard-coding what the image decides: the node user is 1000.
     securityContext:
       runAsNonRoot: true
