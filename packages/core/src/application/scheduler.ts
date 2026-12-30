@@ -30,6 +30,7 @@ import { LoginGate } from "./scheduler-logins.js";
 import { TaskCoordinator } from "./scheduler-tasks.js";
 import { WorkLifecycle } from "./scheduler-works.js";
 import { ExecutionRunner } from "./scheduler-run.js";
+import { ExecutionOutcomes } from "./execution-outcome.js";
 
 export * from "./scheduler-ports.js";
 
@@ -91,7 +92,21 @@ export class ExecutionScheduler extends SchedulerPart {
       launch: (job) => this.launch(job),
     });
     this.logins = new LoginGate(this.context, this.loginLeases);
-    this.taskRuns = new TaskCoordinator(this.context, this.logins);
+    const outcomes = new ExecutionOutcomes({
+      stores: this.stores,
+      plans: options.tasks?.plans,
+      retry: this.policies.retry,
+      config: configuration,
+      clock: this.clock,
+      newId: this.newId,
+      workspace: (workId) => this.resources.workspace(workId),
+      delivery: this.outboxDelivery,
+      failures,
+      unsettled: () => {
+        this.lastError = "Task status update requires reconciliation";
+      },
+    });
+    this.taskRuns = new TaskCoordinator(this.context, this.logins, outcomes);
     this.works = new WorkLifecycle(this.context);
     this.runner = new ExecutionRunner(this.context, {
       runtimes: options.runtimes,
@@ -100,6 +115,7 @@ export class ExecutionScheduler extends SchedulerPart {
       outboxDelivery: this.outboxDelivery,
       logins: this.logins,
       taskRuns: this.taskRuns,
+      outcomes,
     });
   }
 

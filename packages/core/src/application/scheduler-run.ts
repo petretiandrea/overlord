@@ -5,16 +5,16 @@ import type { BuiltContext } from "../domain/context-window.js";
 import {
   ExecutionFailure,
   defaultExecutionConfig,
+  queuedSince,
   type ExecutionSession,
   type ScheduledExecution,
 } from "../domain/execution-policy.js";
-import { CapacityUnavailable, EnvironmentError } from "../domain/environment-policy.js";
+import { EnvironmentError } from "../domain/environment-policy.js";
 import { SessionUnavailable, budgetExceeded } from "../domain/execution-policy.js";
 import type { Work } from "../domain/orchestration.js";
 import { buildPublishPrompt, type TaskWorktree } from "../domain/task-prompt.js";
 import { planFinished } from "../domain/tasks.js";
 import type { RuntimeActivity } from "../domain/execution.js";
-import type { WorkspaceInstance } from "../domain/execution.js";
 import type { AgentRuntime, AgentRunRequest, AgentRunResult } from "./execution-ports.js";
 import { OutboxDelivery, bounded } from "./outbox.js";
 
@@ -22,13 +22,10 @@ import type { SchedulerContext } from "./scheduler-part.js";
 import { SchedulerPart } from "./scheduler-part.js";
 import type { AgentInstructions, SchedulerPolicies } from "./scheduler-ports.js";
 import { LoginGate } from "./scheduler-logins.js";
+import type { ExecutionOutcomes } from "./execution-outcome.js";
 import { TaskCoordinator } from "./scheduler-tasks.js";
 /** Appended to an execution's decision when its prompt does not carry the whole history. */
 const historyNote = ({ omitted }: BuiltContext) => (omitted ? `; history: ${omitted}` : "");
-
-/** When the execution first could start: created, retried, or first left waiting for room. */
-const queuedSince = (execution: ScheduledExecution) =>
-  execution.queuedSince ?? Math.max(Date.parse(execution.createdAt) || 0, execution.availableAt);
 
 /** What one execution call shares with the pieces `execute` is split into. */
 interface ExecutionRun {
@@ -37,8 +34,6 @@ interface ExecutionRun {
   allocated: boolean;
   cleanupFailed: boolean;
   progressTail: Promise<void>;
-  settle: "done" | "failed" | null;
-  stopped: boolean;
   timings: ExecutionTimings;
   /** The open Agent phase, and what the runtime has reported inside it. */
   agentSpan?: TraceSpan;
@@ -57,6 +52,7 @@ export interface ExecutionRunnerOptions {
   outboxDelivery: OutboxDelivery;
   logins: LoginGate;
   taskRuns: TaskCoordinator;
+  outcomes: ExecutionOutcomes;
 }
 
 /** Carries one claimed execution from preparation to its recorded outcome. */
@@ -67,6 +63,7 @@ export class ExecutionRunner extends SchedulerPart {
   private readonly outboxDelivery: OutboxDelivery;
   private readonly logins: LoginGate;
   private readonly taskRuns: TaskCoordinator;
+  private readonly outcomes: ExecutionOutcomes;
   constructor(context: SchedulerContext, options: ExecutionRunnerOptions) {
     super(context);
     this.runtimes = options.runtimes;
@@ -75,6 +72,7 @@ export class ExecutionRunner extends SchedulerPart {
     this.outboxDelivery = options.outboxDelivery;
     this.logins = options.logins;
     this.taskRuns = options.taskRuns;
+    this.outcomes = options.outcomes;
   }
 
   /** The session an execution runs in: its Task's, or the Work's own when it has no Task. */
@@ -139,8 +137,6 @@ export class ExecutionRunner extends SchedulerPart {
       allocated: false,
       cleanupFailed: false,
       progressTail: Promise.resolve(),
-      settle: null,
-      stopped: false,
       timings: {},
       toolSpans: new Map(),
       untracedTools: 0,
@@ -362,62 +358,7 @@ export class ExecutionRunner extends SchedulerPart {
     }
   }
 
-  /** Stores a finished run: the output, usage and session, and the post-execution actions. */
-  private recordSuccess(done: {
-    execution: ScheduledExecution;
-    owner: string;
-    work: Work;
-    environmentId: string;
-    workspace: WorkspaceInstance | null;
-    result: AgentRunResult;
-    runStartedAt: number;
-    integrated?: "done" | "failed" | "conflict";
-    run: ExecutionRun;
-  }): void {
-    const { execution, owner, work, result, run } = done;
-    this.stores.executions.withExecutionClaim(execution.id, owner, this.clock(), () => {
-      const current = this.stores.executions.getExecution(execution.id)!;
-      let freshWork = this.stores.works.getWork(work.id)!;
-      const session = this.sessionOf(execution);
-      if (current.cancelRequested || !isOpenWork(freshWork)) {
-        run.allocated = true;
-        current.status = "canceled";
-        run.stopped = true;
-        session.status = "interrupted";
-        session.handle = null;
-        session.handleEnvironmentId = null;
-      } else {
-        current.status = "succeeded";
-        current.taskOutcome = done.integrated;
-        current.output = result.output;
-        current.usage = {
-          inputTokens: result.usage?.inputTokens ?? 0,
-          outputTokens: result.usage?.outputTokens ?? 0,
-          costUsd: result.usage?.costUsd,
-          durationMs: Math.max(0, this.clock() - done.runStartedAt),
-        };
-        session.status = "idle";
-        session.consumedThrough = current.inputWatermark;
-        if (current.publishes) session.publishPending = false;
-        session.handle = result.handle;
-        session.handleEnvironmentId = done.environmentId;
-        freshWork = this.enqueuePostExecution(
-          this.moved(freshWork, "waiting"),
-          current,
-          this.resources.workspace(work.id) ?? done.workspace,
-        );
-      }
-      current.finishedAt = new Date(this.clock()).toISOString();
-      current.timings = { ...run.timings };
-      current.lease = null;
-      this.stores.executions.saveExecution(current);
-      this.saveSessionOf(session, execution);
-      this.stores.works.saveWorkState(freshWork);
-      if (current.status === "succeeded") run.settle = "done";
-    });
-  }
-
-  /** Stores a failed or stopped run and decides between a retry and the end of the Work or Task. */
+  /** Stops what may still run of a failed execution, then records how it ended. */
   private async recordFailure(failed: {
     execution: ScheduledExecution;
     owner: string;
@@ -437,106 +378,25 @@ export class ExecutionRunner extends SchedulerPart {
       run.cleanupFailed = true;
       this.lastError = "Execution compute cleanup requires reconciliation";
     }
-    // A typed error keeps its message on the execution; any other is replaced below, so record it here.
+    // A typed error keeps its message on the execution; any other is replaced there, so record it here.
     if (!(error instanceof ExecutionFailure || error instanceof EnvironmentError)) {
       const ids = { workId: execution.workId, executionId: execution.id };
       this.failures.failure("execution failed", ids, error);
     }
-    const failure =
-      error instanceof ExecutionFailure
-        ? error
-        : error instanceof EnvironmentError
-          ? new ExecutionFailure(
-              error.code === "infrastructure" || error.code === "conflict"
-                ? "infrastructure"
-                : error.code === "unsupported_capability"
-                  ? "unsupported_capability"
-                  : "policy_denied",
-              error.message,
-              !run.invoked && ["infrastructure", "conflict"].includes(error.code),
-              error instanceof CapacityUnavailable,
-            )
-          : new ExecutionFailure(
-              run.invoked ? "runtime" : "infrastructure",
-              "Execution failed; review required",
-              !run.invoked,
-            );
-    this.stores.executions.withExecutionClaim(execution.id, owner, this.clock(), () => {
-      const current = this.stores.executions.getExecution(execution.id)!;
-      let work = this.stores.works.getWork(current.workId)!;
-      const session = this.sessionOf(execution);
-      run.stopped = current.cancelRequested || !isOpenWork(work);
-      // No room on the backend is not an attempt: the same execution waits, keeping its session handle.
-      const roomDelay =
-        !run.stopped &&
-        failure.waitsForCapacity &&
-        !run.invoked &&
-        !recovering &&
-        !run.cleanupFailed &&
-        (!signal.aborted || this.shutdown.signal.aborted)
-          ? this.policies.retry.delay(failure, current.attempt, this.config)
-          : null;
-      if (roomDelay !== null) {
-        current.status = "queued";
-        current.error = failure.message;
-        current.failureClass = null;
-        current.lease = null;
-        current.environmentInstanceId = null;
-        current.queuedSince = queuedSince(execution);
-        current.availableAt = this.clock() + roomDelay;
-        this.stores.executions.saveExecution(current);
-        this.stores.works.saveWorkState(this.moved(work, "waiting"));
-        // Its steps go with it: the wait shows as one stretch of queue when it does run.
-        this.trace.discard(current.id);
-        return;
-      }
-      current.status = run.stopped ? "canceled" : timeout.aborted ? "timed_out" : "failed";
-      current.error = run.stopped ? "Execution canceled" : failure.message;
-      current.failureClass = failure.failureClass;
-      current.finishedAt = new Date(this.clock()).toISOString();
-      // A recovery reached no phase of its own and must not erase the ones already saved.
-      current.timings = { ...current.timings, ...run.timings };
-      current.lease = null;
-      this.trace.endOpen(current.id, run.stopped ? "canceled" : "failed");
-      session.status = "interrupted";
-      session.handle = null;
-      session.handleEnvironmentId = null;
-      this.stores.executions.saveExecution(current);
-      this.saveSessionOf(session, execution);
-      if (!run.stopped) {
-        const delay =
-          !recovering &&
-          (!run.invoked || failure.safeToRetry) &&
-          !run.cleanupFailed &&
-          (!signal.aborted || this.shutdown.signal.aborted)
-            ? this.policies.retry.delay(failure, current.attempt, this.config)
-            : null;
-        // A Task failure must not stop its siblings: `settleTask` decides the Work status once the plan is known.
-        if (delay !== null) work = this.moved(work, "waiting");
-        else if (!execution.taskId)
-          work = this.moved(
-            work,
-            run.invoked || recovering || run.cleanupFailed ? "needs_attention" : "failed",
-          );
-        this.stores.works.saveWorkState(work);
-        if (delay !== null) {
-          const retry = this.queued(
-            work.id,
-            session.id,
-            current.inputWatermark,
-            current.attempt + 1,
-            this.clock() + delay,
-          );
-          if (execution.taskId) retry.taskId = execution.taskId;
-          this.stores.executions.insertExecution(retry);
-        } else {
-          run.settle = "failed";
-          work = this.enqueuePostExecution(work, current, this.resources.workspace(work.id));
-          this.stores.executions.saveExecution(current);
-          this.stores.works.saveWorkState(work);
-        }
-      }
+    const outcome = this.outcomes.failed(execution.id, owner, {
+      error,
+      invoked: run.invoked,
+      recovering,
+      cleanupFailed: run.cleanupFailed,
+      timedOut: timeout.aborted,
+      // A shutdown interrupts the run without speaking against another attempt.
+      aborted: signal.aborted && !this.shutdown.signal.aborted,
+      timings: run.timings,
     });
+    // Its steps go with a wait for room: it shows as one stretch of queue when it does run.
+    if (outcome === "waiting_for_room") this.trace.discard(execution.id);
+    else if (outcome)
+      this.trace.endOpen(execution.id, outcome === "stopped" ? "canceled" : "failed");
   }
 
   async execute(execution: ScheduledExecution, owner: string, recovering: boolean): Promise<void> {
@@ -753,23 +613,18 @@ export class ExecutionRunner extends SchedulerPart {
         integrated === "conflict" || integrated === "failed" ? "Merge Task branch" : "",
       );
       this.trace.end(finishing);
-      this.recordSuccess({
-        execution,
-        owner,
-        work,
+      const outcome = this.outcomes.succeeded(execution.id, owner, {
+        result,
         environmentId: prepared.environment.id,
         workspace: prepared.workspace,
-        result,
-        runStartedAt,
+        startedAt: runStartedAt,
         integrated,
-        run,
+        timings: run.timings,
       });
-      if (run.settle) this.taskRuns.settleTask(execution, run.settle, integrated);
-      else if (run.stopped) this.taskRuns.releaseTask(execution);
+      // Stopped while it ran: its environment is not to be kept.
+      if (outcome === "stopped") run.allocated = true;
     } catch (error) {
       await this.recordFailure({ execution, owner, error, recovering, timeout, signal, run });
-      if (run.settle) this.taskRuns.settleTask(execution, run.settle);
-      else if (run.stopped) this.taskRuns.releaseTask(execution);
     } finally {
       clearInterval(heartbeat);
       // The runtime has already written the refreshed login back; only now can another run start.
@@ -787,14 +642,6 @@ export class ExecutionRunner extends SchedulerPart {
           this.lastError = "Workspace finalization requires retry";
         });
     }
-  }
-
-  private enqueuePostExecution(
-    work: Work,
-    execution: ScheduledExecution,
-    workspace: WorkspaceInstance | null,
-  ): Work {
-    return this.outboxDelivery.enqueue(work, execution, workspace);
   }
 
   private bounded<T>(operation: Promise<T>, signal: AbortSignal): Promise<T> {

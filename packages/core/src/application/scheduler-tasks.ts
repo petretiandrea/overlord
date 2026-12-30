@@ -4,24 +4,20 @@ import { EnvironmentError } from "../domain/environment-policy.js";
 import { budgetExceeded } from "../domain/execution-policy.js";
 import type { Work } from "../domain/orchestration.js";
 import { FEEDBACK_DEFAULTS } from "../domain/feedback.js";
-import {
-  blockedByFailure,
-  planFinished,
-  selectTasksToStart,
-  type Task,
-  type TaskPlan,
-} from "../domain/tasks.js";
+import { selectTasksToStart, type Task, type TaskPlan } from "../domain/tasks.js";
 
 import type { SchedulerContext } from "./scheduler-part.js";
 import { SchedulerPart, activeStates } from "./scheduler-part.js";
 import type { TaskPlanStore } from "./scheduler-ports.js";
 import { LoginGate } from "./scheduler-logins.js";
+import type { ExecutionOutcomes } from "./execution-outcome.js";
 
-/** Runs the Tasks of a Work's plan: which start, how each settles and how its commits are integrated. */
+/** Runs the Tasks of a Work's plan: which start and how their commits are integrated. */
 export class TaskCoordinator extends SchedulerPart {
   constructor(
     context: SchedulerContext,
     private readonly logins: LoginGate,
+    private readonly outcomes: ExecutionOutcomes,
   ) {
     super(context);
   }
@@ -29,8 +25,9 @@ export class TaskCoordinator extends SchedulerPart {
   private readonly integrations = new Map<string, Promise<unknown>>();
 
   /**
-   * A Task is moved after its execution is committed, in a separate write. When that write is lost (controller
-   * stopped, plan store failed) the Task stays `running` with nothing to run it: settle it from its last execution.
+   * A Task is moved in the transaction that records its execution's outcome. When only that move failed (plan store
+   * error), or the execution was stopped before it ran, the Task stays `running` with nothing to run it: settle it
+   * from its last execution.
    */
   reconcileTasks(): void {
     const plans = this.tasks?.plans;
@@ -50,8 +47,8 @@ export class TaskCoordinator extends SchedulerPart {
         .filter((execution) => execution.taskId === task.id);
       const last = history.at(-1);
       if (!last || history.some((execution) => activeStates.includes(execution.status))) continue;
-      if (last.status === "canceled") this.releaseTask(last);
-      else if (last.status !== "succeeded") this.settleTask(last, "failed");
+      if (last.status === "canceled") this.outcomes.releaseTask(last);
+      else if (last.status !== "succeeded") this.outcomes.settleTask(last, "failed");
       else {
         // Without the recorded result nothing proves the commits were merged.
         const unknown = !last.taskOutcome && Boolean(this.tasks?.integrate);
@@ -59,7 +56,7 @@ export class TaskCoordinator extends SchedulerPart {
           last.error ??= "Integration result not recorded; retry the Task";
           this.stores.executions.saveExecution(last);
         }
-        this.settleTask(last, "done", unknown ? "failed" : last.taskOutcome);
+        this.outcomes.settleTask(last, "done", unknown ? "failed" : last.taskOutcome);
       }
     }
   }
@@ -158,61 +155,6 @@ export class TaskCoordinator extends SchedulerPart {
       if (gate === "skip") plans.moveTask(work.id, task.id, "skipped", now);
     }
     return undefined;
-  }
-
-  /** A Task whose execution was stopped is not finished: it goes back to `ready` for when the Work is reopened. */
-  releaseTask(execution: ScheduledExecution): void {
-    if (!this.tasks || !execution.taskId) return;
-    try {
-      this.tasks.plans.moveTask(
-        execution.workId,
-        execution.taskId,
-        "ready",
-        new Date(this.clock()).toISOString(),
-      );
-    } catch {
-      // Already settled or removed: nothing to release.
-    }
-  }
-
-  /**
-   * A finished Task execution settles its Task. A failed Task keeps the Work waiting while other Tasks can still
-   * run, and needs attention only when nothing is left to start or run. Runs outside the execution claim.
-   */
-  settleTask(
-    execution: ScheduledExecution,
-    outcome: "done" | "failed",
-    integrated?: "done" | "failed" | "conflict",
-  ): void {
-    const plans = this.tasks?.plans;
-    const taskId = execution.taskId;
-    if (!plans || !taskId) return;
-    try {
-      // The Task and the Work status that follows from it change together.
-      this.stores.uow.transaction(() => {
-        const final = outcome === "done" ? (integrated ?? "done") : outcome;
-        const now = new Date(this.clock()).toISOString();
-        const plan = plans.moveTask(execution.workId, taskId, final, now);
-        const signal = plan.tasks.find((task) => task.id === taskId)?.signal;
-        if (final === "done" && !signal && planFinished(plan)) {
-          const session = this.stores.sessions.getExecutionSession(execution.workId);
-          session.publishPending = true;
-          this.stores.sessions.saveExecutionSession(session);
-        }
-        // A Task that finishes last also settles the Work when an earlier Task failed or conflicted.
-        if (final === "done" && !blockedByFailure(plan)) return;
-        const work = this.stores.works.getWork(execution.workId);
-        if (!work || !isOpenWork(work)) return;
-        const moving = plan.tasks.some(
-          (task) => task.status === "running" || task.status === "ready",
-        );
-        if (!moving) this.stores.works.saveWorkState(this.moved(work, "needs_attention"));
-      });
-    } catch (error) {
-      const ids = { workId: execution.workId, executionId: execution.id };
-      this.failures.failure("settle Task", ids, error);
-      this.lastError = "Task status update requires reconciliation";
-    }
   }
 
   /**

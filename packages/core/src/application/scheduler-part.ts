@@ -1,5 +1,9 @@
 import { transitionWork, type WorkStatus } from "../domain/works.js";
-import { type ExecutionConfig, type ScheduledExecution } from "../domain/execution-policy.js";
+import {
+  queuedExecution,
+  type ExecutionConfig,
+  type ScheduledExecution,
+} from "../domain/execution-policy.js";
 import { type FailureIds, type FailureLogger } from "./failure-log.js";
 import { type WorkBudget } from "../domain/execution-policy.js";
 import type { AgentDefinition, Work } from "../domain/orchestration.js";
@@ -99,25 +103,15 @@ export abstract class SchedulerPart {
     attempt: number,
     availableAt: number,
   ): ScheduledExecution {
-    return {
+    return queuedExecution({
       id: this.newId(),
       workId,
       sessionId,
       attempt,
       inputWatermark: sequence,
-      environmentInstanceId: null,
-      status: "queued",
-      lease: null,
       createdAt: new Date(this.clock()).toISOString(),
       availableAt,
-      finishedAt: null,
-      output: null,
-      error: null,
-      failureClass: null,
-      cancelRequested: false,
-      continuity: null,
-      decision: null,
-    };
+    });
   }
 
   protected moved(work: Work, to: WorkStatus): Work {

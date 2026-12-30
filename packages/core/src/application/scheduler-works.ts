@@ -5,7 +5,7 @@ import {
   isOpenWork,
   needsAttention,
 } from "../domain/works.js";
-import { defaultExecutionConfig } from "../domain/execution-policy.js";
+import { defaultExecutionConfig, dropHandle } from "../domain/execution-policy.js";
 import { type FailureIds } from "./failure-log.js";
 import { EnvironmentError } from "../domain/environment-policy.js";
 import type { OrchestrationConfig } from "../domain/orchestration.js";
@@ -78,9 +78,7 @@ export class WorkLifecycle extends SchedulerPart {
         const session = this.stores.sessions.getExecutionSession(workId);
         session.runtime = work.route.agent.runtime;
         session.instructionsSnapshot = null;
-        session.handle = null;
-        session.handleEnvironmentId = null;
-        session.status = "interrupted";
+        dropHandle(session);
         this.stores.works.saveWorkState(next);
         this.stores.sessions.saveExecutionSession(session);
         this.stores.works.recordMigration({
@@ -165,9 +163,7 @@ export class WorkLifecycle extends SchedulerPart {
         if (isOpenWork(work)) throw new EnvironmentError("conflict", "Work is already open");
         this.stores.works.saveWorkState(this.moved(work, "waiting"));
         const session = this.stores.sessions.getExecutionSession(workId);
-        session.status = "interrupted";
-        session.handle = null;
-        session.handleEnvironmentId = null;
+        dropHandle(session);
         session.batchPendingOnRetry = true;
         this.stores.sessions.saveExecutionSession(session);
       }),
@@ -183,10 +179,7 @@ export class WorkLifecycle extends SchedulerPart {
       this.stores.uow.transaction(() => {
         if (isClosedWork(this.stores.works.getWork(workId)!)) {
           const session = this.stores.sessions.getExecutionSession(workId);
-          session.status = "closed";
-          session.handle = null;
-          session.handleEnvironmentId = null;
-          this.stores.sessions.saveExecutionSession(session);
+          this.stores.sessions.saveExecutionSession(dropHandle(session, "closed"));
         }
       });
     } finally {
