@@ -359,6 +359,11 @@ export class ScopedCredentials implements CredentialPolicy {
       throw new ExecutionFailure("policy_denied", `Credential not authorized: ${name}`);
   }
 }
+/** The address of the resource a Work is about, where its conversation is. */
+export const ownResource = ({ integrationId, resource }: Work) => ({
+  integrationId,
+  target: { provider: resource.provider, type: resource.type, id: resource.id },
+});
 export interface ApprovalPolicy {
   authorize(
     action: ExternalAction,

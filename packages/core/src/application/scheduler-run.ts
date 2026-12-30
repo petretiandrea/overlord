@@ -3,6 +3,7 @@ import type { TraceSpan } from "../domain/trace.js";
 import { isClosedWork, isOpenWork } from "../domain/works.js";
 import type { BuiltContext } from "../domain/context-window.js";
 import {
+  ownResource,
   ExecutionFailure,
   defaultExecutionConfig,
   type ExecutionSession,
@@ -265,13 +266,8 @@ export class ExecutionRunner extends SchedulerPart {
             await this.outboxDelivery.perform(
               execution.id,
               {
+                ...ownResource(work),
                 kind: "resource.comment",
-                integrationId: work.integrationId,
-                target: {
-                  provider: work.resource.provider,
-                  type: work.resource.type,
-                  id: work.resource.id,
-                },
                 attributes: { body: event.text, delivery: "progress" },
                 idempotencyKey: execution.id + ":progress:" + event.id,
               },

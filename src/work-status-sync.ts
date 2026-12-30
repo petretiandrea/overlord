@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { PlatformAction } from "@overlord/core/application";
+import type { ConversationUpdate } from "@overlord/core/application";
 import type { ScheduledExecution, Task, TaskPlan, Work } from "@overlord/core/domain";
 import type { AwaitingStep } from "./approval-commands.js";
 
@@ -76,7 +76,7 @@ export class WorkStatusSync {
       /** Whether this integration has a conversation to keep up to date. */
       supports: (integrationId: string) => boolean;
       /** Sends one update under the external write policy; throws when it is denied or fails. */
-      send: (action: PlatformAction, expiresInMs: number) => Promise<void>;
+      send: (workId: string, update: ConversationUpdate, expiresInMs: number) => Promise<void>;
       /** False when the Work's tracker may not be written to (credential not granted). */
       enabled: (work: Work) => boolean;
       now?: () => number;
@@ -185,22 +185,7 @@ export class WorkStatusSync {
   }
 
   private async send(work: Work, kind: string, key: string, attributes: Record<string, string>) {
-    await this.options.send(
-      {
-        integrationId: work.integrationId,
-        workId: work.id,
-        executionId: this.options.executions(work.id).at(-1)?.id ?? "",
-        kind,
-        target: {
-          provider: work.resource.provider,
-          type: work.resource.type,
-          id: work.resource.id,
-        },
-        idempotencyKey: key,
-        attributes,
-      },
-      EXPIRES_AFTER_MS,
-    );
+    await this.options.send(work.id, { kind, key, attributes }, EXPIRES_AFTER_MS);
   }
 }
 
