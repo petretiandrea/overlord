@@ -17,6 +17,8 @@ export interface TaskPromptInput {
   notes: readonly MemoryNote[];
   /** One line about the Work: what was asked. */
   goal: string;
+  /** What the owner wrote when approving this plan; no turn of the Work carries it. */
+  approvalNote?: string;
   /** The Task's own git worktrees (ADR 0022); when present the agent is told to work only there. */
   worktrees?: readonly TaskWorktree[];
 }
@@ -42,6 +44,10 @@ export function buildTaskPrompt(input: TaskPromptInput): string {
       "Note: a requirement this Task serves changed after it was planned. Re-read the requirements and adjust.",
     );
   parts.push(lines.join("\n"));
+  if (input.approvalNote?.trim())
+    parts.push(
+      "## The owner's note when approving the plan\n" + clip(input.approvalNote.trim(), 2000),
+    );
 
   if (task.signal)
     parts.push(

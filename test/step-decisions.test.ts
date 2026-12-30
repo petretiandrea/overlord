@@ -44,7 +44,7 @@ test("one approval event over HTTP: first decision wins, a repeat starts no new 
 
     const inputsBefore = f.repository.works.listInputs(work.id).length;
     const granted = await post(path, {
-      step: "plan",
+      step: "requirements",
       revision: 1,
       decision: "approve",
       note: "go",
@@ -56,10 +56,14 @@ test("one approval event over HTTP: first decision wins, a repeat starts no new 
     assert.equal(f.repository.works.listInputs(work.id).length, inputsBefore + 1);
     assert.match(
       f.repository.works.listInputs(work.id).at(-1)!.input,
-      /Step "plan" approved.*Note: go/,
+      /Step "requirements" approved.*Note: go/,
     );
 
-    const contradiction = await post(path, { step: "plan", revision: 1, decision: "reject" });
+    const contradiction = await post(path, {
+      step: "requirements",
+      revision: 1,
+      decision: "reject",
+    });
     assert.equal(contradiction.status, 200);
     const same = (await contradiction.json()) as { recorded: boolean; decision: { type: string } };
     assert.equal(same.recorded, false);
@@ -83,5 +87,48 @@ test("one approval event over HTTP: first decision wins, a repeat starts no new 
   } finally {
     await new Promise((resolve) => server.server.close(resolve));
     approvals.close();
+  }
+});
+
+test("approving a plan queues no turn and reopens a parked Work", async () => {
+  const f = await fixture();
+  const approvals = onDatabase(
+    join(mkdtempSync(join(tmpdir(), "overlord-decisions-")), "a.db"),
+    (db) => new SqliteApprovalRepository(db),
+  );
+  const server = createOverlordServer({ apiToken: "t" }, [
+    { protectedRouter: stepDecisionsHttp(f.service, approvals), close: async () => {} },
+  ]);
+  await new Promise<void>((resolve) => server.server.listen(0, "127.0.0.1", resolve));
+  const address = server.server.address();
+  assert.ok(address && typeof address !== "string");
+  try {
+    const work = await f.service.create({
+      prompt: "Plan first",
+      agentId: "developer",
+      workspaceId: "empty",
+      environmentId: "docker",
+      idempotencyKey: "plan-1",
+    });
+    const approve = (revision: number) =>
+      fetch(`http://127.0.0.1:${address.port}/work/${work.id}/decisions`, {
+        method: "POST",
+        headers: { Authorization: "Bearer t", "Content-Type": "application/json" },
+        body: JSON.stringify({ step: "plan", revision, decision: "approve" }),
+      });
+    const status = () => f.repository.works.getWork(work.id)!.status;
+    const before = f.repository.works.listInputs(work.id).length;
+    assert.equal((await approve(1)).status, 202);
+    assert.equal(f.repository.works.listInputs(work.id).length, before);
+
+    f.scheduler.closeWork(work.id);
+    assert.equal(status(), "completed");
+    assert.equal((await approve(2)).status, 202);
+    assert.equal(status(), "waiting", "the approved Tasks can run");
+    assert.equal(f.repository.works.listInputs(work.id).length, before);
+  } finally {
+    await new Promise((resolve) => server.server.close(resolve));
+    approvals.close();
+    await f.close();
   }
 });

@@ -92,7 +92,7 @@ export function trustedAgentContext(request: AgentRunRequest, tools?: AgentToolI
         " and are not uploaded: describe results and paths in your report.",
     );
   const governance: string[] = [
-    "For multi-step work keep the plan current with edit_plan, and read it back with get_work_progress.",
+    "The Work's plan (edit_plan) delegates work; it is not your checklist: Overlord runs every Task in it as a separate agent run. Track your own steps in your runtime's to-do list, and add a Task only for work that another run must do and you will not. Read the plan with get_work_progress.",
   ];
   if (has("run_verification"))
     governance.push(

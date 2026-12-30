@@ -86,6 +86,7 @@ export function createTaskExecution(options: {
         requirements: options.requirements(work.id),
         notes: [],
         goal: options.goal(work.id),
+        approvalNote: task.signal ? undefined : options.planDecision(work.id, plan.revision)?.note,
         worktrees,
       }),
     // A signal Task works on the Work's branch itself, to push it: no worktree and nothing to merge.

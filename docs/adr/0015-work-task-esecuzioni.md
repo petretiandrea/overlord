@@ -29,6 +29,8 @@ live inside those 1:1 links, and two writers on the same snapshot overwrite each
 5. **Isolation per Task.** Each Task has its own session (resume handle), branch and checkout cut from the
    Work's branch when it starts (integration is ADR 0018). `orchestration_workspace_instances` and the
    environment lease key move from `work_id` to the Task.
+   No Task starts while a turn of the Work itself (an execution without `taskId`) is queued or running.
+   The plan holds delegated work only: an agent's own checklist stays in its runtime.
 6. **No direct messaging between agents.** They cooperate only through the Work's state (plan, Task
    outcomes, requirements).
 

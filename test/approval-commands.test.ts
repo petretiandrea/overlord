@@ -38,6 +38,7 @@ function handler(
 ) {
   const recorded: ApprovalEvent[] = [];
   const turns: string[] = [];
+  const reopened: string[] = [];
   const work = { id: "w1" } as unknown as Work;
   const handle = approvalCommandHandler({
     findWork: (_integration, resource) => (resource.id === "issue" ? work : undefined),
@@ -51,6 +52,7 @@ function handler(
     followUp: async (_id, prompt) => {
       turns.push(prompt);
     },
+    reopen: (id) => reopened.push(id),
     now: () => new Date("2026-12-23T10:00:00.000Z"),
   });
   const ask = (actorId: string | undefined, text: string, resourceId = "issue") =>
@@ -60,10 +62,10 @@ function handler(
       ...(actorId && { actorId }),
       command: parseApprovalCommand(text)!,
     });
-  return { ask, recorded, turns };
+  return { ask, recorded, turns, reopened };
 }
 
-test("an approver's command records the decision and wakes the agent; others cannot decide", async () => {
+test("an approver's command records the decision once; others cannot decide", async () => {
   const t = handler();
   assert.match((await t.ask(undefined, "/approve")).message, /not listed as an approver/);
   assert.match((await t.ask("bob", "/approve")).message, /not listed as an approver/);
@@ -75,9 +77,10 @@ test("an approver's command records the decision and wakes the agent; others can
   assert.equal(t.recorded[0].revision, 3, "the revision that waits, not a guess");
   assert.equal(t.recorded[0].actor, "ana");
   assert.equal(t.recorded[0].note, "ok");
-  assert.match(t.turns[0], /approved\. Proceed/);
+  assert.deepEqual(t.reopened, ["w1"], "an approved plan is run by the scheduler");
   assert.match((await t.ask("ana", "/reject")).message, /already decided/);
-  assert.equal(t.turns.length, 1, "a repeat starts no new turn");
+  assert.equal(t.turns.length, 0, "neither the approval nor a repeat starts a turn");
+  assert.equal(t.reopened.length, 1);
 });
 
 test("a command names the step that waits, requirements first, or says nothing waits", async () => {

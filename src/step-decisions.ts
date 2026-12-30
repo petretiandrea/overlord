@@ -27,12 +27,32 @@ export function followUpText(step: AutonomyStep, granted: boolean, note?: string
 }
 
 /**
+ * What a recorded decision sets off. A feedback decision starts or skips its Task by itself, and the scheduler runs
+ * the Tasks of an approved plan: a turn of the coordinator would repeat that work. An approved plan still reopens a
+ * parked or closed Work, or nothing would run it.
+ */
+export async function continueAfterDecision(
+  service: {
+    followUp: (workId: string, prompt: string, key: string) => Promise<unknown>;
+    reopen: (workId: string) => void;
+  },
+  workId: string,
+  decision: { step: AutonomyStep; granted: boolean; note?: string },
+  key: string,
+) {
+  const { step, granted, note } = decision;
+  if (step === "feedback") return;
+  if (step === "plan" && granted) service.reopen(workId);
+  else await service.followUp(workId, followUpText(step, granted, note), key);
+}
+
+/**
  * The single approval event over HTTP (ADR 0016): console, Linear and chat adapters all end up recording the
  * same `approval.granted` / `approval.rejected`. The first decision for a (Work, step, target, revision)
  * wins; a repeat answers with the decision in force and starts no new turn.
  */
 export function stepDecisionsHttp(
-  service: Pick<UnifiedWorkService, "followUp"> & {
+  service: Pick<UnifiedWorkService, "followUp" | "reopen"> & {
     stores: { works: Pick<WorkRepository, "getWork"> };
   },
   approvals: Pick<SqliteApprovalRepository, "list" | "record">,
@@ -63,11 +83,11 @@ export function stepDecisionsHttp(
       at: new Date().toISOString(),
     };
     const result = approvals.record(event);
-    // A feedback decision starts or skips its Task by itself: a turn of the coordinator would repeat it.
-    if (result.recorded && body.step !== "feedback")
-      await service.followUp(
+    if (result.recorded)
+      await continueAfterDecision(
+        service,
         id,
-        followUpText(body.step, event.type === "approval.granted", body.note),
+        { step: body.step, granted: event.type === "approval.granted", note: body.note },
         randomUUID(),
       );
     response.status(result.recorded ? 202 : 200).json({

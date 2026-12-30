@@ -37,6 +37,7 @@ export function createProviderHost(options: {
       awaiting: (entry) => awaitingSteps(planView, entry),
       record: (event) => approvals.record(event),
       followUp,
+      reopen: (id) => work().reopen(id),
     }),
     secret: (name) => process.env[name],
     publishers,

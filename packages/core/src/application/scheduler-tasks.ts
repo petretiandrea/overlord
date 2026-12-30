@@ -85,6 +85,8 @@ export class TaskCoordinator extends SchedulerPart {
     const plan = plans.getPlan(work.id);
     if (plan.tasks.length === 0) return;
     const running = active.filter((execution) => execution.workId === work.id);
+    // A turn of the Work itself may be doing, or still rewriting, what the Tasks say: they wait for it to end.
+    if (running.some((execution) => !execution.taskId)) return;
     const taken = new Set(
       running.filter((execution) => execution.taskId).map((execution) => execution.taskId),
     );

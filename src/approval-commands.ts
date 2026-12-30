@@ -1,5 +1,5 @@
 import type { ApprovalEvent, Work } from "@overlord/core/domain";
-import { followUpText } from "./step-decisions.js";
+import { continueAfterDecision } from "./step-decisions.js";
 
 export interface ApprovalCommand {
   decision: "approve" | "reject";
@@ -50,6 +50,7 @@ export function approvalCommandHandler(deps: {
   awaiting: (work: Work) => AwaitingStep[];
   record: (event: ApprovalEvent) => { recorded: boolean };
   followUp: (workId: string, prompt: string, key: string) => Promise<unknown>;
+  reopen: (workId: string) => void;
   now?: () => Date;
 }) {
   return async (request: ApprovalRequest): Promise<{ message: string }> => {
@@ -82,13 +83,12 @@ export function approvalCommandHandler(deps: {
       at: (deps.now?.() ?? new Date()).toISOString(),
     });
     if (!result.recorded) return { message: `The ${target.step} was already decided.` };
-    // A feedback decision starts or skips its Task by itself: a turn of the coordinator would repeat it.
-    if (target.step !== "feedback")
-      await deps.followUp(
-        work.id,
-        followUpText(target.step, granted, request.command.note),
-        `approval:${work.id}:${target.step}:${target.revision ?? ""}:${request.command.decision}`,
-      );
+    await continueAfterDecision(
+      deps,
+      work.id,
+      { step: target.step, granted, note: request.command.note },
+      `approval:${work.id}:${target.step}:${target.revision ?? ""}:${request.command.decision}`,
+    );
     return { message: `${granted ? "Approved" : "Rejected"} the ${target.step}.` };
   };
 }
