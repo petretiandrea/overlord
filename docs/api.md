@@ -96,6 +96,11 @@ The registry is the only agent catalog ([ADR 0030](adr/0030-catalogo-agenti-unic
 - `DELETE /registry/agents/:id`: only an agent that no Profile, Work or Task names; otherwise 409.
 - Files (`POST /registry/import`, `GET /registry/agents/:id/export`) still create drafts to activate.
 
+## Overlord tools
+
+- `GET /execution-tool-catalog`: the tools Overlord itself serves to executions (`name`, `description`,
+  `inputSchema`, and `when` for those only some Works get). Read-only; provider MCP servers are not included.
+
 ## Agent engines
 
 The registered runtimes (ADR 0028) and their logins, with the admin token.

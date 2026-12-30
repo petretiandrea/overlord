@@ -81,6 +81,7 @@ test("scoped MCP attaches multiple repositories and creates separate authorized 
     },
   });
   app.use(tools.executionRouter);
+  app.use(tools.protectedRouter);
   let token = "";
   const rpc = (method: string, params: unknown = {}, bearer = token) =>
     fetch("http://127.0.0.1:" + address.port + "/execution-tools", {
@@ -107,6 +108,10 @@ test("scoped MCP attaches multiple repositories and creates separate authorized 
     );
     assert.equal((await rpc("tools/list", {}, "admin-token")).status, 401);
     assert.equal((await (await rpc("initialize")).json()).result.serverInfo.name, "overlord");
+    // The console's catalog lists what agents are served: without checks, nothing is conditional.
+    const served = (await (await rpc("tools/list")).json()).result.tools;
+    const catalog = await fetch("http://127.0.0.1:" + address.port + "/execution-tool-catalog");
+    assert.deepEqual((await catalog.json()).tools, served);
     const credential = async (selected: string) =>
       fetch(grant.githubCredentialsUrl!, {
         method: "POST",
