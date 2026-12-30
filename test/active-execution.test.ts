@@ -52,7 +52,7 @@ for (const [name, execution, work] of refused)
     );
   });
 
-// The doors that no other test reaches with an inactive execution; each keeps its own refusal.
+// Each door keeps its own refusal. The tools endpoint and WorkTools are covered in repository-tools.test.ts.
 
 test("checkout refuses an execution that is not active", async () => {
   const repositories = new WorkRepositories(
@@ -82,7 +82,7 @@ test("an external action says whether the execution or its Work is no longer act
   await assert.rejects(perform(running, waiting), /Active Work required for tools/);
 });
 
-test("a GitHub token is withheld when the execution changes while it is issued", async () => {
+test("GitHub credentials and the MCP relay are refused once the execution is not active", async () => {
   const later = { owner: "controller", expiresAt: "2999-01-01T00:00:00.000Z" };
   let execution = { ...running, lease: later } as Execution;
   let meanwhile: Partial<Execution> = {};
@@ -97,6 +97,7 @@ test("a GitHub token is withheld when the execution changes while it is issued",
       },
     } as never,
     repositories: null as never,
+    mcp: () => undefined,
     url: () => "http://controller",
     github: {
       available: () => true,
@@ -124,6 +125,17 @@ test("a GitHub token is withheld when the execution changes while it is issued",
     assert.equal(await status({}), 200);
     assert.equal(await status({ cancelRequested: true }), 502);
     assert.equal(await status({ lease: { ...later, owner: "another controller" } }), 502);
+
+    // The token is still recognised; only the execution stopped being active.
+    execution = { ...running, lease: later, cancelRequested: true } as Execution;
+    for (const path of ["/execution-github-credentials", "/execution-mcp/linear"]) {
+      const response = await fetch(url + path, {
+        method: "POST",
+        headers: { Authorization: "Bearer " + grant.token, "Content-Type": "application/json" },
+        body: "{}",
+      });
+      assert.equal(response.status, 401, path);
+    }
   } finally {
     grant.release();
     server.close();

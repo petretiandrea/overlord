@@ -1,5 +1,5 @@
 import type { Tracer } from "./trace.js";
-import { activeExecution, isStillRunning } from "./active-execution.js";
+import { activeExecution, mayStillRun } from "./active-execution.js";
 import { transitionWork } from "../domain/works.js";
 import {
   ExecutionFailure,
@@ -109,7 +109,7 @@ export class OutboxDelivery {
         const execution = this.stores.executions.getExecution(executionId);
         throw new ExecutionFailure(
           "policy_denied",
-          execution && isStillRunning(execution, this.clock)
+          execution && mayStillRun(execution, this.clock)
             ? "Active Work required for tools"
             : "Active execution required for tools",
         );

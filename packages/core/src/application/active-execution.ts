@@ -12,16 +12,12 @@ export interface ActiveExecution {
 }
 
 /** The execution's half of the rule, for a caller that tells it apart from a Work no longer in progress. */
-export function isStillRunning(
+export function mayStillRun(
   execution: ScheduledExecution,
   clock: () => number = Date.now,
 ): execution is ActiveExecution["execution"] {
-  return (
-    execution.status === "running" &&
-    !execution.cancelRequested &&
-    !!execution.lease &&
-    Date.parse(execution.lease.expiresAt) > clock()
-  );
+  if (execution.status !== "running" || execution.cancelRequested || !execution.lease) return false;
+  return !(Date.parse(execution.lease.expiresAt) <= clock());
 }
 
 /**
@@ -34,7 +30,7 @@ export function activeExecution(
   clock: () => number = Date.now,
 ): ActiveExecution | null {
   const execution = stores.executions.getExecution(executionId);
-  if (!execution || !isStillRunning(execution, clock)) return null;
+  if (!execution || !mayStillRun(execution, clock)) return null;
   const work = stores.works.getWork(execution.workId);
   if (work?.status !== "in_progress") return null;
   return { execution, work };
