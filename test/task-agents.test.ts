@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { Profile, RegistryAgent, Work } from "@overlord/core/domain";
-import { agentRefProblem, planAgentProblem } from "../src/task-agents.js";
+import { agentRefProblem, assignableAgents, planAgentProblem } from "../src/task-agents.js";
 
 const agent = (state: RegistryAgent["state"], role = "reviewer"): RegistryAgent => ({
   kind: "agent",
@@ -65,4 +65,30 @@ test("a plan edit is checked for every agent it assigns", () => {
     null,
     "an edit that assigns no agent needs nothing",
   );
+});
+
+test("the planner sees the newest active version of each agent the Profile allows", () => {
+  const versions: RegistryAgent[] = [
+    { ...agent("retired"), model: "haiku" },
+    { ...agent("active"), version: 2, model: "opus", effort: "high" },
+    { ...agent("draft"), version: 3 },
+    { ...agent("active", "coder"), id: "planner" },
+    { ...agent("active", "writer"), id: "other" },
+    { ...agent("retired"), id: "gone" },
+  ];
+  const all = { list: () => versions };
+  assert.deepEqual(
+    assignableAgents(all, profile(["reviewer"])).map(({ id, version, model, effort }) => [
+      id,
+      version,
+      model,
+      effort,
+    ]),
+    [
+      ["rev", 2, "opus", "high"],
+      ["planner", 1, undefined, undefined],
+    ],
+  );
+  assert.ok(!("instructions" in assignableAgents(all, profile(["rev"]))[0]));
+  assert.deepEqual(assignableAgents(all, undefined), []);
 });

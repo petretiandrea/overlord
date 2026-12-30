@@ -12,6 +12,7 @@ export const claudeDescriptor: RuntimeDescriptor = {
       pattern: "^[A-Za-z0-9._:/[\\]-]{1,128}$",
       suggestions: ["sonnet", "opus", "haiku"],
     },
+    { key: "effort", label: "Effort", options: ["low", "medium", "high", "xhigh", "max"] },
   ],
   login: {
     kind: "token",

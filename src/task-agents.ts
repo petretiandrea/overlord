@@ -5,7 +5,7 @@ import type {
   TaskAgentRef,
   Work,
 } from "@overlord/core/domain";
-import { agentAllowed } from "@overlord/core/domain";
+import { agentAllowed, latestActive } from "@overlord/core/domain";
 
 /**
  * Why a Task may not use this registry agent, or null when it may (ADR 0019): the version must exist and be
@@ -23,6 +23,27 @@ export function agentRefProblem(
   if (!agentAllowed(profile, agent.id, agent.role))
     return `Profile ${profile.id} does not allow agent ${agent.id}`;
   return null;
+}
+
+/** An agent a plan edit may assign to a Task, as the planner sees it. */
+export type AssignableAgent = Pick<
+  RegistryAgent,
+  "id" | "version" | "name" | "role" | "runtime" | "model" | "effort"
+>;
+
+/** The newest active version of every registry agent the Profile allows. */
+export function assignableAgents(
+  registry: { list(kind: "agent"): RegistryAgent[] },
+  profile: Profile | undefined,
+): AssignableAgent[] {
+  if (!profile) return [];
+  const versions = registry.list("agent");
+  return [...new Set(versions.map((agent) => agent.id))].flatMap((agentId) => {
+    const agent = latestActive(versions, agentId);
+    if (!agent || !agentAllowed(profile, agent.id, agent.role)) return [];
+    const { id, version, name, role, runtime, model, effort } = agent;
+    return [{ id, version, name, role, runtime, model, effort }];
+  });
 }
 
 /** The first problem among the agents a plan edit assigns to Tasks, or null. */

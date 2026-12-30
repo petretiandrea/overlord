@@ -106,7 +106,7 @@ test("Claude Code runtime runs a turn, reports activity, stores handle and redac
   const seen: Seen = {};
   const activity: RuntimeActivity[] = [];
   const result = await runtime(happy, { seen }).start(
-    request({ model: "sonnet" }),
+    request({ model: "sonnet", effort: "xhigh" }),
     signal(),
     (entry) => activity.push(entry),
   );
@@ -116,6 +116,7 @@ test("Claude Code runtime runs a turn, reports activity, stores handle and redac
   assert.ok(seen.input!.endsWith("\n\ndo the task"));
   assert.ok(seen.args!.includes("--permission-mode"));
   assert.equal(seen.args![seen.args!.indexOf("--model") + 1], "sonnet");
+  assert.equal(seen.args![seen.args!.indexOf("--effort") + 1], "xhigh");
   assert.ok(!seen.args!.includes("--resume"));
   // Secrets stay in the environment, never argv.
   assert.ok(!seen.args!.join(" ").includes(token));
@@ -197,8 +198,12 @@ test("Claude Code runtime fails closed on errors, bad settings and ambiguous cre
       error instanceof ExecutionFailure && /boom \[REDACTED\]/.test(error.message),
   );
   await assert.rejects(
-    runtime(happy).start(request({ effort: "high" }), signal()),
+    runtime(happy).start(request({ temperature: "1" }), signal()),
     /Unsupported Claude Code agent settings/,
+  );
+  await assert.rejects(
+    runtime(happy).start(request({ effort: "extreme" }), signal()),
+    /Invalid Claude Code effort/,
   );
   await assert.rejects(
     runtime(happy).start(request({ model: "bad model; rm -rf" }), signal()),

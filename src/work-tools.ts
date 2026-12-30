@@ -21,6 +21,7 @@ import type { EnvironmentChecks } from "./checks.js";
 import { updateRequirementAndFlag } from "./requirement-update.js";
 import type { KnowledgeStore } from "./knowledge.js";
 import type { ProviderRegistry } from "./providers.js";
+import type { AssignableAgent } from "./task-agents.js";
 
 export interface ExecutionTool {
   name: string;
@@ -50,7 +51,8 @@ const string = { type: "string" };
 const progressTools: ExecutionTool[] = [
   {
     name: "get_work_progress",
-    description: "Read this Work's durable plan and verification results across turns.",
+    description:
+      "Read this Work's durable plan and verification results across turns. `agents` lists those a Task may be assigned to (id, version, name, role, runtime, and model and effort when set).",
     inputSchema: schema({}),
   },
   {
@@ -70,7 +72,7 @@ const progressTools: ExecutionTool[] = [
 const editPlanTool: ExecutionTool = {
   name: "edit_plan",
   description:
-    "Edit the Task plan of this Work with operations (add_task, update_task, remove_task, set_depends_on, set_agent). Pass the revision you read; if the plan changed meanwhile the call is rejected with stale_revision and the current plan, so re-read and retry. Overlord runs every Task as a separate agent run, so this is not a checklist: add only work you delegate and will not do yourself. Tasks are session-sized units with dependencies; a Task becomes ready when its dependencies are done. When you finish a Task, record a short outcome with update_task (what you did and what dependents need to know): dependents receive that summary instead of your transcript.",
+    "Edit the Task plan of this Work with operations (add_task, update_task, remove_task, set_depends_on, set_agent). To choose the agent, and so the model, of a Task, give add_task or set_agent an agentRef {id, version} taken from `agents` in get_work_progress; without one the Task runs with this Work's agent. Pass the revision you read; if the plan changed meanwhile the call is rejected with stale_revision and the current plan, so re-read and retry. Overlord runs every Task as a separate agent run, so this is not a checklist: add only work you delegate and will not do yourself. Tasks are session-sized units with dependencies; a Task becomes ready when its dependencies are done. When you finish a Task, record a short outcome with update_task (what you did and what dependents need to know): dependents receive that summary instead of your transcript.",
   inputSchema: schema(
     {
       expectedRevision: { type: "integer", minimum: 0 },
@@ -162,6 +164,8 @@ export interface WorkToolsOptions {
   requirements?: Pick<SqliteRequirementRepository, "list" | "propose" | "update">;
   /** Why an edit may not assign these agents to Tasks (registry and Profile), or null. */
   agentProblem?: (operations: PlanOperation[], work: Work) => string | null;
+  /** The agents a plan edit may assign to Tasks of this Work (registry and Profile). */
+  agents?: (work: Work) => AssignableAgent[];
   /** Why the `pr` step may not run for this Work now (ADR 0016), or null. */
   prBlocked?: (work: Work, repository?: string) => string | null;
   clock?: () => number;
@@ -180,6 +184,7 @@ export class WorkTools {
   private readonly plans?: WorkToolsOptions["plans"];
   private readonly requirements?: WorkToolsOptions["requirements"];
   private readonly agentProblem?: WorkToolsOptions["agentProblem"];
+  private readonly agents?: WorkToolsOptions["agents"];
   private readonly prBlocked?: WorkToolsOptions["prBlocked"];
   private readonly clock?: WorkToolsOptions["clock"];
   constructor(options: WorkToolsOptions) {
@@ -194,6 +199,7 @@ export class WorkTools {
     this.plans = options.plans;
     this.requirements = options.requirements;
     this.agentProblem = options.agentProblem;
+    this.agents = options.agents;
     this.prBlocked = options.prBlocked;
     this.clock = options.clock;
   }
@@ -256,6 +262,7 @@ export class WorkTools {
       return {
         verifications: work.verifications ?? [],
         ...(this.plans && { tasks: this.plans.getPlan(work.id) }),
+        ...(this.agents && { agents: this.agents(work) }),
         ...(this.requirements && { requirements: this.requirements.list(work.id) }),
       };
     if (name === "propose_requirements") {
