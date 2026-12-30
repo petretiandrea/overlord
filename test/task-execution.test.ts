@@ -50,22 +50,25 @@ test("a Task key is 16 hex characters, stable per Task and different between Tas
   assert.match(taskKey("../../evil\n"), /^[a-f0-9]{16}$/);
 });
 
-test("the Task prompt carries the goal, the linked requirements and the worktrees, without rules", () => {
+test("the Task prompt carries the request, the linked requirements and the worktrees, without rules", () => {
   const execution = createTaskExecution({
     plans: {} as never,
     requirements: () =>
       [{ id: "r1", status: "approved", text: "Login redirects to Google" }] as Requirement[],
-    goal: () => "Add Google login",
     workspace: () => null,
     checkouts: {} as CheckoutOperations,
     planMode: () => "auto",
     planDecision: () => undefined,
   });
-  const prompt = execution.context(work, plan.tasks[0], plan, [
-    { fullName: "acme/api", directory: "tasks/k/api-1" },
-  ]);
+  const prompt = execution.context(
+    work,
+    plan.tasks[0],
+    plan,
+    [{ fullName: "acme/api", directory: "tasks/k/api-1" }],
+    "INPUT 1\nAdd Google login",
+  );
   assert.match(prompt, /^## Your task: Title t1/);
-  assert.match(prompt, /Goal: Add Google login/);
+  assert.match(prompt, /## The request\n[^]*INPUT 1\nAdd Google login/);
   assert.match(prompt, /- r1 \[approved\] Login redirects to Google/);
   assert.match(prompt, /- acme\/api: tasks\/k\/api-1/);
 });
@@ -85,7 +88,6 @@ test("prepare and integrate run git with the Task key inside the given execution
   const execution = createTaskExecution({
     plans: {} as never,
     requirements: () => [],
-    goal: () => "",
     workspace: () => ({ repositories: [checkout] }) as never,
     checkouts,
     planMode: () => "auto",
@@ -109,7 +111,6 @@ test("a plan that needs approval starts only with a grant for its current revisi
   const execution = createTaskExecution({
     plans: {} as never,
     requirements: () => [],
-    goal: () => "",
     workspace: () => null,
     checkouts: {} as CheckoutOperations,
     planMode: () => mode,
@@ -180,7 +181,6 @@ test("requirements that need approval hold the plan until the owner approves exa
   const execution = createTaskExecution({
     plans: {} as never,
     requirements: () => list,
-    goal: () => "",
     workspace: () => null,
     checkouts: {} as CheckoutOperations,
     planMode: () => "auto",

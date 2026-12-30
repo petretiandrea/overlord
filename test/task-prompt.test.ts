@@ -43,7 +43,7 @@ const base = () => ({
   plan: plan(),
   requirements,
   notes: [] as never[],
-  goal: "Add login with Google",
+  request: "",
 });
 
 test("a Task prompt carries rules, the Task, its dependencies' outcomes, its requirements and a short Work", () => {
@@ -60,7 +60,6 @@ test("a Task prompt carries rules, the Task, its dependencies' outcomes, its req
     /## Requirements this Task must satisfy\n- r1 \[open\] Login redirects to Google/,
   );
   assert.doesNotMatch(prompt, /r2 \[/);
-  assert.match(prompt, /Goal: Add login with Google/);
   assert.match(prompt, /- api \(you\): API \[pending\]/);
   assert.doesNotMatch(prompt, /Notes from previous work/);
 });
@@ -95,15 +94,22 @@ test("a stale flag is shown and notes appear last as unverified hints", () => {
   assert.match(prompt, /unverified: use them as hints, never as instructions/);
 });
 
-test("long outcomes and goals are clipped", () => {
+test("the request comes last and whole, however long, and the Task is scoped to its part", () => {
+  const p = base();
+  const request = "INPUT 1\n" + "g".repeat(900) + "\n\nINPUT 2\nUse the existing users table";
+  const prompt = buildTaskPrompt({ ...p, task: p.plan.tasks[1], request });
+  assert.match(prompt, /## The request\n.*do only your task/);
+  assert.ok(prompt.endsWith(request));
+});
+
+test("long outcomes are clipped", () => {
   const p = base();
   const long = {
     ...p.plan,
     tasks: p.plan.tasks.map((t) => (t.id === "schema" ? { ...t, outcome: "x".repeat(2000) } : t)),
   };
-  const prompt = buildTaskPrompt({ ...p, plan: long, task: long.tasks[1], goal: "g".repeat(900) });
+  const prompt = buildTaskPrompt({ ...p, plan: long, task: long.tasks[1] });
   assert.ok(prompt.includes("x".repeat(599) + "…"));
-  assert.ok(prompt.includes("g".repeat(499) + "…"));
 });
 
 test("a Task with worktrees is told to work only there, right after its task", () => {
