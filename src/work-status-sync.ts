@@ -1,7 +1,6 @@
 import { createHash } from "node:crypto";
 import type { ConversationUpdate } from "@overlord/core/application";
-import type { ScheduledExecution, Task, TaskPlan, Work } from "@overlord/core/domain";
-import type { AwaitingStep } from "./approval-commands.js";
+import type { AwaitingStep, ScheduledExecution, Task, TaskPlan, Work } from "@overlord/core/domain";
 
 type PlanStatus = "pending" | "inProgress" | "completed" | "canceled";
 

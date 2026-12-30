@@ -13,6 +13,14 @@ export class EnvironmentError extends Error {
   }
 }
 
+/** The environment's definition cannot run as written; the owner has to change it before a retry can work. */
+export class InvalidEnvironmentDefinition extends EnvironmentError {
+  constructor(code: EnvironmentError["code"], message: string) {
+    super(code, message);
+    this.name = "InvalidEnvironmentDefinition";
+  }
+}
+
 /**
  * The compute backend has no room for this execution right now and will have later (a full quota, a full node).
  * It is an `infrastructure` error that the scheduler waits out instead of counting against the retry limit.

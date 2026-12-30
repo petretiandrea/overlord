@@ -113,6 +113,8 @@ export interface ScheduledExecution extends Execution {
   output: string | null;
   error: string | null;
   failureClass: FailureClass | null;
+  /** Set when the failure has a fix of its own, so nobody has to read it out of the error text. */
+  failureReason?: "environment_definition";
   cancelRequested: boolean;
   continuity: "resume" | "rehydrate" | null;
   decision: string | null;

@@ -1,4 +1,4 @@
-import type { ApprovalEvent, Work } from "@overlord/core/domain";
+import type { ApprovalEvent, AwaitingStep, Work } from "@overlord/core/domain";
 import { continueAfterDecision } from "./step-decisions.js";
 
 export interface ApprovalCommand {
@@ -20,14 +20,6 @@ export function parseApprovalCommand(text: string): ApprovalCommand | null {
     ...(match[2] && { step: match[2].toLowerCase() as AwaitingStep["step"] }),
     ...(note && { note: note.slice(0, 4000) }),
   };
-}
-
-export interface AwaitingStep {
-  step: "plan" | "requirements" | "publish" | "feedback";
-  /** The Task a `feedback` decision is about. */
-  target?: string;
-  /** Absent for a step decided once per Work, like publishing. */
-  revision?: number;
 }
 
 export interface ApprovalRequest {

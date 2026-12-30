@@ -3,7 +3,11 @@
  * Work change in one transaction, under the execution's claim. The runner reports what happened; it decides
  * nothing about the result.
  */
-import { CapacityUnavailable, EnvironmentError } from "../domain/environment-policy.js";
+import {
+  CapacityUnavailable,
+  EnvironmentError,
+  InvalidEnvironmentDefinition,
+} from "../domain/environment-policy.js";
 import {
   ExecutionFailure,
   dropHandle,
@@ -168,6 +172,10 @@ export class ExecutionOutcomes {
       current.status = stopped ? "canceled" : run.timedOut ? "timed_out" : "failed";
       current.error = stopped ? "Execution canceled" : failure.message;
       current.failureClass = failure.failureClass;
+      current.failureReason =
+        !stopped && run.error instanceof InvalidEnvironmentDefinition
+          ? "environment_definition"
+          : undefined;
       current.finishedAt = new Date(clock()).toISOString();
       // A recovery reached no phase of its own and must not erase the ones already saved.
       current.timings = { ...current.timings, ...run.timings };

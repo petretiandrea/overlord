@@ -19,7 +19,7 @@ pass it back as `?cursor=` to get the next page. An invalid `limit`, `cursor` or
 | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `POST /work`                       | Creates a Work: `{prompt, agentId, environmentId, workspaceId?, profileId?, idempotencyKey?, repositoryHints?}`. With the same `idempotencyKey` and the same body it returns the same Work; a different body → 409. |
 | `GET /work`                        | List of Works, paginated; `?state=open\|closed` (closed: completed or canceled).                                                                                                                                    |
-| `GET /work/:id`                    | Detail: inputs, executions (with `usage` and `timings`), outbox, workspace, `recovery`.                                                                                                                             |
+| `GET /work/:id`                    | Detail: inputs, executions (with `usage` and `timings`), outbox, workspace, `recovery`, `situation`.                                                                                                               |
 | `GET /work/:id/trace`              | Timed steps: `{spans: [{id, executionId, parentId, kind, name, detail?, status, startedAt, endedAt}]}`, times in epoch milliseconds, `endedAt` null while a step runs.                                              |
 | `GET /work/:id/events`             | SSE stream: sends the whole detail on every change (activity, plan, status). Heartbeat every 15 s. Use `curl -N` or `fetch` with an authorization header.                                                           |
 | `GET /work/:id/diff`               | Changes (`git status`/`diff`) of the workspace repositories, read-only. Only while an execution is in progress (409 otherwise).                                                                                     |
@@ -33,6 +33,11 @@ pass it back as `?cursor=` to get the next page. An invalid `limit`, `cursor` or
 | `GET /usage`                       | Tokens, cost and time per Work (paginated), per agent and totals.                                                                                                                                                   |
 | `GET/POST/DELETE /knowledge`       | Per-repository notes (`{repository?, text}`), see below.                                                                                                                                                            |
 | `GET /health`                      | `{ok, engine}`; 503 if the engine is not healthy.                                                                                                                                                                   |
+
+`situation` is what is going on with the Work, derived by the server so that clients only render it: the Board `stage`,
+`state` (`label`, `description`, `tone`, `activityAt?`), `next` (`who`: `you` or `nobody`, `title`, `text`), the progress
+`steps`, the decisions `awaiting` the owner and the Task `progress`. The response types are exported by
+`@overlord/core/domain` (`WorkDetail`, `WorkSituation`, `BoardEntry`, `PlanView`, `CheckoutDiff`).
 
 ## Following PRs (GitHub webhook)
 

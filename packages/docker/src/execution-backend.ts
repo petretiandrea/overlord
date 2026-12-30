@@ -5,6 +5,7 @@ import { environmentPayload, run } from "@overlord/core";
 import { blueprintCreateArguments, blueprintDockerfile, blueprintTag } from "./blueprint.js";
 import {
   EnvironmentError,
+  InvalidEnvironmentDefinition,
   type EnvironmentInstance,
   type EnvironmentBlueprint,
   type EnvironmentDefinition,
@@ -402,13 +403,16 @@ export class DockerExecutionBackend implements ExecutionBackend {
     // dead setting. Anything else (e.g. privileges, mounts) is never silently accepted.
     const unsupported = Object.keys(config).filter((key) => key !== "user" && key !== "image");
     if (unsupported.length)
-      throw new EnvironmentError(
+      throw new InvalidEnvironmentDefinition(
         "unsupported_capability",
         `Docker environments are defined by their blueprint; configuration accepts only user (remove: ${unsupported.join(", ")}).`,
       );
     const blueprint = definition.blueprint;
     if (!blueprint)
-      throw new EnvironmentError("policy_denied", "Docker environment requires a blueprint");
+      throw new InvalidEnvironmentDefinition(
+        "policy_denied",
+        "Docker environment requires a blueprint",
+      );
     const image = blueprintTag(blueprint);
     const cpus = blueprint.cpus ?? "2";
     const memory = blueprint.memory ?? "4g";

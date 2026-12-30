@@ -98,6 +98,10 @@ _Avoid_: binding, route
 A conversation on the tracker side that continues the same Work; a new one reopens a completed or cancelled Work.
 _Avoid_: run
 
+**Situation**:
+What is going on with a Work right now: its Board stage, who moves next and what waits for the owner. Derived in one place from the Work's records; clients only render it.
+_Avoid_: work state, progress
+
 **Owner question**:
 What the agent asks the owner of a Work at the end of a turn, when only they can decide or provide something; the Work waits for the reply, and the next input answers it.
 _Avoid_: suspension, interrupt

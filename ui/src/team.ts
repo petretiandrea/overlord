@@ -1,17 +1,8 @@
-export type TeamMode = "auto" | "approve" | "off";
-export type TeamStep =
-  "requirements" | "plan" | "execution" | "publish" | "pr" | "feedback" | "merge";
-
-// Kept in step with DEFAULT_AUTONOMY in the domain; the UI does not import runtime code from the core.
-export const DEFAULT_MODES: Readonly<Record<TeamStep, TeamMode>> = {
-  requirements: "auto",
-  plan: "approve",
-  execution: "auto",
-  publish: "auto",
-  pr: "auto",
-  feedback: "auto",
-  merge: "approve",
-};
+import {
+  DEFAULT_AUTONOMY,
+  type AutonomyMode as TeamMode,
+  type AutonomyStep as TeamStep,
+} from "@overlord/core/domain";
 
 export const TEAM_STEPS: readonly (readonly [TeamStep, string, string])[] = [
   ["requirements", "Requirements", "The coordinator writes what must be true at the end."],
@@ -60,7 +51,7 @@ export function teamSummary(team: {
     team.budget?.maxMinutes !== undefined ? team.budget.maxMinutes + " minutes" : "",
   ].filter(Boolean);
   if (limits.length) sentences.push("A Work may use up to " + list(limits) + ".");
-  const modeOf = (step: TeamStep) => team.autonomy[step] ?? DEFAULT_MODES[step];
+  const modeOf = (step: TeamStep) => team.autonomy[step] ?? DEFAULT_AUTONOMY[step];
   const named = (mode: TeamMode) =>
     TEAM_STEPS.filter(([step]) => modeOf(step) === mode).map(([, name]) => name.toLowerCase());
   const approve = named("approve");

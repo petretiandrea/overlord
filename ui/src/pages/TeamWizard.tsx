@@ -1,11 +1,16 @@
 import { useEffect, useState } from "react";
-import type { AgentDefinition, Profile } from "@overlord/core/domain";
+import {
+  DEFAULT_AUTONOMY,
+  type AgentDefinition,
+  type AutonomyMode,
+  type Profile,
+} from "@overlord/core/domain";
 import { api } from "../api";
 import { Empty, Notice, Panel, Timeline } from "../components";
-import { DEFAULT_MODES, TEAM_STEPS, teamStepReady, teamSummary, type TeamMode } from "../team";
+import { TEAM_STEPS, teamStepReady, teamSummary } from "../team";
 
 const MODES = ["auto", "approve", "off"] as const;
-const MODE_LABEL: Record<TeamMode, string> = {
+const MODE_LABEL: Record<AutonomyMode, string> = {
   auto: "Automatic",
   approve: "You approve",
   off: "Skip",
@@ -161,8 +166,8 @@ export function TeamsPage({
     );
     set({ budget: Object.keys(next).length ? next : undefined });
   };
-  const setMode = (step: string, mode: TeamMode | "") => {
-    const next = { ...draft.autonomy } as Record<string, TeamMode>;
+  const setMode = (step: string, mode: AutonomyMode | "") => {
+    const next = { ...draft.autonomy } as Record<string, AutonomyMode>;
     if (mode) next[step] = mode;
     else delete next[step];
     set({ autonomy: next });
@@ -323,8 +328,8 @@ export function TeamsPage({
             <fieldset className="team-steps">
               <legend>Steps of a Work</legend>
               {TEAM_STEPS.map(([step, name, help]) => {
-                const chosen = (draft.autonomy as Record<string, TeamMode>)[step];
-                const effective = chosen ?? DEFAULT_MODES[step];
+                const chosen = (draft.autonomy as Record<string, AutonomyMode>)[step];
+                const effective = chosen ?? DEFAULT_AUTONOMY[step];
                 return (
                   <div key={step} className={`team-step ${effective === "approve" ? "needs" : ""}`}>
                     <div>
@@ -339,7 +344,9 @@ export function TeamsPage({
                             key={mode}
                             className="segment"
                             aria-pressed={effective === mode}
-                            onClick={() => setMode(step, mode === DEFAULT_MODES[step] ? "" : mode)}
+                            onClick={() =>
+                              setMode(step, mode === DEFAULT_AUTONOMY[step] ? "" : mode)
+                            }
                           >
                             {MODE_LABEL[mode]}
                           </button>

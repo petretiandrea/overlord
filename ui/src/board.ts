@@ -1,17 +1,6 @@
+import type { BoardEntry } from "@overlord/core/domain";
 import { useEffect, useState } from "react";
 import { list } from "./api";
-
-export type BoardStage = "requirements" | "plan" | "running" | "pull_request" | "done";
-export type AwaitingStep = "requirements" | "plan" | "publish";
-
-/** One Work as `GET /board` describes it: the column it belongs to and what waits for the owner. */
-export interface BoardEntry {
-  workId: string;
-  stage: BoardStage;
-  awaiting: AwaitingStep[];
-  progress: { total: number; done: number; failed: number };
-  pullRequests: { url: string; repository: string; number: number }[];
-}
 
 /** The open Works of the Board, refreshed while the console is open. */
 export function useBoard(active: boolean, intervalMs = 5000): BoardEntry[] {

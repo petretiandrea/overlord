@@ -1,22 +1,8 @@
 import { useEffect, useState } from "react";
-import type { ApprovalEvent, Requirement, TaskPlan } from "@overlord/core/domain";
+import type { AwaitingStep, PlanView, Requirement } from "@overlord/core/domain";
 import { api } from "../api";
 import { Badge, Notice, Panel } from "../components";
 import { TaskGraph } from "./TaskGraph";
-
-interface PlanView {
-  plan: TaskPlan;
-  requirements: Requirement[];
-  mode: "auto" | "approve" | "off";
-  decision: ApprovalEvent | null;
-  awaitingDecision: boolean;
-  publishDecision: ApprovalEvent | null;
-  awaitingPublish: boolean;
-  awaitingFeedback: { taskId: string; title: string; revision: number }[];
-  requirementsRevision: number;
-  requirementsDecision: ApprovalEvent | null;
-  awaitingRequirements: boolean;
-}
 
 /** The Tasks of a Work and its requirements; the owner approves or rejects the current plan revision here. */
 export function WorkTasks({
@@ -41,7 +27,7 @@ export function WorkTasks({
   }, [workId, refreshKey]);
   async function decide(
     decision: "approve" | "reject",
-    step: "plan" | "requirements" | "publish" | "feedback" = "plan",
+    step: AwaitingStep["step"] = "plan",
     task?: PlanView["awaitingFeedback"][number],
   ) {
     if (!view) return;
