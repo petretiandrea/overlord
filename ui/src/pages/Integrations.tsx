@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { ArrowLeft, CheckCircle2, Copy, ExternalLink, RefreshCw, Unplug } from "lucide-react";
 import { api } from "../api";
 import { Badge, Notice, PageHeader, Panel, Timeline } from "../components";
@@ -23,6 +23,156 @@ interface LinearConfig {
   clientId: string;
   hasClientSecret: boolean;
   hasWebhookSecret: boolean;
+}
+
+interface GitHubWebhook {
+  configured: boolean;
+  secret: "environment" | "console" | null;
+  expectedUrl: string | null;
+  requiredEvents: string[];
+  hook: { url: string; contentType: string } | null;
+  events: string[];
+  missingEvents: string[];
+  settingsUrl: string | null;
+  deliveries: {
+    event: string;
+    action: string | null;
+    statusCode: number;
+    status: string;
+    deliveredAt: string;
+  }[];
+  error?: string;
+}
+
+/**
+ * Failed checks and reviews on Overlord's pull requests come back to their Work (ADR 0021) only
+ * through the GitHub App's webhook. Read from GitHub on demand, never on the page's 3 s refresh.
+ */
+function GitHubFeedback() {
+  const [state, setState] = useState<GitHubWebhook | null>(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const origin = window.location.origin;
+  async function load() {
+    setError("");
+    try {
+      setState(
+        await api<GitHubWebhook>(`/github/app/webhook?origin=${encodeURIComponent(origin)}`),
+      );
+    } catch (reason) {
+      setError(String(reason));
+    }
+  }
+  useEffect(() => {
+    void load();
+  }, []);
+  async function connect() {
+    setBusy(true);
+    setError("");
+    try {
+      await api("/github/app/webhook", { method: "POST", body: JSON.stringify({ origin }) });
+      await load();
+    } catch (reason) {
+      setError(String(reason));
+    } finally {
+      setBusy(false);
+    }
+  }
+  const addressOk = !!state?.hook?.url && state.hook.url === state.expectedUrl;
+  const eventsOk = !!state && state.missingEvents.length === 0;
+  const delivered = state?.deliveries.find((delivery) => delivery.event !== "ping");
+  const on = !!state?.secret && addressOk && eventsOk;
+  const codes = (list: readonly string[]) =>
+    list.map((item, index) => (
+      <span key={item}>
+        {index > 0 && " "}
+        <code>{item}</code>
+      </span>
+    ));
+  const row = (ok: boolean, text: ReactNode) => (
+    <p className="status-row">
+      {ok ? <CheckCircle2 size={16} /> : <Unplug size={16} />} {text}
+    </p>
+  );
+  return (
+    <section className="feedback-section">
+      <h3>Pull request feedback {state && <Badge value={on ? "enabled" : "disabled"} />}</h3>
+      <p>
+        Failed checks and reviews on the pull requests Overlord opens come back to their Work and
+        start a correction. While it is on, agents end their turn once the pull request is open
+        instead of watching CI. GitHub delivers them through the app&apos;s webhook.
+      </p>
+      {error && <Notice tone="error">{error}</Notice>}
+      {state?.error && <Notice tone="error">GitHub: {state.error}</Notice>}
+      {state && (
+        <>
+          {row(
+            !!state.secret,
+            state.secret === "environment"
+              ? "Webhook secret · from GITHUB_WEBHOOK_SECRET"
+              : state.secret === "console"
+                ? "Webhook secret · saved with the app"
+                : "Webhook secret · not set",
+          )}
+          {row(
+            addressOk,
+            <>
+              Address on GitHub · <code>{state.hook?.url || "none"}</code>
+              {!addressOk && state.expectedUrl && (
+                <>
+                  {" "}
+                  (expected <code>{state.expectedUrl}</code>)
+                </>
+              )}
+            </>,
+          )}
+          {row(
+            eventsOk,
+            eventsOk ? (
+              <>Events · {codes(state.requiredEvents)}</>
+            ) : (
+              <>Events missing on GitHub · {codes(state.missingEvents)}</>
+            ),
+          )}
+          {row(
+            !!delivered && delivered.statusCode >= 200 && delivered.statusCode < 300,
+            delivered ? (
+              <>
+                Last delivery · {delivered.event}
+                {delivered.action ? `.${delivered.action}` : ""} ·{" "}
+                {delivered.statusCode || delivered.status} ·{" "}
+                {new Date(delivered.deliveredAt).toLocaleString()}
+              </>
+            ) : (
+              "Last delivery · none yet"
+            ),
+          )}
+          <p className="helper">
+            Set up webhook sets the address and the secret on GitHub. GitHub keeps Active and the
+            events on the app&apos;s settings page: under Webhook tick Active, and under Permissions
+            &amp; events subscribe to the events listed above.
+          </p>
+        </>
+      )}
+      <div className="actions-row">
+        <button
+          className="button button-primary"
+          disabled={busy || !state?.configured}
+          onClick={() => void connect()}
+        >
+          Set up webhook
+        </button>
+        {state?.settingsUrl && (
+          <a className="button" href={state.settingsUrl} target="_blank" rel="noreferrer">
+            App settings on GitHub <ExternalLink size={15} />
+          </a>
+        )}
+        <button className="button" disabled={busy} onClick={() => void load()}>
+          Check again <RefreshCw size={14} />
+        </button>
+      </div>
+    </section>
+  );
 }
 
 /** Text between backticks is shown as code. */
@@ -589,6 +739,7 @@ export function IntegrationsPage() {
                     Check access <RefreshCw size={14} />
                   </button>
                 </div>
+                <GitHubFeedback />
               </>
             )}
             {open === "linear" && view === 0 && (

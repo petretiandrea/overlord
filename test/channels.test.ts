@@ -23,7 +23,7 @@ test("GitHub issues and Slack mentions start Work only for allowed users", async
           () => f.settings.execution,
         ),
       ],
-      "gh",
+      () => "gh",
     ),
     slackHttp({
       signingSecret: "sl",

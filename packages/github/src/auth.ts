@@ -6,6 +6,34 @@ import { join } from "node:path";
 export interface GitHubAppSettings {
   appId: string;
   privateKey: string;
+  /** Secret GitHub signs webhook deliveries with, when set from the console or the app's creation. */
+  webhookSecret?: string;
+}
+
+/** Events Overlord needs on the app's webhook: PR feedback (ADR 0021) and issue intake. */
+export const GITHUB_WEBHOOK_EVENTS = [
+  "check_run",
+  "issue_comment",
+  "issues",
+  "pull_request_review",
+  "pull_request_review_comment",
+] as const;
+
+export interface GitHubWebhookState {
+  /** What GitHub has for the app's webhook; null when the app is not configured. */
+  hook: { url: string; contentType: string } | null;
+  events: string[];
+  missingEvents: string[];
+  /** Page of the app's settings on GitHub, where Active and the events are changed. */
+  settingsUrl: string | null;
+  deliveries: {
+    event: string;
+    action: string | null;
+    statusCode: number;
+    status: string;
+    deliveredAt: string;
+  }[];
+  error?: string;
 }
 
 export interface GitHubRepository {
@@ -116,7 +144,112 @@ export class GitHubAppAuth {
 
   async configure(settings: GitHubAppSettings): Promise<{ slug: string }> {
     this.validate(settings);
+    // A new key for the same app keeps the webhook secret GitHub already signs with.
+    if (
+      !settings.webhookSecret &&
+      this.settings?.appId === settings.appId &&
+      this.settings.webhookSecret
+    )
+      settings = { ...settings, webhookSecret: this.settings.webhookSecret };
     const app = await this.getApp(settings);
+    await this.save(settings);
+    this.settings = settings;
+    this.slug = app.slug;
+    this.botIdentity = null;
+    this.tokens.clear();
+    this.installationIds.clear();
+    this.repositoryCache = null;
+    return app;
+  }
+
+  /** The webhook secret saved with the app, if any. */
+  webhookSecret(): string | undefined {
+    return this.settings?.webhookSecret || undefined;
+  }
+
+  /**
+   * Points the app's webhook at `url` with `secret` (JSON payloads) and saves the secret with the
+   * app when `save` is set. GitHub does not let an app change Active or its events by API.
+   */
+  async connectWebhook(url: string, secret: string, save: boolean): Promise<void> {
+    if (!this.settings) throw new EnvironmentError("conflict", "GitHub App not configured");
+    if (!/^https:\/\//.test(url))
+      throw new EnvironmentError("policy_denied", "GitHub webhooks need an HTTPS address");
+    await this.api("/app/hook/config", this.settings, {
+      method: "PATCH",
+      body: { url, content_type: "json", insecure_ssl: "0", secret },
+    });
+    if (save && this.settings.webhookSecret !== secret) {
+      const settings = { ...this.settings, webhookSecret: secret };
+      await this.save(settings);
+      this.settings = settings;
+    }
+  }
+
+  /** What GitHub reports about the app's webhook: address, events and the latest deliveries. */
+  async webhookState(): Promise<GitHubWebhookState> {
+    const empty: GitHubWebhookState = {
+      hook: null,
+      events: [],
+      missingEvents: [...GITHUB_WEBHOOK_EVENTS],
+      settingsUrl: null,
+      deliveries: [],
+    };
+    if (!this.settings) return empty;
+    const settings = this.settings;
+    try {
+      const app = await this.api<{
+        slug: string;
+        events?: string[];
+        owner?: { login?: string; type?: string };
+      }>("/app", settings);
+      const events = Array.isArray(app.events)
+        ? app.events.filter((e) => typeof e === "string")
+        : [];
+      const owner = app.owner?.login;
+      const settingsUrl =
+        app.owner?.type === "Organization" && owner
+          ? `https://github.com/organizations/${encodeURIComponent(owner)}/settings/apps/${encodeURIComponent(app.slug)}`
+          : `https://github.com/settings/apps/${encodeURIComponent(app.slug)}`;
+      const state: GitHubWebhookState = {
+        ...empty,
+        events,
+        missingEvents: GITHUB_WEBHOOK_EVENTS.filter((event) => !events.includes(event)),
+        settingsUrl,
+      };
+      try {
+        const hook = await this.api<{ url?: string; content_type?: string }>(
+          "/app/hook/config",
+          settings,
+        );
+        state.hook = { url: hook.url ?? "", contentType: hook.content_type ?? "" };
+        const deliveries = await this.api<
+          {
+            event?: string;
+            action?: string | null;
+            status_code?: number;
+            status?: string;
+            delivered_at?: string;
+          }[]
+        >("/app/hook/deliveries?per_page=5", settings);
+        state.deliveries = (Array.isArray(deliveries) ? deliveries : []).map((delivery) => ({
+          event: String(delivery.event ?? ""),
+          action: delivery.action ?? null,
+          statusCode: Number(delivery.status_code ?? 0),
+          status: String(delivery.status ?? ""),
+          deliveredAt: String(delivery.delivered_at ?? ""),
+        }));
+      } catch (error) {
+        // An app created without a webhook has no hook configuration yet.
+        if (!(error instanceof GitHubAppApiError && error.status === 404)) throw error;
+      }
+      return state;
+    } catch (error) {
+      return { ...empty, error: error instanceof Error ? error.message : String(error) };
+    }
+  }
+
+  private async save(settings: GitHubAppSettings): Promise<void> {
     const temporary = `${this.settingsPath}.${randomUUID()}.tmp`;
     await mkdir(this.dataDir, { recursive: true, mode: 0o700 });
     try {
@@ -126,13 +259,6 @@ export class GitHubAppAuth {
       await rm(temporary, { force: true });
       throw error;
     }
-    this.settings = settings;
-    this.slug = app.slug;
-    this.botIdentity = null;
-    this.tokens.clear();
-    this.installationIds.clear();
-    this.repositoryCache = null;
-    return app;
   }
 
   async configureFromManifest(code: string): Promise<{ slug: string }> {
@@ -151,10 +277,18 @@ export class GitHubAppAuth {
     );
     if (!response.ok)
       throw new GitHubAppApiError(response.status, "/app-manifests/{code}/conversions", false);
-    const result = (await response.json()) as { id?: number; pem?: string };
+    const result = (await response.json()) as {
+      id?: number;
+      pem?: string;
+      webhook_secret?: string | null;
+    };
     if (!Number.isSafeInteger(result.id) || !result.pem)
       throw new Error("GitHub App conversion returned incomplete credentials");
-    return this.configure({ appId: String(result.id), privateKey: result.pem });
+    return this.configure({
+      appId: String(result.id),
+      privateKey: result.pem,
+      ...(result.webhook_secret ? { webhookSecret: result.webhook_secret } : {}),
+    });
   }
 
   async installationUrl(): Promise<string> {
@@ -338,6 +472,8 @@ export class GitHubAppAuth {
       throw new EnvironmentError("policy_denied", "Invalid GitHub App ID");
     if (typeof settings.privateKey !== "string")
       throw new EnvironmentError("policy_denied", "GitHub private key required");
+    if (settings.webhookSecret !== undefined && typeof settings.webhookSecret !== "string")
+      throw new EnvironmentError("policy_denied", "Invalid GitHub webhook secret");
     let key;
     try {
       key = createPrivateKey(settings.privateKey);

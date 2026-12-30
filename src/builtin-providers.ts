@@ -52,6 +52,9 @@ async function checkRunFiles(token: string, repository: string, checkRunId: numb
 
 /** GitHub: PR publisher, follow-ups on review/CI, issue intake and the App setup routes. */
 export function githubProvider(auth: GitHubAppAuth): Provider {
+  /** GITHUB_WEBHOOK_SECRET wins; otherwise the secret saved with the app from the console. */
+  const webhookSecret = (host: { secret(name: string): string | undefined }) =>
+    host.secret("GITHUB_WEBHOOK_SECRET") || auth.webhookSecret();
   const publisher = (host: ProviderHost) =>
     new GitHubPullRequestPublisher(async (repository) => {
       new ScopedCredentials().authorize("github.write", host.execution());
@@ -83,18 +86,18 @@ export function githubProvider(auth: GitHubAppAuth): Provider {
     status: (host) => ({
       id: "github",
       label: "GitHub",
-      configured: !!host.secret("GITHUB_WEBHOOK_SECRET"),
+      configured: !!webhookSecret(host),
       checks: [
         {
-          name: "GITHUB_WEBHOOK_SECRET",
-          ok: !!host.secret("GITHUB_WEBHOOK_SECRET"),
-          hint: "GitHub App webhook secret; without it, no follow-ups on PRs or issues.",
+          name: "GitHub webhook secret",
+          ok: !!webhookSecret(host),
+          hint: "Set it in Integrations > GitHub > Pull request feedback, or with GITHUB_WEBHOOK_SECRET; without it, no follow-ups on PRs or issues.",
         },
       ],
       endpoints: [{ label: "GitHub App webhook", path: "/github/webhook" }],
       activity: [],
     }),
-    followsPullRequests: (host) => !!host.secret("GITHUB_WEBHOOK_SECRET"),
+    followsPullRequests: (host) => !!webhookSecret(host),
     publishers(host) {
       host.publishers.set("github", publisher(host));
       host.publishers.set(
@@ -116,36 +119,34 @@ export function githubProvider(auth: GitHubAppAuth): Provider {
     outbound: (host, integrations) =>
       integrations.map((integration) => [integration.id, publisher(host)]),
     http(host) {
-      const secret = host.secret("GITHUB_WEBHOOK_SECRET");
       return [
-        createGitHubAuthIntegration(auth, async () =>
-          (await auth.listRepositories()).map((repo) => ({
-            id: repo.fullName,
-            repository: repo.cloneUrl,
-          })),
+        createGitHubAuthIntegration(
+          auth,
+          async () =>
+            (await auth.listRepositories()).map((repo) => ({
+              id: repo.fullName,
+              repository: repo.cloneUrl,
+            })),
+          () => host.secret("GITHUB_WEBHOOK_SECRET") || undefined,
         ),
-        ...(secret
-          ? [
-              githubWebhookHttp(
-                [
-                  new PullRequestFollower(host.stores, host.signal, host.execution, {
-                    plans: host.plans,
-                    maxCorrections: (work) => host.maxCorrections?.(work),
-                    feedbackMode: (work) => host.feedbackMode?.(work),
-                    annotatedFiles: async (repository, checkRunId) => {
-                      new ScopedCredentials().authorize("github.write", host.execution());
-                      const lease = await auth.lease(`https://github.com/${repository}.git`, {
-                        permissions: { checks: "read", contents: "read" },
-                      });
-                      return lease ? checkRunFiles(lease.token, repository, checkRunId) : [];
-                    },
-                  }),
-                  new GitHubIssueIntake(host.ingest, host.execution),
-                ],
-                secret,
-              ),
-            ]
-          : []),
+        githubWebhookHttp(
+          [
+            new PullRequestFollower(host.stores, host.signal, host.execution, {
+              plans: host.plans,
+              maxCorrections: (work) => host.maxCorrections?.(work),
+              feedbackMode: (work) => host.feedbackMode?.(work),
+              annotatedFiles: async (repository, checkRunId) => {
+                new ScopedCredentials().authorize("github.write", host.execution());
+                const lease = await auth.lease(`https://github.com/${repository}.git`, {
+                  permissions: { checks: "read", contents: "read" },
+                });
+                return lease ? checkRunFiles(lease.token, repository, checkRunId) : [];
+              },
+            }),
+            new GitHubIssueIntake(host.ingest, host.execution),
+          ],
+          () => webhookSecret(host),
+        ),
       ];
     },
   };
