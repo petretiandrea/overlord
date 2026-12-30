@@ -10,7 +10,13 @@ import {
   IngestEvent,
   type ExternalActionPublisher,
 } from "@overlord/core/application";
-import { defaultExecutionConfig, EnvironmentError, ExecutionFailure } from "@overlord/core/domain";
+import {
+  defaultExecutionConfig,
+  EnvironmentError,
+  ExecutionFailure,
+  ExplicitExternalWrites,
+  type ExternalAction,
+} from "@overlord/core/domain";
 import {
   config,
   event,
@@ -404,20 +410,9 @@ test("stale completion cannot overwrite delivery status after another worker tak
   }
 });
 
-const platformAction = (
-  work: { id: string; integrationId: string; resource: object },
-  kind: string,
-) => ({
-  integrationId: work.integrationId,
-  workId: work.id,
-  executionId: "",
-  kind,
-  target: work.resource as { provider: string; type: string; id: string },
-  idempotencyKey: kind + ":key",
-  attributes: { body: "hello" },
-});
+const update = (kind: string) => ({ kind, key: kind + ":key", attributes: { body: "hello" } });
 
-test("a queued platform action is delivered once, with a receipt, however often it is queued", async () => {
+test("a queued conversation update is delivered once, with a receipt, however often it is queued", async () => {
   const delivered: string[] = [];
   const f = fixture({
     deliveryGuarantee: "idempotent",
@@ -427,18 +422,18 @@ test("a queued platform action is delivered once, with a receipt, however often 
       return { externalId: "receipt" };
     },
   });
-  const action = platformAction(f.work, "resource.comment");
-  f.scheduler.queueAction(action);
-  f.scheduler.queueAction(action);
+  const comment = update("resource.comment");
+  f.scheduler.queueToConversation(f.work.id, comment);
+  f.scheduler.queueToConversation(f.work.id, comment);
   await step(f.scheduler);
   await step(f.scheduler);
-  f.scheduler.queueAction(action);
+  f.scheduler.queueToConversation(f.work.id, comment);
   const records = f.scheduler
     .outbox(f.work.id)
-    .filter((r) => r.action.idempotencyKey === action.idempotencyKey);
+    .filter((r) => r.action.idempotencyKey === comment.key);
   assert.equal(records.length, 1);
   assert.equal(records[0].receipt?.externalId, "receipt");
-  assert.equal(delivered.filter((key) => key === action.idempotencyKey).length, 1);
+  assert.equal(delivered.filter((key) => key === comment.key).length, 1);
 });
 
 test("a status update needs the comment permission and leaves no outbox record", async () => {
@@ -452,23 +447,48 @@ test("a status update needs the comment permission and leaves no outbox record",
   };
   const denied = fixture(publisher, false);
   await assert.rejects(
-    denied.scheduler.notify(platformAction(denied.work, "session.status"), 1000),
+    denied.scheduler.tellConversation(denied.work.id, update("session.status"), 1000),
     /not authorized/,
   );
   assert.throws(
-    () => denied.scheduler.queueAction(platformAction(denied.work, "resource.comment")),
+    () => denied.scheduler.queueToConversation(denied.work.id, update("resource.comment")),
     /not authorized/,
   );
   assert.deepEqual(denied.scheduler.outbox(denied.work.id), []);
   assert.deepEqual(delivered, []);
 
   const f = fixture(publisher);
-  const status = platformAction(f.work, "session.status");
-  await f.scheduler.notify(status, 1000);
+  await f.scheduler.tellConversation(f.work.id, update("session.status"), 1000);
   assert.deepEqual(delivered, ["session.status"]);
   assert.deepEqual(f.scheduler.outbox(f.work.id), []);
-  await assert.rejects(
-    f.scheduler.notify({ ...status, target: { ...status.target, id: "another" } }, 1000),
+});
+
+test("an update for a conversation is addressed to the Work's own resource", async () => {
+  const published: ExternalAction[] = [];
+  const f = fixture({
+    deliveryGuarantee: "guarded",
+    supports: () => true,
+    async publish(action) {
+      published.push(action);
+    },
+  });
+  await f.scheduler.tellConversation(f.work.id, update("session.status"), 1000);
+  f.scheduler.queueToConversation(f.work.id, update("resource.comment"));
+  const [queued] = f.scheduler.outbox(f.work.id);
+  for (const action of [published[0], queued.action]) {
+    assert.equal(action.workId, f.work.id);
+    assert.equal(action.integrationId, f.work.integrationId);
+    assert.equal(action.target.id, f.work.resource.id);
+    assert.equal(action.target.provider, f.work.resource.provider);
+  }
+  // The policy still refuses any other target, such as one built elsewhere.
+  assert.throws(
+    () =>
+      new ExplicitExternalWrites().authorize(
+        { ...queued.action, target: { ...queued.action.target, id: "another" } },
+        f.work,
+        { ...defaultExecutionConfig, allowedActions: ["resource.comment"] },
+      ),
     /scope mismatch/,
   );
 });

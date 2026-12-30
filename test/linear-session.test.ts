@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import type { ExternalAction } from "@overlord/core/domain";
+import type { ConversationUpdate } from "@overlord/core/application";
 import { LinearClient, LinearExecutionPublisher, LinearStore } from "@overlord/linear";
 import { WorkStatusSync, askForStep, planSteps } from "../src/work-status-sync.js";
 
@@ -29,15 +30,15 @@ function setup(options: {
     executions: options.executions ?? [],
     now: 1_000_000,
   };
-  const sent: ExternalAction[] = [];
+  const sent: (ConversationUpdate & { workId: string; id: string })[] = [];
   const sync = new WorkStatusSync({
     openWorks: () => [(options.work ?? work) as never],
     plan: () => ({ workId: "work", revision: 1, tasks: state.tasks }) as never,
     awaiting: () => state.awaiting,
     executions: () => state.executions as never,
     supports: () => true,
-    send: async (action) => {
-      sent.push({ ...action, id: action.idempotencyKey });
+    send: async (workId, update) => {
+      sent.push({ ...update, workId, id: update.key });
     },
     enabled: () => true,
     now: () => state.now,

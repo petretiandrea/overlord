@@ -20,7 +20,7 @@ import type { OrchestrationConfig } from "../domain/orchestration.js";
 import type { Work } from "../domain/orchestration.js";
 import type { ExternalAction } from "../domain/execution.js";
 import type { ExternalActionPublisher } from "./execution-ports.js";
-import { OutboxDelivery, type PlatformAction } from "./outbox.js";
+import { OutboxDelivery, type ConversationUpdate } from "./outbox.js";
 import type { PageRequest } from "./persistence.js";
 import { claimExecution } from "./work-state.js";
 
@@ -159,14 +159,14 @@ export class ExecutionScheduler extends SchedulerPart {
     return this.stores.executions.listExecutions(workId);
   }
 
-  /** Durable delivery of a platform action, claimed by the next tick. */
-  queueAction(action: PlatformAction): void {
-    this.outboxDelivery.queue(action);
+  /** Durable delivery to a Work's conversation, claimed by the next tick. */
+  queueToConversation(workId: string, update: ConversationUpdate): void {
+    this.outboxDelivery.queueToConversation(workId, update);
   }
 
-  /** A short-lived update: same authorisation, one attempt, no record. */
-  notify(action: PlatformAction, expiresInMs: number): Promise<void> {
-    return this.outboxDelivery.notify(action, expiresInMs);
+  /** A short-lived update there: same authorisation, one attempt, no record. */
+  tellConversation(workId: string, update: ConversationUpdate, expiresInMs: number): Promise<void> {
+    return this.outboxDelivery.tellConversation(workId, update, expiresInMs);
   }
 
   outbox(workId: string) {

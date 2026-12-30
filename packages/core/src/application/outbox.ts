@@ -3,6 +3,7 @@ import { activeExecution, mayStillRun } from "./active-execution.js";
 import { transitionWork } from "../domain/works.js";
 import {
   ExecutionFailure,
+  ownResource,
   type ApprovalPolicy,
   type ExecutionConfig,
   type OutboxRecord,
@@ -42,13 +43,20 @@ export function bounded<T>(operation: Promise<T>, signal: AbortSignal): Promise<
   });
 }
 
-/** An action the platform itself takes on a Work, outside any execution's tools. */
-export type PlatformAction = Omit<ExternalAction, "id">;
+/**
+ * Something the platform says on a Work's own conversation, outside any execution's tools. The
+ * key names it: the same key is the same update.
+ */
+export interface ConversationUpdate {
+  kind: string;
+  key: string;
+  attributes: Record<string, string>;
+}
 
 export interface OutboxStores {
   uow: UnitOfWork;
   works: Pick<WorkRepository, "getWork">;
-  executions: Pick<ExecutionRepository, "getExecution">;
+  executions: Pick<ExecutionRepository, "getExecution" | "listExecutions">;
   outbox: Pick<
     OutboxRepository,
     "listOutbox" | "listOutboxByStatus" | "saveOutbox" | "renewOutbox" | "withOutboxClaim"
@@ -121,14 +129,7 @@ export class OutboxDelivery {
         workId: work.id,
         executionId,
       };
-      this.policies.approval.authorize(
-        action,
-        work,
-        this.config(),
-        this.resources.workspace(work.id),
-      );
-      if (!this.publishers.get(action.integrationId)?.supports(action.kind))
-        throw new ExecutionFailure("unsupported_capability", "Tool action publisher unavailable");
+      this.permit(action, work);
       const existing = this.stores.outbox
         .listOutbox(work.id)
         .find((item) => item.action.idempotencyKey === action.idempotencyKey);
@@ -175,17 +176,18 @@ export class OutboxDelivery {
     return { actionId: result.action.id, ...result.receipt };
   }
   /**
-   * Records a platform action for durable delivery. Its idempotency key names it for good: queuing
-   * it again, also after a restart, adds nothing. A denied or unsupported action is not recorded.
+   * Records an update for a Work's conversation, for durable delivery. Its key names it for good:
+   * queuing it again, also after a restart, adds nothing. A denied or unsupported one is not recorded.
    */
-  queue(request: PlatformAction): void {
+  queueToConversation(workId: string, update: ConversationUpdate): void {
     this.stores.uow.transaction(() => {
       const queued = this.stores.outbox
-        .listOutbox(request.workId)
-        .some((item) => item.action.idempotencyKey === request.idempotencyKey);
+        .listOutbox(workId)
+        .some((item) => item.action.idempotencyKey === update.key);
       if (queued) return;
-      const action: ExternalAction = { ...structuredClone(request), id: this.newId() };
-      this.permit(action);
+      const work = this.workOf(workId);
+      const action = this.toConversation(work, update, this.newId());
+      this.permit(action, work);
       this.stores.outbox.saveOutbox({
         action,
         status: "pending",
@@ -197,26 +199,48 @@ export class OutboxDelivery {
     });
   }
   /**
-   * Sends a short-lived update: authorised like any other action, but attempted once, dropped when
-   * it expires and not recorded. The idempotency key is its id, so a publisher can tell a repeat.
+   * Says something short-lived on a Work's conversation: authorised like any other action, but
+   * attempted once, dropped when it expires and not recorded. The key is its id, so a publisher
+   * can tell a repeat.
    */
-  async notify(request: PlatformAction, expiresInMs: number): Promise<void> {
-    const action: ExternalAction = { ...structuredClone(request), id: request.idempotencyKey };
-    const publisher = this.permit(action);
+  async tellConversation(
+    workId: string,
+    update: ConversationUpdate,
+    expiresInMs: number,
+  ): Promise<void> {
+    const work = this.workOf(workId);
+    const action = this.toConversation(work, update, update.key);
+    const publisher = this.permit(action, work);
     const signal = AbortSignal.any([this.shutdown.signal, AbortSignal.timeout(expiresInMs)]);
     signal.throwIfAborted();
     await bounded(publisher.publish(action, signal), signal);
   }
-  /** The publisher that may take this action now; throws when it is denied or unsupported. */
-  private permit(action: ExternalAction): ExternalActionPublisher {
-    const work = this.stores.works.getWork(action.workId);
+  private toConversation(work: Work, update: ConversationUpdate, id: string): ExternalAction {
+    return {
+      ...ownResource(work),
+      id,
+      workId: work.id,
+      executionId: this.stores.executions.listExecutions(work.id).at(-1)?.id ?? "",
+      kind: update.kind,
+      idempotencyKey: update.key,
+      attributes: { ...update.attributes },
+    };
+  }
+  private workOf(workId: string): Work {
+    const work = this.stores.works.getWork(workId);
     if (!work) throw new ExecutionFailure("policy_denied", "External action without a Work");
-    this.policies.approval.authorize(
-      action,
-      work,
-      this.config(),
-      this.resources.workspace(work.id),
-    );
+    return work;
+  }
+  /**
+   * The one check before an external write of a Work (ADR 0035): returns the publisher that may
+   * take this action now, and throws when it is denied or unsupported.
+   */
+  private permit(
+    action: ExternalAction,
+    work: Work,
+    workspace: WorkspaceInstance | null = this.resources.workspace(work.id),
+  ): ExternalActionPublisher {
+    this.policies.approval.authorize(action, work, this.config(), workspace);
     const publisher = this.publishers.get(action.integrationId);
     if (!publisher?.supports(action.kind))
       throw new ExecutionFailure("unsupported_capability", "Outbound action unsupported");
@@ -263,12 +287,7 @@ export class OutboxDelivery {
           error: null,
         };
         try {
-          this.policies.approval.authorize(action, work, this.config(), workspace);
-          if (!this.publishers.get(action.integrationId)?.supports(action.kind))
-            throw new ExecutionFailure(
-              "unsupported_capability",
-              "No compatible outbound publisher registered",
-            );
+          this.permit(action, work, workspace);
         } catch {
           record.status = "failed";
           record.error = "External action denied or unsupported; explicit review required";
@@ -333,16 +352,8 @@ export class OutboxDelivery {
     const publisher = this.publishers.get(record.action.integrationId);
     const span = this.traced(record.action);
     try {
-      const work = this.stores.works.getWork(record.action.workId)!;
-      this.policies.approval.authorize(
-        record.action,
-        work,
-        this.config(),
-        this.resources.workspace(work.id),
-      );
-      if (!publisher?.supports(record.action.kind))
-        throw new ExecutionFailure("unsupported_capability", "Outbound action unsupported");
-      const receipt = await bounded(publisher.publish(record.action, signal), signal);
+      const permitted = this.permit(record.action, this.workOf(record.action.workId));
+      const receipt = await bounded(permitted.publish(record.action, signal), signal);
       if (span) this.trace.end(span);
       this.stores.outbox.withOutboxClaim(record.action.id, owner, this.clock(), () => {
         record.status = "succeeded";
