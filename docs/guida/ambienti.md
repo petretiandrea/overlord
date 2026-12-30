@@ -1,7 +1,7 @@
 # Environments
 
 A Docker environment is defined in **exactly one way**: its `blueprint`, inside the `environments`
-entry of `orchestration.json` (or from the console, Rules → Environments page). The blueprint brings together
+entry of `orchestration.json` (or from the console, Settings → Environments). The blueprint brings together
 toolchain, setup, verification and limits. There are no longer hand-specified images or per-repository recipes.
 
 ```json
@@ -70,12 +70,12 @@ first execution (or the check) detects it and also rebuilds the derived one.
 ## One environment, one toolchain
 
 `setup` and `verify` apply to **every** repository of the Work. Repositories with different commands go on
-different environments (and different rules). There is no organization/repository level as in Devin.
+different environments (and different Teams and Intake rules). There is no organization/repository level as in Devin.
 
 ## Toolchain detected from the repository
 
 When a Work is created that names a GitHub repository (a URL in the text, or a "reference repository"
-in the rule), Overlord reads a few version files with a read-only token of the
+in the Intake rule), Overlord reads a few version files with a read-only token of the
 App and adds to the environment the installation steps for the toolchain found:
 
 | File                                                    | Toolchain | What is added                                                                         |

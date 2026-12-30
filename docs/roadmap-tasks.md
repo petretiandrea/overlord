@@ -1,8 +1,9 @@
 # Overlord roadmap → Devin level
 
-Updated: 2026-11-17. Source of truth for priorities and progress.
+Updated: 2026-12-30. Source of truth for priorities and progress.
 Legend: `[ ]` to do · `[~]` in progress · `[x]` done · `[!]` blocked.
-Rule: update this file on every task touched (status + short note with evidence).
+Rule: update this file on every task touched (status + short note with evidence). When a later task replaces an
+item, correct or remove it instead of leaving both. "Not tried" notes and the progress log are as of when written.
 
 Goal: an agent that receives tasks from Linear/UI/GitHub, works in a prepared sandbox, verifies on its own, opens PRs, reacts to review/CI, with live visibility and costs under control.
 
@@ -57,7 +58,7 @@ Goal: an agent that receives tasks from Linear/UI/GitHub, works in a prepared sa
 - [x] Trusted context shared with Codex (`trustedAgentContext` in core) and `gh` helper moved to core
 - [x] Per-agent selection (`agentSelection.provider: codex|claude`) in API, catalog and console; `claude.login` credential; default image with `@anthropic-ai/claude-code`
 - [x] Tests with a fake CLI (`test/claude-runtime.test.ts`); CLI flags checked with `claude --help`
-- [ ] Never run against real Claude: needs `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` in the controller and an image rebuild (the existing `overlord-default:codex-node24` does not have the CLI). Already persisted configs must be updated with `claude.login` in `allowedCredentials`
+- [ ] Not recorded as run against real Claude: needs `CLAUDE_CODE_OAUTH_TOKEN` (`ANTHROPIC_API_KEY` is not accepted)
 - Acceptance: same Work runnable with two runtimes (to be tried live)
 
 ### T07 Autonomous verification (test/lint/build)
@@ -66,28 +67,26 @@ Goal: an agent that receives tasks from Linear/UI/GitHub, works in a prepared sa
 - [x] `run_verification` tool: Overlord runs the commands and records outcome + SHA on the Work (`source: "overlord"`), not self-declared
 - [x] `requireVerification`: managed PR and managed push denied without a passed verification on the latest commit, clean tree
 - [ ] Automatic retry loop driven by Overlord: today the agent iterates on its own by calling the tool
-- [ ] Native `git push`/`gh pr create` do not go through the gate (only the token block of `requirePlanApproval` stops them)
+- [ ] Native `git push`/`gh pr create` do not go through the gate (only the token block of the `publish` step stops them)
 - Acceptance: managed PR only with passed verification (`test/recipes.test.ts`); never tried live
 
-### T08 Planning with approval
+### T08 Planning with approval (superseded by T21)
 
-- [x] `execution.requirePlanApproval` + `request_plan_approval` tool + `POST /work/:id/approval` + console panel
-- [x] Until approval, managed push/PR and GitHub tokens for native Git/gh are denied; rejection with note → new turn
-- [ ] Approval from Linear (today console/API only) and a dedicated `awaiting_approval` state (uses `approval.status`)
-- [ ] Does not prevent local changes in the isolated workspace (it governs publication)
-- Acceptance: publication blocked before approval (`test/plan-approval.test.ts`)
+The `requirePlanApproval` flag, `request_plan_approval` tool and `POST /work/:id/approval` no longer exist: the
+`plan` and `publish` steps follow the Team's autonomy (T21).
 
 ### T09 Prepared environments per repository
 
-- [x] Per-repo `setup` recipe, run once per checkout/command revision after `checkout_repository`
-- [ ] Derived images/snapshots after setup and `per_work` default for large projects
+- [x] Environment blueprint (`initialize`, `setup`, `verify`) built into a derived, content-addressed image; it replaced the per-repository recipes (`docs/guida/ambienti.md`)
+- [x] `per_work` is the default environment lifecycle
+- [ ] Snapshots with repositories already set up
 - [ ] Measurement of startup time before/after
 - Acceptance: not reached (snapshot and measurement missing)
 
 ### T10 Browser in the environment
 
-- [x] `browser` capability (docker backend), `packages/codex/browser` image with `@playwright/mcp` + Chromium, `playwright` MCP in Codex and Claude, explicit error if the image does not have it
-- [ ] Image never built or tried live (not in the seed: weight and startup)
+- [~] `browser` capability (docker backend) and `playwright` MCP in Codex and Claude for environments that declare it
+- [ ] No image ships the browser (`packages/codex/browser` was removed): the environment blueprint has to install `playwright-mcp` and Chromium; never tried live
 - [ ] Screenshots saved in `/workspace/.overlord/screenshots` but not attached to Work/PR
 - Acceptance: not reached (only wiring verified with tests)
 
@@ -107,31 +106,32 @@ Goal: an agent that receives tasks from Linear/UI/GitHub, works in a prepared sa
 
 - [x] Created PRs are recorded on the Work (`pullRequests`)
 - [x] Signed (HMAC) `/github/webhook`: reviews, inline/issue comments, failed checks reopen the Work
-- [x] `execution.maxFollowUps` limit (default 3) per PR; bot messages ignored; idempotency per delivery
+- [x] Bot messages ignored; idempotency per delivery (the per-PR `maxFollowUps` limit was replaced by the correction cap, T25)
 - [ ] Not tried with real GitHub; the App manifest does not yet enable the webhook (manual configuration, see `docs/api.md`)
 - [ ] PRs opened outside `create_pull_request` (e.g. native `gh pr create`) are not followed
 
 ### T13 Costs and limits
 
 - [x] Tokens, cost (Claude only) and duration per execution (`usage`), from Claude Code and Codex
-- [x] `execution.budget` (tokens, USD, executions, minutes) per Work: blocks the new execution
-- [x] "Costs" dashboard in the console and `GET /usage`
+- [x] Budget (tokens, USD, executions, minutes) per Work, from the Team or else `execution.budget`: blocks the new execution
+- [x] Usage view in the console (Settings → Usage and limits) and `GET /usage`
 - [ ] The limit is evaluated only at the start of an execution, not mid-turn; Codex does not report cost in USD
 - [ ] Per-agent budget and alerts not done; Codex/Claude usage format not verified on real output
 
 ### T14 Knowledge and playbooks
 
 - [x] Per-repository or global notes (`/knowledge`), injected into the trusted context
-- [x] Playbooks per task type (`execution.playbooks`, regex on the first request; now registry skills, see T26)
+- [x] Playbooks per task type: registry skills with a `match` (T26)
 - [x] Cross-Work memory: `remember_note` tool, shown as unverified hints, limits and rejection of obvious secrets
-- [ ] No console page for notes (API only); no semantic search or expiry
+- [x] Console page for notes (Settings → Notes, T27)
+- [ ] No semantic search over notes
 
 ### T15 New entry channels
 
 - [x] GitHub issue: `/overlord` comment or `overlord` label, only listed users/repositories
 - [x] Slack: Events API `app_mention`, verified signature, acknowledgement reply
 - [x] Public API documented in `docs/api.md`
-- [ ] The final result is not published to Slack; on GitHub the agent reports it with `gh`
+- [x] The final result is posted back in the Slack thread and on the GitHub issue (`reply.post`)
 - [ ] Not tried on real Slack/GitHub; no slash commands nor Teams/email
 
 ---
@@ -162,13 +162,13 @@ Goal: an agent that receives tasks from Linear/UI/GitHub, works in a prepared sa
 
 - [x] Publisher contract suite (GitHub PR, Linear comment) with a fake remote: idempotent retry, `verify` never "absent" if the remote is unreadable
 - [x] Real Docker tests (6, backend and Codex-fixture) run locally and added as the CI `docker` job; they remain skipped by default outside CI
-- [ ] No Linear/GitHub test workspace: no tests against real providers; SSH and Compose tests remain skipped (they require infrastructure)
+- [ ] No Linear/GitHub test workspace: no tests against real providers; SSH tests remain skipped (they require infrastructure). Compose runs in the CI `compose` job
 
 ---
 
 ## P4 — AI software factory (design v3)
 
-Source: [design v3](guida/design-v3.md) and ADRs 0015 to 0021 (all proposed). Order follows the dependencies:
+Source: [design v3](guida/design-v3.md) and ADRs 0015 to 0022 (accepted). Order follows the dependencies:
 each task needs the ones before it. T12 (Following PRs) and T08 (Planning with approval) are superseded by T25
 and T21; T13 (Costs and limits) is extended by T22.
 
@@ -177,10 +177,9 @@ and T21; T13 (Costs and limits) is extended by T22.
 - [x] Tables for Tasks and requirements; plan revision with compare-and-set; the `edit_plan` operations tool (`SqliteTaskRepository`, `test/tasks-sqlite.test.ts`, `test/edit-plan-tool.test.ts`)
 - [x] The old plan-approval flow is gone: no `request_plan_approval` tool, no `Work.approval`, no `POST /work/:id/approval`. Publishing follows the `publish` step like the others: decided once per Work with `POST /work/:id/decisions {step: "publish"}`, from the console ("Approve publishing") or from Linear (`/approve publish`)
 - [x] `update_work_plan` and `Work.plan` are gone: `edit_plan` is the only plan tool, `get_work_progress` returns the Tasks, requirements and verifications, and the Work page shows the Tasks panel (the old "Plan" side panel is removed)
-- [x] `Execution.taskId`; a Work with no plan runs as before, with no Task id
 - [x] Pure domain model (`packages/core/src/domain/tasks.ts`): Task, plan operations with compare-and-set, cycle check, ready rule, transitions; `test/tasks.test.ts`
 - [x] Persistence: `SqliteTaskRepository` (`orchestration_plans`, `orchestration_tasks`), immediate transactions, compare-and-set on the revision across connections; `test/tasks-sqlite.test.ts`
-- [x] `edit_plan` agent tool (strict `parsePlanOperations`, stale revision returned as data with the current plan) and `get_work_progress` returns `tasks`; wired in `src/main.ts`; `test/edit-plan-tool.test.ts`. `update_work_plan` stays for now (the approval flow and the console still read `work.plan`)
+- [x] `edit_plan` agent tool (strict `parsePlanOperations`, stale revision returned as data with the current plan) and `get_work_progress` returns `tasks`; `test/edit-plan-tool.test.ts`
 - [x] `Execution.taskId` (optional) and the pure scheduling decision `selectTasksToStart` (global cap, per-Work parallelism, one Codex Task, budget); tests in `test/tasks.test.ts`
 - [x] Storage allows one pending execution per Work and Task (`orchestration_one_pending_per_task`); executions without a Task stay serial
 - [x] Per-Task sessions in storage (`getTaskSession`/`saveTaskSession`, table `orchestration_task_sessions`); no Task id means the Work's own session, so the single-Task path is unchanged
@@ -190,14 +189,14 @@ and T21; T13 (Costs and limits) is extended by T22.
 - [x] `ExecutionScheduler.startTasks`: with a plan store (`TaskPlanStore`, optional last constructor argument) each tick creates one queued execution per ready Task allowed by `selectTasksToStart` (`ExecutionConfig.maxParallelTasks`, default 1; the global cap), moves the Task to `running`, and skips Tasks that already have an active execution; Task executions no longer block the Work's own input execution
 - [x] Task execution semantics in the scheduler (`TaskExecution`: plan store plus the Task prompt builder): a Task execution gets the Task's prompt as context, settles its Task as `done` on success and `failed` on a final failure, keeps its Task on an infrastructure retry; a failed Task keeps the Work `waiting` while other Tasks can run and puts it in `needs_attention` when nothing is left to start or run
 - [x] Integration step in the scheduler (ADR 0018): `TaskExecution.integrate` merges a finished Task into the Work's branch, one Task at a time per Work; `merged` makes the Task `done`, a conflict makes it `conflict` (message recorded on the execution), an error makes it `failed`; nothing is resolved by itself
-- [x] Git implementation of `TaskExecution.integrate`: see the ADR 0022 items below (worktree per Task, no-ff merge into the Work branch inside the environment, multi-repository). Still open: the verification gate on the integrated HEAD (ADR 0018 point 6) and a per-checkout lock for two Works sharing nothing (not needed while one Work integrates serially)
-- [x] Wire `TaskExecution` in `src/main.ts`: done in `src/task-execution.ts` (prompt, worktrees, integration, plan approval gate), capability gate for providers that cannot share a workspace, a Task whose Work is stopped goes back to `ready` (`running -> ready`). Still open: `maxParallelTasks` from the Profile (T22)
+- [x] Git implementation of `TaskExecution.integrate`: see the ADR 0022 items below (worktree per Task, no-ff merge into the Work branch inside the environment, multi-repository). Still open: a per-checkout lock for two Works sharing nothing (not needed while one Work integrates serially)
+- [x] Wire `TaskExecution` in `src/main.ts`: done in `src/task-execution.ts` (prompt, worktrees, integration, plan approval gate), capability gate for providers that cannot share a workspace, a Task whose Work is stopped goes back to `ready` (`running -> ready`).
 - [x] ADR 0022, git side: `GitCheckouts.worktree` (Task worktree on `overlord/task-<hex>-<hex>-<taskkey>`, cut from the Work branch, idempotent) and `GitCheckouts.integrate` (no-ff merge into the Work branch, conflict aborted and reported with its paths, dirty worktrees refused, worktree and branch removed after the merge); tests with real repositories in `test/git-checkouts.test.ts`
 - [x] ADR 0022, integration wiring: the scheduler integrates a finished Task while its execution still holds its environment (before `release`), and `TaskGitIntegration` merges it into every ready checkout of the Work through `GitCheckouts.integrate`; tests `test/task-integration.test.ts`
 - [x] ADR 0022, Task start: the scheduler prepares the Task's worktrees in its environment (`TaskExecution.prepare`, `TaskGitIntegration.prepare`) and the Task prompt tells the agent to work only there (the agent's cwd stays `/workspace`: confinement is by instruction, not enforced) (branch `overlord/task-<hex>-<hex>-<taskkey>`, cut from the Work branch when the Task starts), the integration command run inside the Work's environment, and the scheduler gating parallel Tasks on a workspace-sharing capability (Kubernetes without RWX and SSH run one Task at a time)
 - [x] ADR 0022, parallel gate: `WorkspaceManager.sharesAcrossEnvironments` (directory provider: yes; PVC and SSH: absent, so one Task at a time) and `EnvironmentService.sharesWorkspace`; `startTasks` caps a Work to one Task unless its workspace is shared
-- [x] Composition root: `src/task-execution.ts` (`createTaskExecution`, `taskKey`) wires the plan store, the Task prompt (goal, linked requirements, worktrees), worktrees and git integration into `ExecutionScheduler` in `src/main.ts`; with a plan whose Tasks are `ready`, the scheduler now runs them (`maxParallelTasks` still comes from the execution config, not yet from the Profile)
-- [x] Plan approval gate: `TaskExecution.mayStart`; `createTaskExecution` runs a plan only when `decideStep(planMode, decision for the current plan revision)` proceeds, so an edit of the plan asks again and silence never starts it. Interim: the mode comes from the legacy `requirePlanApproval` flag until the Profile replaces the Binding (T22); approvals arrive through `POST /work/:id/decisions` with `step: plan` and the plan `revision`
+- [x] Composition root: `src/task-execution.ts` (`createTaskExecution`, `taskKey`) wires the plan store, the Task prompt (goal, linked requirements, worktrees), worktrees and git integration into `ExecutionScheduler` in `src/main.ts`; with a plan whose Tasks are `ready`, the scheduler now runs them (`maxParallelTasks` comes from the Team, T22)
+- [x] Plan approval gate: `TaskExecution.mayStart`; `createTaskExecution` runs a plan only when `decideStep(planMode, decision for the current plan revision)` proceeds, so an edit of the plan asks again and silence never starts it. The mode comes from the Team (T22); approvals arrive through `POST /work/:id/decisions` with `step: plan` and the plan `revision`
 - [x] Wire the decision into `ExecutionScheduler`: executions, session and lease per Task, parallel Tasks (see T23)
 - [x] The `concurrency: "serial_per_work"` field of `PolicySet` is gone, and the global cap is `GlobalCapacityConcurrency`
 
@@ -206,7 +205,7 @@ and T21; T13 (Costs and limits) is extended by T22.
 - [x] Step modes (`auto | approve | off`), defaults, merge never `auto`, repository override, `decideStep`, reminder policy: pure domain in `packages/core/src/domain/autonomy.ts`, `test/autonomy.test.ts`
 - [x] `requirePlanApproval` removed: publication (managed push/PR and the native git/gh tokens) follows the Profile's `publish` mode (`approve` needs the human decision, `off` never publishes); `src/approval.ts`, `test/plan-approval.test.ts`
 - [x] The `pr` step is gated by its mode (`stepBlocked` in `src/approval.ts`): `create_pull_request` is refused when the Profile sets `pr` to `off`, or to `approve` without an approval recorded for `pr` on `/work/:id/decisions`; tests `test/step-gate.test.ts`, `test/plan-approval.test.ts`
-- [x] `requireVerification` is a field of the Profile (`Profile.requireVerification`, editable on the Rules page); the global flag is gone; `test/checks.test.ts`, `test/profiles.test.ts`
+- [x] `requireVerification` is a field of the Profile (`Profile.requireVerification`, editable under Teams); the global flag is gone; `test/checks.test.ts`, `test/profiles.test.ts`
 - [x] The `requirements` step gates the plan: with `approve` (opt-in per Profile; the default is `auto`) a Work that has requirements starts no Task until the owner approves exactly that set (`requirementsRevision`: changes when a requirement is added, removed or reworded, not when marked done); `off` gates nothing; the Tasks panel shows Approve/Reject requirements; tests `test/task-execution.test.ts`, `test/work-plan-http.test.ts`
 - [x] `approval.granted`/`approval.rejected` event: `SqliteApprovalRepository` (first decision per Work, step, target and revision wins) and `POST/GET /work/:id/decisions` (`src/step-decisions.ts`); tests `test/approvals-sqlite.test.ts`, `test/step-decisions.test.ts`
 - [x] Console panel: `GET /work/:id/plan` (`src/work-plan-http.ts`, test `test/work-plan-http.test.ts`) and the Tasks panel on the Work page (`ui/src/pages/WorkTasks.tsx`) show the Tasks, requirements and whether the current plan revision waits; approve or reject posts the `plan` decision for that revision
@@ -217,12 +216,12 @@ and T21; T13 (Costs and limits) is extended by T22.
 ### T22 Profile and Intake rule (ADR 0017)
 
 - [x] Profile and Intake rule model (`packages/core/src/domain/profiles.ts`: validation, `effectiveProfile`, `resolveIntake`, `agentAllowed`), versioned storage (`SqliteProfileRepository`) and admin API (`/profiles`, `/intake-rules`); tests `test/profiles*.test.ts`
-- [x] Profile to route (first slice): `Profile.runtime` carries the Binding's environment lifecycle, session, post-execution and retention policies, and `snapshotProfile` resolves a Profile (and the rule that chose it, if any) into agent, workspace, environment and policies; the workspace is the first defined one (ADR 0017). Pure and not wired yet; tests in `test/profiles.test.ts`
-- [x] Replace the Binding in routing: `Binding` is gone. `OrchestrationConfig` carries `profiles` and `intakeRules` (read from the Profile store on every load, never written to `orchestration.json`), `DeterministicRoutingPolicy` routes with `resolveIntake` + `snapshotProfile`, and `RouteSnapshot` records `profileId/profileVersion` and `ruleId/ruleVersion` instead of `bindingId/bindingVersion`. A manual start picks a Profile (`POST /work` `profileId`) or runs under a plain one; migration, channels, webhooks and schedules take a `profileId`. `PUT/DELETE /orchestration/bindings/:id` is removed (use `/profiles` and `/intake-rules`). The console Rules page is read-only for now: the Profile and rule editor is still open
+- [x] Profile to route (first slice): `Profile.runtime` carries the Binding's environment lifecycle, session, post-execution and retention policies, and `snapshotProfile` resolves a Profile (and the rule that chose it, if any) into agent, workspace, environment and policies; the workspace is the first defined one (ADR 0017); tests in `test/profiles.test.ts`
+- [x] Replace the Binding in routing: `Binding` is gone. `OrchestrationConfig` carries `profiles` and `intakeRules` (read from the Profile store on every load, never written to `orchestration.json`), `DeterministicRoutingPolicy` routes with `resolveIntake` + `snapshotProfile`, and `RouteSnapshot` records `profileId/profileVersion` and `ruleId/ruleVersion` instead of `bindingId/bindingVersion`. A manual start picks a Profile (`POST /work` `profileId`) or runs under a plain one; migration, channels, webhooks and schedules take a `profileId`. `PUT/DELETE /orchestration/bindings/:id` is removed (use `/profiles` and `/intake-rules`).
 - [x] Live read on running Works: the plan step's mode and `maxParallelTasks` come from the latest version of the Work's Profile (`liveProfilePolicies`, `TaskExecution.maxParallel`); the interim `requirePlanApproval` no longer decides it. A Work whose Profile is not stored (a manual start under the plain Profile) gets the defaults, so its plan waits for approval
 - [x] Manual start picks a Profile (`POST /work` `profileId`)
 - [x] The budget comes live from the Work's Profile (`TaskExecution.budget`): it counts every execution of the Work, Tasks included, and a spent budget starts no Task and moves the Work to `needs_attention` once the running ones end; test in `test/execution-scheduler-v3.test.ts`
-- [x] Console editor for Profiles and intake rules on the Rules page (`ui/src/pages/ProfileEditor.tsx`); typed against the admin API, no UI test harness in the repo
+- [x] Console editor for Profiles (Teams) and intake rules (Settings → Triggers; `ui/src/pages/ProfileEditor.tsx`); typed against the admin API, no UI test harness in the repo
 - [x] Live read of the other steps' modes as they are gated: requirements, publish and pr read the Profile's latest version (`stepMode`, `liveProfilePolicies`)
 - [x] The budget counts every execution of the Work, Tasks and correction Tasks included (`listExecutions(work.id)`)
 

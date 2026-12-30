@@ -1,6 +1,7 @@
 # 0015 Work, Task and executions: Tasks under the Work, parallel and isolated
 
-Status: proposed (design v3, section 6 and 7).
+Status: accepted (design v3, section 6 and 7). [0022](0022-worktree-per-task-nello-stesso-workspace.md) replaces
+the per-Task workspace of point 5: the workspace stays one per Work.
 
 ## Context
 

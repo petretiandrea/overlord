@@ -1,7 +1,8 @@
 # Overlord
 
-v2 engine for manual jobs and Linear, based on the [design](overlord-design-v2.md).
-TypeScript hexagonal core, SQLite, durable scheduler, Codex and Docker/SSH environments.
+Personal software factory: it receives work from Linear, GitHub, Slack, webhooks, schedules and the console, and
+has agents (Codex, Claude Code) carry it out in isolated environments (Docker, Docker over SSH, Kubernetes).
+TypeScript hexagonal core, SQLite, durable scheduler. Domain vocabulary: [GLOSSARY.md](GLOSSARY.md).
 
 ## Getting started
 
@@ -16,22 +17,24 @@ Open http://127.0.0.1:3000/ and enter OVERLORD_API_TOKEN.
 The first Codex image preparation requires a download; later starts reuse it.
 
 A fresh installation contains a General agent, an empty folder and a Codex environment.
-No repository or rule is imported or chosen automatically.
+No repository or Intake rule is imported or chosen automatically.
 
 ## Console
 
-- **Works**: manual start, Linear requests, messages, results and commands.
-- **Agents**: names, instructions and model shared by every entry point.
-- **Rules**: Linear events → agent, files, environment and result.
-- **Repositories**: Git sources available to works and rules.
-- **Workspaces**: durable files per work.
-- **Connections**: Codex, Claude Code, GitHub App and Linear.
+- **Board**: the Works, their requirements, plan and Tasks, what waits for you, and new manual Works.
+- **Integrations**: agent engine logins (Codex, Claude Code), GitHub App and Linear.
+- **Agents**: the agent registry, with its skills and tools.
+- **Teams**: how a Work is run (coordinator, allowed agents, environment, approvals, budget).
+- **Settings**: environments, triggers (Intake rules and automations), repositories and work files, usage,
+  notes, security, limits and backends, history.
+- **How it works**: the flow, explained in the console.
 
-The same Linear issue keeps its Work, files and settings even across new Agent Sessions.
-Edited rules apply to new works. Requests without a matching rule stay visible
-and can be reprocessed after a fix.
+A Linear issue keeps one Work, with its files, across Agent Sessions. An **Intake rule** says which events start
+a Work and which Team runs it; a request that matches none stays visible and can be reprocessed.
 
-[Operations guide](docs/guida/README.md) · [Kubernetes](docs/guida/kubernetes.md) · [Architecture and API](docs/guida/design-v2.md) · [Handoff for the incoming agent](HANDOFF.md).
+[Operations guide](docs/guida/README.md) · [Kubernetes](docs/guida/kubernetes.md) ·
+[Implemented design](docs/guida/design-v2.md) · [API](docs/api.md) · [Decisions](docs/adr/README.md) ·
+[Handoff for the incoming agent](HANDOFF.md).
 
 ## Checks
 

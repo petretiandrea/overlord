@@ -8,11 +8,11 @@ images and certificates. Do not connect more than one controller to the same vol
 
 Docker Desktop with Linux containers and Compose 2.24+. Copy .env.example to .env:
 
-| Variable | Use |
-| --- | --- |
-| OVERLORD_API_TOKEN | Random admin token for UI/API |
-| CODEX_AUTH_FILE | Absolute path of the host's Codex auth.json |
-| CLOUDFLARE_TUNNEL_TOKEN | Cloudflare tunnel token |
+| Variable                      | Use                                             |
+| ----------------------------- | ----------------------------------------------- |
+| OVERLORD_API_TOKEN            | Random admin token for UI/API                   |
+| CODEX_AUTH_FILE               | Absolute path of the host's Codex auth.json     |
+| CLOUDFLARE_TUNNEL_TOKEN       | Cloudflare tunnel token                         |
 | OVERLORD_ORCHESTRATION_CONFIG | Initial seed, default deploy/orchestration.json |
 
 On Windows use a path with forward slashes and quotes if it contains spaces.
@@ -34,17 +34,17 @@ The seed is copied only on first start to /overlord/data/orchestration.json and 
 (ADR 0023). After that the file is ignored: change settings in the console (Settings → Security, Limits and backends).
 The Agents catalog lives in execution.db; the JSON configuration contains agents: [].
 The only initial profile: General agent. The only initial source: empty folder.
-No demo repository, rule or profile is imported.
+No demo repository, Intake rule or Team is imported.
 
 The controller prepares the default Codex image in the worker if missing.
 The healthcheck allows up to ten minutes for the initial preparation.
 No AI call starts without a job.
 
-Configure the agent in Agents, connections in Connections, storage in Job files.
-Repositories shows the GitHub App catalog: no mandatory registration.
-Each job can add multiple checkouts in its own workspace during execution.
-After the Linear OAuth installation, the organization entry point appears under Intake rules.
-Create an explicit rule before delegating issues or mentioning the bot.
+Configure agents in Agents, connections in Integrations, storage in Settings → Repositories.
+That tab also shows the GitHub App catalog: no mandatory registration.
+Each Work can add multiple checkouts in its own workspace during execution.
+After the Linear OAuth installation, the organization entry point appears in Settings → Triggers.
+Create an explicit Intake rule before delegating issues or mentioning the bot.
 
 The repository tools endpoint is resolved automatically on the private Compose network.
 For external SSH compute, set `OVERLORD_EXECUTION_TOOLS_URL` in `.env.orchestration`

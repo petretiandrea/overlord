@@ -1,16 +1,26 @@
-# Single v2 engine
+# Implemented design
 
-Reference: [overlord-design-v2.md](../../overlord-design-v2.md).
-Manual and Linear starts go through the same core, database, scheduler and Codex adapter.
+This describes what runs today. Rationale is in the [ADRs](../adr/README.md);
+[design v3](design-v3.md) is the design record of Tasks, autonomy and the registry, and the
+[original design](../../overlord-design-v2.md) is historical. All starts, manual or external, go through the same
+core, database and scheduler.
 
 ## Flow
 
-1. The admin API or an authenticated Linear webhook records a durable entry.
-2. The adapter converts the event into a TriggerEvent. The core selects a deterministic Binding.
-3. The Binding pins agent, workspace, environment and policy in the Work.
-4. ExecutionScheduler serializes inputs per Work; executions of different jobs respect a global limit.
-5. WorkspaceManager prepares files, ExecutionBackend prepares compute, AgentRuntime runs Codex.
-6. The agent uses tools for PRs and Linear updates; the same engine records durable receipts. The outbox delivers the final summary to the source according to policy.
+1. The admin API, or an authenticated source (Linear, GitHub, Slack, webhook, schedule), records a durable entry.
+2. The source's adapter converts it into a TriggerEvent. For external sources the most specific enabled
+   **Intake rule** picks a **Profile** ("Team" in the console); a manual start names what it wants.
+3. The Work pins its agent, workspace, environment and policies. The autonomy of the gated steps, the budget and
+   the parallelism are read from the Profile's latest version while the Work runs.
+4. The agent can write requirements and a plan of Tasks (`propose_requirements`, `edit_plan`). Each gated step
+   follows its autonomy mode (`auto`, `approve`, `off`); the plan waits for approval by default.
+5. ExecutionScheduler serializes the Work's own inputs and runs ready Tasks, in parallel where the workspace can
+   be shared, within the global limit. WorkspaceManager prepares files, an ExecutionBackend (Docker, SSH,
+   Kubernetes) prepares compute, an AgentRuntime (Codex, Claude Code) runs the agent.
+6. A finished Task is merged into the Work's branch and verified. After the last one, a turn of the Work checks
+   the combined result, pushes and opens the pull request. A Work with no plan does this within its own turns.
+7. Feedback on the pull request from trusted senders and CI becomes correction Tasks. The outbox delivers the
+   final reply to the source according to policy.
 
 A Work identifies a stable external resource: organization/integration + issue, or project comment thread.
 New Agent Sessions of the same issue continue the same Work. A manual start creates a manual resource.
@@ -24,29 +34,33 @@ A follow-up keeps the initial snapshot. Changing a rule or agent applies to new 
 
 ## Console
 
-- **Jobs**: start from goal, agent and environment; single page with conversation, updatable plan, verification and confirmed results. Direct link via `?work=<id>`.
-- **Agents**: single catalog of names, instructions and model. An agent does not own repositories.
-- **Rules**: single editor for Linear starts. Select entry point, event, scope, agent, files, environment, result and lifecycle.
-- **Repositories**: catalog accessible through the GitHub App, with no mandatory registration.
-- **Workspaces**: file space per Work and storage definitions, distinct from repositories and temporary environments.
-- **Rules → Environments**: definitions for new jobs, active compute, stop and reconciliation.
-- **Connections**: Codex login, Claude Code credential, GitHub App, Linear apps and installations.
+- **Board**: Works by state, manual start (request, Team, agent, environment), and for each Work the
+  conversation, requirements, plan, Tasks, approvals, verification, trace and confirmed results.
+  Direct link via `/app/dashboard?work=<id>`.
+- **Integrations**: Codex login, Claude Code token, GitHub App, Linear apps and installations.
+- **Agents**: the registry of agents, skills and tools, the only agent catalog
+  ([ADR 0030](../adr/0030-catalogo-agenti-unico.md)). An agent does not own repositories.
+- **Teams**: the Profiles.
+- **Settings**: Environments, Triggers (Intake rules and automations), Repositories (GitHub App catalog and work
+  files), Usage and limits, Notes, Security, Limits and backends, History.
 
 ## Routing
 
-A Binding belongs to a configured entry point. A match can limit project, team and trigger attribute:
-`linear.issue` or `linear.project-comment`.
-Project takes precedence over team, then a rule with no scope; on a tie the higher priority wins.
-A complete tie blocks the start. Routing chooses storage, without imposing a repository.
-The agent searches for repositories in the GitHub catalog and requests an explicit checkout; ambiguous names require clarification.
-Requests with no rule appear in Linear Rules; after correction an administrator can reprocess them.
-Reprocessing does not happen automatically.
+An Intake rule names an integration, an optional match (project, team, attributes such as `trigger`), a priority
+and a Profile. Project takes precedence over team, then attributes; on a tie the higher priority wins, and a
+complete tie blocks the start. A request that matches no rule, or whose repositories require different
+environments, stays listed under Settings → Triggers and is reprocessed only on demand.
+See [Triggers](trigger.md) and the [sources](../api.md#which-team-runs-a-request).
+
+Routing chooses no repository. The agent searches the GitHub catalog and requests an explicit checkout;
+ambiguous names require clarification.
 
 ## Persistence and resumption
 
-SQLite stores inbox, Work, FIFO inputs, sessions, executions, leases, outbox and instruction snapshots.
-Agent identity matches the Agents catalog; immutable versions in SQLite preserve earlier jobs.
-The native Codex handle is reused when valid; otherwise the context is rebuilt from inputs and results.
+SQLite stores inbox, Work, FIFO inputs, sessions, executions, leases, Tasks, requirements,
+approvals, outbox, settings and the agent registry. Immutable agent versions preserve earlier Works.
+The runtime's session is resumed when valid; otherwise the context is rebuilt from inputs and results
+([ADR 0031](../adr/0031-sessione-runtime-sul-workspace.md)).
 An expired lease after an uncertain invocation requires review; the model is not blindly called again.
 A definitive failure or timeout queues an error notification to the source when replies are enabled.
 Intermediate attempts do not notify repeatedly; event and receipt are recorded durably.
@@ -62,45 +76,50 @@ Archive/restore also preserves uncommitted changes; checks reject symlinks and i
 Environment lifecycle:
 
 - `per_execution`: new compute per turn, files preserved.
-- `per_work`: reuse within timeout and maximum duration.
+- `per_work` (default): reuse within an idle timeout and a maximum duration.
 - `persistent`: explicit reservation per Work and owner, maximum 30 days.
+
+A Work left `waiting` for a week is completed by default ([ADR 0032](../adr/0032-chiusura-dei-work-in-attesa.md)),
+and the workspace of a closed Work is archived, then deleted ([ADR 0025](../adr/0025-rilascio-del-workspace.md)).
 
 ## Compose
 
 Supported start: [Docker Compose](../compose.md).
 The seed is copied only on first start. Active configuration: /overlord/data/orchestration.json.
 General agent, empty folder and Codex environment make up the initial configuration.
-Catalogs and rules are created from the console; no data is imported.
+Agents, Teams and Intake rules are created from the console; no data is imported.
+Settings live in the database after the first start ([ADR 0023](../adr/0023-impostazioni-nel-database.md)).
 execution.db holds core state; state.db holds Linear OAuth and inbox.
 
 ## Admin APIs
 
-All require a Bearer token.
+All require the admin token or a console sign-in ([ADR 0024](../adr/0024-accesso-oidc.md)). The main ones are
+below; the [API reference](../api.md) covers sources, registry and settings.
 
-| Endpoint                                  | Use                                          |
-| ----------------------------------------- | -------------------------------------------- |
-| GET /engine/status                        | Engine, execution status and counts          |
-| GET, POST /work                           | List and manual start                        |
-| GET /work/:id                             | Inputs, session, executions, outbox, resources |
-| POST /work/:id/turns                      | Next input                                   |
-| POST /orchestration/works/:id/retry       | New attempt                                  |
-| POST /orchestration/works/:id/close       | Close                                        |
-| POST /orchestration/works/:id/cancel      | Durable cancellation                         |
-| GET /orchestration/configuration          | Catalogs and revision                        |
-| PUT, DELETE /orchestration/bindings/:id   | The only operational rules                   |
-| PUT, DELETE /definitions/workspaces/:id   | Storage definitions                          |
-| GET /repositories                         | GitHub App catalog                           |
-| GET /work/:id/repositories                | Checkouts of the Work                        |
-| PUT, DELETE /definitions/environments/:id | Environment definitions                      |
-| GET /routing/unassigned                   | Entries with no rule and no Work             |
-| POST /routing/events/:id/retry            | Administrative reprocessing                  |
+| Endpoint                                                | Use                                 |
+| ------------------------------------------------------- | ----------------------------------- |
+| GET /engine/status                                      | Engine, execution status and counts |
+| GET, POST /work                                         | List and manual start               |
+| GET /work/:id                                           | Inputs, session, executions, outbox |
+| POST /work/:id/turns                                    | Next input                          |
+| GET /board, GET /work/:id/plan                          | Board, requirements and Tasks       |
+| GET, POST /work/:id/decisions                           | Approvals                           |
+| POST /orchestration/works/:id/{retry,close,cancel}      | New attempt, close, cancel          |
+| GET /orchestration/configuration                        | Catalogs and revision               |
+| GET /profiles, PUT /profiles/:id                        | Teams                               |
+| GET /intake-rules, PUT /intake-rules/:id                | Intake rules                        |
+| PUT, DELETE /definitions/workspaces/:id                 | Storage definitions                 |
+| PUT, DELETE /definitions/environments/:id               | Environment definitions             |
+| GET /repositories, GET /work/:id/repositories           | GitHub App catalog, checkouts       |
+| GET /routing/unassigned, POST /routing/events/:id/retry | Unrouted requests, reprocessing     |
 
 A manual start requires `prompt`, `agentId`, `environmentId`.
 `workspaceId` is optional: if omitted, the first storage compatible with the backend is selected.
+`profileId` (the Team) is optional: without it the Work gets the default autonomy.
 `repositoryHints`: optional references to guide the search; they do not clone automatically.
 No delivery selector: the goal derives from the request. PRs are created explicitly through tools, never from a push alone.
 `idempotencyKey` deduplicates creation; reuse with different parameters returns a conflict.
-Definition/rule editors require `expectedRevision`; concurrent changes return 409.
+Definition and settings editors require `expectedRevision`; concurrent changes return 409.
 Switching a local backend on or off requires a restart; remote SSH machines do not.
 
 Linear OAuth and installation credentials remain managed by the existing app.
@@ -123,8 +142,10 @@ PR creation returns the confirmed GitHub URL and links the PR to the current Lin
 PRs and automatic deliveries use Overlord's durable controls, publishers and receipts.
 Linear MCP operations go directly to the provider during the turn, even with a single runtime slot.
 The proxy does not repeat writes on error; the agent checks the provider state before retrying and returns the confirmed URL.
-Rules define entry point, agent and environment; instructions guide execution and results.
-`get_work_progress`, `update_work_plan`, `record_verification` keep plan and verification in the Work.
+Intake rules and Teams define what starts and how it runs; instructions guide execution and results.
+`get_work_progress`, `edit_plan`, `propose_requirements`, `update_requirement`, `run_verification` and
+`record_verification` keep the plan, requirements and verification in the Work; `ask_owner` asks the owner a
+question and `remember_note` saves a hint for later Works.
 Recorded checks report command, outcome (`passed`, `failed`, `not_run`) and descriptive evidence.
 The Work page shows recorded data, without inferring passed tests from the mere completion of the turn.
 Checks prior to these tools remain readable in the conversation, without generating fictitious verifications.
