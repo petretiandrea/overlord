@@ -1,7 +1,7 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { isAbsolute, posix, relative, resolve } from "node:path";
 import { realpath, stat } from "node:fs/promises";
-import { run } from "@overlord/core";
+import { environmentPayload, run } from "@overlord/core";
 import { blueprintCreateArguments, blueprintDockerfile, blueprintTag } from "./blueprint.js";
 import {
   EnvironmentError,
@@ -41,6 +41,21 @@ interface InspectedContainer {
 }
 const ownerLabel = "io.overlord.v2.owner";
 const metadataLabel = "io.overlord.v2.instance";
+/**
+ * argv: sentinel executable args... ; stdin: environmentPayload(). The shell reads a pipe one byte
+ * at a time, so whatever follows the sentinel is still there for the command.
+ */
+const environmentScript = `
+sentinel=$1; shift
+assignments=
+while IFS= read -r line; do
+  [ "$line" = "$sentinel" ] && break
+  assignments="$assignments$line
+"
+done
+eval "$assignments"
+exec "$@"
+`;
 
 /** Compute only: no Git checkout, Work routing, Linear concepts or runtime protocol. */
 export class DockerExecutionBackend implements ExecutionBackend {
@@ -323,18 +338,24 @@ export class DockerExecutionBackend implements ExecutionBackend {
       /[\0\r\n]/.test(command.executable)
     )
       throw new EnvironmentError("policy_denied", "Invalid executable");
-    const args = ["exec", "--workdir", cwd];
-    if (command.input !== undefined) args.push("--interactive");
-    for (const [key, value] of Object.entries(command.environment)) {
+    const entries = Object.entries(command.environment);
+    for (const [key, value] of entries)
       if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key) || value.includes("\0"))
         throw new EnvironmentError("policy_denied", "Invalid command environment");
-      args.push("--env", `${key}=${value}`);
+    let argv = [command.executable, ...command.args];
+    let input = command.input;
+    if (entries.length) {
+      const sentinel = `__OVERLORD_END_${randomUUID().replaceAll("-", "")}__`;
+      argv = ["/bin/sh", "-c", environmentScript, "overlord", sentinel, ...argv];
+      input = environmentPayload(command.environment, sentinel, input);
     }
+    const args = ["exec", "--workdir", cwd];
+    if (input !== undefined) args.push("--interactive");
     try {
       return await this.invoke(
-        [...args, "--", observed.providerResourceId, command.executable, ...command.args],
+        [...args, "--", observed.providerResourceId, ...argv],
         signal,
-        command.input,
+        input,
         command.onLine,
       );
     } catch (error) {

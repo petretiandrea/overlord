@@ -10,7 +10,7 @@
 export const execRoot = "/tmp/overlord-exec";
 export const execDir = (execId: string) => `${execRoot}/${execId}`;
 
-/** argv: id sentinel cwd executable args... ; stdin: startPayload(). Returns once detached. */
+/** argv: id sentinel cwd executable args... ; stdin: environmentPayload(). Returns once detached. */
 export const startScript = `
 id=$1; sentinel=$2; cwd=$3; shift 3
 dir=/tmp/overlord-exec/$id
@@ -83,18 +83,6 @@ kill -s KILL -- "-$pgid" 2>/dev/null
 # only if this exec itself failed.
 exit 0
 `;
-
-const quote = (value: string) => `'${value.replace(/'/g, `'\\''`)}'`;
-
-/** stdin of the start script: env as shell assignments, sentinel line, then the command's input. */
-export function startPayload(
-  environment: Readonly<Record<string, string>>,
-  sentinel: string,
-  input = "",
-): string {
-  const lines = Object.entries(environment).map(([key, value]) => `export ${key}=${quote(value)}`);
-  return [...lines, sentinel].join("\n") + "\n" + input;
-}
 
 export type ExecChannel = "stdin" | "stdout" | "stderr" | "status" | "resize" | "close";
 const channels: ExecChannel[] = ["stdin", "stdout", "stderr", "status", "resize"];

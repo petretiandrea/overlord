@@ -1,3 +1,4 @@
+import { environmentPayload } from "@overlord/core";
 import { randomUUID } from "node:crypto";
 import { posix } from "node:path";
 import { StringDecoder } from "node:string_decoder";
@@ -22,7 +23,7 @@ import {
   type PvcManifest,
   type SecretManifest,
 } from "./api.js";
-import { finishScript, killScript, startPayload, startScript, streamScript } from "./exec.js";
+import { finishScript, killScript, startScript, streamScript } from "./exec.js";
 import { podFailure, quotaViolation } from "./resources.js";
 import {
   buildPod,
@@ -584,7 +585,7 @@ export class KubernetesExecutionBackend implements ExecutionBackend {
       .exec({
         pod,
         argv: sh(startScript, execId, sentinel, cwd, command.executable, ...command.args),
-        stdin: startPayload(environment, sentinel, command.input ?? ""),
+        stdin: environmentPayload(environment, sentinel, command.input ?? ""),
         signal,
         onStdout: () => {},
       })

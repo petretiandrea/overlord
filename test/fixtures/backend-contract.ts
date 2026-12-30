@@ -163,6 +163,33 @@ export function executionBackendContract(
     }),
   );
 
+  test(
+    `${name} exec: the per-execution environment arrives intact and leaves stdin to the command`,
+    { skip: !enabled },
+    () =>
+      withBackend(async ({ backend }, request, signal) => {
+        const instance = await backend.provision(request, signal);
+        const environment = {
+          PLAIN: "value",
+          QUOTED: `it's "quoted" $(echo no) \\ \`no\``,
+          MULTILINE: "first\n\nlast\n",
+          SPACED: "  spaced  ",
+          EMPTY: "",
+        };
+        const script = `printf '[%s]' "$PLAIN" "$QUOTED" "$MULTILINE" "$SPACED" "\${EMPTY-unset}"; cat`;
+        const result = await backend.exec(
+          instance,
+          shell(script, { environment, input: "from stdin\n" }),
+          AbortSignal.any([signal, AbortSignal.timeout(30000)]),
+        );
+        assert.equal(result.exitCode, 0);
+        const expected = Object.values(environment)
+          .map((value) => `[${value}]`)
+          .join("");
+        assert.equal(result.output, `${expected}from stdin\n`);
+      }),
+  );
+
   test(`${name} exec: a non-zero exit code is reported faithfully`, { skip: !enabled }, () =>
     withBackend(async ({ backend }, request, signal) => {
       const instance = await backend.provision(request, signal);

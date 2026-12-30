@@ -1,3 +1,4 @@
+import { environmentPayload } from "@overlord/core";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { spawnSync } from "node:child_process";
@@ -6,7 +7,6 @@ import {
   execDir,
   killScript,
   parseExecFrame,
-  startPayload,
   startScript,
   statusExitCode,
   stdinFrame,
@@ -44,7 +44,7 @@ test("the per-execution env travels in the stdin payload, never in argv", () => 
   const argv = startScript.concat(
     JSON.stringify(["id", "SENTINEL", "/workspace", "echo", "hello"]),
   );
-  const payload = startPayload({ TOKEN: secret }, "SENTINEL", "typed input");
+  const payload = environmentPayload({ TOKEN: secret }, "SENTINEL", "typed input");
   assert.ok(!argv.includes(secret));
   assert.ok(payload.includes(secret));
   assert.ok(payload.endsWith("SENTINEL\ntyped input"));
@@ -52,7 +52,7 @@ test("the per-execution env travels in the stdin payload, never in argv", () => 
 
 test("env payload quoting survives quotes, spaces, newlines and $", () => {
   const value = 'it\'s a "test"\nsecond $HOME `line`';
-  const payload = startPayload({ A_B: value }, "END", "");
+  const payload = environmentPayload({ A_B: value }, "END", "");
   const lines = payload.split("\nEND\n")[0];
   const result = spawnSync("sh", ["-c", `${lines}\nprintf %s "$A_B"`], { encoding: "utf8" });
   assert.equal(result.stdout, value);
@@ -84,7 +84,7 @@ test(
         "-c",
         'echo "v=$SECRET"; cat; ls /proc/self/environ >/dev/null; exit 7',
       ],
-      startPayload({ SECRET: "hunter2" }, sentinel, "from stdin\n"),
+      environmentPayload({ SECRET: "hunter2" }, sentinel, "from stdin\n"),
     );
     assert.equal(started.status, 0, started.stderr);
     const streamed = sh(streamScript, [id, "0"]);
@@ -99,7 +99,7 @@ test(
     sh(
       startScript,
       [id2, sentinel, "/tmp", "sh", "-c", "ls " + execDir(id2)],
-      startPayload({ X: "1" }, sentinel, ""),
+      environmentPayload({ X: "1" }, sentinel, ""),
     );
     const listing = sh(streamScript, [id2, "0"]).stdout;
     assert.ok(!/\benv\b/.test(listing), listing);
@@ -109,7 +109,7 @@ test(
     sh(
       startScript,
       [id3, sentinel, "/tmp", "sh", "-c", "(sleep 30 && touch /tmp/survivor-" + id3 + ") & wait"],
-      startPayload({}, sentinel, ""),
+      environmentPayload({}, sentinel, ""),
     );
     assert.equal(sh(killScript, [id3]).status, 0);
     assert.equal(sh(streamScript, [id3, "0"]).status, 0);
