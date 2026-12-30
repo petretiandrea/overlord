@@ -1,5 +1,10 @@
 import type { SqliteDatabase } from "./sqlite-database.js";
-import { validateProfile, type IntakeRule, type Profile } from "../domain/profiles.js";
+import {
+  ProfileError,
+  validateProfile,
+  type IntakeRule,
+  type Profile,
+} from "../domain/profiles.js";
 
 /**
  * Durable Profiles and Intake rules (ADR 0017). Both are versioned like other admin configuration: every
@@ -48,11 +53,11 @@ export class SqliteProfileRepository {
 
   saveRule(rule: Omit<IntakeRule, "version">): IntakeRule {
     if (!rule.id?.trim() || !rule.integrationId?.trim() || !rule.profileId?.trim())
-      throw new Error("An intake rule needs id, integrationId and profileId");
+      throw new ProfileError("An intake rule needs id, integrationId and profileId");
     return this.database.connection
       .transaction(() => {
         if (!this.getProfile(rule.profileId))
-          throw new Error("Intake rule references a missing Profile");
+          throw new ProfileError("Intake rule references a missing Profile");
         const saved: IntakeRule = {
           ...rule,
           version: this.nextVersion("orchestration_intake_rules", rule.id),

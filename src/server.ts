@@ -1,9 +1,8 @@
 import { createServer, type Server } from "node:http";
 import { timingSafeEqual } from "node:crypto";
 import { join } from "node:path";
-import express, { type ErrorRequestHandler, type Router } from "express";
-import { EnvironmentError } from "@overlord/core/domain";
-import { z } from "zod";
+import express, { type Router } from "express";
+import { httpErrors } from "./http-errors.js";
 import { createOidcAuth, type OidcOptions } from "./oidc.js";
 /** Time open requests get to finish when the server closes. */
 const CLOSE_GRACE_MS = 2000;
@@ -81,29 +80,8 @@ export function createOverlordServer(
   for (const extension of extensions)
     if (extension.protectedRouter) app.use(extension.protectedRouter);
   app.use((_req, res) => res.status(404).json({ error: "Not found" }));
-  const errors: ErrorRequestHandler = (error, _req, res, _next) => {
-    const status =
-      error instanceof EnvironmentError
-        ? error.code === "not_found"
-          ? 404
-          : error.code === "conflict"
-            ? 409
-            : 422
-        : error instanceof z.ZodError
-          ? 422
-          : (error as { status?: number })?.status === 413
-            ? 413
-            : 400;
-    res.status(status).json({
-      error:
-        error instanceof z.ZodError
-          ? error.issues.map((issue) => issue.message).join("; ")
-          : error instanceof Error
-            ? error.message
-            : String(error),
-    });
-  };
-  app.use(errors);
+  app.use(httpErrors);
+  executionApp?.use(httpErrors);
   const server = createServer(app);
   const executionServer = executionApp && createServer(executionApp);
   return {

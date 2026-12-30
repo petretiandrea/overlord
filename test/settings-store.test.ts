@@ -10,6 +10,7 @@ import express from "express";
 import { orchestrationConfigSchema } from "../src/orchestration-config.js";
 import { DatabaseConfigurationStore } from "../src/orchestration-config-store.js";
 import { settingsHttp } from "../src/settings-http.js";
+import { httpErrors } from "../src/http-errors.js";
 import { config } from "./fixtures/orchestration.js";
 
 interface Body {
@@ -115,6 +116,7 @@ test("the settings API edits the security perimeter key by key, with a trace and
         restart: () => restarted++,
       }).protectedRouter,
     );
+    app.use(httpErrors);
     const server: Server = await new Promise((resolve) => {
       const listening = app.listen(0, "127.0.0.1", () => resolve(listening));
     });
@@ -167,7 +169,7 @@ test("the settings API edits the security perimeter key by key, with a trace and
       assert.equal(
         (await call("PUT", "/settings/execution", { expectedRevision: 3, value: { nonsense: 1 } }))
           .status,
-        400,
+        422,
       );
       assert.equal(
         (await call("PUT", "/settings/execution", { expectedRevision: 1, value: {} })).status,
@@ -177,7 +179,7 @@ test("the settings API edits the security perimeter key by key, with a trace and
         (await call("PUT", "/settings/profiles", { expectedRevision: 3, value: [] })).status,
         404,
       );
-      assert.equal((await call("PUT", "/settings/execution", { value: {} })).status, 400);
+      assert.equal((await call("PUT", "/settings/execution", { value: {} })).status, 422);
 
       const audit = await call("GET", "/settings/audit?limit=5");
       assert.deepEqual(

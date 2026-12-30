@@ -1,3 +1,4 @@
+import { EnvironmentError } from "../domain/environment-policy.js";
 import { isClosedWork, needsAttention } from "../domain/works.js";
 import {
   DeterministicRoutingPolicy,
@@ -81,7 +82,7 @@ export class IngestEvent {
       !Number.isFinite(Date.parse(event.occurredAt)) ||
       !Number.isFinite(Date.parse(event.receivedAt))
     )
-      throw new Error("Invalid normalized trigger event");
+      throw new EnvironmentError("policy_denied", "Invalid normalized trigger event");
     return this.stores.uow.transaction(() => {
       const previous = this.stores.inbox.findEvent(
         event.integrationId,
