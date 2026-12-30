@@ -20,7 +20,7 @@ export interface RepositoryToolsOptions {
   };
   repositories: WorkRepositories;
   url: () => string;
-  actions?: Pick<WorkTools, "list" | "call">;
+  actions?: Pick<WorkTools, "list" | "call" | "catalog">;
   mcp?: McpResolver;
   github?: {
     available(): boolean;
@@ -337,6 +337,9 @@ export function repositoryTools({
     }
   });
   executionRouter.get("/execution-tools", (_req, res) => res.sendStatus(405));
+  protectedRouter.get("/execution-tool-catalog", (_req, res) =>
+    res.json({ tools: [...tools, ...(actions?.catalog() ?? [])] }),
+  );
   protectedRouter.get("/repositories", async (req, res) =>
     res.json(
       await repositories.available(typeof req.query.query === "string" ? req.query.query : ""),

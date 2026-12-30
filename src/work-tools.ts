@@ -28,6 +28,14 @@ export interface ExecutionTool {
     additionalProperties: boolean;
   };
 }
+/** A tool as the console lists it: what agents are told, and when not every execution gets it. */
+export type CatalogTool = ExecutionTool & { when?: string };
+/** A tool this controller offers; `applies` narrows it to some Works, and `when` says which in words. */
+interface OfferedTool {
+  tool: ExecutionTool;
+  when?: string;
+  applies?: (work: Work) => boolean;
+}
 const schema = (properties: Record<string, unknown>, required: string[] = []) => ({
   type: "object",
   properties,
@@ -182,16 +190,35 @@ export class WorkTools {
     this.agentProblem = options.agentProblem;
     this.prBlocked = options.prBlocked;
   }
-  list(_work: Work): ExecutionTool[] {
+  private offered(): OfferedTool[] {
+    const always = (tool: ExecutionTool): OfferedTool => ({ tool });
+    const checks = this.checks;
     return [
-      ...progressTools,
-      ...(this.checks?.hasVerification(_work) ? [verificationTool] : []),
-      ...(this.plans ? [editPlanTool] : []),
-      ...(this.requirements ? requirementTools : []),
-      ...(this.knowledge ? [noteTool] : []),
-      askTool,
-      pullRequestTool,
+      ...progressTools.map(always),
+      ...(checks
+        ? [
+            {
+              tool: verificationTool,
+              when: "Only when the Work has checks to run",
+              applies: (work: Work) => checks.hasVerification(work),
+            },
+          ]
+        : []),
+      ...(this.plans ? [always(editPlanTool)] : []),
+      ...(this.requirements ? requirementTools.map(always) : []),
+      ...(this.knowledge ? [always(noteTool)] : []),
+      always(askTool),
+      always(pullRequestTool),
     ];
+  }
+  list(work: Work): ExecutionTool[] {
+    return this.offered()
+      .filter(({ applies }) => !applies || applies(work))
+      .map(({ tool }) => tool);
+  }
+  /** Every tool an execution may be given, whatever its Work. */
+  catalog(): CatalogTool[] {
+    return this.offered().map(({ tool, when }) => ({ ...tool, ...(when && { when }) }));
   }
   private work(id: string) {
     const execution = this.stores.executions.getExecution(id);

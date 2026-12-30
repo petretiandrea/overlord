@@ -3,6 +3,7 @@ import type { RegistryAgent, RegistryEntity, RegistrySkill } from "@overlord/cor
 import { api, authHeaders } from "../api";
 import { Badge, Empty, Notice, PageHeader, Panel } from "../components";
 import { SkillImportPanel } from "./SkillImport";
+import { BuiltinTools } from "./BuiltinTools";
 
 const ALL = ["agents", "skills", "tools"] as const;
 type Collection = (typeof ALL)[number];
@@ -145,6 +146,7 @@ export function RegistryPage({
             </button>
           ))}
       </div>
+      {collection === "tools" && <BuiltinTools />}
       <Panel title={collection}>
         {!entities.length && (
           <Empty
