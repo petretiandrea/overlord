@@ -24,6 +24,7 @@ import {
   EnvironmentError,
   repositoryName,
   integrationMatches,
+  isOpenWork,
   type IntakeRule,
   type Profile,
   type TriggerEvent,
@@ -299,6 +300,12 @@ export class UnifiedWorkService {
     if (!result.record.workId || result.record.status !== "routed")
       throw new EnvironmentError("policy_denied", result.record.reason);
     return this.stores.works.getWork(result.record.workId)!;
+  }
+  /** Reopens a parked or closed Work without asking its agent for a turn. */
+  reopen(id: string) {
+    const work = this.stores.works.getWork(id);
+    if (!work) throw new EnvironmentError("not_found", "Work not found");
+    if (!isOpenWork(work)) this.scheduler?.retryWork(id);
   }
   async followUp(id: string, prompt: string, key: string = randomUUID()) {
     const work = this.stores.works.getWork(id);

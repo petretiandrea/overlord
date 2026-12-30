@@ -58,7 +58,14 @@ test("the Task prompt carries the request, the linked requirements and the workt
     workspace: () => null,
     checkouts: {} as CheckoutOperations,
     planMode: () => "auto",
-    planDecision: () => undefined,
+    planDecision: () => ({
+      type: "approval.granted",
+      workId: "w1",
+      step: "plan",
+      actor: "owner",
+      note: "keep the old login too",
+      at: "2026-12-23T10:00:00.000Z",
+    }),
   });
   const prompt = execution.context(
     work,
@@ -69,6 +76,7 @@ test("the Task prompt carries the request, the linked requirements and the workt
   );
   assert.match(prompt, /^## Your task: Title t1/);
   assert.match(prompt, /## The request\n[^]*INPUT 1\nAdd Google login/);
+  assert.match(prompt, /note when approving the plan\nkeep the old login too/);
   assert.match(prompt, /- r1 \[approved\] Login redirects to Google/);
   assert.match(prompt, /- acme\/api: tasks\/k\/api-1/);
 });

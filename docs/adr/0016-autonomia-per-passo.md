@@ -35,6 +35,8 @@ step, how much to trust the agents, and to approve from wherever they are (conso
 5. **One approval event.** Approving or rejecting is one event, `approval.granted` or
    `approval.rejected`, naming the Work, the step and, for requirements and plan, the revision approved.
    Console, Linear and chat are adapters that emit it; there is no per-channel approval logic.
+   An approved plan starts no turn of the coordinator: the scheduler runs its Tasks, and the note of the
+   approval goes into their prompts. A rejection starts a turn, so the plan can be revised.
 6. **No implicit approval.** Silence is never consent: a Work waiting for approval stays in `waiting`
    and the owner is reminded. A change to what was approved (a requirement, the plan) returns the step to
    its mode.

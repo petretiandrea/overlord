@@ -857,7 +857,6 @@ test("the parallel Task limit defaults to one", async () => {
 test("a running Task does not block the Work's own input execution", async () => {
   const f = withPlan([task("a", "ready")]);
   try {
-    f.add("follow-up");
     let release!: () => void;
     const gate = new Promise<void>((resolve) => {
       release = resolve;
@@ -867,11 +866,41 @@ test("a running Task does not block the Work's own input execution", async () =>
       return { output: "done", handle: null };
     };
     await f.scheduler.tick();
+    f.add("follow-up");
+    await f.scheduler.tick();
     const executions = f.repository.listExecutions();
     assert.equal(executions.filter((execution) => execution.taskId).length, 1);
     assert.equal(executions.filter((execution) => !execution.taskId).length, 1);
     release();
     await f.scheduler.drain();
+  } finally {
+    await f.scheduler.close();
+    await f.resources.close();
+  }
+});
+
+test("Tasks wait while a turn of the Work itself is queued or running", async () => {
+  const f = withPlan([task("a", "ready")], { maxConcurrent: 4 });
+  try {
+    f.add("plan it");
+    let release!: () => void;
+    const running = new Promise<void>((started) => {
+      f.runtime.run = () =>
+        new Promise((resolve) => {
+          release = () => resolve({ output: "planned", handle: null });
+          started();
+        });
+    });
+    await f.scheduler.tick();
+    await running;
+    await f.scheduler.tick();
+    assert.equal(taskExecutions(f).length, 0, "the turn and a Task would do the same work");
+    assert.equal(f.plan.current().tasks[0].status, "ready");
+    release();
+    await f.scheduler.drain();
+    f.runtime.run = async () => ({ output: "done", handle: null });
+    await step(f.scheduler);
+    assert.equal(f.plan.current().tasks[0].status, "done");
   } finally {
     await f.scheduler.close();
     await f.resources.close();
@@ -1095,6 +1124,10 @@ test("a Task agent gets the whole request and the later inputs, windowed when ov
   const f: ReturnType<typeof withPlan> = withPlan([task("a", "ready")], { contextMaxChars: 4000 });
   f.add("LONG " + "x".repeat(5000) + " END");
   f.add("Owner answer: use Postgres");
+  // Earlier turns of the Work already read both: a pending one would hold the Task.
+  const session = f.repository.getExecutionSession(f.work.id);
+  session.consumedThrough = 3;
+  f.repository.saveExecutionSession(session);
   const scheduler = new ExecutionScheduler({
     stores: memoryStores(f.repository),
     resources: f.resources,
