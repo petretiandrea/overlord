@@ -125,6 +125,16 @@ test("a failure says what to do, from its recorded reason and not from its wordi
   assert.equal(delivery.state.tone, "failed");
   assert.equal(step(delivery, "delivery"), "failed");
   assert.match(delivery.next.title, /delivery/i);
+
+  const overtaken = workSituation(
+    facts({
+      executions: [succeeded, { status: "queued", inputWatermark: 2 }],
+      inputs: [{ sequence: 2 }],
+      outbox: [{ status: "pending" }],
+    }),
+  );
+  assert.equal(overtaken.state.label, "Queued", "an earlier delivery does not hide the next turn");
+  assert.equal(step(overtaken, "delivery"), "current");
 });
 
 test("what waits for the owner is the next move, in the header and in the progress alike", () => {

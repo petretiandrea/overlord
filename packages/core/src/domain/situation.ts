@@ -302,7 +302,7 @@ function headline(
         "Preparing the environment. The first time can take a few minutes (building the image).",
       ),
     };
-  if (outbox.some(isPendingDelivery))
+  if (!executions.some(isActiveExecution) && outbox.some(isPendingDelivery))
     return {
       state: {
         label: "Sending results",
