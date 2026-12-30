@@ -9,7 +9,7 @@ import {
   type AutonomyStep,
 } from "@overlord/core/domain";
 import type { SqliteApprovalRepository } from "@overlord/core/adapters/sqlite-approvals";
-import type { UnifiedWorkService } from "./unified-work.js";
+import type { WorkCommands } from "./work-commands.js";
 
 const decisionRequest = z.strictObject({
   step: z.enum(AUTONOMY_STEPS),
@@ -52,17 +52,15 @@ export async function continueAfterDecision(
  * wins; a repeat answers with the decision in force and starts no new turn.
  */
 export function stepDecisionsHttp(
-  service: Pick<UnifiedWorkService, "followUp" | "reopen"> & {
-    stores: { works: Pick<WorkRepository, "getWork"> };
-  },
+  commands: Pick<WorkCommands, "followUp" | "reopen">,
+  works: Pick<WorkRepository, "getWork">,
   approvals: Pick<SqliteApprovalRepository, "list" | "record">,
   actor: () => string = () => "owner",
 ) {
   const router = express.Router();
   router.get("/work/:id/decisions", (request, response) => {
     const id = String(request.params.id);
-    if (!service.stores.works.getWork(id))
-      throw new EnvironmentError("not_found", "Work not found");
+    if (!works.getWork(id)) throw new EnvironmentError("not_found", "Work not found");
     response.json({ decisions: approvals.list(id) });
   });
   router.post("/work/:id/decisions", async (request, response) => {
@@ -70,7 +68,7 @@ export function stepDecisionsHttp(
     const parsed = decisionRequest.safeParse(request.body);
     if (!parsed.success) throw new EnvironmentError("policy_denied", "Invalid decision");
     const body = parsed.data;
-    const work = service.stores.works.getWork(id);
+    const work = works.getWork(id);
     if (!work) throw new EnvironmentError("not_found", "Work not found");
     const event: ApprovalEvent = {
       type: body.decision === "approve" ? "approval.granted" : "approval.rejected",
@@ -85,7 +83,7 @@ export function stepDecisionsHttp(
     const result = approvals.record(event);
     if (result.recorded)
       await continueAfterDecision(
-        service,
+        commands,
         id,
         { step: body.step, granted: event.type === "approval.granted", note: body.note },
         randomUUID(),

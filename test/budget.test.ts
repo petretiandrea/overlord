@@ -44,7 +44,7 @@ test("usage is recorded per execution and the budget stops the next turn", async
     assert.equal(first.usage?.inputTokens, 900);
     assert.equal(first.usage?.costUsd, 0.25);
 
-    await f.service.followUp(work.id, "more");
+    await f.commands.followUp(work.id, "more");
     await f.scheduler.tick();
     await f.scheduler.drain();
     const second = f.repository.executions.listExecutions(work.id).at(-1)!;

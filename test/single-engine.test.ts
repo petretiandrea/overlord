@@ -34,8 +34,8 @@ for (const status of ["failed", "needs_attention"] as const)
       failed.status = status;
       f.repository.works.saveWorkState(failed);
       f.runtime.run = async () => ({ output: "fixed", handle: null });
-      await f.service.followUp(work.id, "Retry with corrected CI", "corrected-ci");
-      await f.service.followUp(work.id, "Retry with corrected CI", "corrected-ci");
+      await f.commands.followUp(work.id, "Retry with corrected CI", "corrected-ci");
+      await f.commands.followUp(work.id, "Retry with corrected CI", "corrected-ci");
       await f.scheduler.tick();
       await f.scheduler.drain();
       await f.scheduler.tick();
@@ -79,8 +79,8 @@ test("manual and signed-normalized Linear use one durable scheduler, pin routes 
     const first = await f.service.create(manual);
     assert.equal((await f.service.create(manual)).id, first.id);
     await assert.rejects(f.service.create({ ...manual, prompt: "Changed" }), /already used/);
-    await f.service.followUp(first.id, "Continue research", "follow-one");
-    await f.service.followUp(first.id, "Continue research", "follow-one");
+    await f.commands.followUp(first.id, "Continue research", "follow-one");
+    await f.commands.followUp(first.id, "Continue research", "follow-one");
     assert.equal(f.repository.works.listInputs(first.id).length, 2);
     f.linearStore.saveCredential("org", "fixture", null, null);
     const bridge = createLinearIntake(f.service, f.linearStore, f.publishers);
@@ -162,7 +162,7 @@ test("manual and signed-normalized Linear use one durable scheduler, pin routes 
       },
       (await f.configuration.load()).revision,
     );
-    await f.service.followUp(issue.id, "Follow-up", "follow-linear");
+    await f.commands.followUp(issue.id, "Follow-up", "follow-linear");
     assert.equal(f.repository.works.getWork(issue.id)?.route.profileVersion, 1);
     for (let i = 0; i < 6; i++) {
       await f.scheduler.tick();
@@ -382,7 +382,7 @@ test("production root constructs one execution scheduler and no previous executi
   }
   assert.equal(main.match(/new ExecutionScheduler\(/g)?.length, 1);
   assert.ok(
-    main.indexOf("server.listen(") < main.indexOf("await orchestration!.start()"),
+    main.indexOf("server.listen(") < main.indexOf("await engine.start()"),
     "the listener comes up before the engine starts, so the startup probe is answered meanwhile",
   );
   assert.match(main, /new LinearProvider\(/);

@@ -119,11 +119,11 @@ test("a saved budget binds the next execution, and removing it lifts the limit",
     };
     await run();
     await change(f, { budget: { maxExecutions: 1 } });
-    await f.service.followUp(work.id, "Again", "again");
+    await f.commands.followUp(work.id, "Again", "again");
     await run();
     assert.match(f.repository.executions.listExecutions(work.id).at(-1)!.error!, /budget/);
     await change(f, { budget: undefined });
-    await f.service.followUp(work.id, "Once more", "once-more");
+    await f.commands.followUp(work.id, "Once more", "once-more");
     await run();
     assert.equal(f.repository.executions.listExecutions(work.id).at(-1)!.status, "succeeded");
   } finally {

@@ -15,6 +15,7 @@ import {
 } from "./builtin-providers.js";
 import { KnowledgeStore } from "./knowledge.js";
 import { acquireControllerLock } from "./controller-lock.js";
+import { createEngineLoop } from "./engine-loop.js";
 import { createOrchestrationIntegration } from "./orchestration.js";
 import { githubPermissionPolicy } from "./permission-policy.js";
 import { ProviderRegistry } from "./providers.js";
@@ -22,6 +23,7 @@ import { builtinRuntimes, createRuntimes } from "./runtimes.js";
 import { githubToolchainDetector } from "./toolchain.js";
 import { drainForShutdown, shutdownDrainMs } from "./shutdown.js";
 import { UnifiedWorkService, unifiedWorkHttp } from "./unified-work.js";
+import { WorkCommands } from "./work-commands.js";
 import { createPlanView } from "./wiring/approvals.js";
 import { guardComputeSettings, prebuildImages, wireCompute } from "./wiring/compute.js";
 import { schedulerOptions } from "./wiring/execution.js";
@@ -61,6 +63,7 @@ const providerHost = createProviderHost({
   planView,
   publishers,
   work: () => work,
+  commands: () => commands,
 });
 const permissions = githubPermissionPolicy(githubAuth, settings.execution);
 const { checkouts, checks, tools } = wireTools({
@@ -103,6 +106,17 @@ const work: UnifiedWorkService = new UnifiedWorkService(storage.stores, settings
   ),
   backends: compute.catalog,
 });
+const commands: WorkCommands = new WorkCommands({
+  works: storage.stores.works,
+  configuration: settings.configuration,
+  scheduler,
+  intake: work,
+});
+const engine = createEngineLoop({
+  resources,
+  scheduler,
+  retentionEnabled: () => settings.configuration.retention().enabled,
+});
 await prebuildImages(settings, compute.catalog);
 const { server, executionServer, close, host, port, executionPort } = await createHttp({
   storage,
@@ -116,6 +130,7 @@ const { server, executionServer, close, host, port, executionPort } = await crea
     close: async () => {},
   },
   work,
+  commands,
   planView,
   scheduler,
   catalog: compute.catalog,
@@ -137,7 +152,7 @@ if (executionServer && executionPort !== undefined)
   );
 // The engine starts after the listeners are up: reconciling environments and the first scheduling pass can take
 // minutes on a cluster, and /health has to answer meanwhile or the startup probe restarts the Pod.
-await orchestration!.start();
+await engine.start();
 const stopProviders = providers.start(providerHost);
 const stopSupervision = startSupervision({
   storage,
@@ -154,6 +169,7 @@ async function shutdown() {
   stopSupervision();
   stopProviders();
   await close();
+  await engine.close();
   storage.linearStore.close();
   storage.database.close();
   controllerLock.release();

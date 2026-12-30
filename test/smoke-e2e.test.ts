@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { ExecutionFailure } from "@overlord/core/domain";
 import { unifiedWorkHttp } from "../src/unified-work.js";
+import { workCommandsHttp } from "../src/work-commands-http.js";
 import { routingHttp } from "../src/routing-http.js";
 import { createOverlordServer } from "../src/server.js";
 import { fixture } from "./fixtures/engine.js";
@@ -15,6 +16,7 @@ test("smoke: HTTP request runs to completion, resumes after failure, and /health
       protectedRouter: unifiedWorkHttp(f.service, f.resources),
       close: async () => {},
     },
+    { protectedRouter: workCommandsHttp(f.commands), close: async () => {} },
     {
       protectedRouter: routingHttp(f.configuration, f.repository, undefined, f.backends),
       health: () => ({
@@ -117,6 +119,7 @@ test("smoke: drain stops new executions, reports idle, and resume runs the queue
       protectedRouter: unifiedWorkHttp(f.service, f.resources),
       close: async () => {},
     },
+    { protectedRouter: workCommandsHttp(f.commands), close: async () => {} },
   ]);
   await new Promise<void>((resolve) => server.server.listen(0, "127.0.0.1", resolve));
   const address = server.server.address();

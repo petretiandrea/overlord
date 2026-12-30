@@ -49,7 +49,7 @@ test("ask_owner keeps the agent's question on the Work until the owner answers",
     assert.deepEqual(asked.question?.options, ["Postgres", "SQLite"]);
 
     f.runtime.run = async () => ({ output: "Using Postgres.", handle: null });
-    await f.service.followUp(work.id, "Postgres", "answer-1");
+    await f.commands.followUp(work.id, "Postgres", "answer-1");
     assert.equal(f.repository.works.getWork(work.id)?.question, null, "the reply answers it");
   } finally {
     await f.close();

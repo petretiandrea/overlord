@@ -4,6 +4,7 @@ import { stepMode } from "../approval.js";
 import type { ProviderHost, ProviderRegistry } from "../providers.js";
 import { liveProfilePolicies } from "../task-execution.js";
 import type { UnifiedWorkService } from "../unified-work.js";
+import type { WorkCommands } from "../work-commands.js";
 import { awaitingSteps, type PlanViewOptions } from "../work-plan-http.js";
 import type { Settings } from "./settings.js";
 import type { Storage } from "./storage.js";
@@ -16,10 +17,12 @@ export function createProviderHost(options: {
   publishers: Map<string, ExternalActionPublisher>;
   /** Built after the providers, so it is asked for at each use. */
   work: () => UnifiedWorkService;
+  commands: () => WorkCommands;
 }): ProviderHost {
-  const { storage, settings, planView, publishers, work } = options;
+  const { storage, settings, planView, publishers, work, commands } = options;
   const { stores, profiles, approvals, plans } = storage;
-  const followUp = (id: string, prompt: string, key: string) => work().followUp(id, prompt, key);
+  const followUp = (id: string, prompt: string, key: string) =>
+    commands().followUp(id, prompt, key);
   return {
     execution: settings.execution,
     ingest: (event) => work().ingest(event, event.input),
@@ -37,7 +40,7 @@ export function createProviderHost(options: {
       awaiting: (entry) => awaitingSteps(planView, entry),
       record: (event) => approvals.record(event),
       followUp,
-      reopen: (id) => work().reopen(id),
+      reopen: (id) => commands().reopen(id),
     }),
     secret: (name) => process.env[name],
     publishers,
