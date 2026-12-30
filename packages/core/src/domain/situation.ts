@@ -28,6 +28,8 @@ export interface PlanView {
   publishDecision: ApprovalEvent | null;
   awaitingPublish: boolean;
   awaitingFeedback: { taskId: string; title: string; revision: number }[];
+  /** Whether the plan's Tasks may start: its step and the requirements' allow it. Signal Tasks do not ask. */
+  mayStart: boolean;
 }
 
 export interface AwaitingStep {
@@ -118,6 +120,17 @@ export const isPendingDelivery = ({ status }: Pick<OutboxRecord, "status">) =>
 export const isFailedDelivery = ({ status }: Pick<OutboxRecord, "status">) =>
   status === "failed" || status === "needs_attention";
 
+/** How each decision the owner can be asked for is named. */
+export const DECISION_LABELS: Readonly<Record<AwaitingStep["step"], string>> = {
+  requirements: "Approve requirements",
+  plan: "Approve plan",
+  publish: "Approve publishing",
+  feedback: "Decide on review feedback",
+};
+
+const isSettledTask = ({ status }: Pick<Task, "status">) =>
+  status === "done" || status === "skipped";
+
 export function awaitingSteps(view: PlanView): AwaitingStep[] {
   return [
     ...(view.awaitingRequirements
@@ -148,14 +161,14 @@ export function boardStage(
   if (view.awaitingDecision) return "plan";
   if (!tasks.some((task) => ["running", "done", "failed", "conflict"].includes(task.status)))
     return "plan";
-  const finished = tasks.every((task) => task.status === "done" || task.status === "skipped");
+  const finished = tasks.every(isSettledTask);
   return finished && (work.pullRequests?.length ?? 0) > 0 ? "pull_request" : "running";
 }
 
 export function taskProgress(tasks: readonly Task[]): TaskProgress {
   return {
     total: tasks.length,
-    done: tasks.filter((task) => task.status === "done" || task.status === "skipped").length,
+    done: tasks.filter(isSettledTask).length,
     failed: tasks.filter((task) => task.status === "failed" || task.status === "conflict").length,
   };
 }
@@ -168,17 +181,9 @@ export interface SituationFacts {
   plan: PlanView;
 }
 
-/** A Task will start by itself: it is not over, and no mode or decision of the owner holds it back. */
-function tasksToStart(view: PlanView): boolean {
-  const planHeld =
-    view.mode === "off" ||
-    view.decision?.type === "approval.rejected" ||
-    view.requirementsDecision?.type === "approval.rejected";
-  return view.plan.tasks.some(
-    (task) =>
-      (task.status === "pending" || task.status === "ready") && (!!task.signal || !planHeld),
-  );
-}
+/** A Task will start by itself. A `pending` one does not count: it waits on others, which may never finish. */
+const hasTasksToStart = (view: PlanView) =>
+  view.plan.tasks.some((task) => task.status === "ready" && (!!task.signal || view.mayStart));
 
 const nothingToDo = (text: string): NextAction => ({
   who: "nobody",
@@ -186,13 +191,6 @@ const nothingToDo = (text: string): NextAction => ({
   text,
 });
 const yourTurn = (title: string, text: string): NextAction => ({ who: "you", title, text });
-
-const DECISIONS: Record<AwaitingStep["step"], string> = {
-  requirements: "Approve the requirements",
-  plan: "Approve the plan",
-  publish: "Approve publishing",
-  feedback: "Decide on the pull request feedback",
-};
 
 /** The one thing that describes the Work now; the first that applies wins. */
 function headline(
@@ -231,19 +229,32 @@ function headline(
   const waitingToStart = () =>
     queued("Request recorded. The agent will start as soon as a slot is available.");
 
+  const deliveryFailed =
+    !executions.some(isActiveExecution) && outbox.some(isFailedDelivery)
+      ? yourTurn(
+          "A delivery did not succeed",
+          "The result did not reach its destination. The recovery points show how to retry without redoing the Work.",
+        )
+      : undefined;
+  // Publishing can be decided ahead of time, so it never holds up what is already moving.
+  const blocking = awaiting.find((entry) => entry.step !== "publish");
+  const decide = (step: AwaitingStep["step"]) =>
+    yourTurn(
+      DECISION_LABELS[step],
+      "Decide under “Tasks and requirements”, or ask for changes in the conversation.",
+    );
+  const waitingForDecision = (
+    step: AwaitingStep["step"],
+  ): Pick<WorkSituation, "state" | "next"> => ({
+    state: {
+      label: "Waiting for your decision",
+      description: DECISION_LABELS[step] + ".",
+      tone: "succeeded",
+    },
+    next: decide(step),
+  });
+
   if (needsAttention(work)) return attention();
-  if (!executions.some(isActiveExecution) && outbox.some(isFailedDelivery))
-    return {
-      state: {
-        label: "Delivery failed",
-        description: "The result did not reach its destination.",
-        tone: "failed",
-      },
-      next: yourTurn(
-        "A delivery did not succeed",
-        "The Work finished but the result did not reach its destination. The recovery points show how to retry without redoing the Work.",
-      ),
-    };
   if (isClosedWork(work)) {
     const completed = work.status === "completed";
     return {
@@ -254,10 +265,12 @@ function headline(
           : "Files are kept. Send a new message to resume the Work.",
         tone: completed ? "completed" : "canceled",
       },
-      next: yourTurn(
-        "Finished: review the result",
-        "Review the results below. To continue, write a new message: the Work restarts with the same files.",
-      ),
+      next:
+        deliveryFailed ??
+        yourTurn(
+          "Finished: review the result",
+          "Review the results below. To continue, write a new message: the Work restarts with the same files.",
+        ),
     };
   }
   if (running) {
@@ -271,9 +284,11 @@ function headline(
         tone: "running",
         ...(tool && { activityAt: running.activity?.updatedAt }),
       },
-      next: nothingToDo(
-        "The agent is working. You can add context: it will be read on the next turn.",
-      ),
+      next: blocking
+        ? decide(blocking.step)
+        : nothingToDo(
+            "The agent is working. You can add context: it will be read on the next turn.",
+          ),
     };
   }
   if (executions.some((item) => item.status === "provisioning"))
@@ -309,19 +324,19 @@ function headline(
       },
       next: yourTurn("Answer the question", "Reply below: the agent continues from your answer."),
     };
-  if (awaiting.length)
+  if (deliveryFailed)
     return {
       state: {
-        label: "Waiting for your decision",
-        description: DECISIONS[awaiting[0].step] + ".",
-        tone: "succeeded",
+        label: "Delivery failed",
+        description: "The result did not reach its destination.",
+        tone: "failed",
       },
-      next: yourTurn(
-        DECISIONS[awaiting[0].step],
-        "Decide under “Tasks and requirements”, or ask for changes in the conversation.",
-      ),
+      next: deliveryFailed,
     };
-  if (tasksToStart(plan) || !last) return waitingToStart();
+  if (blocking) return waitingForDecision(blocking.step);
+  if (hasTasksToStart(plan)) return waitingToStart();
+  if (awaiting.length) return waitingForDecision(awaiting[0].step);
+  if (!last) return waitingToStart();
   if (last.status === "succeeded")
     return {
       state: {

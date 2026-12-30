@@ -1,4 +1,4 @@
-import type { AwaitingStep, BoardEntry, BoardStage } from "@overlord/core/domain";
+import { DECISION_LABELS, type BoardEntry, type BoardStage } from "@overlord/core/domain";
 import { Empty } from "../components";
 
 const COLUMNS: readonly (readonly [BoardStage, string, string])[] = [
@@ -8,12 +8,6 @@ const COLUMNS: readonly (readonly [BoardStage, string, string])[] = [
   ["pull_request", "Pull request", "Waiting for review"],
   ["done", "Done", "Merged or closed"],
 ];
-const ASK: Record<AwaitingStep["step"], string> = {
-  requirements: "Approve requirements",
-  plan: "Approve plan",
-  publish: "Approve publishing",
-  feedback: "Decide on review feedback",
-};
 
 export interface BoardCard {
   id: string;
@@ -74,7 +68,7 @@ export function Board({
                   <small>
                     {card.source} · {card.team}
                   </small>
-                  {ask && <span className="board-ask">{ASK[ask]}</span>}
+                  {ask && <span className="board-ask">{DECISION_LABELS[ask]}</span>}
                   {entry && entry.progress.total > 0 && (
                     <small>
                       {entry.progress.done} of {entry.progress.total} Tasks done

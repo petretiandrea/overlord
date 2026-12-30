@@ -1,7 +1,7 @@
 import { pageRequest, sendPage, workStatuses } from "./pagination.js";
 import type { Page, PageRequest } from "@overlord/core/application";
 import express from "express";
-import { requirementsRevision } from "./task-execution.js";
+import { requirementsRevision, requirementsSettled } from "./task-execution.js";
 import {
   awaitingSteps as stepsOf,
   boardStage,
@@ -82,6 +82,8 @@ export function describePlan(options: PlanViewOptions, work: Work): PlanView {
       decideStep(options.requirementsMode(work), requirementsDecision).action === "wait",
     mode,
     decision: decision ?? null,
+    // The scheduler's own condition (`TaskExecution.mayStart`).
+    mayStart: requirementsSettled(options, work) && decideStep(mode, decision).action === "proceed",
     publishDecision: publishDecision ?? null,
     awaitingPublish:
       !!options.publishMode &&

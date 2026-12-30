@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { EnvironmentBlueprint } from "@overlord/core/domain";
+import { InvalidEnvironmentDefinition, type EnvironmentBlueprint } from "@overlord/core/domain";
 import {
   blueprintCreateArguments,
   blueprintDockerfile,
@@ -162,6 +162,12 @@ test("docker environments are defined by their blueprint only", () => {
   const key = JSON.parse(docker.configurationKey(definition({ blueprint: python })));
   assert.equal(key.image, blueprintTag(python));
   assert.throws(() => docker.configurationKey(definition({})), /requires a blueprint/);
+  // The console tells the owner to fix the environment because of the type, not the wording.
+  assert.throws(() => docker.configurationKey(definition({})), InvalidEnvironmentDefinition);
+  assert.throws(
+    () => docker.configurationKey(definition({ configuration: { privileged: true } })),
+    InvalidEnvironmentDefinition,
+  );
   // Legacy image-based settings are dead keys: ignored when a blueprint exists, never a way to
   // choose the image, and not enough on their own.
   assert.equal(

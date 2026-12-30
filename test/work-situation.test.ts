@@ -39,6 +39,7 @@ const facts = (given: {
       publishDecision: null,
       awaitingPublish: false,
       awaitingFeedback: [],
+      mayStart: true,
       ...given.plan,
     },
   }) as unknown as SituationFacts;
@@ -177,12 +178,48 @@ test("a finished turn is the owner's to read, unless something of the Work still
   assert.equal(approved.state.label, "Queued");
   assert.equal(approved.next.who, "nobody");
 
-  for (const plan of [{ mode: "off" }, { decision: { type: "approval.rejected" } }]) {
-    const stopped = workSituation(facts({ executions: [succeeded], tasks: [task("ready")], plan }));
-    assert.equal(stopped.next.who, "you", JSON.stringify(plan));
-  }
+  const held = workSituation(
+    facts({ executions: [succeeded], tasks: [task("ready")], plan: { mayStart: false } }),
+  );
+  assert.equal(held.next.who, "you", "nothing starts while the plan or requirements are held");
+
+  const blocked = workSituation(
+    facts({ executions: [succeeded], tasks: [task("failed"), task("pending")] }),
+  );
+  assert.equal(blocked.state.label, "Response available", "a blocked Task is not queued");
 
   assert.equal(workSituation(facts({ work: { status: "open" } })).state.label, "Queued");
+});
+
+test("a decision that blocks is the owner's move even while the agent works", () => {
+  const situation = workSituation(
+    facts({
+      executions: [{ status: "running" }],
+      plan: { awaitingFeedback: [{ taskId: "t", title: "Fix CI", revision: 1 }] },
+    }),
+  );
+  assert.equal(situation.state.label, "Agent working");
+  assert.equal(situation.next.who, "you");
+
+  // Publishing approved ahead of time is optional: Tasks about to start come first.
+  const starting = workSituation(
+    facts({ executions: [succeeded], tasks: [task("ready")], plan: { awaitingPublish: true } }),
+  );
+  assert.equal(starting.state.label, "Queued");
+});
+
+test("a failed delivery does not hide that the Work was stopped or asked something", () => {
+  const outbox = [{ status: "failed" }];
+  const canceled = workSituation(
+    facts({ work: { status: "canceled" }, executions: [succeeded], outbox }),
+  );
+  assert.equal(canceled.state.label, "Work stopped");
+  assert.match(canceled.next.title, /delivery/i);
+
+  const asked = workSituation(
+    facts({ work: { question: { text: "Which one?" } }, executions: [succeeded], outbox }),
+  );
+  assert.equal(asked.state.label, "Waiting for your reply");
 });
 
 test("the stage, checks and Task counts come with the situation", () => {

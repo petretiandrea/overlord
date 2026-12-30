@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { randomUUID } from "node:crypto";
-import { CapacityUnavailable, EnvironmentError } from "@overlord/core/domain";
+import {
+  CapacityUnavailable,
+  EnvironmentError,
+  InvalidEnvironmentDefinition,
+} from "@overlord/core/domain";
 import type { EnvironmentSpec } from "@overlord/core/application";
 import { KubernetesExecutionBackend, podName, streamScript } from "@overlord/kubernetes";
 import { FakeKube } from "./fixtures/kube-fake.js";
@@ -524,4 +528,19 @@ test("provision refuses an isolated environment when NetworkPolicies are off", a
       /networkPolicy\.enabled/.test(error.message),
   );
   assert.equal(kube.pods.size, 0, "no Pod without the policy that isolates it");
+});
+
+test("an environment without a blueprint is reported as an invalid definition", () => {
+  const { backend } = setup();
+  assert.throws(
+    () =>
+      backend.configurationKey({
+        id: "e",
+        version: 1,
+        backend: "kubernetes",
+        capabilities: ["exec"],
+        configuration: {},
+      }),
+    InvalidEnvironmentDefinition,
+  );
 });
