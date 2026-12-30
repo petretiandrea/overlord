@@ -202,18 +202,29 @@ helm upgrade overlord ./charts/overlord --namespace overlord \
   --atomic --timeout 40m
 ```
 
-Before replacing the controller, a `pre-upgrade` Job (`<release>-drain`) calls `/engine/drain`:
-the engine stops accepting Work and waits for those in progress, up to `upgrade.drainTimeout`
-(default `30m`). If it expires, it resumes the engine (`/engine/resume`) and the Job fails: the upgrade is not
-applied. Helm's `--timeout` (default 5 minutes) **must be greater** than `upgrade.drainTimeout`:
-with the default it would abandon the drain. The NOTES print the recommended value (drain + 10 minutes).
-`kubectl -n overlord logs job/overlord-drain` shows what it did.
+The drain happens on `SIGTERM`, so it applies to every way the controller Pod stops: upgrade, Pod deletion, node
+drain. The controller starts no new execution and waits for the running ones, up to `upgrade.drainTimeout`
+(default `30m`). Meanwhile it keeps answering: agents reach their tools, and webhooks and console requests are
+saved; the next Pod runs them. Past the timeout the executions still running are **interrupted** and the Pod is
+replaced anyway.
+
+- `controller.deployment.terminationGracePeriodSeconds` (default `1920`) must be at least 60s longer than
+  `upgrade.drainTimeout`; raise both together (the chart checks).
+- With `--wait` or `--atomic`, Helm's `--timeout` (default 5 minutes) **must be greater** than
+  `upgrade.drainTimeout`.
+- The controller logs how many jobs were still running if it had to stop with some.
+- Requests reach a terminating Pod through the Service because kube-proxy falls back to serving, terminating
+  endpoints when none is ready. An Ingress controller or CNI that does not do this returns errors for the length of
+  the drain.
+- Upgrading **from a release with the drain Job**: the old Pod does not wait on `SIGTERM` beyond about 100 seconds,
+  and the new chart has no Job. Upgrade while no Work is running, or call `POST /engine/drain` first and wait for
+  `active` to be 0 in `GET /engine/status`.
 
 The controller Pod carries `OVERLORD_RELEASE_REVISION`, so every `helm upgrade` replaces it and
 re-reads the ConfigMaps. The strategy is `Recreate`, and the chart refuses a second controller (more than one
-replica, autoscaling, rolling updates): see [ADR 0029](../adr/0029-controller-singolo.md). Simply deleting the Pod also performs a drain
-(`preStop`, up to about 100 seconds, `terminationGracePeriodSeconds: 120`): the longest Works are
-interrupted. `helm upgrade` avoids this limit.
+replica, autoscaling, rolling updates): see [ADR 0029](../adr/0029-controller-singolo.md). A deleted or evicted Pod
+is replaced while it is still draining; the new one waits for the lock on the data directory
+(`controller.lock`) and so may restart a few times before it takes over.
 
 `helm uninstall` leaves the controller PVC, the generated Secret and the agents namespace
 (`helm.sh/resource-policy: keep`).

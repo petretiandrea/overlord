@@ -5,6 +5,8 @@ import express, { type ErrorRequestHandler, type Router } from "express";
 import { EnvironmentError } from "@overlord/core/domain";
 import { z } from "zod";
 import { createOidcAuth, type OidcOptions } from "./oidc.js";
+/** Time open requests get to finish when the server closes. */
+const CLOSE_GRACE_MS = 2000;
 export interface ServerConfig {
   apiToken: string;
   /** When set, browsers can also sign in with OpenID Connect. */
@@ -108,14 +110,17 @@ export function createOverlordServer(
     server,
     ...(executionServer ? { executionServer } : {}),
     close: async () => {
-      for (const listener of executionServer ? [server, executionServer] : [server])
+      for (const listener of executionServer ? [server, executionServer] : [server]) {
+        // Event streams never end by themselves: what is still open after the grace is cut.
+        const cut = setTimeout(() => listener.closeAllConnections(), CLOSE_GRACE_MS);
         await new Promise<void>((resolve, reject) =>
           listener.close((error) =>
             error && (error as NodeJS.ErrnoException).code !== "ERR_SERVER_NOT_RUNNING"
               ? reject(error)
               : resolve(),
           ),
-        );
+        ).finally(() => clearTimeout(cut));
+      }
       await Promise.all(extensions.map((extension) => extension.close()));
     },
   };

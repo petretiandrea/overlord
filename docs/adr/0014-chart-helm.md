@@ -77,3 +77,8 @@ resources in a single namespace and does not know Overlord's version.
 > the two differing values); (5) `kubernetes.json` is mounted with `subPath` on `/overlord/data/`
 > because the controller reads it from the data dir; (6) Overlord tags are in double quotes, third
 > parties' (`cloudflared`) in single quotes, so `bump-version.mjs` ignores them.
+
+> Note (SBR-228): the `pre-upgrade` drain Job and the `preStop` hook (points 2 and 10) are gone. The controller
+> drains on `SIGTERM`: it starts no new execution, keeps serving, and waits up to `upgrade.drainTimeout` within
+> `terminationGracePeriodSeconds`. An upgrade is no longer refused when Works outlast the timeout: they are
+> interrupted.

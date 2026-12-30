@@ -276,21 +276,21 @@ test("chart: the dependency is vendored and the chart requires Kubernetes 1.30",
 });
 
 test(
-  "chart: the controller Deployment is one Recreate replica with probes and drain",
+  "chart: the controller Deployment is one Recreate replica with probes and time to drain",
   { skip: !hasHelm },
   () => {
     const deployment = pick(docs(), "Deployment", "overlord")!;
     const spec = deployment.spec;
     assert.equal(spec.replicas, 1);
     assert.equal(spec.strategy.type, "Recreate");
-    assert.equal(spec.template.spec.terminationGracePeriodSeconds, 120);
+    assert.equal(spec.template.spec.terminationGracePeriodSeconds, 1920);
     const container = spec.template.spec.containers[0];
     assert.match(container.image, /^ghcr\.io\/petretiandrea\/overlord:\d+\.\d+\.\d+$/);
     for (const probe of ["startupProbe", "readinessProbe", "livenessProbe"])
       assert.equal(container[probe].httpGet.path, "/health", probe);
     const startup = container.startupProbe;
     assert.ok(startup.failureThreshold * startup.periodSeconds >= 120, "2 minutes of margin");
-    assert.match(container.lifecycle.preStop.exec.command.join(" "), /\/engine\/drain/);
+    assert.equal(container.lifecycle, undefined, "SIGTERM drains: no preStop hook");
   },
 );
 
@@ -304,10 +304,6 @@ test("chart: controller and agent Pods fit Pod Security restricted", { skip: !ha
   assert.deepEqual(container.capabilities.drop, ["ALL"]);
   assert.equal(container.runAsNonRoot, true);
   assert.ok(!("privileged" in container) && !("hostNetwork" in pod));
-  const drain = pick(all, "Job", "overlord-drain")!.spec.template.spec;
-  assert.equal(drain.securityContext.runAsNonRoot, true);
-  assert.equal(drain.containers[0].securityContext.allowPrivilegeEscalation, false);
-  assert.deepEqual(drain.containers[0].securityContext.capabilities.drop, ["ALL"]);
 });
 
 test(
@@ -463,11 +459,6 @@ test(
     assert.equal(pick(own, "Secret"), undefined);
     const sources = pick(own, "Deployment", "overlord")!.spec.template.spec.containers[0].envFrom;
     assert.equal(sources[1].secretRef.name, "mine");
-    assert.equal(
-      pick(own, "Job", "overlord-drain")!.spec.template.spec.containers[0].envFrom[0].secretRef
-        .name,
-      "mine",
-    );
     const mismatch = renderChart("secrets.existingSecret=mine");
     assert.notEqual(mismatch.status, 0);
     assert.match(mismatch.stderr, /global\.secrets\.existingSecret/);
@@ -494,33 +485,20 @@ test(
 );
 
 test(
-  "chart: a pre-upgrade Job drains the old controller and fails past the timeout",
+  "chart: no drain Job; the controller is told how long to drain on SIGTERM",
   { skip: !hasHelm },
   () => {
-    const job = pick(docs(), "Job", "overlord-drain")!;
-    assert.equal(job.metadata.annotations["helm.sh/hook"], "pre-upgrade");
-    assert.equal(job.spec.backoffLimit, 0);
-    const container = job.spec.template.spec.containers[0];
+    assert.equal(pick(docs(), "Job"), undefined);
+    const env = (...set: string[]) =>
+      pick(docs(...set), "ConfigMap", "overlord-env")!.data.OVERLORD_SHUTDOWN_DRAIN_SECONDS;
+    assert.equal(env(), "1800");
     assert.equal(
-      container.env.find((entry: Doc) => entry.name === "DRAIN_TIMEOUT_SECONDS").value,
-      "1800",
-    );
-    assert.equal(
-      container.env.find((entry: Doc) => entry.name === "OVERLORD_URL").value,
-      "http://overlord.ctl.svc:3000",
-    );
-    assert.ok(job.spec.activeDeadlineSeconds > 1800);
-    assert.match(
-      container.command.join(" "),
-      /\/engine\/drain[\s\S]*\/engine\/status[\s\S]*\/engine\/resume[\s\S]*process\.exit\(1\)/,
-    );
-    const longer = pick(docs("upgrade.drainTimeout=1h30m"), "Job", "overlord-drain")!;
-    assert.equal(
-      longer.spec.template.spec.containers[0].env.find(
-        (entry: Doc) => entry.name === "DRAIN_TIMEOUT_SECONDS",
-      ).value,
+      env("upgrade.drainTimeout=1h30m", "controller.deployment.terminationGracePeriodSeconds=5460"),
       "5400",
     );
+    const short = renderChart("upgrade.drainTimeout=1h30m");
+    assert.notEqual(short.status, 0);
+    assert.match(short.stderr, /terminationGracePeriodSeconds/);
   },
 );
 
@@ -553,7 +531,7 @@ test("chart: invalid values fail with a message", { skip: !hasHelm }, () => {
 
 test("chart: everything on renders without error", { skip: !hasHelm }, () => {
   const kinds = new Set(docs(...allOn).map((doc) => doc.kind));
-  for (const kind of ["Ingress", "ResourceQuota", "NetworkPolicy", "Job", "Secret", "Service"])
+  for (const kind of ["Ingress", "ResourceQuota", "NetworkPolicy", "Secret", "Service"])
     assert.ok(kinds.has(kind), kind);
 });
 

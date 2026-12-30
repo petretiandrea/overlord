@@ -25,7 +25,7 @@ become start/attach so that an execution can be reattached after a controller re
 ## Consequences
 
 - After a controller restart the running execution fails ("outcome uncertain"), as with Docker.
-  Release goes through the drain (`pre-upgrade` hook), not through reattach.
+  Release goes through the drain on `SIGTERM` (ADR 0014), not through reattach.
 - The Work's Secret is created before the Pod and then receives an ownerReference to the Pod.
   `listManaged` lists the Pods and sweeps orphaned Secrets; Work PVCs never enter it.
 - `blueprint.cache` becomes an `emptyDir` per environment: the cache is not shared between

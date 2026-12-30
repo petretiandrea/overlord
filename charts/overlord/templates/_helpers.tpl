@@ -78,7 +78,11 @@ not even for the overlap of a rolling update. The subchart would accept all thre
 {{- if ne (toString (.Values.controller.deployment.strategy | default dict).type) "Recreate" -}}
 {{- fail "controller.deployment.strategy.type must be Recreate: a rolling update would run two controllers at once (ADR 0029)" -}}
 {{- end -}}
-{{- $_ := include "overlord.drainSeconds" . -}}
+{{- $grace := int .Values.controller.deployment.terminationGracePeriodSeconds -}}
+{{- $minimum := int (add (include "overlord.drainSeconds" . | int) 60) -}}
+{{- if lt $grace $minimum -}}
+{{- fail (printf "controller.deployment.terminationGracePeriodSeconds (%d) must be at least %d, 60s more than upgrade.drainTimeout, or Kubernetes kills the Works it is waiting for" $grace $minimum) -}}
+{{- end -}}
 {{- /* lookup is empty under `helm template` and when the API is unreachable: the check is skipped then. */ -}}
 {{- $classes := lookup "storage.k8s.io/v1" "StorageClass" "" "" -}}
 {{- if $classes -}}

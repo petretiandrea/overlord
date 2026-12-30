@@ -12,3 +12,5 @@ data:
   # A separate listener: agents reach only this port (ADR 0010, 0011).
   OVERLORD_EXECUTION_PORT: {{ .Values.executionPort | quote }}
   OVERLORD_EXECUTION_TOOLS_URL: {{ include "overlord.executionToolsUrl" . | quote }}
+  # On SIGTERM: how long to wait for running Works before exiting.
+  OVERLORD_SHUTDOWN_DRAIN_SECONDS: {{ include "overlord.drainSeconds" . | quote }}
