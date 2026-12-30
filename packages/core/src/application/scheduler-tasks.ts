@@ -219,7 +219,10 @@ export class TaskCoordinator extends SchedulerPart {
    * Brings a finished Task into the Work's branch (ADR 0018), one Task at a time per Work. Without an integration
    * port the Task is simply done. A merge git cannot do makes the Task `conflict`; nothing is resolved by itself.
    */
-  async integrate(execution: ScheduledExecution): Promise<"done" | "failed" | "conflict"> {
+  async integrate(
+    execution: ScheduledExecution,
+    signal: AbortSignal,
+  ): Promise<"done" | "failed" | "conflict"> {
     const integrate = this.tasks?.integrate;
     if (!integrate || !execution.taskId) return "done";
     const work = this.stores.works.getWork(execution.workId);
@@ -241,13 +244,9 @@ export class TaskCoordinator extends SchedulerPart {
           if (result.outcome === "merged") {
             if (result.files?.length)
               this.tasks?.plans.recordFiles?.(work.id, task.id, result.files);
-            return "done";
+            return await this.verifyMerged(work, task, execution, result.files ?? [], signal);
           }
-          const finished = this.stores.executions.getExecution(execution.id);
-          if (finished) {
-            finished.error = `Integration conflict: ${result.message}`.slice(0, 2000);
-            this.stores.executions.saveExecution(finished);
-          }
+          this.noteOn(execution, `Integration conflict: ${result.message}`);
           return "conflict";
         } catch {
           this.lastError = "Task integration failed; review required";
@@ -260,6 +259,40 @@ export class TaskCoordinator extends SchedulerPart {
     } finally {
       if (this.integrations.get(work.id) === run) this.integrations.delete(work.id);
     }
+  }
+
+  /** The merge is done either way: a check that cannot run is recorded and left to the gate before the PR. */
+  private async verifyMerged(
+    work: Work,
+    task: Task,
+    execution: ScheduledExecution,
+    files: readonly string[],
+    signal: AbortSignal,
+  ): Promise<"done" | "failed"> {
+    try {
+      const checked = await this.tasks?.verify?.(
+        work,
+        task,
+        execution.id,
+        files,
+        AbortSignal.any([this.shutdown.signal, signal]),
+      );
+      if (checked?.status !== "failed") return "done";
+      this.noteOn(execution, checked.message);
+      return "failed";
+    } catch (error) {
+      const ids = { workId: work.id, executionId: execution.id };
+      this.failures.failure("verify merged HEAD", ids, error);
+      this.noteOn(execution, "Merged, but verification of the merged HEAD could not run");
+      return "done";
+    }
+  }
+
+  private noteOn(execution: ScheduledExecution, message: string): void {
+    const finished = this.stores.executions.getExecution(execution.id);
+    if (!finished) return;
+    finished.error = message.slice(0, 2000);
+    this.stores.executions.saveExecution(finished);
   }
 
   /**

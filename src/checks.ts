@@ -1,10 +1,12 @@
 import { createHash, randomUUID } from "node:crypto";
+import { posix } from "node:path";
 import type { ExecutionRepository, UnitOfWork, WorkRepository } from "@overlord/core/application";
 import type { EnvironmentService } from "@overlord/core/application";
 import {
   EnvironmentError,
   type RepositoryCheckout,
   type EnvironmentBlueprint,
+  type ScheduledExecution,
   type Work,
   type WorkVerification,
 } from "@overlord/core/domain";
@@ -49,6 +51,9 @@ export class EnvironmentChecks {
     private readonly resources: EnvironmentService,
     /** Whether a Work needs a passed verification on the latest commit before a PR (its Profile decides). */
     private readonly required: (work: Work) => boolean,
+    /** The git key of the Task whose worktrees the execution works in; undefined when it works in the checkouts. */
+    private readonly worktreeKey: (execution: ScheduledExecution) => string | undefined = () =>
+      undefined,
   ) {}
 
   private blueprint(workId: string): EnvironmentBlueprint | null {
@@ -151,13 +156,31 @@ export class EnvironmentChecks {
     return { status: "done", outcomes };
   }
 
-  private async state(
-    workId: string,
-    executionId: string,
+  /**
+   * Where the execution commits for this checkout: its Task's worktree (ADR 0022). A repository attached after the
+   * Task started has none, and the Task works in the checkout itself.
+   */
+  private async directoryOf(
+    execution: ScheduledExecution,
     checkout: RepositoryCheckout,
     signal: AbortSignal,
   ) {
-    const directory = "/workspace/" + checkout.directory;
+    const shared = "/workspace/" + checkout.directory;
+    const key = this.worktreeKey(execution);
+    if (!key) return shared;
+    const worktree = `/workspace/tasks/${key}/${posix.basename(checkout.directory)}`;
+    const found = await this.sh(
+      execution.workId,
+      execution.id,
+      `test -e ${quote(worktree + "/.git")}`,
+      "/workspace",
+      15000,
+      signal,
+    );
+    return found.ok ? worktree : shared;
+  }
+
+  private async state(workId: string, executionId: string, directory: string, signal: AbortSignal) {
     const head = await this.sh(workId, executionId, "git rev-parse HEAD", directory, 15000, signal);
     const status = await this.sh(
       workId,
@@ -223,10 +246,24 @@ export class EnvironmentChecks {
   }
 
   /**
-   * Runs configured verification on the committed HEAD, never on the working tree, and records
-   * authoritative results on the Work.
+   * Runs configured verification on the committed HEAD of where the execution works, never on the working tree,
+   * and records authoritative results on the Work.
    */
-  async verify(executionId: string, checkoutId: string, signal: AbortSignal) {
+  verify(executionId: string, checkoutId: string, signal: AbortSignal) {
+    return this.verifyIn(executionId, checkoutId, false, signal);
+  }
+
+  /** The same on the Work's own branch, whatever the execution works in: what integration produced. */
+  verifyMerged(executionId: string, checkoutId: string, signal: AbortSignal) {
+    return this.verifyIn(executionId, checkoutId, true, signal);
+  }
+
+  private async verifyIn(
+    executionId: string,
+    checkoutId: string,
+    merged: boolean,
+    signal: AbortSignal,
+  ) {
     const execution = this.stores.executions.getExecution(executionId);
     if (!execution) throw new EnvironmentError("not_found", "Execution not found");
     const workId = execution.workId;
@@ -237,8 +274,10 @@ export class EnvironmentChecks {
         "policy_denied",
         "No verification configured in the environment blueprint",
       );
-    const directory = "/workspace/" + checkout.directory;
-    const { head, dirty } = await this.state(workId, executionId, checkout, signal);
+    const directory = merged
+      ? "/workspace/" + checkout.directory
+      : await this.directoryOf(execution, checkout, signal);
+    const { head, dirty } = await this.state(workId, executionId, directory, signal);
     if (!head) throw new EnvironmentError("policy_denied", "HEAD not readable: commit first");
     const outcomes = await this.onExport(workId, executionId, directory, head, recipe, signal);
     this.stores.uow.transaction(() => {
@@ -275,7 +314,8 @@ export class EnvironmentChecks {
     const work = this.stores.works.getWork(execution.workId)!;
     if (!this.requiresVerification(work.id)) return;
     const recipe = this.blueprint(work.id)!;
-    const state = await this.state(work.id, executionId, checkout, signal);
+    const directory = "/workspace/" + checkout.directory;
+    const state = await this.state(work.id, executionId, directory, signal);
     const fail = (reason: string) => {
       throw new EnvironmentError(
         "policy_denied",
@@ -285,16 +325,15 @@ export class EnvironmentChecks {
     if (!state.head) fail("HEAD not readable");
     if (state.dirty) fail("there are uncommitted changes");
     for (const command of recipe.verify) {
-      const latest = [...(work.verifications ?? [])]
-        .reverse()
-        .find(
-          (entry) =>
-            entry.source === "overlord" &&
-            entry.checkoutId === checkout.id &&
-            entry.command === command,
-        );
-      if (!latest || latest.head !== state.head)
-        fail(`"${command}" was not run on the latest commit`);
+      const latest = [...(work.verifications ?? [])].reverse().find(
+        (entry) =>
+          entry.source === "overlord" &&
+          entry.checkoutId === checkout.id &&
+          entry.command === command &&
+          // A Task's run on its own branch, recorded later, says nothing about this commit.
+          entry.head === state.head,
+      );
+      if (!latest) fail(`"${command}" was not run on the latest commit`);
       if (latest!.status !== "passed") fail(`"${command}" failed`);
     }
   }

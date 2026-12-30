@@ -58,7 +58,7 @@ const providerHost = createProviderHost({
   work: () => work,
 });
 const permissions = githubPermissionPolicy(githubAuth, settings.execution);
-const { checkouts, tools } = wireTools({
+const { checkouts, checks, tools } = wireTools({
   storage,
   resources,
   githubAuth,
@@ -78,6 +78,7 @@ const scheduler: ExecutionScheduler = new ExecutionScheduler(
     runtimes,
     knowledge,
     checkouts,
+    checks,
     publishers,
     gitIdentity: permissions.botIdentity,
     issueTools: (executionId) => tools.issue(executionId),

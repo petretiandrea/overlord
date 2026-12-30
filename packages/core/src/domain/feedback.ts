@@ -189,3 +189,74 @@ export function planCorrection(
     plan: { ...plan, tasks: recomputeReadiness([...plan.tasks, task], now) },
   };
 }
+
+const VERIFY_FLAG = "verify:";
+
+/** The repositories (`owner/name`) a Task was created to get verification passing again in. */
+export const repositoriesToVerify = (task: Pick<Task, "flags">): string[] =>
+  task.flags
+    .filter((flag) => flag.startsWith(VERIFY_FLAG))
+    .map((flag) => flag.slice(VERIFY_FLAG.length));
+
+/**
+ * Verification failed on the Work's branch after `mergedTaskId` was integrated: one correction Task repairs it.
+ * A correction of this kind that has not finished takes the failure too, so parallel merges do not multiply them.
+ * The rounds share the cap of the feedback corrections. Like them this is not a plan edit: the revision stays.
+ */
+export function planVerificationCorrection(
+  plan: TaskPlan,
+  failure: { mergedTaskId: string; repository: string; report: string },
+  options: { now: string; newId: () => string; maxCorrections?: number },
+): CorrectionResult {
+  const { now } = options;
+  const maxCorrections = options.maxCorrections ?? FEEDBACK_DEFAULTS.maxCorrections;
+  const repository = failure.repository.toLowerCase();
+  const flag = VERIFY_FLAG + repository;
+  const open = plan.tasks.find(
+    (task) =>
+      task.id !== failure.mergedTaskId &&
+      repositoriesToVerify(task).length > 0 &&
+      (task.status === "pending" || task.status === "ready" || task.status === "running"),
+  );
+  if (open) {
+    const next: Task = {
+      ...open,
+      flags: open.flags.includes(flag) ? open.flags : [...open.flags, flag],
+      notes: append(open.notes, failure.report),
+      updatedAt: now,
+    };
+    return {
+      action: "coalesced",
+      taskId: open.id,
+      plan: { ...plan, tasks: plan.tasks.map((task) => (task.id === open.id ? next : task)) },
+    };
+  }
+  const used = plan.tasks.reduce((sum, task) => sum + roundsOf(task), 0);
+  if (used >= maxCorrections)
+    return {
+      action: "cap_reached",
+      plan,
+      reason: `correction limit reached (${used} of ${maxCorrections})`,
+    };
+  const id = options.newId();
+  const task: Task = {
+    id,
+    workId: plan.workId,
+    title: `Fix failing verification of the merged ${repository}`,
+    status: "pending",
+    dependsOn: [],
+    notes: append("", failure.report),
+    requirementIds: [],
+    kind: "correction",
+    corrections: 1,
+    attempts: 0,
+    flags: [flag],
+    createdAt: now,
+    updatedAt: now,
+  };
+  return {
+    action: "created",
+    taskId: id,
+    plan: { ...plan, tasks: recomputeReadiness([...plan.tasks, task], now) },
+  };
+}
