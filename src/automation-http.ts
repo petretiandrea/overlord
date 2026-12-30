@@ -25,29 +25,21 @@ export function automationHttp(
   });
   protectedRouter.put("/automation", async (req, res) => {
     if (!Number.isSafeInteger(req.body?.expectedRevision)) {
-      res.status(400).json({ error: "expectedRevision required" });
+      res.status(422).json({ error: "expectedRevision required" });
       return;
     }
-    const parsed = automationSchema.safeParse({
+    const parsed = automationSchema.parse({
       channels: req.body.channels,
       webhooks: req.body.webhooks,
       schedules: req.body.schedules,
     });
-    if (!parsed.success) {
-      res.status(400).json({
-        error: parsed.error.issues
-          .map((issue) => `${issue.path.join(".")}: ${issue.message}`)
-          .join("; "),
-      });
-      return;
-    }
     const next = await configuration.updateRouting((settings) => {
       const ids = (list: { id: string }[]) => new Set(list.map((entry) => entry.id));
-      for (const list of [parsed.data.webhooks, parsed.data.schedules])
+      for (const list of [parsed.webhooks, parsed.schedules])
         if (ids(list).size !== list.length)
-          throw new EnvironmentError("policy_denied", "Identificativi duplicati");
+          throw new EnvironmentError("policy_denied", "Duplicate IDs");
       for (const key of automationKeys)
-        (settings.execution as Record<string, unknown>)[key] = parsed.data[key];
+        (settings.execution as Record<string, unknown>)[key] = parsed[key];
     }, req.body.expectedRevision);
     res.json({
       revision: next.revision,

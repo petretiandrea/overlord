@@ -2,7 +2,9 @@
 
 All protected routes require `Authorization: Bearer $OVERLORD_API_TOKEN` or, from the console, an
 [OIDC session](auth-setup.md#console-sign-in-with-openid-connect). Errors have the
-form `{ "error": "..." }` (404 not found, 409 conflict, 422 invalid request).
+form `{ "error": "..." }` (404 not found, 409 conflict, 422 invalid request, 502 GitHub failed,
+503 not available). A body that cannot be read is a 400 (not JSON) or a 413 (too large). Any other
+failure is a 500 `Internal server error`; the cause is only in the controller's log.
 
 ## Pagination
 
@@ -171,7 +173,7 @@ The settings live in the database (ADR 0023); `orchestration.json` only seeds th
 - `GET /settings` → `{ revision, sections, liveExecutionKeys, pendingRestart }` with the editable sections
   `execution`, `environmentManagement`, `workspaceRetention`, `backends`, `sshBackends`, `outboundIntegrations`, plus `backends` (`[{ id, label }]`, what that section can switch on and off).
 - `PUT /settings/:section` with `{ "expectedRevision": n, "value": … }`. For `execution`, `value` holds only the keys to
-  change; for the others it replaces the section. A stale revision answers 409; an invalid value, 400.
+  change; for the others it replaces the section. A stale revision answers 409; an invalid value, 422.
 - `GET /settings/audit?limit=50` → the changes, newest first (section, version, revision, before, after, time).
 - `POST /settings/restart` → 202 and the controller exits so its supervisor restarts it; 409 while any execution runs.
 - Environments, workspaces and integrations keep their own endpoints; agents, Profiles and intake rules are refused here.

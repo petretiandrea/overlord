@@ -91,10 +91,10 @@ test("the console API reports status without ever returning the secret", async (
     (JSON.parse(text) as { status: { connected: boolean; detail?: string } }).status;
   try {
     const secret = "sk-ant-oat-very-secret-token-1";
-    assert.equal((await call("PUT", credentials, {})).status, 400);
-    assert.equal((await call("PUT", credentials, { value: "short" })).status, 400);
+    assert.equal((await call("PUT", credentials, {})).status, 422);
+    assert.equal((await call("PUT", credentials, { value: "short" })).status, 422);
     assert.equal((await call("PUT", "/runtimes/nope/credentials", { value: secret })).status, 404);
-    assert.equal((await call("PUT", "/runtimes/codex/credentials", { value: secret })).status, 400);
+    assert.equal((await call("PUT", "/runtimes/codex/credentials", { value: secret })).status, 422);
     const saved = await call("PUT", credentials, { value: secret });
     assert.equal(saved.status, 200);
     assert.equal(claude(saved.text).connected, true);

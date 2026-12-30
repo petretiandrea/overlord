@@ -7,11 +7,9 @@ import {
   type SessionRepository,
   type WorkRepository,
 } from "@overlord/core/application";
-import { EnvironmentError } from "@overlord/core/domain";
 import { orchestrationConfigSchema } from "./orchestration-config.js";
 import { withChannelIntegration } from "./channel-events.js";
 import type { ConfigurationStore } from "./orchestration-config-store.js";
-import { ZodError } from "zod";
 
 /** Authenticated V2 operations; scheduling, remote compute and retention remain opt-in. */
 /** One line per failing environment, so the cause is in the controller log and not only a count. */
@@ -141,7 +139,7 @@ export function createOrchestrationIntegration(
     }
     const { key, principalId, tenantId } = request.body ?? {};
     if (![key, principalId, tenantId].every((value) => typeof value === "string" && value.trim())) {
-      response.status(400).json({ error: "Scope key, principalId and tenantId required" });
+      response.status(422).json({ error: "Scope key, principalId and tenantId required" });
       return;
     }
     resources.releaseScope({ key, principalId, tenantId });
@@ -168,7 +166,7 @@ export function createOrchestrationIntegration(
     await resources.freeWorkspace(String(request.params.id), AbortSignal.timeout(120_000));
     response.json({ freed: true });
   });
-  protectedRouter.post("/orchestration/works/:id/allocations", async (request, response, next) => {
+  protectedRouter.post("/orchestration/works/:id/allocations", async (request, response) => {
     if (schedulerOwnsAllocations()) {
       response.status(409).json({ error: "Scheduler owns execution allocations" });
       return;
@@ -179,36 +177,20 @@ export function createOrchestrationIntegration(
     }
     const executionId = request.body?.executionId as unknown;
     if (typeof executionId !== "string" || !executionId.trim() || executionId.length > 128) {
-      response.status(400).json({ error: "executionId required (max 128 characters)" });
+      response.status(422).json({ error: "executionId required (max 128 characters)" });
       return;
     }
-    try {
-      response.json(
-        await resources.allocate(
-          String(request.params.id),
-          executionId,
-          AbortSignal.timeout(120_000),
-        ),
-      );
-    } catch (error) {
-      if (error instanceof EnvironmentError)
-        response
-          .status(
-            error.code === "not_found"
-              ? 404
-              : error.code === "conflict"
-                ? 409
-                : error.code === "infrastructure"
-                  ? 503
-                  : 422,
-          )
-          .json({ error: error.message, code: error.code });
-      else next(error);
-    }
+    response.json(
+      await resources.allocate(
+        String(request.params.id),
+        executionId,
+        AbortSignal.timeout(120_000),
+      ),
+    );
   });
   protectedRouter.post(
     "/orchestration/allocations/:executionId/release",
-    async (request, response, next) => {
+    async (request, response) => {
       if (schedulerOwnsAllocations()) {
         response.status(409).json({ error: "Scheduler owns execution allocations" });
         return;
@@ -217,16 +199,8 @@ export function createOrchestrationIntegration(
         response.status(503).json({ error: "Environment management disabled" });
         return;
       }
-      try {
-        await resources.release(String(request.params.executionId), AbortSignal.timeout(120_000));
-        response.json({ released: true });
-      } catch (error) {
-        if (error instanceof EnvironmentError)
-          response
-            .status(error.code === "not_found" ? 404 : error.code === "conflict" ? 409 : 503)
-            .json({ error: error.message, code: error.code });
-        else next(error);
-      }
+      await resources.release(String(request.params.executionId), AbortSignal.timeout(120_000));
+      response.json({ released: true });
     },
   );
   protectedRouter.post("/orchestration/reconcile", async (_request, response, next) => {
@@ -256,7 +230,7 @@ export function createOrchestrationIntegration(
       return;
     }
     if (typeof request.body?.profileId !== "string") {
-      response.status(400).json({ error: "profileId required" });
+      response.status(422).json({ error: "profileId required" });
       return;
     }
     try {
@@ -323,26 +297,6 @@ export function createOrchestrationIntegration(
       next(error);
     }
   });
-  const errors: express.ErrorRequestHandler = (error: unknown, _request, response, next) => {
-    if (error instanceof EnvironmentError)
-      response
-        .status(
-          error.code === "not_found"
-            ? 404
-            : error.code === "conflict"
-              ? 409
-              : error.code === "infrastructure"
-                ? 503
-                : 422,
-        )
-        .json({ error: error.message, code: error.code });
-    else if (error instanceof ZodError)
-      response
-        .status(422)
-        .json({ error: "Invalid orchestration configuration", issues: error.issues });
-    else next(error);
-  };
-  protectedRouter.use(errors);
   return {
     protectedRouter,
     start: async () => {

@@ -1,3 +1,4 @@
+import { EnvironmentError } from "@overlord/core/domain";
 import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -54,10 +55,17 @@ export class ClaudeCredentials {
     };
   }
   async save(kind: ClaudeCredentialKind, value: string): Promise<void> {
-    if (kind !== "oauth") throw new Error("Invalid credential: only the oauth token is accepted");
+    if (kind !== "oauth")
+      throw new EnvironmentError(
+        "policy_denied",
+        "Invalid credential: only the oauth token is accepted",
+      );
     const secret = value.trim();
     if (!/^[\x21-\x7e]{20,2000}$/.test(secret))
-      throw new Error("Invalid credential: no spaces or line breaks, at least 20 characters");
+      throw new EnvironmentError(
+        "policy_denied",
+        "Invalid credential: no spaces or line breaks, at least 20 characters",
+      );
     await mkdir(this.dataDir, { recursive: true, mode: 0o700 });
     await writeFile(this.path, JSON.stringify({ kind, value: secret }), { mode: 0o600 });
     await chmod(this.path, 0o600).catch(() => {});

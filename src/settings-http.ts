@@ -1,6 +1,4 @@
 import express from "express";
-import { ZodError } from "zod";
-import { EnvironmentError } from "@overlord/core/domain";
 import { builtinBackends } from "./backend-plugins.js";
 import {
   editableSections,
@@ -44,12 +42,12 @@ export function settingsHttp(configuration: DatabaseConfigurationStore, control:
       return;
     }
     if (!Number.isSafeInteger(request.body?.expectedRevision)) {
-      response.status(400).json({ error: "expectedRevision required" });
+      response.status(422).json({ error: "expectedRevision required" });
       return;
     }
     const value = request.body.value;
     if (section === "execution" && (!value || typeof value !== "object" || Array.isArray(value))) {
-      response.status(400).json({ error: "execution takes an object with the keys to change" });
+      response.status(422).json({ error: "execution takes an object with the keys to change" });
       return;
     }
     await configuration.updateSettings((settings) => {
@@ -70,17 +68,5 @@ export function settingsHttp(configuration: DatabaseConfigurationStore, control:
     response.status(202).json({ restarting: true });
     setTimeout(() => control.restart(), 300).unref();
   });
-  const errors: express.ErrorRequestHandler = (error, _request, response, next) => {
-    if (error instanceof ZodError)
-      response.status(400).json({
-        error: error.issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`).join("; "),
-      });
-    else if (error instanceof EnvironmentError)
-      response
-        .status(error.code === "conflict" ? 409 : error.code === "not_found" ? 404 : 422)
-        .json({ error: error.message });
-    else next(error);
-  };
-  protectedRouter.use(errors);
   return { protectedRouter, close: async () => {} };
 }

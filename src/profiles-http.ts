@@ -1,5 +1,4 @@
 import express from "express";
-import { AutonomyError, ProfileError } from "@overlord/core/domain";
 import type { SqliteProfileRepository } from "@overlord/core/adapters/sqlite-profiles";
 import { intakeRuleRequestSchema } from "./orchestration-config.js";
 
@@ -36,25 +35,11 @@ export function profilesHttp(
     response.json({ rules: profiles.listRules() }),
   );
   router.put("/intake-rules/:id", (request, response) => {
-    const parsed = intakeRuleRequestSchema.safeParse({
+    const rule = intakeRuleRequestSchema.parse({
       ...(request.body ?? {}),
       id: String(request.params.id),
     });
-    if (!parsed.success) {
-      response.status(422).json({ error: "Invalid intake rule" });
-      return;
-    }
-    response.json(profiles.saveRule(parsed.data));
+    response.json(profiles.saveRule(rule));
   });
-  const errors: express.ErrorRequestHandler = (error, _request, response, next) => {
-    if (
-      error instanceof ProfileError ||
-      error instanceof AutonomyError ||
-      /missing Profile|intake rule/i.test(String(error?.message))
-    )
-      response.status(422).json({ error: error.message });
-    else next(error);
-  };
-  router.use(errors);
   return router;
 }

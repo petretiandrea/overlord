@@ -236,7 +236,7 @@ export function spawnCheckHttp(deps: SpawnCheckDeps) {
       const environmentId =
         typeof req.query.environmentId === "string" ? req.query.environmentId : "";
       if (!environmentId) {
-        res.status(400).json({ error: "environmentId required" });
+        res.status(422).json({ error: "environmentId required" });
         return;
       }
       res.json(

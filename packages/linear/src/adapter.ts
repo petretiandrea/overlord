@@ -1,3 +1,4 @@
+import { EnvironmentError } from "@overlord/core/domain";
 import { randomBytes } from "node:crypto";
 import {
   authorizationUrl,
@@ -146,7 +147,8 @@ export class LinearAdapter {
   async completeInstallation(state: string, code: string) {
     const created = this.states.get(state);
     this.states.delete(state);
-    if (!created || Date.now() - created > 600000 || !code) throw new Error("Invalid OAuth state");
+    if (!created || Date.now() - created > 600000 || !code)
+      throw new EnvironmentError("policy_denied", "Invalid OAuth state");
     const tokens = await exchangeOAuthCode({ ...this.config, code }, this.request);
     const organizationId = await this.makeClient(tokens.access_token).getOrganizationId();
     this.store.saveCredential(

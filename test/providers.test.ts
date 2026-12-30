@@ -359,7 +359,7 @@ test("automation settings change live while the rest of execution stays frozen",
           webhooks: [{ ...source(), secret: "inline" }],
         })
       ).status,
-      400,
+      422,
     );
     assert.equal(
       (

@@ -169,7 +169,7 @@ test("settings saved in the console bind the running controller", async () => {
     assert.equal((await call("POST", "/orchestration/outbox/before/retry")).status, 202, log);
     await save("execution", { allowedActions: [] });
     const denied = await call("POST", "/orchestration/outbox/after/retry");
-    assert.equal(denied.status, 400);
+    assert.equal(denied.status, 422);
     assert.match(((await denied.json()) as { error: string }).error, /not authorized/);
   } finally {
     if (controller) await stop(controller);

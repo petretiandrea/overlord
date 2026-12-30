@@ -9,7 +9,6 @@ import {
   EnvironmentError,
   type ApprovalEvent,
   type AutonomyMode,
-  RequirementError,
   type Requirement,
   type RequirementUpdate,
   type TaskPlan,
@@ -190,17 +189,5 @@ export function workPlanHttp(options: PlanViewOptions) {
     options.retryTask(work.id, String(request.params.taskId));
     response.status(202).json({ retried: String(request.params.taskId) });
   });
-  const errors: express.ErrorRequestHandler = (error, _request, response, next) => {
-    if (error instanceof RequirementError)
-      response
-        .status(error.code === "unknown_requirement" ? 404 : 422)
-        .json({ error: error.message });
-    else if (error instanceof EnvironmentError)
-      response
-        .status(error.code === "not_found" ? 404 : error.code === "conflict" ? 409 : 422)
-        .json({ error: error.message });
-    else next(error);
-  };
-  router.use(errors);
   return router;
 }

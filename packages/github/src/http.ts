@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import express from "express";
+import { EnvironmentError } from "@overlord/core/domain";
 import { GitHubAppAuth } from "./auth.js";
 
 export function createGitHubAuthIntegration(
@@ -13,7 +14,10 @@ export function createGitHubAuthIntegration(
 
   protectedRouter.post("/github/app/manifest", (request, response) => {
     const body = request.body as Record<string, unknown>;
-    const origin = new URL(String(body?.origin ?? ""));
+    const address = String(body?.origin ?? "");
+    if (!URL.canParse(address))
+      throw new EnvironmentError("policy_denied", "GitHub callback needs an origin URL");
+    const origin = new URL(address);
     const local = ["localhost", "127.0.0.1", "[::1]"].includes(origin.hostname);
     if (
       (origin.protocol !== "https:" && !(origin.protocol === "http:" && local)) ||
@@ -23,12 +27,16 @@ export function createGitHubAuthIntegration(
       origin.search ||
       origin.hash
     )
-      throw new Error("GitHub callback needs HTTPS or local loopback origin");
+      throw new EnvironmentError(
+        "policy_denied",
+        "GitHub callback needs HTTPS or local loopback origin",
+      );
     const name = String(body?.name ?? "Overlord").trim();
     if (!name || name.length > 50 || /https?:\/\//i.test(name))
-      throw new Error("Invalid GitHub App name");
+      throw new EnvironmentError("policy_denied", "Invalid GitHub App name");
     const owner = String(body?.owner ?? "").trim();
-    if (owner && !/^[A-Za-z0-9-]+$/.test(owner)) throw new Error("Invalid GitHub organization");
+    if (owner && !/^[A-Za-z0-9-]+$/.test(owner))
+      throw new EnvironmentError("policy_denied", "Invalid GitHub organization");
     for (const [state, created] of states)
       if (Date.now() - created > 10 * 60_000) states.delete(state);
     const state = randomBytes(24).toString("hex");
@@ -60,7 +68,8 @@ export function createGitHubAuthIntegration(
     const state = String(request.params.state);
     const created = states.get(state);
     states.delete(state);
-    if (!created || Date.now() - created > 10 * 60_000) throw new Error("Invalid GitHub App state");
+    if (!created || Date.now() - created > 10 * 60_000)
+      throw new EnvironmentError("policy_denied", "Invalid GitHub App state");
     const code = String(request.query.code ?? "");
     await auth.configureFromManifest(code);
     response
@@ -77,7 +86,7 @@ export function createGitHubAuthIntegration(
   protectedRouter.post("/github/app/config", async (request, response) => {
     const body = request.body as Record<string, unknown>;
     if (typeof body?.appId !== "string" || typeof body?.privateKey !== "string")
-      throw new Error("GitHub App ID and private key required");
+      throw new EnvironmentError("policy_denied", "GitHub App ID and private key required");
     const app = await auth.configure({ appId: body.appId, privateKey: body.privateKey });
     response.json({ configured: true, slug: app.slug });
   });
