@@ -63,8 +63,17 @@ export interface SchedulerPolicies {
 /** What the scheduler needs to run the Tasks of a plan. */
 export interface TaskExecution {
   plans: TaskPlanStore;
-  /** The prompt of one Task (rules excluded: they travel as the instructions). */
-  context(work: Work, task: Task, plan: TaskPlan, worktrees: readonly TaskWorktree[]): string;
+  /**
+   * The prompt of one Task (rules excluded: they travel as the instructions). `request` is the Work's inputs up to
+   * the execution's watermark, already windowed to the context limit.
+   */
+  context(
+    work: Work,
+    task: Task,
+    plan: TaskPlan,
+    worktrees: readonly TaskWorktree[],
+    request: string,
+  ): string;
   /** False while the plan may not run yet (for example, it awaits approval); absent means it may. */
   mayStart?(work: Work, plan: TaskPlan): boolean;
   /** Tasks of this Work that may run at once; absent means the execution config's limit applies. */

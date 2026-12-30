@@ -18,8 +18,9 @@ stay small and the line between what is trusted and what is learned must stay sh
    - **Work context**: everything belonging to this Work (requirements, plan, Tasks, outcomes, Linear
      data). It lives in the Work's state and never becomes memory.
 2. **Minimal context per Task.** A Task receives the rules, its own goal, its linked requirements,
-   summaries of the outcomes of the Tasks it depends on and the relevant notes. Anything else is read on
-   demand through a tool. This keeps prompts small with agents in parallel.
+   summaries of the outcomes of the Tasks it depends on, the relevant notes and the Work's inputs (the
+   original request and what the owner added later, windowed as in point 5; no results of other runs).
+   Anything else is read on demand through a tool. This keeps prompts small with agents in parallel.
 3. **Memory scope.** Per repository plus one global set. There is no per-Work or per-Task memory: that is
    the Work context. An agent can only propose a note; notes become visible to future Works.
 4. **Curation without ceremony.** A console page to view and delete notes; an optional expiry or an

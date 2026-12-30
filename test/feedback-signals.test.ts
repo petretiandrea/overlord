@@ -47,7 +47,6 @@ async function setup(options: { mode?: AutonomyMode; files?: string[]; cap?: num
     const tasks = createTaskExecution({
       plans,
       requirements: () => [],
-      goal: () => "Fix it",
       workspace: () => null,
       checkouts: {} as never,
       // The default: a plan waits for the owner. A signal must not.

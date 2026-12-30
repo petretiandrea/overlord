@@ -1090,6 +1090,48 @@ test("a Task is integrated while its execution still holds its environment", asy
   }
 });
 
+test("a Task agent gets the whole request and the later inputs, windowed when over the limit", async () => {
+  const requests: string[] = [];
+  const f: ReturnType<typeof withPlan> = withPlan([task("a", "ready")], { contextMaxChars: 4000 });
+  f.add("LONG " + "x".repeat(5000) + " END");
+  f.add("Owner answer: use Postgres");
+  const scheduler = new ExecutionScheduler({
+    stores: memoryStores(f.repository),
+    resources: f.resources,
+    runtimes: new Map([["runtime-x", f.runtime]]),
+    publishers: new Map(),
+    instructions: {
+      async load() {
+        return "Trusted instructions";
+      },
+    },
+    newId: randomUUID,
+    config: f.executionConfig,
+    clock: f.clock,
+    loginLeases: [],
+    tasks: {
+      plans: f.plan.store,
+      context: (_work, _entry, _plan, _worktrees, request) => {
+        requests.push(request);
+        return "TASK";
+      },
+    },
+  });
+  try {
+    await scheduler.tick();
+    await scheduler.drain();
+    assert.equal(requests.length, 1);
+    assert.match(requests[0], /untrusted input/);
+    assert.match(requests[0], /INPUT 3\nOwner answer: use Postgres/);
+    assert.match(requests[0], /over the context limit of 4000 characters/);
+    assert.match(taskExecutions(f)[0].decision!, /history: shortened INPUT 2/);
+  } finally {
+    await scheduler.close();
+    await f.scheduler.close();
+    await f.resources.close();
+  }
+});
+
 test("a Task agent is prepared in its environment and its prompt carries the worktrees", async () => {
   const prepared: Array<{ executionId: string; active: boolean }> = [];
   const contexts: string[] = [];
