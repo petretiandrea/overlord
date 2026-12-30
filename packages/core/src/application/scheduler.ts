@@ -20,7 +20,7 @@ import type { OrchestrationConfig } from "../domain/orchestration.js";
 import type { Work } from "../domain/orchestration.js";
 import type { ExternalAction } from "../domain/execution.js";
 import type { ExternalActionPublisher } from "./execution-ports.js";
-import { OutboxDelivery, type PlatformAction } from "./outbox.js";
+import { OutboxDelivery, type ConversationUpdate } from "./outbox.js";
 import type { PageRequest } from "./persistence.js";
 import { claimExecution } from "./work-state.js";
 
@@ -30,6 +30,7 @@ import { LoginGate } from "./scheduler-logins.js";
 import { TaskCoordinator } from "./scheduler-tasks.js";
 import { WorkLifecycle } from "./scheduler-works.js";
 import { ExecutionRunner } from "./scheduler-run.js";
+import { ExecutionOutcomes } from "./execution-outcome.js";
 
 export * from "./scheduler-ports.js";
 
@@ -91,7 +92,21 @@ export class ExecutionScheduler extends SchedulerPart {
       launch: (job) => this.launch(job),
     });
     this.logins = new LoginGate(this.context, this.loginLeases);
-    this.taskRuns = new TaskCoordinator(this.context, this.logins);
+    const outcomes = new ExecutionOutcomes({
+      stores: this.stores,
+      plans: options.tasks?.plans,
+      retry: this.policies.retry,
+      config: configuration,
+      clock: this.clock,
+      newId: this.newId,
+      workspace: (workId) => this.resources.workspace(workId),
+      delivery: this.outboxDelivery,
+      failures,
+      unsettled: () => {
+        this.lastError = "Task status update requires reconciliation";
+      },
+    });
+    this.taskRuns = new TaskCoordinator(this.context, this.logins, outcomes);
     this.works = new WorkLifecycle(this.context);
     this.runner = new ExecutionRunner(this.context, {
       runtimes: options.runtimes,
@@ -100,6 +115,7 @@ export class ExecutionScheduler extends SchedulerPart {
       outboxDelivery: this.outboxDelivery,
       logins: this.logins,
       taskRuns: this.taskRuns,
+      outcomes,
     });
   }
 
@@ -159,14 +175,14 @@ export class ExecutionScheduler extends SchedulerPart {
     return this.stores.executions.listExecutions(workId);
   }
 
-  /** Durable delivery of a platform action, claimed by the next tick. */
-  queueAction(action: PlatformAction): void {
-    this.outboxDelivery.queue(action);
+  /** Durable delivery to a Work's conversation, claimed by the next tick. */
+  queueToConversation(workId: string, update: ConversationUpdate): void {
+    this.outboxDelivery.queueToConversation(workId, update);
   }
 
-  /** A short-lived update: same authorisation, one attempt, no record. */
-  notify(action: PlatformAction, expiresInMs: number): Promise<void> {
-    return this.outboxDelivery.notify(action, expiresInMs);
+  /** A short-lived update there: same authorisation, one attempt, no record. */
+  tellConversation(workId: string, update: ConversationUpdate, expiresInMs: number): Promise<void> {
+    return this.outboxDelivery.tellConversation(workId, update, expiresInMs);
   }
 
   outbox(workId: string) {

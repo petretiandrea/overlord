@@ -32,17 +32,9 @@ export function startSupervision(options: {
         approvals.saveReminderState(workId, "plan", revision, state),
     },
     remind: (entry, body, key) =>
-      scheduler.queueAction({
-        integrationId: entry.integrationId,
-        workId: entry.id,
-        executionId: stores.executions.listExecutions(entry.id).at(-1)?.id ?? "",
+      scheduler.queueToConversation(entry.id, {
         kind: "resource.comment",
-        target: {
-          provider: entry.resource.provider,
-          type: entry.resource.type,
-          id: entry.resource.id,
-        },
-        idempotencyKey: key,
+        key,
         attributes: { body },
       }),
   });
@@ -65,7 +57,7 @@ export function startSupervision(options: {
     awaiting: (entry) => awaitingSteps(planView, entry),
     executions: (workId) => stores.executions.listExecutions(workId),
     supports: (integrationId) => publishers.get(integrationId)?.supports("session.plan") ?? false,
-    send: (action, expiresInMs) => scheduler.notify(action, expiresInMs),
+    send: (workId, update, expiresInMs) => scheduler.tellConversation(workId, update, expiresInMs),
     enabled: (work) => providers.mayWriteBack(providerHost, work),
   });
   const statusTimer = setInterval(() => void statusSync.tick().catch(() => {}), 15 * 1000);

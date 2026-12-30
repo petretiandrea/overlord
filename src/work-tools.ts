@@ -6,6 +6,7 @@ import {
   type ExecutionScheduler,
 } from "@overlord/core/application";
 import {
+  ownResource,
   ExecutionFailure,
   PlanError,
   RequirementError,
@@ -396,13 +397,8 @@ export class WorkTools {
       this.scheduler().performAction(
         executionId,
         {
+          ...ownResource(work),
           kind,
-          integrationId: work.integrationId,
-          target: {
-            provider: work.resource.provider,
-            type: work.resource.type,
-            id: work.resource.id,
-          },
           attributes,
           idempotencyKey: executionId + ":" + key,
         },
