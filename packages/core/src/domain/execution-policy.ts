@@ -39,6 +39,8 @@ export interface ExecutionSession extends Session {
   handleEnvironmentId: string | null;
   instructionsSnapshot: string | null;
   batchPendingOnRetry?: boolean;
+  /** The plan finished and no turn of the Work has yet succeeded in publishing its result. */
+  publishPending?: boolean;
 }
 export interface ExecutionUsage {
   inputTokens: number;
@@ -107,6 +109,8 @@ export interface ScheduledExecution extends Execution {
   cancelRequested: boolean;
   continuity: "resume" | "rehydrate" | null;
   decision: string | null;
+  /** This turn was told to publish the result of the finished plan. */
+  publishes?: boolean;
 }
 export interface OutboxRecord {
   action: ExternalAction;

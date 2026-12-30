@@ -150,6 +150,15 @@ export function blockedByFailure(plan: TaskPlan): boolean {
 }
 
 /**
+ * Every planned Task is over, so their merged commits are due for publication. Signal Tasks do not count: they push
+ * the pull request's branch themselves.
+ */
+export function planFinished(plan: TaskPlan): boolean {
+  const planned = plan.tasks.filter((task) => !task.signal);
+  return planned.length > 0 && planned.every((task) => SATISFIED.has(task.status));
+}
+
+/**
  * Applies the operations atomically: either all apply and the revision increases by one, or the plan is
  * unchanged and a `PlanError` is thrown. `expectedRevision` is compare-and-set.
  */

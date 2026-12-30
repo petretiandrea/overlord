@@ -30,6 +30,10 @@ ends up in the pull request, and verification must judge that combined result.
 7. **Multiple repositories.** Integration and PR are per checkout. A Task touching several repositories
    is `done` only when integrated in all of them.
 8. **`publishedHead`** is tracked per checkout on the Work's branch, as today.
+9. **A finished plan is published by one turn of the Work.** Tasks never push. When the last planned Task
+   succeeds, Overlord queues a turn that checks the combined result, pushes and opens the PR with the usual
+   tools and gates. It stays due until such a turn succeeds, so a retry of the Work asks again. Signal Tasks
+   (ADR 0021) push by themselves and do not ask for one.
 
 ## Consequences
 

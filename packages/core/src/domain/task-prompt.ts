@@ -31,6 +31,25 @@ export interface TaskWorktree {
 const clip = (text: string, max: number) =>
   text.length > max ? text.slice(0, max - 1) + "…" : text;
 
+/** What the turn of the Work that follows a finished plan is told: Tasks never push, so that turn publishes. */
+export function buildPublishPrompt(plan: TaskPlan): string {
+  return (
+    "## Publish the result of the plan\n" +
+    "From Overlord: every Task of the plan is finished and their commits are merged into the Work's branch of each " +
+    "checkout. Tasks do not push, so publishing is yours. Check the combined result and fix what does not hold " +
+    "together, then push the branch and open or update the pull request of each repository with new commits, unless " +
+    "the request asks for something else. Report what you published with its links, or why there was nothing to " +
+    "publish.\n" +
+    "Task results, as their agents reported them:\n" +
+    plan.tasks
+      .map(
+        (task) =>
+          `- ${task.title} (${task.status}): ${clip(task.outcome?.trim() || "no summary recorded", 600)}`,
+      )
+      .join("\n")
+  );
+}
+
 /** The prompt of one Task as sections joined by blank lines. */
 export function buildTaskPrompt(input: TaskPromptInput): string {
   const { task, plan } = input;
