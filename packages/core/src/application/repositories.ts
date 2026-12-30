@@ -1,3 +1,4 @@
+import { activeExecution } from "./active-execution.js";
 import type { EnvironmentService } from "./environments.js";
 import type { ExecutionRepository, WorkRepository } from "./persistence.js";
 import type { RepositorySource, RepositoryCheckout } from "../domain/execution.js";
@@ -49,6 +50,7 @@ export class WorkRepositories {
     private readonly hash: (value: string) => string,
     /** Why the Work may not attach a repository, or null. */
     private readonly refused?: (work: Work, fullName: string) => string | null,
+    private readonly clock: () => number = Date.now,
   ) {}
   async available(query = "") {
     const rows = await this.access.list();
@@ -58,19 +60,10 @@ export class WorkRepositories {
     return this.resources.workspace(workId)?.repositories ?? [];
   }
   private work(executionId: string) {
-    const execution = this.stores.executions.getExecution(executionId);
-    const work = execution && this.stores.works.getWork(execution.workId);
-    if (
-      !execution ||
-      execution.status !== "running" ||
-      execution.cancelRequested ||
-      !execution.lease ||
-      Date.parse(execution.lease.expiresAt) <= Date.now() ||
-      !work ||
-      work.status !== "in_progress"
-    )
+    const active = activeExecution(this.stores, executionId, this.clock);
+    if (!active)
       throw new EnvironmentError("policy_denied", "Active uncanceled execution required");
-    return work;
+    return active.work;
   }
   async checkout(
     executionId: string,

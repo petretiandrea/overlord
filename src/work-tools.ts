@@ -1,6 +1,10 @@
 import { createHash } from "node:crypto";
 import type { ExecutionRepository, UnitOfWork, WorkRepository } from "@overlord/core/application";
-import type { EnvironmentService, ExecutionScheduler } from "@overlord/core/application";
+import {
+  activeExecution,
+  type EnvironmentService,
+  type ExecutionScheduler,
+} from "@overlord/core/application";
 import {
   ExecutionFailure,
   PlanError,
@@ -160,6 +164,7 @@ export interface WorkToolsOptions {
   agentProblem?: (operations: PlanOperation[], work: Work) => string | null;
   /** Why the `pr` step may not run for this Work now (ADR 0016), or null. */
   prBlocked?: (work: Work, repository?: string) => string | null;
+  clock?: () => number;
 }
 
 /** Context comes from execution grant, never an issue ID or provider token supplied by model. */
@@ -176,6 +181,7 @@ export class WorkTools {
   private readonly requirements?: WorkToolsOptions["requirements"];
   private readonly agentProblem?: WorkToolsOptions["agentProblem"];
   private readonly prBlocked?: WorkToolsOptions["prBlocked"];
+  private readonly clock?: WorkToolsOptions["clock"];
   constructor(options: WorkToolsOptions) {
     this.stores = options.stores;
     this.resources = options.resources;
@@ -189,6 +195,7 @@ export class WorkTools {
     this.requirements = options.requirements;
     this.agentProblem = options.agentProblem;
     this.prBlocked = options.prBlocked;
+    this.clock = options.clock;
   }
   private offered(): OfferedTool[] {
     const always = (tool: ExecutionTool): OfferedTool => ({ tool });
@@ -221,18 +228,9 @@ export class WorkTools {
     return this.offered().map(({ tool, when }) => ({ ...tool, ...(when && { when }) }));
   }
   private work(id: string) {
-    const execution = this.stores.executions.getExecution(id);
-    const work = execution && this.stores.works.getWork(execution.workId);
-    if (
-      !work ||
-      work.status !== "in_progress" ||
-      execution?.status !== "running" ||
-      execution.cancelRequested ||
-      !execution.lease ||
-      Date.parse(execution.lease.expiresAt) <= Date.now()
-    )
-      throw new ExecutionFailure("policy_denied", "Active execution required");
-    return work;
+    const active = activeExecution(this.stores, id, this.clock);
+    if (!active) throw new ExecutionFailure("policy_denied", "Active execution required");
+    return active.work;
   }
   async call(
     executionId: string,

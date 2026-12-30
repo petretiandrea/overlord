@@ -1,4 +1,5 @@
 import type { Tracer } from "./trace.js";
+import { activeExecution, isStillRunning } from "./active-execution.js";
 import { transitionWork } from "../domain/works.js";
 import {
   ExecutionFailure,
@@ -103,18 +104,17 @@ export class OutboxDelivery {
     signal.throwIfAborted();
     const owner = this.newId();
     const record = this.stores.uow.transaction(() => {
-      const execution = this.stores.executions.getExecution(executionId);
-      if (
-        !execution ||
-        execution.status !== "running" ||
-        execution.cancelRequested ||
-        !execution.lease ||
-        Date.parse(execution.lease.expiresAt) <= this.clock()
-      )
-        throw new ExecutionFailure("policy_denied", "Active execution required for tools");
-      const work = this.stores.works.getWork(execution.workId);
-      if (!work || work.status !== "in_progress")
-        throw new ExecutionFailure("policy_denied", "Active Work required for tools");
+      const active = activeExecution(this.stores, executionId, this.clock);
+      if (!active) {
+        const execution = this.stores.executions.getExecution(executionId);
+        throw new ExecutionFailure(
+          "policy_denied",
+          execution && isStillRunning(execution, this.clock)
+            ? "Active Work required for tools"
+            : "Active execution required for tools",
+        );
+      }
+      const { work } = active;
       const action: ExternalAction = {
         ...structuredClone(request),
         id: this.newId(),
