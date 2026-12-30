@@ -29,8 +29,6 @@ export const taskKey = (taskId: string) =>
 export function createTaskExecution(options: {
   plans: TaskPlanStore;
   requirements: (workId: string) => readonly Requirement[];
-  /** What was asked of the Work, one line. */
-  goal: (workId: string) => string;
   workspace: (workId: string) => WorkspaceInstance | null;
   checkouts: CheckoutOperations;
   /** How the `plan` step is run for this Work (ADR 0016). */
@@ -78,14 +76,14 @@ export function createTaskExecution(options: {
     maxParallel: options.parallelism,
     budget: options.budget,
     agent: options.agent,
-    context: (work, task, plan, worktrees) =>
+    context: (work, task, plan, worktrees, request) =>
       buildTaskPrompt({
         rules: "",
         task,
         plan,
         requirements: options.requirements(work.id),
         notes: [],
-        goal: options.goal(work.id),
+        request,
         approvalNote: task.signal ? undefined : options.planDecision(work.id, plan.revision)?.note,
         worktrees,
       }),

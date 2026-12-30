@@ -85,7 +85,10 @@ export class ExecutionRunner extends SchedulerPart {
     this.stores.sessions.saveTaskSession(session, execution.taskId);
   }
 
-  /** A Task's context is its own prompt; any other execution gets the Work's input history. */
+  /**
+   * Any execution gets the Work's input history. A Task gets it inside its own prompt: the inputs only, whole even
+   * on a resumed session, without the results of other runs.
+   */
   private contextOf(
     work: Work,
     execution: ScheduledExecution,
@@ -97,7 +100,20 @@ export class ExecutionRunner extends SchedulerPart {
     if (execution.taskId && this.tasks && plans) {
       const plan = plans.getPlan(work.id);
       const task = plan.tasks.find((candidate) => candidate.id === execution.taskId);
-      if (task) return { text: this.tasks.context(work, task, plan, worktrees), omitted: null };
+      if (task) {
+        const request = this.policies.context.build(
+          this.stores.works.listInputs(work.id),
+          [],
+          execution.inputWatermark,
+          this.config.contextMaxChars,
+          false,
+          0,
+        );
+        return {
+          text: this.tasks.context(work, task, plan, worktrees, request.text),
+          omitted: request.omitted,
+        };
+      }
     }
     return this.policies.context.build(
       this.stores.works.listInputs(work.id),

@@ -63,7 +63,6 @@ export function schedulerOptions(options: {
     tasks: createTaskExecution({
       plans,
       requirements: (workId) => requirements.list(workId),
-      goal: (workId) => stores.works.listInputs(workId)[0]?.input ?? "",
       workspace: (workId) => resources.workspace(workId),
       checkouts,
       // The Profile's current version, so a step's mode and the parallelism change on a running Work.

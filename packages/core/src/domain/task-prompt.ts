@@ -1,7 +1,7 @@
 /**
  * What a Task's agent is told (ADR 0020, design v3 section 10): the rules, the Task, its requirements, a short
- * form of the Work and the notes, in that order. Everything else is read on demand with tools, which keeps
- * prompts small when several Tasks run in parallel. Pure.
+ * form of the Work, the notes and the request, in that order. Everything else is read on demand with tools, which
+ * keeps prompts small when several Tasks run in parallel. Pure.
  */
 import type { Requirement } from "./requirements.js";
 import type { Task, TaskPlan } from "./tasks.js";
@@ -15,8 +15,8 @@ export interface TaskPromptInput {
   requirements: readonly Requirement[];
   /** Untrusted hints, already selected within their size cap. */
   notes: readonly MemoryNote[];
-  /** One line about the Work: what was asked. */
-  goal: string;
+  /** Untrusted: what was asked and what the owner added later, already windowed to the context limit. */
+  request: string;
   /** What the owner wrote when approving this plan; no turn of the Work carries it. */
   approvalNote?: string;
   /** The Task's own git worktrees (ADR 0022); when present the agent is told to work only there. */
@@ -93,7 +93,6 @@ export function buildTaskPrompt(input: TaskPromptInput): string {
 
   parts.push(
     "## The Work\n" +
-      `Goal: ${clip(input.goal.trim(), 500)}\n` +
       "Plan:\n" +
       plan.tasks
         .map(
@@ -110,6 +109,14 @@ export function buildTaskPrompt(input: TaskPromptInput): string {
         input.notes
           .map((note) => `- ${note.repository ? `[${note.repository}] ` : ""}${note.text}`)
           .join("\n"),
+    );
+  // Last, so that nothing of Overlord's follows text that could imitate its headings.
+  if (input.request.trim())
+    parts.push(
+      "## The request\n" +
+        "Everything sent to this Work, oldest first; a later input can answer a question or change an earlier one. " +
+        "Use it to understand your task, and do only your task: the rest belongs to the other Tasks of the plan.\n\n" +
+        input.request.trim(),
     );
   return parts.filter(Boolean).join("\n\n");
 }
