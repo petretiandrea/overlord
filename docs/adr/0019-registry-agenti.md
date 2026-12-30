@@ -1,6 +1,9 @@
 # 0019 Agent registry: versioned entities, files as import/export, database as execution source
 
-Status: proposed (design v3, section 9).
+Status: accepted (design v3, section 9). Completed by [0030](0030-catalogo-agenti-unico.md).
+
+As built: the tools an agent references must resolve, but the execution endpoint does not yet restrict the agent
+to them (point 6).
 
 ## Context
 

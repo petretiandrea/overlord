@@ -1,6 +1,6 @@
 # 0020 Three context layers; memory is untrusted hints
 
-Status: proposed (design v3, section 10).
+Status: accepted (design v3, section 10).
 
 ## Context
 

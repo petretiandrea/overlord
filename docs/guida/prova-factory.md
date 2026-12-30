@@ -4,7 +4,7 @@ A checklist for the first real runs of the design v3 work (Tasks, autonomy per s
 feedback). Everything below was built and tested with fake runtimes and backends only: nothing has run with a real
 Codex or Claude login, real Linear or GitHub, Compose or kind. This is the first time it does.
 
-Do it after the stacked PRs are merged and released, and the chart is updated in the infrastructure repository.
+Run it on a released version, with the chart updated in the infrastructure repository.
 
 ## Before the first Work
 
@@ -12,11 +12,11 @@ Do it after the stacked PRs are merged and released, and the chart is updated in
    `bindings`, `execution.requirePlanApproval`, `execution.requireVerification`, `execution.playbooks`.
    Remove them first. (Playbooks become registry skills with a `match`; verification becomes the Profile's
    `requireVerification`.)
-2. **A Profile** (Rules page): coordinator agent, allowed agents, default environment, autonomy per step. For the
+2. **A Profile** (a "Team", under Teams): coordinator agent, allowed agents, default environment, autonomy per step. For the
    first run keep the defaults (`plan: approve`, everything else `auto`) and add your Linear user id under
    approvers. Set `maxParallelTasks` to 2 and, to see reminders quickly, `reminderAfterMs` to a few minutes.
 3. **An intake rule** that sends a test source (a Linear project or label, or just the console) to that Profile.
-4. **Registry** (Registry page): import at least the agents the Profile allows; activate them. Import one skill with a
+4. **Registry** (Agents page): import at least the agents the Profile allows; activate them. Import one skill with a
    `match` to see a playbook appear.
 5. **Logins and the repository**: Codex or Claude login done, GitHub App installed on a scratch repository.
 
@@ -26,7 +26,7 @@ Do it after the stacked PRs are merged and released, and the chart is updated in
    - the agent proposes requirements; with `requirements: auto` nothing waits;
    - it writes a plan; the Tasks panel shows it and **waits for your approval** (`plan: approve`);
    - after Approve, the Task runs in its own environment and worktree, the PR is opened.
-   Check `GET /work/:id/plan` and `GET /work/:id/decisions` match what the page shows.
+     Check `GET /work/:id/plan` and `GET /work/:id/decisions` match what the page shows.
 2. **Requirements gate.** Set `requirements: approve` on the Profile, start another Work. The set waits: edit one,
    waive one, approve. Editing a requirement after approval should ask again and flag its Tasks "maybe stale".
 3. **Two independent Tasks.** Ask for two changes in different files. With `maxParallelTasks: 2` both should run at

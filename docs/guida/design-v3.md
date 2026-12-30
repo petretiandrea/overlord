@@ -1,10 +1,9 @@
-# Design v3: the AI software factory (draft)
+# Design v3: the AI software factory
 
-Delta over [design-v2](design-v2.md). v2 stays the description of what is implemented; this document
-describes the target. Status: **draft**: every section is specified at design level; implementation details are settled in the tasks T20 to T27 of the roadmap. Each section lists the decisions already taken (from the
-Linear wayfinder map "target architecture spec for the AI software factory") and what the full text must
-still specify. Sections are written one at a time; a section is done when an agent could implement it
-without making a design decision.
+Design record of the change from a single-turn engine to requirements, Tasks, autonomy, a registry and feedback.
+It is implemented (roadmap tasks T20 to T27). For current behaviour read the
+[implemented design](design-v2.md) and the [ADRs](../adr/README.md), which win where this text differs. Wording
+such as "today", "v2" or "replace" refers to the engine before this change.
 
 Vocabulary: [GLOSSARY](../../GLOSSARY.md). No migration or compatibility layer with the v2 engine.
 
@@ -24,7 +23,7 @@ Vocabulary: [GLOSSARY](../../GLOSSARY.md). No migration or compatibility layer w
 | Intake and routing                            | replace in part | Binding becomes Profile plus Intake rule (ADR 0017)                                                |
 | Work model                                    | replace in part | Plan, approval, verification leave the snapshot; Tasks under the Work (ADR 0015)                   |
 | Scheduler                                     | replace in part | `serial_per_work` removed; limits per Task (section 7)                                             |
-| Workspaces and environment lease              | extend          | Lease and allocation keyed by Task; Task = git worktree of the Work checkout (ADR 0022)                                             |
+| Workspaces and environment lease              | extend          | Lease and allocation keyed by Task; Task = git worktree of the Work checkout (ADR 0022)            |
 | Persistence                                   | extend          | New tables, transactions, no snapshot overwrite                                                    |
 | Agent tools                                   | extend          | `edit_plan`, requirement tools, approval; existing tools resolve the Task from the execution token |
 | Context and memory                            | extend          | Per-Task assembly (ADR 0020)                                                                       |
@@ -374,7 +373,7 @@ status run in one transaction. There is no migration from v2 data.
 - **Registry**: agents, skills and tools with versions, state changes, import and export.
 - **Memory**: notes per repository and global, with expiry and delete.
 
-## ADRs (0015 to 0021, proposed)
+## ADRs (0015 to 0021, accepted)
 
 | ADR  | Decision                                                                                                                                           |
 | ---- | -------------------------------------------------------------------------------------------------------------------------------------------------- |

@@ -2,27 +2,28 @@
 
 ```mermaid
 flowchart LR
-  M[Manual API] --> I[IngestEvent]
-  L[Linear webhook] --> I
-  I --> B[Binding and Work]
-  B --> DB[(SQLite)]
-  DB --> S[Single ExecutionScheduler]
-  S --> W[WorkspaceManager]
-  S --> E[ExecutionBackend Docker or SSH]
-  S --> R[CodexRuntime]
-  S --> O[Linear and GitHub outbox]
+  M[Manual start: console and API] --> I[IngestEvent]
+  L[Linear, GitHub, Slack, webhooks, schedules] --> R[Intake rule and Profile] --> I
+  I --> W[Work]
+  W --> DB[(SQLite)]
+  DB --> S[ExecutionScheduler]
+  S --> F[WorkspaceManager]
+  S --> E[ExecutionBackend: Docker, SSH, Kubernetes]
+  S --> A[AgentRuntime: Codex, Claude Code]
+  S --> O[Outbox: replies and pull requests]
 ```
 
 Hexagonal core: pure domain, use cases and ports in packages/core. Adapters persist to SQLite,
-normalize Linear, prepare Git/empty folders, manage Docker/SSH and invoke Codex.
+normalize sources, prepare Git and empty folders, run compute and invoke the agent runtimes
+(see [package boundaries](../package-boundaries.md)).
 
-An Agent defines identity, instructions and model. A Binding links entry point, event, agent,
-file source, environment and policy. A Work keeps an initial snapshot and a stable external resource.
-A Session keeps continuity; an Execution is a single attempt.
-Workspace files are durable; compute can be terminated and recreated.
+An **Agent** is a versioned registry entry: engine, instructions, skills and tools. An **Intake rule** says when
+an event starts a Work; a **Profile** (Team) says how it runs. A **Work** is the stable unit tied to one external
+resource and pins its route. It may hold a plan of **Tasks**, each with its own session and git worktree. An
+**Execution** is a single attempt. Workspace files are durable; compute can be terminated and recreated.
 
-A single scheduler handles both manual and Linear requests.
-No repository is inferred from the content: a manual choice or a configured rule is required.
-Duplicate events do not produce duplicate inputs. Leases and SQLite constraints prevent concurrent executions in the same Work.
+One scheduler handles every source. No repository is inferred from the content: it is named in the request,
+hinted by the Intake rule or found by the agent in the GitHub catalog. Duplicate events do not produce duplicate
+inputs. Leases and SQLite constraints prevent concurrent executions of the same Work input or Task.
 
-[Details, migration and API](design-v2.md).
+[Details and API](design-v2.md).

@@ -1,6 +1,6 @@
 # 0017 Profile and Intake rule replace the Binding
 
-Status: proposed (design v3, section 4).
+Status: accepted (design v3, section 4). The console calls a Profile a "Team".
 
 ## Context
 

@@ -65,25 +65,25 @@ Open `http://127.0.0.1:3000/` and enter the token, then continue with [Getting s
 The default values and their comments are in `charts/overlord/values.yaml`. The ones you usually
 change:
 
-| Value                                                                                      | Default                                                              | Purpose                                                                                                      |
-| ------------------------------------------------------------------------------------------ | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `maxConcurrent`                                                                            | `2`                                                                  | Parallel Works (1–32), see [Sizing](#sizing-maxconcurrent)                                                   |
-| `agents.namespace.create` / `.name`                                                        | `true` / `<release>-agents`                                          | Creates the agents namespace or uses an existing one (the Pod Security labels are then yours)                |
-| `agents.resources.cpus` / `.memory`                                                        | `"2"` / `4Gi`                                                        | Resources of an agent Pod (requests = limits); `blueprint.cpus`/`memory` override them                       |
-| `agents.resources.tmpSizeLimit`, `.cacheSizeLimit`, `.logMargin`                           | `1Gi`, `4Gi`, `512Mi`                                                | Pod ephemeral storage: `/tmp` + `/cache` + log margin                                                        |
-| `agents.workspace.storageClass`                                                            | `""` (cluster default)                                               | StorageClass of the Work PVCs                                                                                |
-| `agents.workspace.size`                                                                    | `10Gi`                                                               | Size of each Work's PVC (the same for all)                                                                   |
-| `agents.workspace.accessMode`                                                              | `ReadWriteOnce`                                                      | Also accepts `ReadWriteOncePod` (not verified, see [Compatibility](#compatibility))                          |
-| `agents.workspace.fsGroup`                                                                 | `1000`                                                               | Group owning the volume; empty lets the platform decide                                                      |
-| `agents.readyTimeoutSeconds`                                                               | `300`                                                                | How long a Pod can stay unschedulable during `provision`                                                     |
-| `agents.imagePullSecrets`                                                                  | `[]`                                                                 | Secrets (in the agents namespace) to pull the agent images                                                   |
-| `agents.image.repository` / `.tag`                                                         | `ghcr.io/petretiandrea/overlord-agent` / `""`                        | Image of the seed environment; empty tag = chart `appVersion`                                                |
-| `agents.quota.enabled` and `.cpu`, `.memory`, `.pods`, `.persistentvolumeclaims`, `.storage` | `false`                                                            | Optional ResourceQuota of the agents namespace                                                               |
-| `controller.persistence.storageClass`, `.storageSize`, `.existingClaim`                    | `null`, `10Gi`, `""`                                                 | Controller PVC (database and Work state); `existingClaim` must be accompanied by `name` with the same name  |
-| `controller.deployment.image.repository` / `.tag` / `.pullPolicy`                          | `ghcr.io/petretiandrea/overlord`, chart version, `IfNotPresent`      | Controller image                                                                                             |
-| `orchestration.network`                                                                    | `""` (= `egress`)                                                    | Network of the seed environment: `egress` or `isolated` (requires `networkPolicy.enabled`, otherwise the render fails) |
-| `orchestration.config`                                                                     | `{}`                                                                 | Deep merge onto the `orchestration.json` seed (maps merged, lists and scalars replaced)                      |
-| `executionPort`                                                                            | `8081`                                                               | Port of the execution listener, reached only by agents                                                       |
+| Value                                                                                        | Default                                                         | Purpose                                                                                                                |
+| -------------------------------------------------------------------------------------------- | --------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `maxConcurrent`                                                                              | `2`                                                             | Parallel Works (1–32), see [Sizing](#sizing-maxconcurrent)                                                             |
+| `agents.namespace.create` / `.name`                                                          | `true` / `<release>-agents`                                     | Creates the agents namespace or uses an existing one (the Pod Security labels are then yours)                          |
+| `agents.resources.cpus` / `.memory`                                                          | `"2"` / `4Gi`                                                   | Resources of an agent Pod (requests = limits); `blueprint.cpus`/`memory` override them                                 |
+| `agents.resources.tmpSizeLimit`, `.cacheSizeLimit`, `.logMargin`                             | `1Gi`, `4Gi`, `512Mi`                                           | Pod ephemeral storage: `/tmp` + `/cache` + log margin                                                                  |
+| `agents.workspace.storageClass`                                                              | `""` (cluster default)                                          | StorageClass of the Work PVCs                                                                                          |
+| `agents.workspace.size`                                                                      | `10Gi`                                                          | Size of each Work's PVC (the same for all)                                                                             |
+| `agents.workspace.accessMode`                                                                | `ReadWriteOnce`                                                 | Also accepts `ReadWriteOncePod` (not verified, see [Compatibility](#compatibility))                                    |
+| `agents.workspace.fsGroup`                                                                   | `1000`                                                          | Group owning the volume; empty lets the platform decide                                                                |
+| `agents.readyTimeoutSeconds`                                                                 | `300`                                                           | How long a Pod can stay unschedulable during `provision`                                                               |
+| `agents.imagePullSecrets`                                                                    | `[]`                                                            | Secrets (in the agents namespace) to pull the agent images                                                             |
+| `agents.image.repository` / `.tag`                                                           | `ghcr.io/petretiandrea/overlord-agent` / `""`                   | Image of the seed environment; empty tag = chart `appVersion`                                                          |
+| `agents.quota.enabled` and `.cpu`, `.memory`, `.pods`, `.persistentvolumeclaims`, `.storage` | `false`                                                         | Optional ResourceQuota of the agents namespace                                                                         |
+| `controller.persistence.storageClass`, `.storageSize`, `.existingClaim`                      | `null`, `10Gi`, `""`                                            | Controller PVC (database and Work state); `existingClaim` must be accompanied by `name` with the same name             |
+| `controller.deployment.image.repository` / `.tag` / `.pullPolicy`                            | `ghcr.io/petretiandrea/overlord`, chart version, `IfNotPresent` | Controller image                                                                                                       |
+| `orchestration.network`                                                                      | `""` (= `egress`)                                               | Network of the seed environment: `egress` or `isolated` (requires `networkPolicy.enabled`, otherwise the render fails) |
+| `orchestration.config`                                                                       | `{}`                                                            | Deep merge onto the `orchestration.json` seed (maps merged, lists and scalars replaced)                                |
+| `executionPort`                                                                              | `8081`                                                          | Port of the execution listener, reached only by agents                                                                 |
 
 `kubernetes.json` (the backend configuration: namespace, ServiceAccount, `pvc`, `resources`,
 `readyTimeoutSeconds`, `networkPolicy.enabled`, `imagePullSecrets`) is a ConfigMap generated by the
@@ -120,14 +120,14 @@ helm install overlord ./charts/overlord --namespace overlord \
 ### Claude
 
 Claude Code uses only an **OAuth token** (no API key: `ANTHROPIC_API_KEY` is not supported).
-On your computer run `claude setup-token` and paste the token in **Connections → Claude Code**
+On your computer run `claude setup-token` and paste the token in **Integrations → Claude Code**
 (or in the Guided setup). Alternatively the controller uses `CLAUDE_CODE_OAUTH_TOKEN` if
 present in its environment, for example as a key of the `existingSecret`; a token saved from the UI takes
 precedence.
 
 ### Codex
 
-Codex uses the ChatGPT login, which is done **from the UI** (Connections → Codex, device-code
+Codex uses the ChatGPT login, which is done **from the UI** (Integrations → Codex, device-code
 login). There is nothing to put in the values. The controller keeps its `auth.json` in the data
 volume and gives a fresh copy to every execution, then picks up the renewed file
 ([ADR 0009](../adr/0009-login-codex-in-lease.md)). Consequences:
@@ -234,7 +234,7 @@ is replaced while it is still draining; the new one waits for the lock on the da
 - **Same release name, same namespace** (tested in CI): `helm install` re-adopts on its own the
   agents namespace, the Secret (same API token) and the PVC (same data).
 - **Same release name, different controller namespace**: Helm refuses with `invalid ownership
-  metadata` on the Namespace `<release>-agents`, which is cluster-scoped and remembers the namespace of the release
+metadata` on the Namespace `<release>-agents`, which is cluster-scoped and remembers the namespace of the release
   that created it. Move the annotation and reinstall (tested in CI):
 
   ```sh
@@ -244,6 +244,7 @@ is replaced while it is still draining; the new one waits for the lock on the da
 
   The Secret and the PVC live in the controller namespace: new ones are created in the new namespace
   (new token, empty data). To keep the old ones, recreate them in the new namespace before the install.
+
 - **Complete removal**: after `helm uninstall` delete by hand what remains (the PVCs of archived
   Works are in the agents namespace and go away with it):
 

@@ -4,33 +4,34 @@ Start the services with [Compose](../compose.md). Open http://127.0.0.1:3000/ an
 
 ## Manual start
 
-In Agents, configure instructions and model. In Works, describe the request and choose:
+On the Board press **New Work**, describe the request and choose:
 
-- Agent: reusable instructions and model.
-- File space: persistent storage, independent of repositories. Configuration is available in Work files.
-- Reference repositories: optional, more than one is allowed. The agent searches the GitHub App catalog and adds checkouts during the Work.
+- Team: how the Work is run (approvals, parallel Tasks, budget). Optional; it preselects agent and environment.
+- Agent: reusable instructions and model, configured under Agents.
 - Environment: image and backend with the necessary tools.
+- Reference repositories: optional, more than one is allowed. The agent searches the GitHub App catalog and adds
+  checkouts during the Work.
+- File space: shown only when more than one is compatible.
 
-Press Start Work. The new Work appears in the same list as Linear requests.
-Repositories and file space are optional; compatible storage is chosen automatically.
-You do not need to choose a delivery type: state in the request whether you want analysis, changes, a PR or updates.
-No future scheduling or recurrence is available.
+Press Start Work. The new Work appears on the same Board as Linear requests.
+You do not need to choose a delivery type: state in the request whether you want analysis, changes, a PR or
+updates. Recurring Works are configured as schedules (see [webhooks and providers](webhook.md)).
 
-Select a Work to see the conversation, plan, verification and confirmed links. The plan is updated by the agent for multi-step tasks;
-verification shows recorded checks with command and result. The absence of verification does not mean it passed.
+Open a Work to see the conversation, requirements, plan, Tasks, verification and confirmed links, and to approve
+what waits for you. The absence of verification does not mean it passed.
 Continue conversation sends a message in the same context. While running, it is queued for the next turn.
 Manage Work allows retrying after an error, closing or interrupting. Reopen Work keeps files and conversation.
 
 ## Linear
 
-Configure the connection in Connections and the event/agent/file/environment link in Linear Rules.
+Connect Linear in Integrations and add an Intake rule in Settings → Triggers ([Triggers](trigger.md)).
 An issue delegated to the bot or a mention in project comments produces a Work in the same engine.
 Multiple sessions of the same issue resume the same Work.
-No rules, or ambiguous rules: no agent starts; the request appears in Linear Rules for correction and reprocessing.
+No rule, or ambiguous rules: no agent starts; the request is listed in Settings → Triggers for reprocessing.
 
 ## Files and environments
 
-Work files shows the Work folders: more Works produce more folders.
+Settings → Repositories → Work Files shows the Work folders: more Works produce more folders.
 Available shows ready files, Archived shows preserved files, All combines both categories.
 Stopping an environment does not delete files. The archive is restored when the Work restarts.
-Definitions and running environments are on the Environments page.
+Definitions and running environments are in Settings → Environments.

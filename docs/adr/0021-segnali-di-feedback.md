@@ -1,6 +1,9 @@
 # 0021 Feedback signals are events; only trusted senders start work
 
-Status: proposed (design v3, section 11). Replaces `PullRequestFollower`.
+Status: accepted (design v3, section 11). Replaces the earlier `PullRequestFollower` behaviour.
+
+As built: the trusted senders are CI and the logins in `feedbackOwners`; with none configured, the repository's
+owners, members and collaborators (point 6).
 
 ## Context
 

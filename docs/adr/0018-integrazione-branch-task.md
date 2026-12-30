@@ -1,6 +1,7 @@
 # 0018 Integration of Task branches: deterministic, one at a time, conflicts never auto-resolved
 
-Status: proposed (design v3, section 8). Builds on [0015](0015-work-task-esecuzioni.md).
+Status: accepted (design v3, section 8). Builds on [0015](0015-work-task-esecuzioni.md); point 2 is clarified by
+[0022](0022-worktree-per-task-nello-stesso-workspace.md).
 
 ## Context
 

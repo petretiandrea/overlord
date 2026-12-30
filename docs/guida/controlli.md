@@ -9,18 +9,14 @@ with network access keeps it until it ends, and with `enabled` off no new execut
 ## Setup and verification
 
 They are defined in the environment blueprint (`setup`, `verify`): see [Environments](ambienti.md).
-What remains here is the publication criterion:
-
-```json
-"execution": { "requireVerification": true }
-```
+The publication criterion, `requireVerification`, belongs to the Team.
 
 - **`run_verification {checkoutId}`**: Overlord runs the `verify` commands and records on the
   Work the result, outcome and commit SHA (`source: "overlord"`), not self-declared by the agent.
   The commands run on a fresh local clone of the checkout's `HEAD`, after the `setup` commands, and the clone is
   then deleted: uncommitted, untracked and ignored files cannot make a commit pass, submodules are not
   initialised unless `setup` does it, and files the checks write do not reach the checkout.
-- **`requireVerification`** (a field of the Work's Profile, set on the Rules page): `create_pull_request` is denied until every command has passed
+- **`requireVerification`** (a field of the Work's Profile, set per Team, under Teams): `create_pull_request` is denied until every command has passed
   on the **latest commit** and the tree is clean.
 - Limitation: native `git push` and `gh pr create` do not go through the gate. To block them you need
   the `publish` step in `approve` mode (denies the tokens) and, above all, branch protection on GitHub.
@@ -28,7 +24,7 @@ What remains here is the publication criterion:
 
 ## Plan approval
 
-Set the `publish` step of the Work's Profile to `approve` (autonomy per step, [ADR 0016](../adr/0016-autonomia-per-passo.md)); the console edits it on the Rules page. `auto` (the default) publishes alone and `off` never publishes.
+Set the `publish` step of the Work's Profile to `approve` (autonomy per step, [ADR 0016](../adr/0016-autonomia-per-passo.md)); the console edits it under Teams. `auto` (the default) publishes alone and `off` never publishes.
 
 With `approve` the agent has no tool to ask: it says that publishing needs your approval and ends the turn. Until
 you decide, managed push, managed PR and the **GitHub token for native `git`/`gh`** are denied. The console shows
@@ -50,7 +46,7 @@ the image does not contain `playwright-mcp`, the execution fails with `unsupport
 
 On the Agents page choose "Claude Code" (models: `sonnet`, `opus`, `haiku`; no effort).
 
-- Credential: paste it in **Connections → Claude Code** (token from `claude setup-token`). It is saved in the controller in a `0600` file, never in the DB/config, and is never returned by the
+- Credential: paste it in **Integrations → Claude Code** (token from `claude setup-token`). It is saved in the controller in a `0600` file, never in the DB/config, and is never returned by the
   API. Alternatively, the `CLAUDE_CODE_OAUTH_TOKEN` variable in the controller's environment (the saved
   credential takes precedence). `ANTHROPIC_API_KEY` is not supported (ADR 0009):
   with only the API key the readiness check says to set the OAuth token.

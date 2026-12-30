@@ -1,6 +1,10 @@
 # 0016 Autonomy per step and one approval event
 
-Status: proposed (design v3, section 3). Extends [0005](0005-controlli-pubblicazione.md).
+Status: accepted (design v3, section 3). Extends [0005](0005-controlli-pubblicazione.md).
+
+As built: `execution` and `merge` are accepted as steps but gate nothing (Overlord never merges); a passed
+verification before a PR is required only when the Profile sets `requireVerification`; approvals from Linear are
+limited to the Profile's `approvers`.
 
 ## Context
 
