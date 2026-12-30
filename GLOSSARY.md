@@ -34,6 +34,10 @@ _Avoid_: tools URL, tools API
 The credential the controller issues to a single execution to use the execution endpoint; valid while the execution is active.
 _Avoid_: Work token, repository tools token
 
+**Active execution**:
+An execution still allowed to act: it is running, nobody has asked to cancel it, its lease has not expired and its Work is in progress.
+_Avoid_: live execution, valid execution
+
 **Isolated network** (`isolated`):
 An environment with no network at all: no internet, no controller, no DNS. No agent can use it, because every agent requests `egress`.
 _Avoid_: controller-only network

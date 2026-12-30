@@ -8,6 +8,7 @@ export * from "./reconcile.js";
 export * from "./agent-context.js";
 export * from "./github-access.js";
 export * from "./login-lease.js";
+export * from "./active-execution.js";
 export * from "./failure-log.js";
 export * from "./tool-detail.js";
 export * from "./persistence.js";

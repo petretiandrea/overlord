@@ -5,7 +5,7 @@ import type {
   WorkRepository,
 } from "@overlord/core/application";
 import express from "express";
-import type { WorkRepositories } from "@overlord/core/application";
+import { activeExecution, type WorkRepositories } from "@overlord/core/application";
 import type { Work } from "@overlord/core/domain";
 import type { WorkTools } from "./work-tools.js";
 import type { EnvironmentChecks } from "./checks.js";
@@ -32,6 +32,7 @@ export interface RepositoryToolsOptions {
   publishBlocked?: (work: Work, repository?: string) => string | null;
   /** True when events on the Work's pull requests come back to it (ADR 0021). */
   feedbackSignals?: (work: Work) => boolean;
+  clock?: () => number;
 }
 
 export function repositoryTools({
@@ -44,6 +45,7 @@ export function repositoryTools({
   checks,
   publishBlocked,
   feedbackSignals,
+  clock,
 }: RepositoryToolsOptions) {
   const tokens = new Map<
     string,
@@ -132,20 +134,12 @@ export function repositoryTools({
     async (req, res) => {
       res.setHeader("cache-control", "no-store");
       const grant = tokens.get(req.headers.authorization?.replace(/^Bearer /i, "") ?? "");
-      const execution = grant && stores.executions.getExecution(grant.executionId);
-      const work = execution && stores.works.getWork(execution.workId);
-      if (
-        !grant ||
-        !execution ||
-        execution.status !== "running" ||
-        execution.cancelRequested ||
-        !execution.lease ||
-        Date.parse(execution.lease.expiresAt) <= Date.now() ||
-        work?.status !== "in_progress"
-      ) {
+      const active = grant && activeExecution(stores, grant.executionId, clock);
+      if (!active) {
         res.status(401).json({ error: "Execution tool authorization expired" });
         return;
       }
+      const { execution, work } = active;
       const selection = req.body?.repository;
       const checkout =
         typeof selection === "string" &&
@@ -165,16 +159,11 @@ export function repositoryTools({
       }
       try {
         const lease = await github.issue(checkout.repository);
-        const current = stores.executions.getExecution(execution.id);
+        const current = activeExecution(stores, execution.id, clock);
         if (
           !lease ||
           grant.controller.signal.aborted ||
-          !current ||
-          current.status !== "running" ||
-          current.cancelRequested ||
-          current.lease?.owner !== execution.lease.owner ||
-          Date.parse(current.lease?.expiresAt ?? "") <= Date.now() ||
-          stores.works.getWork(work.id)?.status !== "in_progress" ||
+          current?.execution.lease.owner !== execution.lease.owner ||
           !github.available()
         )
           throw Error("unavailable");
@@ -188,20 +177,12 @@ export function repositoryTools({
   executionRouter.all("/execution-mcp/:name", express.json({ limit: "1mb" }), async (req, res) => {
     const token = req.headers.authorization?.replace(/^Bearer /i, "") ?? "";
     const grant = tokens.get(token);
-    const execution = grant && stores.executions.getExecution(grant.executionId);
-    const work = execution && stores.works.getWork(execution.workId);
-    if (
-      !grant ||
-      !execution ||
-      execution.status !== "running" ||
-      execution.cancelRequested ||
-      !execution.lease ||
-      Date.parse(execution.lease.expiresAt) <= Date.now() ||
-      work?.status !== "in_progress"
-    ) {
+    const active = grant && activeExecution(stores, grant.executionId, clock);
+    if (!active) {
       res.status(401).json({ error: "Execution tool authorization expired" });
       return;
     }
+    const { work } = active;
     const server = mcp?.(work);
     if (!server || server.name !== req.params.name) {
       res.status(403).json({ error: "MCP server unavailable for this Work integration" });
@@ -234,21 +215,14 @@ export function repositoryTools({
   });
   executionRouter.post("/execution-tools", express.json({ limit: "64kb" }), async (req, res) => {
     const token = req.headers.authorization?.replace(/^Bearer /i, "") ?? "";
-    const grant = tokens.get(token),
-      executionId = grant?.executionId,
-      execution = executionId ? stores.executions.getExecution(executionId) : null;
-    if (
-      !executionId ||
-      !execution ||
-      execution.status !== "running" ||
-      execution.cancelRequested ||
-      !execution.lease ||
-      Date.parse(execution.lease.expiresAt) <= Date.now() ||
-      stores.works.getWork(execution.workId)?.status !== "in_progress"
-    ) {
+    const grant = tokens.get(token);
+    const active = grant && activeExecution(stores, grant.executionId, clock);
+    if (!active) {
       res.status(401).json({ error: "Execution tool authorization expired" });
       return;
     }
+    const { execution } = active;
+    const executionId = execution.id;
     const body = req.body as {
       id?: string | number;
       method?: string;
