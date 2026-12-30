@@ -1,3 +1,4 @@
+import { isActiveExecution, isFailedDelivery } from "./situation.js";
 import { needsAttention } from "./works.js";
 import type { WorkspaceInstance } from "./execution.js";
 import type { Work } from "./orchestration.js";
@@ -8,8 +9,6 @@ export type RecoveryItem =
   | { kind: "reconcile"; label: string; detail: string }
   | { kind: "retry_action"; id: string; label: string; detail: string }
   | { kind: "checkout_incomplete"; id: string; label: string; detail: string };
-
-const activeStates = ["queued", "provisioning", "running"];
 
 /**
  * Pure diagnosis of what an operator can safely do to unblock a Work.
@@ -24,7 +23,7 @@ export function diagnoseRecovery(input: {
   workspace?: WorkspaceInstance | null;
 }): RecoveryItem[] {
   const items: RecoveryItem[] = [];
-  const active = input.executions.some((execution) => activeStates.includes(execution.status));
+  const active = input.executions.some(isActiveExecution);
   if (active) return items;
   if (needsAttention(input.work))
     items.push({
@@ -32,7 +31,7 @@ export function diagnoseRecovery(input: {
       label: "Retry request",
       detail: "Reopens the Work; the new turn receives the failed input and context exactly once.",
     });
-  if (input.outbox.some((record) => ["failed", "needs_attention"].includes(record.status)))
+  if (input.outbox.some(isFailedDelivery))
     items.push({
       kind: "reconcile",
       label: "Check actual state",
@@ -40,7 +39,7 @@ export function diagnoseRecovery(input: {
         "Checks on the provider whether uncertain deliveries already happened; confirms or requeues only the verified ones.",
     });
   for (const record of input.outbox)
-    if (["failed", "needs_attention"].includes(record.status))
+    if (isFailedDelivery(record))
       items.push({
         kind: "retry_action",
         id: record.action.id,

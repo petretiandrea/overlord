@@ -1,14 +1,18 @@
-import { isClosedWork } from "@overlord/core/domain";
 import { pageRequest, sendPage, workStatuses } from "./pagination.js";
 import type { Page, PageRequest } from "@overlord/core/application";
 import express from "express";
-import type { AwaitingStep } from "./approval-commands.js";
 import { requirementsRevision } from "./task-execution.js";
 import {
+  awaitingSteps as stepsOf,
+  boardStage,
   decideStep,
+  taskProgress,
   EnvironmentError,
   type ApprovalEvent,
   type AutonomyMode,
+  type AwaitingStep,
+  type BoardEntry,
+  type PlanView,
   type Requirement,
   type RequirementUpdate,
   type TaskPlan,
@@ -47,7 +51,7 @@ export interface PlanViewOptions {
 }
 
 /** What the owner is asked about a Work right now: its plan, its requirements and which of them wait. */
-export function describePlan(options: PlanViewOptions, work: Work) {
+export function describePlan(options: PlanViewOptions, work: Work): PlanView {
   const plan = options.plan(work.id);
   const mode = options.planMode(work);
   const decision = options.planDecision(work.id, plan.revision);
@@ -90,55 +94,17 @@ export function describePlan(options: PlanViewOptions, work: Work) {
 
 /** The steps that wait for a decision, requirements first. */
 export function awaitingSteps(options: PlanViewOptions, work: Work): AwaitingStep[] {
-  const view = describePlan(options, work);
-  return [
-    ...(view.awaitingRequirements
-      ? [{ step: "requirements" as const, revision: view.requirementsRevision }]
-      : []),
-    ...(view.awaitingDecision ? [{ step: "plan" as const, revision: view.plan.revision }] : []),
-    ...(view.awaitingPublish ? [{ step: "publish" as const }] : []),
-    ...view.awaitingFeedback.map(({ taskId, revision }) => ({
-      step: "feedback" as const,
-      target: taskId,
-      revision,
-    })),
-  ];
-}
-
-export type BoardStage = "requirements" | "plan" | "running" | "pull_request" | "done";
-
-/**
- * The Board column a Work belongs to: no plan yet means its requirements are being written, a plan nobody
- * started (or one waiting for the owner) is "plan", started Tasks mean "running", and once every Task is done
- * and a pull request is open the Work waits for its review.
- */
-export function boardStage(
-  work: Work,
-  view: { plan: TaskPlan; awaitingDecision: boolean },
-): BoardStage {
-  if (isClosedWork(work)) return "done";
-  const tasks = view.plan.tasks;
-  if (!tasks.length) return "requirements";
-  if (view.awaitingDecision) return "plan";
-  if (!tasks.some((task) => ["running", "done", "failed", "conflict"].includes(task.status)))
-    return "plan";
-  const finished = tasks.every((task) => task.status === "done" || task.status === "skipped");
-  return finished && (work.pullRequests?.length ?? 0) > 0 ? "pull_request" : "running";
+  return stepsOf(describePlan(options, work));
 }
 
 /** One Work as the Board shows it: its column, what waits for the owner and how far its Tasks got. */
-export function boardEntry(options: PlanViewOptions, work: Work) {
+export function boardEntry(options: PlanViewOptions, work: Work): BoardEntry {
   const view = describePlan(options, work);
-  const tasks = view.plan.tasks;
   return {
     workId: work.id,
     stage: boardStage(work, view),
-    awaiting: awaitingSteps(options, work).map((entry) => entry.step),
-    progress: {
-      total: tasks.length,
-      done: tasks.filter((task) => task.status === "done" || task.status === "skipped").length,
-      failed: tasks.filter((task) => task.status === "failed" || task.status === "conflict").length,
-    },
+    awaiting: stepsOf(view).map((entry) => entry.step),
+    progress: taskProgress(view.plan.tasks),
     pullRequests: work.pullRequests ?? [],
   };
 }

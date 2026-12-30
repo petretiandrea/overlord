@@ -1,4 +1,4 @@
-import type { AwaitingStep, BoardEntry, BoardStage } from "../board";
+import type { AwaitingStep, BoardEntry, BoardStage } from "@overlord/core/domain";
 import { Empty } from "../components";
 
 const COLUMNS: readonly (readonly [BoardStage, string, string])[] = [
@@ -8,10 +8,11 @@ const COLUMNS: readonly (readonly [BoardStage, string, string])[] = [
   ["pull_request", "Pull request", "Waiting for review"],
   ["done", "Done", "Merged or closed"],
 ];
-const ASK: Record<AwaitingStep, string> = {
+const ASK: Record<AwaitingStep["step"], string> = {
   requirements: "Approve requirements",
   plan: "Approve plan",
   publish: "Approve publishing",
+  feedback: "Decide on review feedback",
 };
 
 export interface BoardCard {

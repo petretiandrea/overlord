@@ -1,11 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import type { Work, OrchestrationConfig } from "@overlord/core/domain";
+import type { BoardEntry, OrchestrationConfig, Work, WorkDetail } from "@overlord/core/domain";
 import { useProviders } from "../providers";
 import { api, list, stream, type BackendInfo } from "../api";
 import { Notice, PageHeader, Panel } from "../components";
-import type { BoardEntry } from "../board";
 import { Board } from "./Board";
-import { WorkDetailView, type WorkDetail } from "./WorkDetail";
+import { WorkDetailView } from "./WorkDetail";
 import { GettingStarted } from "./GettingStarted";
 
 type Row = Work & { title: string; executions: number; pendingInputs: number };

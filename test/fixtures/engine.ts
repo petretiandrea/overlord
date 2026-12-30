@@ -16,6 +16,8 @@ import { DatabaseConfigurationStore } from "../../src/orchestration-config-store
 import { orchestrationConfigSchema } from "../../src/orchestration-config.js";
 import { BackendCatalog } from "../../src/backend-catalog.js";
 import { UnifiedWorkService } from "../../src/unified-work.js";
+import { describePlan, type PlanViewOptions } from "../../src/work-plan-http.js";
+import type { Work } from "@overlord/core/domain";
 import { WorkCommands } from "../../src/work-commands.js";
 import { config } from "./orchestration.js";
 import { FakeBackend } from "./environments.js";
@@ -119,7 +121,15 @@ export async function fixture(
     scheduler,
     intake: service,
   });
+  const noPlan: PlanViewOptions = {
+    work: () => undefined,
+    plan: (workId) => ({ workId, revision: 0, tasks: [] }),
+    requirements: () => [],
+    planMode: () => "auto",
+    planDecision: () => undefined,
+  };
   return {
+    planView: (work: Work) => describePlan(noPlan, work),
     directory,
     database,
     path,

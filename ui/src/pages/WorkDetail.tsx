@@ -1,12 +1,15 @@
-import { isClosedWork, needsAttention } from "@overlord/core/domain";
+import {
+  isActiveExecution,
+  isClosedWork,
+  isPendingDelivery,
+  needsAttention,
+} from "@overlord/core/domain";
 import { useState, type ReactNode } from "react";
 import type {
-  Work,
-  WorkInput,
-  ScheduledExecution,
-  OutboxRecord,
-  WorkspaceInstance,
+  CheckoutDiff,
   RecoveryItem,
+  ScheduledExecution,
+  WorkDetail,
 } from "@overlord/core/domain";
 import { api } from "../api";
 import { useProviders } from "../providers";
@@ -16,14 +19,6 @@ import { WorkTasks } from "./WorkTasks";
 import { WorkTrace } from "./WorkTrace";
 import { duration, taskDurations } from "../trace";
 
-export type WorkDetail = {
-  work: Work;
-  inputs: WorkInput[];
-  executions: ScheduledExecution[];
-  outbox: OutboxRecord[];
-  workspace?: WorkspaceInstance | null;
-  recovery?: RecoveryItem[];
-};
 const time = (value?: string | null) =>
   value
     ? new Date(value).toLocaleString("en-US", {
@@ -93,88 +88,6 @@ function Message({ text }: { text: string }) {
     </div>
   );
 }
-export function workState(detail: WorkDetail): {
-  label: string;
-  description: string;
-  tone: string;
-} {
-  const last = detail.executions.at(-1),
-    status = detail.work.status;
-  if (status === "completed")
-    return {
-      label: "Work closed",
-      description: "Files and conversation are kept. Send a new message to resume the Work.",
-      tone: "completed",
-    };
-  if (status === "canceled")
-    return {
-      label: "Work stopped",
-      description: "Files are kept. Send a new message to resume the Work.",
-      tone: "canceled",
-    };
-  if (needsAttention(detail.work))
-    return {
-      label: "Needs attention",
-      description: last?.error ?? "Check the conversation and failed actions before retrying.",
-      tone: "failed",
-    };
-  if (last?.status === "provisioning")
-    return {
-      label: "Preparing environment",
-      description: "Preparing tools and file space for the agent.",
-      tone: "provisioning",
-    };
-  if (last?.status === "running")
-    return {
-      label: "Agent working",
-      description:
-        (last.activity?.tool
-          ? `${last.activity.tool.label}: ${last.activity.tool.status === "running" ? "in progress" : "completed"}. Last activity ${time(last.activity.updatedAt)}.`
-          : undefined) ??
-        "Execution in progress. You can add context: the message will be processed in the next turn.",
-      tone: "running",
-    };
-  if (
-    detail.outbox.some(
-      (item) =>
-        item.action.executionId === last?.id && ["pending", "sending"].includes(item.status),
-    )
-  )
-    return {
-      label: "Sending results",
-      description: "Work done; finishing publications and related updates.",
-      tone: "running",
-    };
-  if ((detail.inputs.at(-1)?.sequence ?? 0) > (last?.inputWatermark ?? 0))
-    return {
-      label: "Queued",
-      description: "New message recorded. It will be processed in the next turn.",
-      tone: "queued",
-    };
-  if (last?.status === "succeeded" && detail.work.question)
-    return {
-      label: "Waiting for your reply",
-      description: detail.work.question.text,
-      tone: "succeeded",
-    };
-  if (last?.status === "succeeded")
-    return {
-      label: "Response available",
-      description: "Read the result and checks. You can ask for changes in the same conversation.",
-      tone: "succeeded",
-    };
-  if (last?.status === "queued" || status === "open" || status === "waiting")
-    return {
-      label: "Queued",
-      description: "Request recorded. The agent will start as soon as a slot is available.",
-      tone: "queued",
-    };
-  return {
-    label: "Needs attention",
-    description: last?.error ?? "Check the outcome of the last turn before continuing.",
-    tone: "failed",
-  };
-}
 const actionLabels: Record<string, string> = {
   "pull_request.ensure": "Pull request",
   "resource.link": "Linear link",
@@ -182,22 +95,15 @@ const actionLabels: Record<string, string> = {
   "resource.comment": "Message sent",
 };
 
-type Diff = {
-  checkoutId: string;
-  repository: string;
-  branch: string;
-  diff: string;
-  truncated: boolean;
-};
 function ChangesPanel({ workId, running }: { workId: string; running: boolean }) {
-  const [diffs, setDiffs] = useState<Diff[]>();
+  const [diffs, setDiffs] = useState<CheckoutDiff[]>();
   const [error, setError] = useState("");
   if (!running) return null;
   return (
     <Panel title="Changes in progress (read-only)">
       <button
         onClick={() =>
-          void api<{ diffs: Diff[] }>(`/work/${encodeURIComponent(workId)}/diff`)
+          void api<{ diffs: CheckoutDiff[] }>(`/work/${encodeURIComponent(workId)}/diff`)
             .then((value) => {
               setDiffs(value.diffs);
               setError("");
@@ -237,11 +143,9 @@ export function WorkDetailView({
   const provider = useProviders().find((entry) => entry.id === detail.work.resource.provider);
   const [reply, setReply] = useState("");
   const [messageKey, setMessageKey] = useState(() => crypto.randomUUID());
-  const state = workState(detail),
+  const { state, awaiting } = detail.situation,
     closed = isClosedWork(detail.work);
-  const active = detail.executions.some((item) =>
-    ["queued", "provisioning", "running"].includes(item.status),
-  );
+  const active = detail.executions.some(isActiveExecution);
   const attention = needsAttention(detail.work);
   const confirmed = detail.outbox.filter((item) => item.status === "succeeded");
   const links = [
@@ -277,20 +181,23 @@ export function WorkDetailView({
         <span className="work-state-dot" />
         <div>
           <strong>{state.label}</strong>
-          <p>{state.description}</p>
+          <p>
+            {state.description}
+            {state.activityAt && ` Last activity ${time(state.activityAt)}.`}
+          </p>
         </div>
       </section>
-      <WorkProgress detail={detail} />
+      <WorkProgress situation={detail.situation} />
       <WorkTasks
         workId={detail.work.id}
-        refreshKey={`${detail.work.status}:${detail.executions.length}`}
+        refreshKey={`${detail.work.status}:${detail.executions.length}:${JSON.stringify(awaiting)}`}
         durations={taskDurations(detail.executions)}
       />
       <WorkTrace
         key={detail.work.id}
         workId={detail.work.id}
         executions={detail.executions}
-        live={active || detail.outbox.some((item) => ["pending", "sending"].includes(item.status))}
+        live={active || detail.outbox.some(isPendingDelivery)}
       />
       {!!detail.work.untrustedSignals?.length && (
         <Panel title="Untrusted pull request comments">

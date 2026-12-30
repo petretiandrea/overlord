@@ -20,6 +20,10 @@ import {
 import {
   defaultPolicySet,
   diagnoseRecovery,
+  workSituation,
+  type CheckoutDiff,
+  type PlanView,
+  type WorkDetail,
   sumUsage,
   EnvironmentError,
   repositoryName,
@@ -341,6 +345,7 @@ export function consoleEvent(
 export function unifiedWorkHttp(
   service: UnifiedWorkService,
   resources: EnvironmentService,
+  planView: (work: Work) => PlanView,
   reconciler?: WorkReconciler,
 ) {
   const router = express.Router();
@@ -427,21 +432,23 @@ export function unifiedWorkHttp(
       })),
     });
   });
-  const detail = (work: Work) => ({
-    work,
-    inputs: service.stores.works.listInputs(work.id),
-    session: service.stores.sessions.getExecutionSession(work.id),
-    executions: service.stores.executions.listExecutions(work.id),
-    outbox: service.stores.outbox.listOutbox(work.id),
-    workspace: resources.workspace(work.id),
-    environments: resources.list(work.id),
-    recovery: diagnoseRecovery({
+  const detail = (work: Work): WorkDetail => {
+    const inputs = service.stores.works.listInputs(work.id);
+    const executions = service.stores.executions.listExecutions(work.id);
+    const outbox = service.stores.outbox.listOutbox(work.id);
+    const workspace = resources.workspace(work.id);
+    return {
       work,
-      executions: service.stores.executions.listExecutions(work.id),
-      outbox: service.stores.outbox.listOutbox(work.id),
-      workspace: resources.workspace(work.id),
-    }),
-  });
+      inputs,
+      session: service.stores.sessions.getExecutionSession(work.id),
+      executions,
+      outbox,
+      workspace,
+      environments: resources.list(work.id),
+      recovery: diagnoseRecovery({ work, executions, outbox, workspace }),
+      situation: workSituation({ work, inputs, executions, outbox, plan: planView(work) }),
+    };
+  };
   router.get("/work/:id", (request, response) => {
     const work = service.stores.works.getWork(String(request.params.id));
     if (!work) {
@@ -503,7 +510,7 @@ export function unifiedWorkHttp(
         "Changes are readable only while the agent works in a repository",
       );
     const signal = AbortSignal.timeout(20000);
-    const diffs = [];
+    const diffs: CheckoutDiff[] = [];
     for (const checkout of checkouts) {
       const result = await resources.execute(
         id,

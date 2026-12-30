@@ -5,6 +5,7 @@ import { StringDecoder } from "node:string_decoder";
 import {
   CapacityUnavailable,
   EnvironmentError,
+  InvalidEnvironmentDefinition,
   type EnvironmentBlueprint,
   type EnvironmentDefinition,
   type EnvironmentInstance,
@@ -168,7 +169,10 @@ export class KubernetesExecutionBackend implements ExecutionBackend {
       throw new EnvironmentError("unsupported_capability", "Environment backend is not Kubernetes");
     const blueprint = definition.blueprint;
     if (!blueprint)
-      throw new EnvironmentError("policy_denied", "Kubernetes environment requires a blueprint");
+      throw new InvalidEnvironmentDefinition(
+        "policy_denied",
+        "Kubernetes environment requires a blueprint",
+      );
     return {
       image: blueprint.base,
       env: blueprint.env,

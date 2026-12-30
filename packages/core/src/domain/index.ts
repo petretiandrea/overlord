@@ -5,6 +5,7 @@ export * from "./environment-policy.js";
 export * from "./execution-policy.js";
 export * from "./context-window.js";
 export * from "./recovery.js";
+export * from "./situation.js";
 export * from "./tasks.js";
 export * from "./works.js";
 export * from "./requirements.js";

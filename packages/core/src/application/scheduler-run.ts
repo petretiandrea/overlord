@@ -8,7 +8,11 @@ import {
   type ExecutionSession,
   type ScheduledExecution,
 } from "../domain/execution-policy.js";
-import { CapacityUnavailable, EnvironmentError } from "../domain/environment-policy.js";
+import {
+  CapacityUnavailable,
+  EnvironmentError,
+  InvalidEnvironmentDefinition,
+} from "../domain/environment-policy.js";
 import { SessionUnavailable, budgetExceeded } from "../domain/execution-policy.js";
 import type { Work } from "../domain/orchestration.js";
 import { buildPublishPrompt, type TaskWorktree } from "../domain/task-prompt.js";
@@ -493,6 +497,10 @@ export class ExecutionRunner extends SchedulerPart {
       current.status = run.stopped ? "canceled" : timeout.aborted ? "timed_out" : "failed";
       current.error = run.stopped ? "Execution canceled" : failure.message;
       current.failureClass = failure.failureClass;
+      current.failureReason =
+        !run.stopped && error instanceof InvalidEnvironmentDefinition
+          ? "environment_definition"
+          : undefined;
       current.finishedAt = new Date(this.clock()).toISOString();
       // A recovery reached no phase of its own and must not erase the ones already saved.
       current.timings = { ...current.timings, ...run.timings };

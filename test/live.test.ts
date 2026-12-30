@@ -7,7 +7,7 @@ import { fixture } from "./fixtures/engine.js";
 test("work events stream pushes changes and diff is refused when nothing is running", async () => {
   const f = await fixture();
   const server = createOverlordServer({ apiToken: "t" }, [
-    { protectedRouter: unifiedWorkHttp(f.service, f.resources), close: async () => {} },
+    { protectedRouter: unifiedWorkHttp(f.service, f.resources, f.planView), close: async () => {} },
   ]);
   await new Promise<void>((resolve) => server.server.listen(0, "127.0.0.1", resolve));
   const address = server.server.address();

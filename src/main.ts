@@ -23,6 +23,7 @@ import { builtinRuntimes, createRuntimes } from "./runtimes.js";
 import { githubToolchainDetector } from "./toolchain.js";
 import { drainForShutdown, shutdownDrainMs } from "./shutdown.js";
 import { UnifiedWorkService, unifiedWorkHttp } from "./unified-work.js";
+import { describePlan } from "./work-plan-http.js";
 import { WorkCommands } from "./work-commands.js";
 import { createPlanView } from "./wiring/approvals.js";
 import { guardComputeSettings, prebuildImages, wireCompute } from "./wiring/compute.js";
@@ -125,6 +126,7 @@ const { server, executionServer, close, host, port, executionPort } = await crea
     protectedRouter: unifiedWorkHttp(
       work,
       resources,
+      (entry) => describePlan(planView, entry),
       new WorkReconciler(storage.stores, publishers),
     ),
     close: async () => {},

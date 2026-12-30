@@ -13,7 +13,7 @@ test("smoke: HTTP request runs to completion, resumes after failure, and /health
   const f = await fixture();
   const server = createOverlordServer({ apiToken: "smoke" }, [
     {
-      protectedRouter: unifiedWorkHttp(f.service, f.resources),
+      protectedRouter: unifiedWorkHttp(f.service, f.resources, f.planView),
       close: async () => {},
     },
     { protectedRouter: workCommandsHttp(f.commands), close: async () => {} },
@@ -116,7 +116,7 @@ test("smoke: drain stops new executions, reports idle, and resume runs the queue
       close: async () => {},
     },
     {
-      protectedRouter: unifiedWorkHttp(f.service, f.resources),
+      protectedRouter: unifiedWorkHttp(f.service, f.resources, f.planView),
       close: async () => {},
     },
     { protectedRouter: workCommandsHttp(f.commands), close: async () => {} },
