@@ -262,7 +262,8 @@ plan and requirement tools.
 
 Publishing (`publish` step) pushes the Work branch; the PR (`pr` step) is one per repository. Both stay
 managed (ADR 0005) and require a passing verification on the current Work branch HEAD; any integration after
-a verification invalidates it. Native `git push`/`gh pr create` stay governed by token denial as today.
+a verification invalidates it. When the last planned Task succeeds, one turn of the Work is queued to do
+both (Tasks never push). Native `git push`/`gh pr create` stay governed by token denial as today.
 
 ## 9. Agent registry
 

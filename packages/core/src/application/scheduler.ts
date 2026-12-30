@@ -345,18 +345,20 @@ export class ExecutionScheduler extends SchedulerPart {
       .listInputs(work.id)
       .filter((input) => input.sequence > session.consumedThrough);
     const input = session.batchPendingOnRetry ? pending.at(-1) : pending[0];
-    if (!input) return;
+    // A finished plan is owed a turn of its own, unless the Work is about to be closed.
+    if (!input && (!session.publishPending || work.closeRequestedAt)) return;
+    const sequence = input?.sequence ?? this.stores.works.listInputs(work.id).at(-1)?.sequence ?? 0;
     session.batchPendingOnRetry = false;
     this.stores.sessions.saveExecutionSession(session);
     const attempt =
       Math.max(
         0,
         ...history
-          .filter((execution) => execution.inputWatermark === input.sequence)
+          .filter((execution) => !execution.taskId && execution.inputWatermark === sequence)
           .map((execution) => execution.attempt),
       ) + 1;
     this.stores.executions.insertExecution(
-      this.queued(work.id, session.id, input.sequence, attempt, this.clock()),
+      this.queued(work.id, session.id, sequence, attempt, this.clock()),
     );
   }
 

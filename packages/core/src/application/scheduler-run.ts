@@ -11,7 +11,8 @@ import {
 import { CapacityUnavailable, EnvironmentError } from "../domain/environment-policy.js";
 import { SessionUnavailable, budgetExceeded } from "../domain/execution-policy.js";
 import type { Work } from "../domain/orchestration.js";
-import type { TaskWorktree } from "../domain/task-prompt.js";
+import { buildPublishPrompt, type TaskWorktree } from "../domain/task-prompt.js";
+import { planFinished } from "../domain/tasks.js";
 import type { RuntimeActivity } from "../domain/execution.js";
 import type { WorkspaceInstance } from "../domain/execution.js";
 import type { AgentRuntime, AgentRunRequest, AgentRunResult } from "./execution-ports.js";
@@ -95,7 +96,7 @@ export class ExecutionRunner extends SchedulerPart {
     resuming: boolean,
     consumedThrough: number,
     worktrees: readonly TaskWorktree[] = [],
-  ): BuiltContext {
+  ): BuiltContext & { publishes?: boolean } {
     const plans = this.tasks?.plans;
     if (execution.taskId && this.tasks && plans) {
       const plan = plans.getPlan(work.id);
@@ -115,14 +116,20 @@ export class ExecutionRunner extends SchedulerPart {
         };
       }
     }
-    return this.policies.context.build(
+    // The plan is read again: it may have grown since it finished, and then there is nothing to publish yet.
+    const owed = !execution.taskId && this.sessionOf(execution).publishPending;
+    const plan = owed ? plans?.getPlan(work.id) : undefined;
+    const publish = plan && planFinished(plan) ? buildPublishPrompt(plan) + "\n\n" : "";
+    const history = this.policies.context.build(
       this.stores.works.listInputs(work.id),
       this.stores.executions.listExecutions(work.id),
       execution.inputWatermark,
-      this.config.contextMaxChars,
+      this.config.contextMaxChars - publish.length,
       resuming,
       consumedThrough,
     );
+    // First, so that no untrusted text comes before it.
+    return publish ? { ...history, text: publish + history.text, publishes: true } : history;
   }
 
   /** State one `execute` call shares with the pieces it is split into. */
@@ -391,6 +398,7 @@ export class ExecutionRunner extends SchedulerPart {
         };
         session.status = "idle";
         session.consumedThrough = current.inputWatermark;
+        if (current.publishes) session.publishPending = false;
         session.handle = result.handle;
         session.handleEnvironmentId = done.environmentId;
         freshWork = this.enqueuePostExecution(
@@ -686,6 +694,7 @@ export class ExecutionRunner extends SchedulerPart {
           current.error = null;
           current.environmentInstanceId = prepared.environment.id;
           current.continuity = continuity;
+          current.publishes = context.publishes;
           current.timings = { ...run.timings };
           current.decision = `${continuity}; input=${execution.inputWatermark}; context_chars=${context.text.length}${historyNote(context)}`;
           this.stores.executions.saveExecution(current);

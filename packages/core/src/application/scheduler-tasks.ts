@@ -4,7 +4,13 @@ import { EnvironmentError } from "../domain/environment-policy.js";
 import { budgetExceeded } from "../domain/execution-policy.js";
 import type { Work } from "../domain/orchestration.js";
 import { FEEDBACK_DEFAULTS } from "../domain/feedback.js";
-import { blockedByFailure, selectTasksToStart, type Task, type TaskPlan } from "../domain/tasks.js";
+import {
+  blockedByFailure,
+  planFinished,
+  selectTasksToStart,
+  type Task,
+  type TaskPlan,
+} from "../domain/tasks.js";
 
 import type { SchedulerContext } from "./scheduler-part.js";
 import { SchedulerPart, activeStates } from "./scheduler-part.js";
@@ -187,6 +193,12 @@ export class TaskCoordinator extends SchedulerPart {
         const final = outcome === "done" ? (integrated ?? "done") : outcome;
         const now = new Date(this.clock()).toISOString();
         const plan = plans.moveTask(execution.workId, taskId, final, now);
+        const signal = plan.tasks.find((task) => task.id === taskId)?.signal;
+        if (final === "done" && !signal && planFinished(plan)) {
+          const session = this.stores.sessions.getExecutionSession(execution.workId);
+          session.publishPending = true;
+          this.stores.sessions.saveExecutionSession(session);
+        }
         // A Task that finishes last also settles the Work when an earlier Task failed or conflicted.
         if (final === "done" && !blockedByFailure(plan)) return;
         const work = this.stores.works.getWork(execution.workId);
