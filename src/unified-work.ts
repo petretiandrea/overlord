@@ -24,7 +24,6 @@ import {
   EnvironmentError,
   repositoryName,
   integrationMatches,
-  isOpenWork,
   type IntakeRule,
   type Profile,
   type TriggerEvent,
@@ -165,7 +164,7 @@ export class UnifiedWorkService {
   ) {
     const work = this.stores.works.getWork(id);
     if (!work) throw new EnvironmentError("not_found", "Work not found");
-    const event = this.event(
+    const event = consoleEvent(
       work.integrationId,
       work.resource.provider,
       work.resource.type,
@@ -260,7 +259,7 @@ export class UnifiedWorkService {
       profileId: profile.id,
       repositoryHints: input.repositoryHints ?? [],
     };
-    const event = this.event(
+    const event = consoleEvent(
       "manual",
       "manual",
       "request",
@@ -301,32 +300,6 @@ export class UnifiedWorkService {
       throw new EnvironmentError("policy_denied", result.record.reason);
     return this.stores.works.getWork(result.record.workId)!;
   }
-  /** Reopens a parked or closed Work without asking its agent for a turn. */
-  reopen(id: string) {
-    const work = this.stores.works.getWork(id);
-    if (!work) throw new EnvironmentError("not_found", "Work not found");
-    if (!isOpenWork(work)) this.scheduler?.retryWork(id);
-  }
-  async followUp(id: string, prompt: string, key: string = randomUUID()) {
-    const work = this.stores.works.getWork(id);
-    if (!work) throw new EnvironmentError("not_found", "Work not found");
-    if (!prompt?.trim() || prompt.length > 100000)
-      throw new EnvironmentError("policy_denied", "Request required, at most 100000 characters");
-    const event = this.event(
-      work.integrationId,
-      work.resource.provider,
-      work.resource.type,
-      work.resource.id,
-      "input.received",
-      prompt.trim(),
-      key,
-    );
-    event.intent = "reopen";
-    const result = await this.ingest(event, prompt);
-    if (result.record.status !== "routed")
-      throw new EnvironmentError("conflict", result.record.reason);
-    return result;
-  }
   cancelResource(integrationId: string, issueId: string) {
     const work = this.stores.works.findWork(integrationId, {
       provider: "linear",
@@ -335,32 +308,34 @@ export class UnifiedWorkService {
     });
     if (work) stopWork(this.stores, work.id, "canceled");
   }
-  private event(
-    integrationId: string,
-    provider: string,
-    type: string,
-    resourceId: string,
-    eventType: string,
-    input: string,
-    delivery: string,
-  ): TriggerEvent {
-    const now = new Date().toISOString();
-    return {
-      schemaVersion: 1,
-      id: randomUUID(),
-      integrationId,
-      provider,
-      providerEventId: delivery,
-      eventType,
-      resource: { provider, type, id: resourceId },
-      actor: { id: "administrator" },
-      occurredAt: now,
-      receivedAt: now,
-      payloadRef: `sha256:${createHash("sha256").update(input).digest("hex")}`,
-      context: { trigger: "manual" },
-      input,
-    };
-  }
+}
+
+/** A TriggerEvent the controller raises itself: a console request, a follow-up or a signal. */
+export function consoleEvent(
+  integrationId: string,
+  provider: string,
+  type: string,
+  resourceId: string,
+  eventType: string,
+  input: string,
+  delivery: string,
+): TriggerEvent {
+  const now = new Date().toISOString();
+  return {
+    schemaVersion: 1,
+    id: randomUUID(),
+    integrationId,
+    provider,
+    providerEventId: delivery,
+    eventType,
+    resource: { provider, type, id: resourceId },
+    actor: { id: "administrator" },
+    occurredAt: now,
+    receivedAt: now,
+    payloadRef: `sha256:${createHash("sha256").update(input).digest("hex")}`,
+    context: { trigger: "manual" },
+    input,
+  };
 }
 
 export function unifiedWorkHttp(
@@ -562,14 +537,6 @@ export function unifiedWorkHttp(
     response.json(
       await reconciler.reconcile(String(request.params.id), AbortSignal.timeout(30000)),
     );
-  });
-  router.post("/work/:id/turns", async (request, response) => {
-    await service.followUp(
-      String(request.params.id),
-      request.body?.prompt,
-      request.body?.idempotencyKey,
-    );
-    response.status(202).json({ queued: true });
   });
   router.get("/workspaces", (request, response) => {
     const page = resources.pageWorkspaceInventory(pageRequest(request.query));

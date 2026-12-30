@@ -37,7 +37,10 @@ test("publishing waits for the owner's decision on the publish step, then resume
     publishBlocked: blocked,
   });
   const server = createOverlordServer({ apiToken: "t" }, [
-    { protectedRouter: stepDecisionsHttp(f.service, approvals), close: async () => {} },
+    {
+      protectedRouter: stepDecisionsHttp(f.commands, f.repository.works, approvals),
+      close: async () => {},
+    },
   ]);
   await new Promise<void>((resolve) => server.server.listen(0, "127.0.0.1", resolve));
   const address = server.server.address();

@@ -8,17 +8,7 @@ import {
   type WorkRepository,
 } from "@overlord/core/application";
 import { orchestrationConfigSchema } from "./orchestration-config.js";
-import { withChannelIntegration } from "./channel-events.js";
 import type { ConfigurationStore } from "./orchestration-config-store.js";
-
-/** Authenticated V2 operations; scheduling, remote compute and retention remain opt-in. */
-/** One line per failing environment, so the cause is in the controller log and not only a count. */
-function logReconciliationErrors(errors: { instanceId: string; reason: string; cause?: string }[]) {
-  if (!errors.length) return;
-  console.error("V2 environment reconciliation requires retry", errors.length);
-  for (const error of errors.slice(0, 10))
-    console.error(`  environment ${error.instanceId}: ${error.cause ?? error.reason}`);
-}
 
 export interface OrchestrationStores {
   works: Pick<WorkRepository, "getWork" | "pageWorks" | "listInputs">;
@@ -26,6 +16,7 @@ export interface OrchestrationStores {
   inbox: Pick<InboxRepository, "pageEvents">;
 }
 
+/** Authenticated V2 operations: the read side and environment management. Work commands are in `WorkCommands`. */
 export function createOrchestrationIntegration(
   stores: OrchestrationStores,
   input: unknown,
@@ -46,9 +37,6 @@ export function createOrchestrationIntegration(
       settings = await configurationStore.load();
     }
   };
-  /** The settings a Work's migration needs: a channel's integration is built in, not saved. */
-  const configurationFor = (workId: string) =>
-    withChannelIntegration(settings, stores.works.getWork(workId)?.integrationId ?? "");
   protectedRouter.get("/orchestration/configuration", async (_request, response) => {
     await refreshConfiguration();
     response.json({ configuration: settings, editable: Boolean(configurationStore) });
@@ -214,8 +202,6 @@ export function createOrchestrationIntegration(
       next(error);
     }
   });
-  let timer: NodeJS.Timeout | undefined;
-  let schedulerTimer: NodeJS.Timeout | undefined;
   protectedRouter.get("/orchestration/executions", (request, response) => {
     if (!scheduler) {
       response.status(503).json({ error: "Execution disabled" });
@@ -223,24 +209,6 @@ export function createOrchestrationIntegration(
     }
     const page = scheduler.pageExecutions(pageRequest(request.query));
     sendPage(response, page, page.items);
-  });
-  protectedRouter.post("/orchestration/works/:id/migrate", async (request, response, next) => {
-    if (!scheduler) {
-      response.status(503).json({ error: "Execution disabled" });
-      return;
-    }
-    if (typeof request.body?.profileId !== "string") {
-      response.status(422).json({ error: "profileId required" });
-      return;
-    }
-    try {
-      await refreshConfiguration();
-      const id = String(request.params.id);
-      scheduler.migrateWork(id, request.body.profileId, configurationFor(id));
-      response.json({ migrated: true });
-    } catch (error) {
-      next(error);
-    }
   });
   protectedRouter.get("/orchestration/outbox", (request, response) => {
     if (!scheduler) {
@@ -250,41 +218,6 @@ export function createOrchestrationIntegration(
     const page = scheduler.pageOutbox(pageRequest(request.query));
     sendPage(response, page, page.items);
   });
-  for (const command of ["cancel", "close", "retry"] as const)
-    protectedRouter.post(`/orchestration/works/:id/${command}`, async (request, response, next) => {
-      if (!scheduler) {
-        response.status(503).json({ error: "Execution disabled" });
-        return;
-      }
-      try {
-        const id = String(request.params.id);
-        if (command === "cancel") scheduler.cancelWork(id);
-        else if (command === "close") scheduler.closeWork(id);
-        else {
-          // A retry after the environment was fixed must not replay the stale copy the Work kept:
-          // re-snapshot from the Work's own Profile (migration reopens the Work), else plain retry.
-          const work = stores.works.getWork(id);
-          if (work && work.status !== "waiting") {
-            await refreshConfiguration();
-            const current = settings.environments.find(
-              (entry) => entry.id === work.route.environment.id,
-            );
-            if (current && current.version !== work.route.environment.version)
-              try {
-                scheduler.migrateWork(id, work.route.profileId, configurationFor(id));
-                response.status(202).json({ accepted: true });
-                return;
-              } catch {
-                // No matching Profile (e.g. a manual request): fall through to a plain retry.
-              }
-          }
-          scheduler.retryWork(id);
-        }
-        response.status(202).json({ accepted: true });
-      } catch (error) {
-        next(error);
-      }
-    });
   protectedRouter.post("/orchestration/outbox/:id/retry", (request, response, next) => {
     if (!scheduler) {
       response.status(503).json({ error: "Execution disabled" });
@@ -297,43 +230,5 @@ export function createOrchestrationIntegration(
       next(error);
     }
   });
-  return {
-    protectedRouter,
-    start: async () => {
-      if (!resources || timer) return;
-      const initial = await resources.reconcile(AbortSignal.timeout(120_000));
-      if (retentionEnabled()) await resources.retainClosedWorkspaces(AbortSignal.timeout(120_000));
-      logReconciliationErrors(initial.errors);
-      let reconciling = false;
-      timer = setInterval(() => {
-        if (reconciling) return;
-        reconciling = true;
-        void resources
-          .reconcile(AbortSignal.timeout(120_000))
-          .then(async (report) => {
-            logReconciliationErrors(report.errors);
-            if (retentionEnabled())
-              await resources.retainClosedWorkspaces(AbortSignal.timeout(120_000));
-          })
-          .catch(() => console.error("V2 environment reconciliation failed"))
-          .finally(() => {
-            reconciling = false;
-          });
-      }, 60_000);
-      timer.unref();
-      if (scheduler) {
-        await scheduler.tick();
-        schedulerTimer = setInterval(() => {
-          void scheduler.tick();
-        }, 500);
-        schedulerTimer.unref();
-      }
-    },
-    close: async () => {
-      if (timer) clearInterval(timer);
-      if (schedulerTimer) clearInterval(schedulerTimer);
-      await scheduler?.close();
-      await resources?.close();
-    },
-  };
+  return { protectedRouter, close: async () => {} };
 }

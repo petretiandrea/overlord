@@ -148,7 +148,7 @@ test("GitHub issues and Slack mentions start Work only for allowed users", async
     assert.notEqual(f.repository.works.getWork(work.id)!.status, "completed");
     assert.equal(f.repository.works.listInputs(work.id).length, 3, "the redelivery added nothing");
     // The console's follow-up works on a channel Work too.
-    await f.service.followUp(work.id, "and document it", "console-1");
+    await f.commands.followUp(work.id, "and document it", "console-1");
     assert.equal(f.repository.works.listInputs(work.id).length, 4);
 
     // Slack: bad signature, stale timestamp, handshake, disallowed and allowed users.

@@ -16,7 +16,10 @@ test("one approval event over HTTP: first decision wins, a repeat starts no new 
     (db) => new SqliteApprovalRepository(db),
   );
   const server = createOverlordServer({ apiToken: "t" }, [
-    { protectedRouter: stepDecisionsHttp(f.service, approvals), close: async () => {} },
+    {
+      protectedRouter: stepDecisionsHttp(f.commands, f.repository.works, approvals),
+      close: async () => {},
+    },
   ]);
   await new Promise<void>((resolve) => server.server.listen(0, "127.0.0.1", resolve));
   const address = server.server.address();
@@ -97,7 +100,10 @@ test("approving a plan queues no turn and reopens a parked Work", async () => {
     (db) => new SqliteApprovalRepository(db),
   );
   const server = createOverlordServer({ apiToken: "t" }, [
-    { protectedRouter: stepDecisionsHttp(f.service, approvals), close: async () => {} },
+    {
+      protectedRouter: stepDecisionsHttp(f.commands, f.repository.works, approvals),
+      close: async () => {},
+    },
   ]);
   await new Promise<void>((resolve) => server.server.listen(0, "127.0.0.1", resolve));
   const address = server.server.address();

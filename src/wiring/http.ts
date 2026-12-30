@@ -17,6 +17,8 @@ import { settingsHttp } from "../settings-http.js";
 import { spawnCheckHttp } from "../spawn-check.js";
 import { stepDecisionsHttp } from "../step-decisions.js";
 import type { UnifiedWorkService } from "../unified-work.js";
+import { workCommandsHttp } from "../work-commands-http.js";
+import type { WorkCommands } from "../work-commands.js";
 import { workPlanHttp, type PlanViewOptions } from "../work-plan-http.js";
 import type { Settings } from "./settings.js";
 import type { Storage } from "./storage.js";
@@ -36,6 +38,7 @@ export async function createHttp(options: {
   /** The Work API, mounted first. */
   workRoute: Route;
   work: UnifiedWorkService;
+  commands: WorkCommands;
   planView: PlanViewOptions;
   scheduler: ExecutionScheduler;
   catalog: BackendCatalog;
@@ -63,7 +66,11 @@ export async function createHttp(options: {
     },
     [
       options.workRoute,
-      { protectedRouter: stepDecisionsHttp(options.work, approvals), close: async () => {} },
+      { protectedRouter: workCommandsHttp(options.commands), close: async () => {} },
+      {
+        protectedRouter: stepDecisionsHttp(options.commands, stores.works, approvals),
+        close: async () => {},
+      },
       { protectedRouter: workPlanHttp(options.planView), close: async () => {} },
       { protectedRouter: profilesHttp(profiles), close: async () => {} },
       {

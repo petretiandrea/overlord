@@ -16,6 +16,7 @@ import { DatabaseConfigurationStore } from "../../src/orchestration-config-store
 import { orchestrationConfigSchema } from "../../src/orchestration-config.js";
 import { BackendCatalog } from "../../src/backend-catalog.js";
 import { UnifiedWorkService } from "../../src/unified-work.js";
+import { WorkCommands } from "../../src/work-commands.js";
 import { config } from "./orchestration.js";
 import { FakeBackend } from "./environments.js";
 import { FakeRuntime } from "./executions.js";
@@ -112,6 +113,12 @@ export async function fixture(
     },
   ]);
   const service = new UnifiedWorkService(repository, configuration, { scheduler, backends });
+  const commands = new WorkCommands({
+    works: repository.works,
+    configuration,
+    scheduler,
+    intake: service,
+  });
   return {
     directory,
     database,
@@ -126,6 +133,7 @@ export async function fixture(
     runtime,
     scheduler,
     service,
+    commands,
     backends,
     async close() {
       await scheduler.close();
