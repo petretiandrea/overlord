@@ -132,7 +132,7 @@ const askTool: ExecutionTool = {
 const verificationTool: ExecutionTool = {
   name: "run_verification",
   description:
-    "Run the administrator-configured checks (tests, lint, build) for an attached checkout. Overlord executes them and records authoritative results with the commit SHA; this is not self-reported. Commit first. When verification is required, PRs are denied unless every check passed on the current commit.",
+    "Run the administrator-configured checks (tests, lint, build) for an attached checkout. Overlord executes them and records authoritative results with the commit SHA; this is not self-reported. Commit first: checks run on a fresh copy of HEAD (setup commands first), so uncommitted, untracked and ignored files are not included. When verification is required, PRs are denied unless every check passed on the current commit.",
   inputSchema: schema({ checkoutId: string }, ["checkoutId"]),
 };
 /** The item the Work comes from, or null when there is none to link (`ProviderRegistry.sourceLink`). */
