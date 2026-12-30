@@ -42,6 +42,13 @@ export interface ExecutionSession extends Session {
   /** The plan finished and no turn of the Work has yet succeeded in publishing its result. */
   publishPending?: boolean;
 }
+/** The session without its native handle: the next run rehydrates from the Work's inputs. */
+export function dropHandle(
+  session: ExecutionSession,
+  status: "interrupted" | "closed" = "interrupted",
+): ExecutionSession {
+  return Object.assign(session, { status, handle: null, handleEnvironmentId: null });
+}
 export interface ExecutionUsage {
   inputTokens: number;
   outputTokens: number;
@@ -111,6 +118,30 @@ export interface ScheduledExecution extends Execution {
   decision: string | null;
   /** This turn was told to publish the result of the finished plan. */
   publishes?: boolean;
+}
+/** When the execution first could start: created, retried, or first left waiting for room. */
+export const queuedSince = (execution: ScheduledExecution) =>
+  execution.queuedSince ?? Math.max(Date.parse(execution.createdAt) || 0, execution.availableAt);
+/** A new execution waiting to be claimed. */
+export function queuedExecution(
+  fields: Pick<
+    ScheduledExecution,
+    "id" | "workId" | "sessionId" | "attempt" | "inputWatermark" | "createdAt" | "availableAt"
+  >,
+): ScheduledExecution {
+  return {
+    ...fields,
+    environmentInstanceId: null,
+    status: "queued",
+    lease: null,
+    finishedAt: null,
+    output: null,
+    error: null,
+    failureClass: null,
+    cancelRequested: false,
+    continuity: null,
+    decision: null,
+  };
 }
 export interface OutboxRecord {
   action: ExternalAction;

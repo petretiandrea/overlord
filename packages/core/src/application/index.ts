@@ -2,6 +2,7 @@ export * from "./ingest.js";
 export * from "./execution-ports.js";
 export * from "./environments.js";
 export * from "./scheduler.js";
+export * from "./execution-outcome.js";
 export * from "./repositories.js";
 export * from "./task-integration.js";
 export * from "./reconcile.js";
