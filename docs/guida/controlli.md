@@ -15,8 +15,11 @@ What remains here is the publication criterion:
 "execution": { "requireVerification": true }
 ```
 
-- **`run_verification {checkoutId}`**: Overlord runs the `verify` commands in the checkout and records on the
+- **`run_verification {checkoutId}`**: Overlord runs the `verify` commands and records on the
   Work the result, outcome and commit SHA (`source: "overlord"`), not self-declared by the agent.
+  The commands run on a fresh local clone of the checkout's `HEAD`, after the `setup` commands, and the clone is
+  then deleted: uncommitted, untracked and ignored files cannot make a commit pass, submodules are not
+  initialised unless `setup` does it, and files the checks write do not reach the checkout.
 - **`requireVerification`** (a field of the Work's Profile, set on the Rules page): `create_pull_request` is denied until every command has passed
   on the **latest commit** and the tree is clean.
 - Limitation: native `git push` and `gh pr create` do not go through the gate. To block them you need

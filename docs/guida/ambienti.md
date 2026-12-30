@@ -26,17 +26,17 @@ toolchain, setup, verification and limits. There are no longer hand-specified im
 ]
 ```
 
-| Field            | When it applies    | Meaning                                                                                                                                                                  |
-| ---------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `base`           | build              | Starting image, any toolchain. Must have `git`, `gh`, `node` and the agent CLI. The seed uses `overlord-default:codex-node24` (prepared by Compose).                     |
-| `initialize`     | build, once        | Shell commands as root with network (runtime, system packages). Never in a session.                                                                                       |
-| `setup`          | per checkout       | Run once per checkout and per revision of the commands, right after `checkout_repository`. The outcome is in the response; it does not block the agent.                  |
-| `verify`         | `run_verification` | Run by Overlord, result and SHA recorded on the Work. With `execution.requireVerification`, PRs are denied until all commands pass on the latest commit.                  |
-| `env`            | every command      | Non-secret variables.                                                                                                                                                     |
-| `cache`          | every command      | Persistent volume at `/cache` with npm, pnpm, yarn, pip, uv, go, cargo, gradle and maven already pointed there.                                                          |
-| `timeoutMs`      | setup/verify       | Per-command timeout (default 600000).                                                                                                                                     |
-| `cpus`, `memory` | runtime            | Container limits (default 2 and 4g).                                                                                                                                      |
-| `maxAgeHours`    | startup            | Rebuilds the image if older (default 168).                                                                                                                                |
+| Field            | When it applies    | Meaning                                                                                                                                                                                   |
+| ---------------- | ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `base`           | build              | Starting image, any toolchain. Must have `git`, `gh`, `node` and the agent CLI. The seed uses `overlord-default:codex-node24` (prepared by Compose).                                      |
+| `initialize`     | build, once        | Shell commands as root with network (runtime, system packages). Never in a session.                                                                                                       |
+| `setup`          | per checkout       | Run once per checkout and per revision of the commands, right after `checkout_repository`. The outcome is in the response; it does not block the agent. Runs again in every verification. |
+| `verify`         | `run_verification` | Run by Overlord on a fresh clone of `HEAD`, result and SHA recorded on the Work. With `execution.requireVerification`, PRs are denied until all commands pass on the latest commit.       |
+| `env`            | every command      | Non-secret variables.                                                                                                                                                                     |
+| `cache`          | every command      | Persistent volume at `/cache` with npm, pnpm, yarn, pip, uv, go, cargo, gradle and maven already pointed there.                                                                           |
+| `timeoutMs`      | setup/verify       | Per-command timeout (default 600000).                                                                                                                                                     |
+| `cpus`, `memory` | runtime            | Container limits (default 2 and 4g).                                                                                                                                                      |
+| `maxAgeHours`    | startup            | Rebuilds the image if older (default 168).                                                                                                                                                |
 
 The browser is not a separate image: an environment with `capabilities: ["exec", "browser"]` must
 install it in its own `initialize`, for example
@@ -78,11 +78,11 @@ When a Work is created that names a GitHub repository (a URL in the text, or a "
 in the rule), Overlord reads a few version files with a read-only token of the
 App and adds to the environment the installation steps for the toolchain found:
 
-| File                                                    | Toolchain | What is added                                                                                |
-| ------------------------------------------------------- | --------- | -------------------------------------------------------------------------------------------- |
-| `go.mod`, `.go-version`                                 | Go        | Go 1.24 in `/usr/local`; a newer `go.mod` is served by Go's automatic download               |
-| `package.json`, `.nvmrc`, `.node-version`               | Node      | nothing: Node 24 is already in the base image                                                |
-| `.python-version`, `pyproject.toml`, `requirements.txt` | Python    | Debian's `python3`, `pip`, `venv` (the requested version is read but not yet honored)        |
+| File                                                    | Toolchain | What is added                                                                         |
+| ------------------------------------------------------- | --------- | ------------------------------------------------------------------------------------- |
+| `go.mod`, `.go-version`                                 | Go        | Go 1.24 in `/usr/local`; a newer `go.mod` is served by Go's automatic download        |
+| `package.json`, `.nvmrc`, `.node-version`               | Node      | nothing: Node 24 is already in the base image                                         |
+| `.python-version`, `pyproject.toml`, `requirements.txt` | Python    | Debian's `python3`, `pip`, `venv` (the requested version is read but not yet honored) |
 
 The repository content only chooses **one of the fixed presets**: no command is ever taken from the
 repository. The Work keeps the environment thus extended, so the image is the one it needs
@@ -99,15 +99,15 @@ repositories with different trust levels, or `cache: false`.
 
 ## Comparison with Devin
 
-| Devin                                        | Overlord                                                                              |
-| -------------------------------------------- | ------------------------------------------------------------------------------------- |
-| Blueprint, build, snapshot                   | `blueprint`, build, `overlord-blueprint:<hash>` image                                 |
-| `initialize`                                 | `initialize`                                                                          |
-| `maintenance`                                | `setup`                                                                               |
-| `knowledge` (references, not executed)       | per-repository notes and playbooks/skills; `verify` is instead **executed** by Overlord |
-| Enterprise/organization/repository levels    | one level: the environment                                                            |
-| Snapshot with repositories and dependencies  | not done: repositories are cloned for every Work, the cache shortens installation      |
-| Encrypted secrets                            | not done                                                                              |
+| Devin                                       | Overlord                                                                                |
+| ------------------------------------------- | --------------------------------------------------------------------------------------- |
+| Blueprint, build, snapshot                  | `blueprint`, build, `overlord-blueprint:<hash>` image                                   |
+| `initialize`                                | `initialize`                                                                            |
+| `maintenance`                               | `setup`                                                                                 |
+| `knowledge` (references, not executed)      | per-repository notes and playbooks/skills; `verify` is instead **executed** by Overlord |
+| Enterprise/organization/repository levels   | one level: the environment                                                              |
+| Snapshot with repositories and dependencies | not done: repositories are cloned for every Work, the cache shortens installation       |
+| Encrypted secrets                           | not done                                                                                |
 
 ## Not done
 

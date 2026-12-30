@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { ExecutionRepository, UnitOfWork, WorkRepository } from "@overlord/core/application";
 import type { EnvironmentService } from "@overlord/core/application";
 import {
@@ -17,6 +17,21 @@ export interface CommandOutcome {
 
 const tail = (value: string, max = 1500) => (value.length > max ? "…" + value.slice(-max) : value);
 const sha = (value: string) => createHash("sha256").update(value).digest("hex");
+const quote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
+
+/**
+ * Copies exactly `head` of the checkout in `source` into the new directory `target`: nothing from the
+ * working tree or index. Remote-tracking refs and the origin URL follow, for checks that compare with them.
+ */
+const exportCommit = (source: string, target: string, head: string) =>
+  [
+    "set -e",
+    `git clone --quiet --no-hardlinks --no-checkout -- ${quote(source)} ${quote(target)}`,
+    `cd ${quote(target)}`,
+    `git fetch --quiet --prune ${quote(source)} '+refs/remotes/origin/*:refs/remotes/origin/*'`,
+    `if url=$(git -C ${quote(source)} config remote.origin.url); then git remote set-url origin "$url"; fi`,
+    `git checkout --quiet --detach ${quote(head)}`,
+  ].join("\n");
 
 export interface CheckStores {
   uow: UnitOfWork;
@@ -158,7 +173,59 @@ export class EnvironmentChecks {
     };
   }
 
-  /** Runs configured verification, records authoritative results on the Work. */
+  /**
+   * Runs the verify commands on a throwaway export of `head`, after the setup commands. A commit that
+   * cannot be prepared fails every command.
+   */
+  private async onExport(
+    workId: string,
+    executionId: string,
+    directory: string,
+    head: string,
+    recipe: EnvironmentBlueprint,
+    signal: AbortSignal,
+  ): Promise<CommandOutcome[]> {
+    const target = `/workspace/.overlord/verify-${randomUUID()}`;
+    const run = (command: string, cwd: string) =>
+      this.sh(workId, executionId, command, cwd, recipe.timeoutMs, signal);
+    try {
+      const preparation = [
+        { command: exportCommit(directory, target, head), cwd: "/workspace" },
+        ...recipe.setup.map((command) => ({ command, cwd: target })),
+      ];
+      for (const step of preparation) {
+        const result = await run(step.command, step.cwd);
+        if (result.ok) continue;
+        const summary = tail(`Preparing a fresh copy of HEAD failed:\n${result.output}`);
+        return recipe.verify.map((command) => ({ command, status: "failed", summary }));
+      }
+      const outcomes: CommandOutcome[] = [];
+      for (const command of recipe.verify) {
+        const result = await run(command, target);
+        outcomes.push({
+          command,
+          status: result.ok ? "passed" : "failed",
+          summary: tail(result.output),
+        });
+      }
+      return outcomes;
+    } finally {
+      // Its own signal: a cancelled run must not leave the copy on the workspace volume.
+      await this.sh(
+        workId,
+        executionId,
+        `rm -rf ${quote(target)}`,
+        "/workspace",
+        60000,
+        AbortSignal.timeout(60000),
+      ).catch(() => undefined);
+    }
+  }
+
+  /**
+   * Runs configured verification on the committed HEAD, never on the working tree, and records
+   * authoritative results on the Work.
+   */
   async verify(executionId: string, checkoutId: string, signal: AbortSignal) {
     const execution = this.stores.executions.getExecution(executionId);
     if (!execution) throw new EnvironmentError("not_found", "Execution not found");
@@ -171,25 +238,9 @@ export class EnvironmentChecks {
         "No verification configured in the environment blueprint",
       );
     const directory = "/workspace/" + checkout.directory;
-    const before = await this.state(workId, executionId, checkout, signal);
-    const outcomes: CommandOutcome[] = [];
-    for (const command of recipe.verify) {
-      const result = await this.sh(
-        workId,
-        executionId,
-        command,
-        directory,
-        recipe.timeoutMs,
-        signal,
-      );
-      outcomes.push({
-        command,
-        status: result.ok ? "passed" : "failed",
-        summary: tail(result.output),
-      });
-    }
-    const after = await this.state(workId, executionId, checkout, signal);
-    const stable = before.head === after.head && before.head !== "";
+    const { head, dirty } = await this.state(workId, executionId, checkout, signal);
+    if (!head) throw new EnvironmentError("policy_denied", "HEAD not readable: commit first");
+    const outcomes = await this.onExport(workId, executionId, directory, head, recipe, signal);
     this.stores.uow.transaction(() => {
       const work = this.stores.works.getWork(workId)!;
       const recorded = (work.verifications ??= []);
@@ -203,7 +254,7 @@ export class EnvironmentChecks {
           summary: outcome.summary,
           source: "overlord",
           checkoutId,
-          head: stable ? after.head : "",
+          head,
         };
         recorded.push(entry);
       }
@@ -211,8 +262,8 @@ export class EnvironmentChecks {
     });
     return {
       checkoutId,
-      head: after.head,
-      uncommittedChanges: after.dirty,
+      head,
+      uncommittedChanges: dirty,
       passed: outcomes.every((entry) => entry.status === "passed"),
       outcomes,
     };
