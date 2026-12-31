@@ -314,6 +314,10 @@ There are no CI tests for:
   `blueprint.base` and update the tag. For the toolchain (Go, Python) the controller uses the published
   variants of the agent image (`-go`, `-python`, `-go-python`) when the environment uses
   the chart's agent image.
+- **Environments on the agent image follow the controller.** Whatever tag of
+  `overlord-agent` an environment was saved with (the seed writes the version of its first
+  start), its Pods run the agent image of the running release, keeping any `-go`/`-python`
+  variant. To stay on a version of your own, publish the image under another repository.
 - **No image builds** by the chart or the backend. The chart is installed from the checkout
   or from the OCI package on GHCR (not tested in CI: it requires a real tag).
 - The environment's `configuration` has no options on Kubernetes: any key is rejected.

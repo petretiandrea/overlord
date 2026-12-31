@@ -8,3 +8,4 @@ export * from "./config.js";
 export * from "./resources.js";
 export * from "./images.js";
 export * from "./plugin.js";
+export * from "./agent-image.js";

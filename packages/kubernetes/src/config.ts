@@ -233,6 +233,7 @@ export function createKubernetes(
         ),
       },
       readyTimeoutMs: config.readyTimeoutSeconds * 1000,
+      agentImage: config.agentImage,
       workSecret: options.workSecret,
     }),
     workspaces: new KubernetesWorkspaces(api, options.owner, {
@@ -243,6 +244,7 @@ export function createKubernetes(
     images: new KubernetesEnvironmentImages({
       api,
       imagePullSecrets: config.imagePullSecrets,
+      agentImage: config.agentImage,
     }),
     ...(config.agentImage ? { toolchainVariants: { agentImage: config.agentImage } } : {}),
   };

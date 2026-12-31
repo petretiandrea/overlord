@@ -183,3 +183,21 @@ test("prepare builds nothing: it passes for an existing image and explains a mis
       /ghcr\.io\/gone\/agent:1/.test(error.message),
   );
 });
+
+test("check and prepare look for this release's agent image, not the tag saved earlier", async () => {
+  const { seen, request } = registry(() => new Response(null, { status: 200 }));
+  const images = new KubernetesEnvironmentImages({
+    api: secretsApi({}),
+    fetch: request,
+    agentImage: "ghcr.io/acme/overlord-agent:1.61.0",
+  });
+  await images.check(blueprint("ghcr.io/acme/overlord-agent:1.30.1-python"), [], signal());
+  await images.prepare(blueprint("ghcr.io/acme/other:1"), signal());
+  assert.deepEqual(
+    seen.map((entry) => entry.url),
+    [
+      "https://ghcr.io/v2/acme/overlord-agent/manifests/1.61.0-python",
+      "https://ghcr.io/v2/acme/other/manifests/1",
+    ],
+  );
+});

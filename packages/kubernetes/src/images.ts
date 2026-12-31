@@ -1,12 +1,15 @@
 import { EnvironmentError, type EnvironmentBlueprint } from "@overlord/core/domain";
 import type { EnvironmentImages, ImageStatus } from "@overlord/core/application";
 import type { KubeApi } from "./api.js";
+import { followAgentImage } from "./agent-image.js";
 
 export interface KubernetesImagesOptions {
   /** Only used to read the imagePullSecrets, so the check authenticates like the kubelet will. */
   api: Pick<KubeApi, "getSecret">;
   /** Same names the Pods get as imagePullSecrets (ADR 0007, 0008). */
   imagePullSecrets?: readonly string[];
+  /** The agent image of this release, which environments on another tag of it follow. */
+  agentImage?: string;
   fetch?: typeof fetch;
 }
 
@@ -80,17 +83,22 @@ export class KubernetesEnvironmentImages implements EnvironmentImages {
     signal: AbortSignal,
   ): Promise<ImageStatus> {
     return {
-      state: (await this.exists(blueprint.base, signal)) ? "ready" : "missing",
+      state: (await this.exists(this.image(blueprint), signal)) ? "ready" : "missing",
       missing: [],
     };
   }
 
   async prepare(blueprint: EnvironmentBlueprint, signal: AbortSignal): Promise<void> {
-    if (!(await this.exists(blueprint.base, signal)))
+    const image = this.image(blueprint);
+    if (!(await this.exists(image, signal)))
       throw new EnvironmentError(
         "not_found",
-        `Image ${blueprint.base} not found in its registry: Kubernetes environments never build images, publish it or point \`base\` at an existing one.`,
+        `Image ${image} not found in its registry: Kubernetes environments never build images, publish it or point \`base\` at an existing one.`,
       );
+  }
+
+  private image(blueprint: EnvironmentBlueprint): string {
+    return followAgentImage(blueprint.base, this.options.agentImage);
   }
 
   private async exists(image: string, signal: AbortSignal): Promise<boolean> {
