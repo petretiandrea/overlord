@@ -6,7 +6,7 @@ import type {
   Work,
 } from "@overlord/core/domain";
 import { stepBlocked, stepMode } from "./approval.js";
-import { liveProfilePolicies } from "./task-execution.js";
+import { liveProfilePolicies } from "./work/task-execution.js";
 
 /**
  * The gates of a Work that depend on its Profile and, for one repository, on the Profile's override (ADR 0016).

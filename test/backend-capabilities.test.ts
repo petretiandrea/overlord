@@ -5,7 +5,7 @@ import { BackendCatalog } from "../src/backend-catalog.js";
 import { routingHttp } from "../src/routing-http.js";
 import { createOverlordServer } from "../src/server.js";
 import { spawnCheck, type SpawnCheckDeps } from "../src/spawn-check.js";
-import { UnifiedWorkService } from "../src/unified-work.js";
+import { UnifiedWorkService } from "../src/work/service.js";
 import { fixture } from "./fixtures/engine.js";
 
 const blueprint = {

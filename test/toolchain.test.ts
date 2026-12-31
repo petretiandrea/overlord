@@ -11,7 +11,7 @@ import {
   type ReadRepositoryFile,
 } from "../src/toolchain.js";
 import { BackendCatalog } from "../src/backend-catalog.js";
-import { UnifiedWorkService } from "../src/unified-work.js";
+import { UnifiedWorkService } from "../src/work/service.js";
 import { fixture } from "./fixtures/engine.js";
 
 const files =

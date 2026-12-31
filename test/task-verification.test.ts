@@ -15,7 +15,7 @@ import {
   type TaskPlan,
 } from "@overlord/core/domain";
 import { EnvironmentChecks } from "../src/checks.js";
-import { createTaskExecution, taskKey, worktreeKeyOf } from "../src/task-execution.js";
+import { createTaskExecution, taskKey, worktreeKeyOf } from "../src/work/task-execution.js";
 import { fixture } from "./fixtures/engine.js";
 
 const identity = {

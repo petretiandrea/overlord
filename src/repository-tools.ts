@@ -7,7 +7,7 @@ import type {
 import express from "express";
 import { activeExecution, type WorkRepositories } from "@overlord/core/application";
 import type { Work } from "@overlord/core/domain";
-import type { WorkTools } from "./work-tools.js";
+import type { WorkTools } from "./work/tools.js";
 import type { EnvironmentChecks } from "./checks.js";
 import { relayMcp, type McpResolver } from "./provider-mcp.js";
 

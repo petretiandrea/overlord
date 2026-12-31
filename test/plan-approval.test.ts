@@ -6,7 +6,7 @@ import type { AutonomyMode, Work } from "@overlord/core/domain";
 import { SqliteApprovalRepository } from "@overlord/core/adapters/sqlite-approvals";
 import { stepBlocked } from "../src/approval.js";
 import { stepDecisionsHttp } from "../src/step-decisions.js";
-import { WorkTools } from "../src/work-tools.js";
+import { WorkTools } from "../src/work/tools.js";
 import { createOverlordServer } from "../src/server.js";
 import { fixture } from "./fixtures/engine.js";
 

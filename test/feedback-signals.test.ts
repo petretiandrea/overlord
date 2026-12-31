@@ -9,7 +9,7 @@ import {
   type AutonomyMode,
 } from "@overlord/core/domain";
 import { PullRequestFollower } from "@overlord/github";
-import { createTaskExecution } from "../src/task-execution.js";
+import { createTaskExecution } from "../src/work/task-execution.js";
 import { fixture } from "./fixtures/engine.js";
 
 const MINUTE = 60_000;

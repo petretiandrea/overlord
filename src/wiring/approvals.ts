@@ -1,9 +1,9 @@
 import type { EnvironmentService, ExecutionScheduler } from "@overlord/core/application";
 import { stepMode } from "../approval.js";
 import { repositoryPolicy } from "../repository-policy.js";
-import { updateRequirementAndFlag } from "../requirement-update.js";
-import { liveProfilePolicies } from "../task-execution.js";
-import type { PlanViewOptions } from "../work-plan-http.js";
+import { updateRequirementAndFlag } from "../work/requirement-update.js";
+import { liveProfilePolicies } from "../work/task-execution.js";
+import type { PlanViewOptions } from "../http/work-plan.js";
 import type { Storage } from "./storage.js";
 
 /** What the owner is asked about a Work: the plan and requirements, with the modes and decisions in force. */

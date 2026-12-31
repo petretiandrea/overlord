@@ -17,7 +17,7 @@ import {
 } from "@overlord/core/application";
 import { defaultExecutionConfig, ExplicitExternalWrites } from "@overlord/core/domain";
 import { repositoryTools } from "../src/repository-tools.js";
-import { WorkTools } from "../src/work-tools.js";
+import { WorkTools } from "../src/work/tools.js";
 import { config, event, profileRuntime } from "./fixtures/orchestration.js";
 import { FakeBackend, FakeWorkspaces } from "./fixtures/environments.js";
 import { FakeRuntime } from "./fixtures/executions.js";

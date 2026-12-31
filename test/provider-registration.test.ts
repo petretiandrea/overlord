@@ -14,7 +14,7 @@ import type { Provider } from "@overlord/provider";
 import { ProviderRegistry, providersHttp } from "../src/providers.js";
 import type { ProviderHost } from "@overlord/provider";
 import { repositoryTools } from "../src/repository-tools.js";
-import { WorkTools } from "../src/work-tools.js";
+import { WorkTools } from "../src/work/tools.js";
 import { LinearProvider } from "@overlord/linear";
 import { fixture } from "./fixtures/engine.js";
 
@@ -227,7 +227,7 @@ test("its source item is referenced by the pull request of the Work", async () =
 });
 
 test("the composition root and the work tools name no tracker or chat", () => {
-  for (const file of ["main.ts", "work-tools.ts", "repository-tools.ts", "provider-mcp.ts"]) {
+  for (const file of ["main.ts", "work/tools.ts", "repository-tools.ts", "provider-mcp.ts"]) {
     const source = readFileSync(new URL("../src/" + file, import.meta.url), "utf8");
     assert.doesNotMatch(source, /["'`](linear|slack)["'`:.]/, file);
   }

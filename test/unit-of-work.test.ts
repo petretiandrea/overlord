@@ -7,7 +7,7 @@ import test, { type TestContext } from "node:test";
 import { EnvironmentService, ExecutionScheduler, IngestEvent } from "@overlord/core/application";
 import { SqliteRequirementRepository } from "@overlord/core/adapters/sqlite-requirements";
 import { SqliteTaskRepository } from "@overlord/core/adapters/sqlite-tasks";
-import { updateRequirementAndFlag } from "../src/requirement-update.js";
+import { updateRequirementAndFlag } from "../src/work/requirement-update.js";
 import { FakeBackend, FakeWorkspaces } from "./fixtures/environments.js";
 import { FakeRuntime } from "./fixtures/executions.js";
 import { config, event } from "./fixtures/orchestration.js";

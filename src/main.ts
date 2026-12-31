@@ -1,6 +1,7 @@
 import { mkdir } from "node:fs/promises";
 import { resolve } from "node:path";
 import {
+  describePlan,
   ExecutionScheduler,
   WorkReconciler,
   type ExternalActionPublisher,
@@ -16,9 +17,9 @@ import { ProviderRegistry } from "./providers.js";
 import { builtinRuntimes, createRuntimes } from "./runtimes.js";
 import { githubToolchainDetector } from "./toolchain.js";
 import { drainForShutdown, shutdownDrainMs } from "./shutdown.js";
-import { UnifiedWorkService, unifiedWorkHttp } from "./unified-work.js";
-import { describePlan } from "./work-plan-http.js";
-import { WorkCommands } from "./work-commands.js";
+import { unifiedWorkHttp } from "./http/work.js";
+import { UnifiedWorkService } from "./work/service.js";
+import { WorkCommands } from "./work/commands.js";
 import { createPlanView } from "./wiring/approvals.js";
 import { guardComputeSettings, prebuildImages, wireCompute } from "./wiring/compute.js";
 import { schedulerOptions } from "./wiring/execution.js";

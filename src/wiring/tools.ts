@@ -12,8 +12,8 @@ import type { ProviderRegistry } from "../providers.js";
 import { repositoryPolicy } from "../repository-policy.js";
 import { repositoryTools } from "../repository-tools.js";
 import { assignableAgents, planAgentProblem } from "../task-agents.js";
-import { liveProfilePolicies, worktreeKeyOf } from "../task-execution.js";
-import { WorkTools } from "../work-tools.js";
+import { liveProfilePolicies, worktreeKeyOf } from "../work/task-execution.js";
+import { WorkTools } from "../work/tools.js";
 import type { Compute } from "./compute.js";
 import type { Storage } from "./storage.js";
 

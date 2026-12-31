@@ -18,10 +18,10 @@ import { createOverlordServer } from "../server.js";
 import { settingsHttp } from "../settings-http.js";
 import { spawnCheckHttp } from "../spawn-check.js";
 import { stepDecisionsHttp } from "../step-decisions.js";
-import type { UnifiedWorkService } from "../unified-work.js";
-import { workCommandsHttp } from "../work-commands-http.js";
-import type { WorkCommands } from "../work-commands.js";
-import { workPlanHttp, type PlanViewOptions } from "../work-plan-http.js";
+import type { UnifiedWorkService } from "../work/service.js";
+import { workCommandsHttp } from "../http/work.js";
+import type { WorkCommands } from "../work/commands.js";
+import { workPlanHttp, type PlanViewOptions } from "../http/work-plan.js";
 import type { Settings } from "./settings.js";
 import type { Storage } from "./storage.js";
 

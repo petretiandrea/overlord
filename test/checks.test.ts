@@ -3,7 +3,7 @@ import test from "node:test";
 import type { EnvironmentService } from "@overlord/core/application";
 import type { RepositoryCheckout } from "@overlord/core/domain";
 import { EnvironmentChecks } from "../src/checks.js";
-import { WorkTools } from "../src/work-tools.js";
+import { WorkTools } from "../src/work/tools.js";
 import { fixture } from "./fixtures/engine.js";
 
 const checkout: RepositoryCheckout = {

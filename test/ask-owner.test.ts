@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { EnvironmentService } from "@overlord/core/application";
-import { WorkTools } from "../src/work-tools.js";
+import { WorkTools } from "../src/work/tools.js";
 import { fixture } from "./fixtures/engine.js";
 
 test("ask_owner keeps the agent's question on the Work until the owner answers", async () => {

@@ -13,7 +13,7 @@ import { KnowledgeInstructions, type KnowledgeStore } from "../knowledge.js";
 import { RegistryInstructions, registryPlaybooks, taskAgent } from "../registry-agents.js";
 import type { createRuntimes, RuntimeController } from "../runtimes.js";
 import type { EnvironmentChecks } from "../checks.js";
-import { createTaskExecution, liveProfilePolicies } from "../task-execution.js";
+import { createTaskExecution, liveProfilePolicies } from "../work/task-execution.js";
 import type { Compute } from "./compute.js";
 import type { Settings } from "./settings.js";
 import type { Storage } from "./storage.js";

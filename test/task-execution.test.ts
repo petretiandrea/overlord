@@ -12,12 +12,8 @@ import type {
   TaskPlan,
   Work,
 } from "@overlord/core/domain";
-import {
-  createTaskExecution,
-  liveProfilePolicies,
-  requirementsRevision,
-  taskKey,
-} from "../src/task-execution.js";
+import { createTaskExecution, liveProfilePolicies, taskKey } from "../src/work/task-execution.js";
+import { requirementsRevision } from "@overlord/core/application";
 
 const task = (id: string, extra: Partial<Task> = {}): Task =>
   ({

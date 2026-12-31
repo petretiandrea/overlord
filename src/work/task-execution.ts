@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
+  requirementsSettled,
   TaskGitIntegration,
   type CheckoutOperations,
   type TaskExecution,
@@ -21,7 +22,7 @@ import {
   type WorkBudget,
   type WorkspaceInstance,
 } from "@overlord/core/domain";
-import type { EnvironmentChecks } from "./checks.js";
+import type { EnvironmentChecks } from "../checks.js";
 
 /** The key a Task has in git: 16 hex characters of its id, so the branch and directory names are always safe. */
 export const taskKey = (taskId: string) =>
@@ -174,36 +175,4 @@ export function liveProfilePolicies(
 ) {
   const profile = profiles.getProfile(work.route.profileId);
   return profile ? effectiveProfile(profile, repository) : undefined;
-}
-
-/** False while the requirements of the Work wait for the owner (or were rejected); true when none, or decided, or skipped. */
-export function requirementsSettled(
-  options: Pick<
-    Parameters<typeof createTaskExecution>[0],
-    "requirements" | "requirementsMode" | "requirementsDecision"
-  >,
-  work: Work,
-): boolean {
-  if (!options.requirementsMode) return true;
-  const requirements = options.requirements(work.id);
-  if (requirements.length === 0) return true;
-  const action = decideStep(
-    options.requirementsMode(work),
-    options.requirementsDecision?.(work.id, requirementsRevision(requirements)),
-  ).action;
-  return action === "proceed" || action === "skip";
-}
-
-/**
- * What the owner approves when approving requirements: a number that changes when a requirement is added, removed or
- * reworded (not when one is only marked done), so an edited set asks again, like an edited plan does.
- */
-export function requirementsRevision(
-  requirements: readonly Pick<Requirement, "id" | "text">[],
-): number {
-  const text = requirements
-    .map((requirement) => requirement.id + "\u0000" + requirement.text)
-    .sort()
-    .join("\u0001");
-  return parseInt(createHash("sha256").update(text).digest("hex").slice(0, 8), 16);
 }

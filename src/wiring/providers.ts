@@ -3,10 +3,11 @@ import { approvalCommandHandler } from "../approval-commands.js";
 import { stepMode } from "../approval.js";
 import type { ProviderHost } from "@overlord/provider";
 import type { ProviderRegistry } from "../providers.js";
-import { liveProfilePolicies } from "../task-execution.js";
-import type { UnifiedWorkService } from "../unified-work.js";
-import type { WorkCommands } from "../work-commands.js";
-import { awaitingSteps, type PlanViewOptions } from "../work-plan-http.js";
+import { liveProfilePolicies } from "../work/task-execution.js";
+import type { UnifiedWorkService } from "../work/service.js";
+import type { WorkCommands } from "../work/commands.js";
+import { awaitingSteps } from "@overlord/core/application";
+import type { PlanViewOptions } from "../http/work-plan.js";
 import type { Settings } from "./settings.js";
 import type { Storage } from "./storage.js";
 
