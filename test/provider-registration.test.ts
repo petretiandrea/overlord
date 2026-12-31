@@ -10,8 +10,9 @@ import {
   type ExternalActionPublisher,
 } from "@overlord/core/application";
 import type { ExternalAction, Work } from "@overlord/core/domain";
-import { ProviderRegistry, providersHttp, type Provider } from "../src/providers.js";
-import type { ProviderHost } from "../src/providers.js";
+import type { Provider } from "@overlord/provider";
+import { ProviderRegistry, providersHttp } from "../src/providers.js";
+import type { ProviderHost } from "@overlord/provider";
 import { repositoryTools } from "../src/repository-tools.js";
 import { WorkTools } from "../src/work-tools.js";
 import { LinearProvider } from "../src/builtin-providers.js";

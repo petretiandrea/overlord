@@ -13,7 +13,7 @@ import {
   type Playbook,
   type Work,
 } from "@overlord/core/domain";
-import type { HttpExtension } from "./server.js";
+import type { HttpExtension } from "@overlord/provider";
 
 export interface KnowledgeNote extends MemoryNote {
   workId?: string;

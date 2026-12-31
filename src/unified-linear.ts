@@ -13,8 +13,9 @@ import {
   type Integration,
   type TriggerEvent,
 } from "@overlord/core/domain";
-import type { UnifiedWorkService } from "./unified-work.js";
-import { parseApprovalCommand, type ApprovalRequest } from "./approval-commands.js";
+import type { ProviderWork } from "@overlord/provider";
+import type { ApprovalRequest } from "@overlord/provider";
+import { parseApprovalCommand } from "./approval-commands.js";
 
 /** Every event type a Linear integration handles; the first install and later upgrades register them all. */
 const LINEAR_EVENT_TYPES = [
@@ -27,7 +28,7 @@ const upToDate = (integration: Integration) =>
   LINEAR_EVENT_TYPES.every((type) => integration.eventTypes.includes(type));
 
 export function createLinearIntake(
-  work: UnifiedWorkService,
+  work: ProviderWork,
   store: LinearStore,
   publishers: Map<string, ExternalActionPublisher>,
   /** Records an approval written in a Linear session; absent means such messages are ordinary input. */
@@ -91,7 +92,11 @@ export function createLinearIntake(
       }
     },
     async cancel(organizationId, issueId) {
-      work.cancelResource(integrationFor(organizationId), issueId);
+      work.cancelResource(integrationFor(organizationId), {
+        provider: "linear",
+        type: "issue",
+        id: issueId,
+      });
     },
     async ingest(payload, deliveryId, adapter) {
       const source = payload as Record<string, unknown>;

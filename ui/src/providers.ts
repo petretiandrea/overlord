@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { ProviderDescriptor } from "../../src/providers";
+import type { ProviderDescriptor } from "@overlord/provider";
 import { api } from "./api";
 
 /** A registered provider as `GET /providers` returns it. */

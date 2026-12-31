@@ -304,12 +304,11 @@ export class UnifiedWorkService {
       throw new EnvironmentError("policy_denied", result.record.reason);
     return this.stores.works.getWork(result.record.workId)!;
   }
-  cancelResource(integrationId: string, issueId: string) {
-    const work = this.stores.works.findWork(integrationId, {
-      provider: "linear",
-      type: "issue",
-      id: issueId,
-    });
+  cancelResource(
+    integrationId: string,
+    resource: Pick<Work["resource"], "provider" | "type" | "id">,
+  ) {
+    const work = this.stores.works.findWork(integrationId, resource);
     if (work) stopWork(this.stores, work.id, "canceled");
   }
 }

@@ -32,7 +32,7 @@ import type {
   ProviderHost,
   ProviderStatus,
   WorkIntegration,
-} from "./providers.js";
+} from "@overlord/provider";
 import type { ExternalActionPublisher } from "@overlord/core/application";
 
 /** The files the annotations of a check run point at (first page). */

@@ -1,7 +1,8 @@
+import type { HttpExtension } from "@overlord/provider";
 import { createServer, type Server } from "node:http";
 import { timingSafeEqual } from "node:crypto";
 import { join } from "node:path";
-import express, { type Router } from "express";
+import express from "express";
 import { httpErrors } from "./http-errors.js";
 import { createOidcAuth, type OidcOptions } from "./oidc.js";
 /** Time open requests get to finish when the server closes. */
@@ -12,15 +13,6 @@ export interface ServerConfig {
   oidc?: OidcOptions;
   /** When set, execution routes live on a second listener (ADR 0010); the caller listens on it. */
   executionPort?: number;
-}
-export interface HttpExtension {
-  /** Counters for /health; throw to report the service as unhealthy. */
-  health?(): Record<string, number>;
-  publicRouter?: Router;
-  /** Agent-facing routes (tools, Linear, GitHub credentials), authenticated by the execution token. */
-  executionRouter?: Router;
-  protectedRouter?: Router;
-  close(): Promise<void>;
 }
 export function createOverlordServer(
   config: ServerConfig,

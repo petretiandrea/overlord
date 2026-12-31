@@ -1,10 +1,6 @@
 /** How the entry channels (GitHub issues, Slack, webhooks, schedules) speak to intake: as TriggerEvents. */
 import { createHash, randomUUID } from "node:crypto";
-import type { IngestionResult } from "@overlord/core/application";
 import type { Integration, TriggerEvent, WorkReply } from "@overlord/core/domain";
-
-/** Only `event.input` is stored as the payload: a delivery's body may carry tokens or unrelated data. */
-export type Ingest = (event: TriggerEvent) => Promise<IngestionResult>;
 
 /**
  * The integration behind a channel's id: `github`, `slack`, `webhook:<source>`, `schedule:<id>`. They are

@@ -1,11 +1,6 @@
+import type { ApprovalCommand, ApprovalRequest } from "@overlord/provider";
 import type { ApprovalEvent, AwaitingStep, Work } from "@overlord/core/domain";
 import { continueAfterDecision } from "./step-decisions.js";
-
-export interface ApprovalCommand {
-  decision: "approve" | "reject";
-  step?: AwaitingStep["step"];
-  note?: string;
-}
 
 /** `/approve`, `/reject`, optionally a step, then an optional note. Anything else is not a command. */
 export function parseApprovalCommand(text: string): ApprovalCommand | null {
@@ -20,14 +15,6 @@ export function parseApprovalCommand(text: string): ApprovalCommand | null {
     ...(match[2] && { step: match[2].toLowerCase() as AwaitingStep["step"] }),
     ...(note && { note: note.slice(0, 4000) }),
   };
-}
-
-export interface ApprovalRequest {
-  integrationId: string;
-  resource: { provider: string; type: string; id: string };
-  /** The person who wrote the command, as the provider names them; absent when the provider did not say. */
-  actorId?: string;
-  command: ApprovalCommand;
 }
 
 /**
