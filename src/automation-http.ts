@@ -2,7 +2,7 @@ import express from "express";
 import { EnvironmentError } from "@overlord/core/domain";
 import type { DatabaseConfigurationStore } from "./orchestration-config-store.js";
 import { automationKeys, automationSchema } from "./orchestration-config.js";
-import type { ProviderStatus } from "./providers.js";
+import type { ProviderStatus } from "@overlord/provider";
 
 /**
  * Console API for what starts Work: channels, webhooks, schedules and the providers behind them.

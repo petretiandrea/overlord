@@ -4,9 +4,7 @@
     "rootDir": "src",
     "outDir": "dist"
   },
-  "include": [
-    "src"
-  ],
+  "include": ["src"],
   "references": [
     {
       "path": "packages/ssh"
@@ -31,6 +29,9 @@
     },
     {
       "path": "packages/linear"
+    },
+    {
+      "path": "packages/provider"
     }
   ]
 }

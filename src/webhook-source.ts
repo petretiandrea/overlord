@@ -1,7 +1,8 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import express from "express";
 import type { WebhookFilter, WebhookSourceConfig } from "@overlord/core/domain";
-import { channelEvent, titleOf, type Ingest } from "./channel-events.js";
+import type { Ingest } from "@overlord/provider";
+import { channelEvent, titleOf } from "./channel-events.js";
 import { replyFromConfig } from "./replies.js";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any

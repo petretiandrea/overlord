@@ -1,5 +1,5 @@
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
-import type { IngestionResult, UnitOfWork, WorkRepository } from "@overlord/core/application";
+import type { PullRequestStores, SignalIntake } from "@overlord/provider";
 import express from "express";
 import {
   addUntrustedSignal,
@@ -24,26 +24,6 @@ export interface FollowResult {
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Payload = Record<string, any>;
-
-export interface PullRequestStores {
-  uow: UnitOfWork;
-  works: Pick<WorkRepository, "getWork" | "listWorks" | "saveWorkState">;
-}
-
-/** A signal as intake takes it: an event on the Work that owns the pull request. */
-export interface PullRequestEvent {
-  /** Provider delivery id: intake records each one once. */
-  delivery: string;
-  text: string;
-  context: Record<string, string>;
-}
-
-/** Runs intake; `alongside` commits with the event, and only the first time it is routed. */
-export type SignalIntake = (
-  workId: string,
-  event: PullRequestEvent,
-  alongside: () => void,
-) => Promise<IngestionResult>;
 
 /**
  * Turns review, comment and CI events on PRs opened by Overlord into intake events on their Work, which reopen a

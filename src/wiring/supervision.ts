@@ -2,7 +2,8 @@ import type { ExecutionScheduler, ExternalActionPublisher } from "@overlord/core
 import { OPEN_WORK_STATUSES, PROFILE_DEFAULTS } from "@overlord/core/domain";
 import { ApprovalReminders } from "../approval-reminders.js";
 import { stepMode } from "../approval.js";
-import type { ProviderHost, ProviderRegistry } from "../providers.js";
+import type { ProviderHost } from "@overlord/provider";
+import type { ProviderRegistry } from "../providers.js";
 import { liveProfilePolicies } from "../task-execution.js";
 import { awaitingSteps, type PlanViewOptions } from "../work-plan-http.js";
 import { WorkStatusSync } from "../work-status-sync.js";

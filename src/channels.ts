@@ -1,7 +1,8 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import express from "express";
 import type { ChannelConfig, ExecutionConfig } from "@overlord/core/domain";
-import { channelEvent, titleOf, type Ingest } from "./channel-events.js";
+import type { Ingest } from "@overlord/provider";
+import { channelEvent, titleOf } from "./channel-events.js";
 import { githubReply, slackReply } from "./replies.js";
 import type { FollowResult } from "./pr-follow.js";
 

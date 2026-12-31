@@ -1,5 +1,6 @@
 import type { ScheduleConfig } from "@overlord/core/domain";
-import { channelEvent, titleOf, type Ingest } from "./channel-events.js";
+import type { Ingest } from "@overlord/provider";
+import { channelEvent, titleOf } from "./channel-events.js";
 import { replyFromConfig } from "./replies.js";
 
 const ranges = [
