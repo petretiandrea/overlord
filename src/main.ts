@@ -123,6 +123,7 @@ const { server, executionServer, close, host, port, executionPort } = await crea
   knowledge,
   providers,
   providerHost,
+  reconciliation: engine.reconciliation,
 });
 server.listen(port, host, () =>
   console.log("Overlord single v2 engine listening on http://" + host + ":" + port),

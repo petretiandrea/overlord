@@ -89,6 +89,19 @@ networkPolicy:
 # `agents.resources`: keep maxConcurrent x requests below what the cluster can schedule.
 maxConcurrent: 2
 
+# Scraping and alerts through the Prometheus Operator, whose CRDs must be installed.
+monitoring:
+  # Extra labels of the ServiceMonitor and PrometheusRule, e.g. the one your Prometheus selects on.
+  labels: {}
+  serviceMonitor:
+    enabled: false
+    interval: 30s
+    # Key of the controller's Secret sent as the bearer token of /metrics. The default is the API token; to give
+    # Prometheus one that opens nothing else, add OVERLORD_METRICS_TOKEN to `secrets.existingSecret` and name it here.
+    tokenKey: OVERLORD_API_TOKEN
+  prometheusRule:
+    enabled: false
+
 upgrade:
   # How long a stopping controller waits for running Works before it interrupts them (Go duration).
   # Keep controller.deployment.terminationGracePeriodSeconds longer. With `helm upgrade --wait` or
@@ -155,13 +168,15 @@ controller:
       httpGet:
         path: /health
         port: 3000
+    # Not /health: a stuck engine must not take the console and /metrics out of the Service.
     readinessProbe:
       enabled: true
       failureThreshold: 3
       periodSeconds: 10
       httpGet:
-        path: /health
+        path: /health/live
         port: 3000
+    # /health answers 503 after a minute without a successful scheduler tick: the Pod is then restarted.
     livenessProbe:
       enabled: true
       failureThreshold: 6

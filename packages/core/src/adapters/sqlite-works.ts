@@ -30,6 +30,14 @@ export class SqliteWorkRepository implements WorkRepository {
       ...statuses,
     );
   }
+  countWorks(statuses: readonly Work["status"][]): number {
+    return this.database.connection
+      .prepare(
+        `SELECT COUNT(*) FROM orchestration_works WHERE status IN (${placeholders(statuses)})`,
+      )
+      .pluck()
+      .get(...statuses) as number;
+  }
   pageWorks(page: PageRequest, statuses?: readonly Work["status"][]): Page<Work> {
     return pageRows(
       this.database,

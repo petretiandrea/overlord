@@ -23,7 +23,9 @@ import type {
 /** Routes a provider or a controller area adds to the server. */
 export interface HttpExtension {
   /** Counters for /health; throw to report the service as unhealthy. */
-  health?(): Record<string, number>;
+  health?(): Record<string, number> | Promise<Record<string, number>>;
+  /** False makes /health answer 503 and still report the counters. */
+  healthy?(): boolean;
   publicRouter?: Router;
   /** Agent-facing routes (tools, Linear, GitHub credentials), authenticated by the execution token. */
   executionRouter?: Router;

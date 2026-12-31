@@ -27,7 +27,14 @@ export interface SchedulerContext {
   readonly trace: Tracer;
   readonly shutdown: AbortController;
   /** Mutable: every part reports failures into it, and draining stops all of them from starting work. */
-  readonly state: { lastError: string | null; draining: boolean };
+  readonly state: {
+    lastError: string | null;
+    draining: boolean;
+    /** When the first tick began and the last one succeeded, and how many failures ticks have had. */
+    tickStartedAt: number | null;
+    lastTickAt: number | null;
+    tickFailures: number;
+  };
 }
 
 export abstract class SchedulerPart {
@@ -67,6 +74,8 @@ export abstract class SchedulerPart {
   /** Records the cause of a failure of the tick; the status only says that one happened. */
   protected tickFailed(operation: string, ids: FailureIds, error: unknown): void {
     this.lastError = "Scheduler persistence/claim failed; retry required";
+    this.context.state.tickFailures++;
+    this.context.state.tickFailures++;
     this.failures.failure(operation, ids, error);
   }
 

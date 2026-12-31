@@ -179,6 +179,27 @@ With `networkPolicy.enabled: false` (default) `egress` is not filtered and the b
 NetworkPolicies". An environment without `network` is treated as `isolated`, so it too is
 rejected; the chart seed uses `egress` (or `orchestration.network`).
 
+## Health, metrics and alerts
+
+The liveness and startup probes use `/health`, which answers 503 after a minute without a successful scheduler tick:
+a stuck engine gets its Pod restarted (after the drain, like any stop). Readiness uses `/health/live`, so the console
+and `/metrics` stay reachable meanwhile. See [Health and metrics](../api.md#health-and-metrics).
+
+With the Prometheus Operator installed:
+
+```yaml
+monitoring:
+  labels: { release: kube-prometheus-stack } # whatever your Prometheus selects on
+  serviceMonitor:
+    enabled: true
+  prometheusRule:
+    enabled: true
+```
+
+The alerts cover: controller not scraped, scheduler stuck or failing, reconciliation failing, a missing agent login,
+undelivered external actions and a Work waiting for the owner for over an hour. Prometheus sends the API token unless
+`monitoring.serviceMonitor.tokenKey` names a dedicated `OVERLORD_METRICS_TOKEN` in your Secret.
+
 ## Sizing `maxConcurrent`
 
 Every running Work is a Pod with `agents.resources` as requests **and** limits (Guaranteed QoS). The one

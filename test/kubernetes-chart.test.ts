@@ -286,11 +286,50 @@ test(
     assert.equal(spec.template.spec.terminationGracePeriodSeconds, 1920);
     const container = spec.template.spec.containers[0];
     assert.match(container.image, /^ghcr\.io\/petretiandrea\/overlord:\d+\.\d+\.\d+$/);
-    for (const probe of ["startupProbe", "readinessProbe", "livenessProbe"])
+    // A stuck engine restarts the Pod (liveness) but leaves the console reachable (readiness).
+    for (const probe of ["startupProbe", "livenessProbe"])
       assert.equal(container[probe].httpGet.path, "/health", probe);
+    assert.equal(container.readinessProbe.httpGet.path, "/health/live");
     const startup = container.startupProbe;
     assert.ok(startup.failureThreshold * startup.periodSeconds >= 120, "2 minutes of margin");
     assert.equal(container.lifecycle, undefined, "SIGTERM drains: no preStop hook");
+  },
+);
+
+test(
+  "chart: monitoring is off by default and scrapes /metrics with a token",
+  { skip: !hasHelm },
+  () => {
+    const off = spawnSync(
+      "helm",
+      ["template", "overlord", "charts/overlord", "--show-only", "templates/monitoring.yaml"],
+      { encoding: "utf8" },
+    );
+    assert.notEqual(off.status, 0, "disabled by default: nothing to render");
+    const documents = parseAllDocuments(
+      render(
+        "monitoring.yaml",
+        "monitoring.serviceMonitor.enabled=true",
+        "monitoring.prometheusRule.enabled=true",
+      ),
+    ).map((document) => document.toJS());
+    const monitor = documents.find((document) => document.kind === "ServiceMonitor");
+    const rules = documents.find((document) => document.kind === "PrometheusRule");
+    assert.deepEqual(monitor.spec.endpoints[0].authorization.credentials, {
+      name: "overlord-secrets",
+      key: "OVERLORD_API_TOKEN",
+    });
+    assert.equal(monitor.spec.endpoints[0].path, "/metrics");
+    const alerts = new Map<string, string>(
+      rules.spec.groups[0].rules.map((rule: { alert: string; expr: string }) => [
+        rule.alert,
+        rule.expr,
+      ]),
+    );
+    assert.equal(
+      alerts.get("OverlordSchedulerStuck"),
+      'overlord_scheduler_last_successful_tick_age_seconds{job="overlord",namespace="ctl"} > 60',
+    );
   },
 );
 
