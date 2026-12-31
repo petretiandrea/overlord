@@ -39,6 +39,7 @@ import {
   type EphemeralStorage,
   type PodManifest,
 } from "./manifest.js";
+import { followAgentImage } from "./agent-image.js";
 
 export interface KubernetesBackendOptions {
   api: KubeApi;
@@ -63,6 +64,11 @@ export interface KubernetesBackendOptions {
    * `isolated` cannot be enforced and is refused. Default false.
    */
   networkPolicies?: boolean;
+  /**
+   * The agent image of this release: an environment on another tag of it runs this one
+   * instead (see `followAgentImage`).
+   */
+  agentImage?: string;
   /** How long a Pending Pod may stay Unschedulable inside `provision`. */
   readyTimeoutMs?: number;
   pollMs?: number;
@@ -174,7 +180,7 @@ export class KubernetesExecutionBackend implements ExecutionBackend {
         "Kubernetes environment requires a blueprint",
       );
     return {
-      image: blueprint.base,
+      image: followAgentImage(blueprint.base, this.options.agentImage),
       env: blueprint.env,
       cache: blueprint.cache,
       cpus: blueprint.cpus,
@@ -239,7 +245,7 @@ export class KubernetesExecutionBackend implements ExecutionBackend {
       buildPod({
         owner: this.owner,
         instance,
-        image: blueprint.base,
+        image: followAgentImage(blueprint.base, this.options.agentImage),
         serviceAccount: this.options.serviceAccount,
         workspaceClaim: name,
         env: blueprint.env,

@@ -216,6 +216,8 @@ test("withToolchainVariant picks the published image variant and never installs 
   assert.equal(withToolchainVariant(own, [], agent), own);
   const custom = { ...blueprint, base: "registry.example/team/img:1" };
   assert.equal(withToolchainVariant(custom, [go], agent), custom, "an image of their own is kept");
+  const older = { ...blueprint, base: "ghcr.io/acme/overlord-agent:1.0.0" };
+  assert.equal(withToolchainVariant(older, [go], agent).base, `${agent}-go`, "any tag follows");
 });
 
 test("a backend that declares toolchain variants gets a variant, not install steps", async () => {

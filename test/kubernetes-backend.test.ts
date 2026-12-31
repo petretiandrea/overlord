@@ -544,3 +544,20 @@ test("an environment without a blueprint is reported as an invalid definition", 
     InvalidEnvironmentDefinition,
   );
 });
+
+test("provision: an environment on another tag of the agent image runs this release's", async () => {
+  const agentImage = "ghcr.io/acme/overlord-agent:1.61.0";
+  const { kube, backend } = setup({ agentImage });
+  const on = (base: string) => {
+    const request = spec();
+    request.definition.blueprint = { ...request.definition.blueprint!, base };
+    return request;
+  };
+  const image = async (base: string) => {
+    const instance = await backend.provision(on(base), signal());
+    return kube.pods.get(instance.providerResourceId)!.spec.containers[0].image;
+  };
+  assert.equal(await image("ghcr.io/acme/overlord-agent:1.30.1"), agentImage);
+  assert.equal(await image("ghcr.io/acme/overlord-agent:1.30.1-go"), `${agentImage}-go`);
+  assert.equal(await image("ghcr.io/acme/team-image:2"), "ghcr.io/acme/team-image:2");
+});

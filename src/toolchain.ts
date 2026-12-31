@@ -110,17 +110,21 @@ export function withToolchains(
     : { ...blueprint, initialize };
 }
 
+/** An image reference without its tag or digest. */
+const repositoryOf = (image: string) => image.replace(/@.*$/, "").replace(/:[^/:]*$/, "");
+
 /**
  * For backends that never install (Kubernetes): the published variant of the agent image that
- * already carries the detected toolchains (`-go`, `-python`, `-go-python`). Only the agent image
- * itself is swapped; an image of the administrator's own is left alone.
+ * already carries the detected toolchains (`-go`, `-python`, `-go-python`). Any tag of the agent
+ * image counts, since such environments follow the controller's release; an image of the
+ * administrator's own is left alone.
  */
 export function withToolchainVariant(
   blueprint: EnvironmentBlueprint,
   toolchains: readonly DetectedToolchain[],
   agentImage: string,
 ): EnvironmentBlueprint {
-  if (blueprint.base !== agentImage) return blueprint;
+  if (repositoryOf(blueprint.base) !== repositoryOf(agentImage)) return blueprint;
   const suffix = (["go", "python"] as const)
     .filter((language) => toolchains.some((toolchain) => toolchain.language === language))
     .map((language) => `-${language}`)
