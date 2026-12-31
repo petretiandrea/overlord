@@ -273,7 +273,9 @@ test("Linear shows the plan, waits on a question with choices and names the runn
       }),
       AbortSignal.timeout(1000),
     );
-    assert.deepEqual(f.activities[0], {
+    const { id, ...elicitation } = f.activities[0]!;
+    assert.match(String(id), /^[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}$/);
+    assert.deepEqual(elicitation, {
       agentSessionId: "session",
       content: { type: "elicitation", body: "Approve?" },
       signal: "select",

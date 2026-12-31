@@ -348,6 +348,7 @@ test("OAuth Linear reply ledger prevents duplicate and uncertain writes", async 
     await publisher.publish(action, AbortSignal.timeout(5000));
     await publisher.publish(action, AbortSignal.timeout(5000));
     assert.equal(calls, 1);
+    let written = false;
     const uncertain = new LinearExecutionPublisher(
       "org",
       f.linearStore,
@@ -356,13 +357,18 @@ test("OAuth Linear reply ledger prevents duplicate and uncertain writes", async 
           ...client,
           async createIssueCommentWithId() {
             calls++;
+            written = true;
             throw new Error("response lost");
+          },
+          async findIssueComment() {
+            return written ? { issueId: "issue", body: "Result" } : null;
           },
         }) as never,
     );
     const next = { ...action, id: randomUUID() };
     await assert.rejects(uncertain.publish(next, AbortSignal.timeout(5000)), /response lost/);
-    await assert.rejects(uncertain.publish(next, AbortSignal.timeout(5000)), /uncertain/);
+    // The retry finds the comment on Linear instead of writing it again.
+    await uncertain.publish(next, AbortSignal.timeout(5000));
     assert.equal(calls, 2);
   } finally {
     await f.close();
