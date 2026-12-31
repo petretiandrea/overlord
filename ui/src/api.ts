@@ -17,6 +17,17 @@ export class ApiError extends Error {
   }
 }
 
+const unauthorized = new Set<() => void>();
+/** Called when the server no longer accepts this tab's token or session. */
+export function onUnauthorized(listener: () => void): () => void {
+  unauthorized.add(listener);
+  return () => void unauthorized.delete(listener);
+}
+function failure(status: number, detail = ""): ApiError {
+  if (status === 401) for (const listener of unauthorized) listener();
+  return new ApiError(detail || `HTTP ${status}`, status);
+}
+
 /** The admin token, when this tab has one. Without it the OIDC session cookie authenticates. */
 export function authHeaders(): Record<string, string> {
   const token = sessionStorage.getItem("overlord-token");
@@ -62,7 +73,7 @@ async function request<T>(path: string, options: RequestInit = {}) {
   const data: unknown = await response.json().catch(() => null);
   if (!response.ok) {
     const detail = data && typeof data === "object" && "error" in data ? String(data.error) : "";
-    throw new ApiError(detail || `HTTP ${response.status}`, response.status);
+    throw failure(response.status, detail);
   }
   return { data: data as T, response };
 }
@@ -74,8 +85,7 @@ export function date(value: string): string {
 /** Streams server-sent events with fetch: EventSource cannot send the admin token header. */
 export async function stream<T>(path: string, onValue: (value: T) => void, signal: AbortSignal) {
   const response = await fetch(path, { headers: authHeaders(), signal });
-  if (!response.ok || !response.body)
-    throw new ApiError(`HTTP ${response.status}`, response.status);
+  if (!response.ok || !response.body) throw failure(response.status);
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";

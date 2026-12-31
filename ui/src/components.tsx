@@ -1,4 +1,5 @@
 import { createContext, useContext, type ReactNode } from "react";
+import type { Poll } from "./poll";
 
 export function Badge({ value }: { value: string }) {
   const label =
@@ -200,5 +201,21 @@ export function Notice({
     <p className={`notice notice-${tone}`} role="status">
       {children}
     </p>
+  );
+}
+
+/** Says that a polled resource could not be read, and how old what is on screen is. */
+export function PollNotice({ poll, what }: { poll: Poll<unknown>; what: string }) {
+  if (!poll.error) return null;
+  return (
+    <Notice tone="error">
+      {poll.stale
+        ? `Could not refresh ${what}, showing data from ${new Date(poll.updatedAt!).toLocaleTimeString("en-US")}`
+        : `Could not load ${what}`}
+      : {poll.error}{" "}
+      <button type="button" className="text-button" onClick={() => void poll.refresh()}>
+        Retry
+      </button>
+    </Notice>
   );
 }

@@ -180,11 +180,20 @@ pre {
   padding: 0.5rem;
   border-radius: 6px;
 }
-.online-dot {
+.status-dot {
   width: 8px;
   height: 8px;
   border-radius: 50%;
+  background: #8291a3;
+}
+.status-ok {
   background: #0f6b5c;
+}
+.status-warn {
+  background: #d98a0b;
+}
+.status-down {
+  background: #a5263c;
 }
 
 .content-shell {

@@ -1,8 +1,10 @@
 import { useEffect, useState } from "react";
 import { Bot, CircleHelp, KeyRound, LayoutGrid, Settings2, Users } from "lucide-react";
-import { api, ApiError } from "./api";
+import { api, ApiError, onUnauthorized } from "./api";
 import { useBoard, waitingCount } from "./board";
 import { BrandMark } from "./components";
+import { usePoll } from "./poll";
+import { readSystemHealth, systemStatus } from "./status";
 import { ActivityPage } from "./pages/Activity";
 import { IntegrationsPage } from "./pages/Integrations";
 import { AgentsHub } from "./pages/AgentsHub";
@@ -48,7 +50,21 @@ export function App() {
   const [error, setError] = useState(loginError);
   const [sso, setSso] = useState(false);
   const board = useBoard(connected);
-  const waiting = waitingCount(board);
+  const waiting = waitingCount(board.data ?? []);
+  const health = usePoll(connected ? "system" : null, readSystemHealth, { intervalMs: 10_000 });
+  const status = systemStatus(health);
+
+  function signedOut(message: string) {
+    sessionStorage.removeItem("overlord-token");
+    setToken("");
+    setDraft("");
+    setConnected(false);
+    setError(message);
+  }
+
+  useEffect(() => {
+    if (connected) return onUnauthorized(() => signedOut("Your session ended. Sign in again."));
+  }, [connected]);
 
   useEffect(() => {
     const onPop = () => setPage(pageFromPath());
@@ -169,15 +185,13 @@ export function App() {
           ))}
         </nav>
         <div className="sidebar-bottom">
-          <span className="online-dot" /> System operational{" "}
+          <span className={`status-dot status-${status.tone}`} aria-hidden="true" />
+          <span role="status">{status.label}</span>
           <button
             onClick={async () => {
               // End the session first, or the next status check could still find it.
               if (sso) await api("/auth/logout", { method: "POST" }).catch(() => {});
-              sessionStorage.removeItem("overlord-token");
-              setToken("");
-              setDraft("");
-              setConnected(false);
+              signedOut("");
             }}
           >
             Sign out
