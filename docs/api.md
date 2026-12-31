@@ -41,10 +41,15 @@ pass it back as `?cursor=` to get the next page. An invalid `limit`, `cursor` or
 
 ## Following PRs (GitHub webhook)
 
-1. Set `GITHUB_WEBHOOK_SECRET` in the controller.
-2. In the GitHub App: webhook URL `https://<host>/github/webhook`, same secret, read permissions for
-   _Pull requests_, _Issues_ and _Checks_, events `pull_request_review`,
-   `pull_request_review_comment`, `issue_comment`, `check_run`, `issues`.
+1. In the console, **Integrations > GitHub > Pull request feedback > Set up webhook**: Overlord makes a
+   secret, saves it with the app and sets the webhook address `https://<host>/github/webhook` and the
+   secret on GitHub (`POST /github/app/webhook`). `GITHUB_WEBHOOK_SECRET` in the controller, when set,
+   wins over the saved secret. An app created from the console over HTTPS already has it all.
+2. On the app's settings page on GitHub (GitHub does not let an app change these by API): under
+   _Webhook_ tick _Active_; read permissions for _Pull requests_, _Issues_ and _Checks_; events
+   `pull_request_review`, `pull_request_review_comment`, `issue_comment`, `check_run`, `issues`. The
+   console section (`GET /github/app/webhook`) shows the address GitHub has, the missing events and
+   the latest deliveries. Until a secret is set, `/github/webhook` answers 503.
 3. PRs created by Overlord are recorded on the Work. Reviews (with text or change requests),
    comments and failed checks (`failure`, `timed_out`, `action_required`) from a trusted sender go through
    intake as events of that Work and **reopen it**. A failing check whose annotated files were all changed by
@@ -58,7 +63,7 @@ pass it back as `?cursor=` to get the next page. An invalid `limit`, `cursor` or
 6. Limit: `maxFeedbackCorrections` of the Work's Profile (default 3) correction rounds per Work; beyond it the
    Work needs attention.
 
-While the webhook secret is set and `feedback` is not `off`, agents are told to end their turn once the PR is
+While a webhook secret is set and `feedback` is not `off`, agents are told to end their turn once the PR is
 open instead of watching CI. Set the webhook up in the GitHub App as well, or nothing comes back.
 
 The App's automatic creation manifest does not yet enable the webhook: configure it by hand.

@@ -2279,3 +2279,15 @@ input[type="checkbox"] {
 .trace summary .helper {
   margin: 0;
 }
+
+/* Pull request feedback inside the GitHub integration. */
+.feedback-section {
+  margin-top: 24px;
+  padding-top: 20px;
+  border-top: 1px solid #e2e3e4;
+}
+.feedback-section h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}

@@ -267,7 +267,8 @@ export interface WebhookHandler {
   handle(event: string, delivery: string, payload: Payload): Promise<FollowResult>;
 }
 
-export function githubWebhookHttp(handlers: WebhookHandler[], secret: string) {
+/** `secret` is read on each delivery, so a secret set from the console applies without a restart. */
+export function githubWebhookHttp(handlers: WebhookHandler[], secret: () => string | undefined) {
   const publicRouter = express.Router();
   publicRouter.post(
     "/github/webhook",
@@ -278,7 +279,12 @@ export function githubWebhookHttp(handlers: WebhookHandler[], secret: string) {
         res.status(400).json({ error: "Raw webhook body required" });
         return;
       }
-      if (!verifySignature(raw, String(req.headers["x-hub-signature-256"] ?? ""), secret)) {
+      const key = secret();
+      if (!key) {
+        res.status(503).json({ error: "GitHub webhook secret not set" });
+        return;
+      }
+      if (!verifySignature(raw, String(req.headers["x-hub-signature-256"] ?? ""), key)) {
         res.status(401).json({ error: "Invalid GitHub webhook" });
         return;
       }

@@ -24,7 +24,9 @@ test("PR review and failed CI reopen the work through the webhook; bots and unre
     () => ({ ...defaultExecutionConfig }),
     { plans },
   );
-  const server = createOverlordServer({ apiToken: "t" }, [githubWebhookHttp([follower], secret)]);
+  const server = createOverlordServer({ apiToken: "t" }, [
+    githubWebhookHttp([follower], () => secret),
+  ]);
   await new Promise<void>((resolve) => server.server.listen(0, "127.0.0.1", resolve));
   const address = server.server.address();
   assert.ok(address && typeof address !== "string");
@@ -140,5 +142,47 @@ test("PR review and failed CI reopen the work through the webhook; bots and unre
     plans.close();
     await server.close();
     await f.close();
+  }
+});
+
+test("the GitHub webhook answers 503 until a secret is set, then accepts deliveries signed with it", async () => {
+  let secret: string | undefined;
+  const handled: string[] = [];
+  const server = createOverlordServer({ apiToken: "t" }, [
+    githubWebhookHttp(
+      [
+        {
+          handle: async (event) => {
+            handled.push(event);
+            return { status: "ignored", reason: "test" };
+          },
+        },
+      ],
+      () => secret,
+    ),
+  ]);
+  await new Promise<void>((resolve) => server.server.listen(0, "127.0.0.1", resolve));
+  const address = server.server.address();
+  assert.ok(address && typeof address !== "string");
+  const send = (sign: string) => {
+    const body = JSON.stringify({ zen: "ok" });
+    return fetch("http://127.0.0.1:" + address.port + "/github/webhook", {
+      method: "POST",
+      headers: {
+        "x-github-event": "ping",
+        "x-github-delivery": "d1",
+        "x-hub-signature-256": "sha256=" + createHmac("sha256", sign).update(body).digest("hex"),
+      },
+      body,
+    });
+  };
+  try {
+    assert.equal((await send("anything")).status, 503);
+    secret = "set-from-console";
+    assert.equal((await send("wrong")).status, 401);
+    assert.equal((await send("set-from-console")).status, 200);
+    assert.deepEqual(handled, ["ping"]);
+  } finally {
+    await server.close();
   }
 });
