@@ -1,0 +1,20 @@
+# Weekly version updates for the npm workspaces (one lockfile at the root). Security updates use the
+# same settings but need Dependabot alerts switched on in the repository settings.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    # Leave a new release a week before proposing it. Security updates do not wait.
+    cooldown:
+      default-days: 7
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+    # The PR title becomes the commit semantic-release reads: `fix` releases a patch for production
+    # dependencies, `chore` releases nothing for development ones.
+    commit-message:
+      prefix: fix
+      prefix-development: chore
+      include: scope
