@@ -32,7 +32,9 @@ pass it back as `?cursor=` to get the next page. An invalid `limit`, `cursor` or
 | `POST /work/:id/reconcile`         | Read-only check of external deliveries.                                                                                                                                                                             |
 | `GET /usage`                       | Tokens, cost and time per Work (paginated), per agent and totals.                                                                                                                                                   |
 | `GET/POST/DELETE /knowledge`       | Per-repository notes (`{repository?, text}`), see below.                                                                                                                                                            |
-| `GET /health`                      | `{ok, engine}`; 503 if the engine is not healthy.                                                                                                                                                                   |
+| `GET /health`                      | `{ok, engine}`; 503 if the engine is not healthy. No token.                                                                                                                                                         |
+| `GET /health/live`                 | `{ok}` as long as the process answers. No token.                                                                                                                                                                    |
+| `GET /metrics`                     | Prometheus metrics. API token or `OVERLORD_METRICS_TOKEN`.                                                                                                                                                          |
 
 `situation` is what is going on with the Work, derived by the server so that clients only render it: the Board `stage`,
 `state` (`label`, `description`, `tone`, `activityAt?`), `next` (`who`: `you` or `nobody`, `title`, `text`), the progress
@@ -187,3 +189,15 @@ The settings live in the database (ADR 0023); `orchestration.json` only seeds th
 - `GET /settings/audit?limit=50` → the changes, newest first (section, version, revision, before, after, time).
 - `POST /settings/restart` → 202 and the controller exits so its supervisor restarts it; 409 while any execution runs.
 - Environments, workspaces and integrations keep their own endpoints; agents, Profiles and intake rules are refused here.
+
+## Health and metrics
+
+`GET /health` answers 503 when no scheduler tick has succeeded for 60 seconds. A failure limited to one record does
+not count: it is logged and added to `overlord_scheduler_tick_failures_total`. `engine` carries numbers only: queued,
+provisioning and running executions, unroutable events, age of the last successful tick, Works in `needs_attention`,
+failed deliveries, environments the last reconciliation could not settle, backend preflight problems and missing logins.
+Only the tick decides the status; the rest is for alerting.
+
+`GET /metrics` is the Prometheus text format, and takes `Authorization: Bearer` with the API token or with
+`OVERLORD_METRICS_TOKEN`, which opens nothing else. The chart has an optional ServiceMonitor and alert rules
+(`monitoring` in its values).

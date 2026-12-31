@@ -31,6 +31,12 @@ export class SqliteOutboxRepository implements OutboxRepository {
       .all(status) as { record: string }[];
     return rows.map((row) => JSON.parse(row.record) as OutboxRecord);
   }
+  countOutboxByStatus(status: OutboxRecord["status"]): number {
+    return this.database.connection
+      .prepare("SELECT COUNT(*) FROM orchestration_outbox WHERE status=?")
+      .pluck()
+      .get(status) as number;
+  }
   pageOutbox(page: PageRequest): Page<OutboxRecord> {
     return pageRows(
       this.database,

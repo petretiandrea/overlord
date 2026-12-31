@@ -23,12 +23,24 @@ export function createEngineLoop({
 }) {
   let timer: NodeJS.Timeout | undefined;
   let schedulerTimer: NodeJS.Timeout | undefined;
+  // The last reconciliation that ran to the end; before the first one, `at` is when the loop started.
+  let reconciled: { at: number | null; errors: number } = { at: null, errors: 0 };
+  const completed = (errors: number) => {
+    reconciled = { at: Date.now(), errors };
+  };
   return {
+    /** Age of the last completed environment reconciliation and how many environments it could not settle. */
+    reconciliation: () => ({
+      staleForMs: reconciled.at === null ? null : Date.now() - reconciled.at,
+      errors: reconciled.errors,
+    }),
     start: async () => {
       if (timer) return;
+      reconciled = { at: Date.now(), errors: 0 };
       const initial = await resources.reconcile(AbortSignal.timeout(120_000));
       if (retentionEnabled()) await resources.retainClosedWorkspaces(AbortSignal.timeout(120_000));
       logReconciliationErrors(initial.errors);
+      completed(initial.errors.length);
       let reconciling = false;
       timer = setInterval(() => {
         if (reconciling) return;
@@ -37,6 +49,7 @@ export function createEngineLoop({
           .reconcile(AbortSignal.timeout(120_000))
           .then(async (report) => {
             logReconciliationErrors(report.errors);
+            completed(report.errors.length);
             if (retentionEnabled())
               await resources.retainClosedWorkspaces(AbortSignal.timeout(120_000));
           })

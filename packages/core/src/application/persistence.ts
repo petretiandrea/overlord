@@ -53,6 +53,7 @@ export interface WorkRepository {
   getWork(id: string): Work | null;
   /** All Works, oldest first; with `statuses`, only those in one of them. */
   listWorks(statuses?: readonly Work["status"][]): Work[];
+  countWorks(statuses: readonly Work["status"][]): number;
   pageWorks(page: PageRequest, statuses?: readonly Work["status"][]): Page<Work>;
   /** Closed Works whose session is not closed yet. */
   listWorksToFinalize(): Work[];
@@ -126,6 +127,7 @@ export interface OutboxRepository {
   renewOutbox(id: string, owner: string, now: number, until: number): boolean;
   getOutbox(id: string): OutboxRecord | null;
   listOutboxByStatus(status: OutboxRecord["status"]): OutboxRecord[];
+  countOutboxByStatus(status: OutboxRecord["status"]): number;
   pageOutbox(page: PageRequest): Page<OutboxRecord>;
   withOutboxClaim(id: string, owner: string, now: number, operation: () => void): boolean;
 }

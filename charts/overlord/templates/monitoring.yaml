@@ -1,0 +1,90 @@
+{{- /* Both need the Prometheus Operator CRDs, so both are off by default. */ -}}
+{{- $name := include "overlord.controllerName" . -}}
+{{- if .Values.monitoring.serviceMonitor.enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: {{ $name }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    {{- with .Values.monitoring.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ $name }}
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: {{ .Values.monitoring.serviceMonitor.interval }}
+      authorization:
+        credentials:
+          name: {{ include "overlord.secretName" . }}
+          key: {{ .Values.monitoring.serviceMonitor.tokenKey }}
+{{- end }}
+{{- if .Values.monitoring.prometheusRule.enabled }}
+{{- $of := printf "job=%q,namespace=%q" $name .Release.Namespace }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: {{ $name }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    {{- with .Values.monitoring.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  groups:
+    - name: overlord
+      rules:
+        - alert: OverlordDown
+          expr: 'absent(up{ {{- $of -}} } == 1)'
+          for: 5m
+          labels: { severity: critical }
+          annotations:
+            summary: Prometheus cannot scrape the Overlord controller.
+        # Shorter than the liveness probe takes to restart the Pod, or the restart would hide it.
+        - alert: OverlordSchedulerStuck
+          expr: 'overlord_scheduler_last_successful_tick_age_seconds{ {{- $of -}} } > 60'
+          for: 1m
+          labels: { severity: critical }
+          annotations:
+            summary: No scheduler tick has succeeded for over a minute. The cause is in the controller log.
+        - alert: OverlordSchedulerFailures
+          expr: 'increase(overlord_scheduler_tick_failures_total{ {{- $of -}} }[10m]) > 0'
+          for: 10m
+          labels: { severity: warning }
+          annotations:
+            summary: Scheduler ticks keep failing, for some Work or as a whole. The cause is in the controller log.
+        - alert: OverlordReconciliationFailing
+          expr: 'overlord_reconcile_errors{ {{- $of -}} } > 0 or overlord_reconcile_last_completed_age_seconds{ {{- $of -}} } > 600'
+          for: 15m
+          labels: { severity: warning }
+          annotations:
+            summary: Environments cannot be reconciled with the execution backend.
+        - alert: OverlordLoginRequired
+          expr: 'overlord_runtime_login_ready{ {{- $of -}} } == 0'
+          for: 10m
+          labels: { severity: warning }
+          annotations:
+            summary: 'The login of {{ "{{ $labels.runtime }}" }} is missing: connect it in Connections.'
+        - alert: OverlordDeliveryFailed
+          expr: 'sum(overlord_outbox_actions{ {{- $of -}},status=~"failed|needs_attention"}) > 0'
+          for: 15m
+          labels: { severity: warning }
+          annotations:
+            summary: External actions were not delivered and need a retry.
+        - alert: OverlordWorkNeedsAttention
+          expr: 'sum(overlord_works{ {{- $of -}},status="needs_attention"}) > 0'
+          for: 1h
+          labels: { severity: info }
+          annotations:
+            summary: A Work has been waiting for the owner for over an hour.
+{{- end }}

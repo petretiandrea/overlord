@@ -26,10 +26,14 @@ export function createOverlordServer(
     app.get(route, (_req, res) =>
       res.set("Cache-Control", "no-store").sendFile(join(uiRoot, "index.html")),
     );
-  app.get("/health", (_req, res) => {
+  // Only that the process answers: what must stay reachable while the engine is stuck probes this.
+  app.get("/health/live", (_req, res) => res.json({ ok: true }));
+  app.get("/health", async (_req, res) => {
     try {
-      const engine = Object.assign({}, ...extensions.map((extension) => extension.health?.()));
-      res.json({ ok: true, engine });
+      const counters = await Promise.all(extensions.map((extension) => extension.health?.()));
+      const engine = Object.assign({}, ...counters);
+      const ok = extensions.every((extension) => extension.healthy?.() ?? true);
+      res.status(ok ? 200 : 503).json({ ok, engine });
     } catch {
       res.status(503).json({ ok: false });
     }

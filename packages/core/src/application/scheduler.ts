@@ -66,7 +66,13 @@ export class ExecutionScheduler extends SchedulerPart {
       failures,
       trace: new Tracer(options.stores.traces, clock, options.newId, failures),
       shutdown: new AbortController(),
-      state: { lastError: null, draining: false },
+      state: {
+        lastError: null,
+        draining: false,
+        tickStartedAt: null,
+        lastTickAt: null,
+        tickFailures: 0,
+      },
     });
     this.publishers = options.publishers;
     this.policies = options.policies ?? {
@@ -133,6 +139,17 @@ export class ExecutionScheduler extends SchedulerPart {
         };
       }),
     };
+  }
+
+  /**
+   * Whether ticks are getting through. `staleForMs` counts from the last successful tick, or from the first one
+   * when none has succeeded; null before the engine starts. A single record that fails does not make a tick
+   * unsuccessful: it is only counted in `failures`.
+   */
+  tickHealth(): { staleForMs: number | null; failures: number } {
+    const { tickStartedAt, lastTickAt, tickFailures } = this.context.state;
+    const since = lastTickAt ?? tickStartedAt;
+    return { staleForMs: since === null ? null : this.clock() - since, failures: tickFailures };
   }
 
   /**
@@ -261,6 +278,8 @@ export class ExecutionScheduler extends SchedulerPart {
   async tick(): Promise<void> {
     if (this.pumping || this.shutdown.signal.aborted) return;
     this.pumping = true;
+    this.context.state.tickStartedAt ??= this.clock();
+    let succeeded = true;
     try {
       this.enqueueInputs();
       this.taskRuns.reconcileTasks();
@@ -310,6 +329,7 @@ export class ExecutionScheduler extends SchedulerPart {
             this.clock() + this.config.leaseMs,
           );
         } catch (error) {
+          succeeded = false;
           this.tickFailed("claim delivery", {}, error);
         }
         if (action) {
@@ -325,6 +345,7 @@ export class ExecutionScheduler extends SchedulerPart {
         () => this.jobs.size >= this.config.maxConcurrent,
         (job, ids) => this.launch(job, ids),
       );
+      if (succeeded) this.context.state.lastTickAt = this.clock();
     } catch (error) {
       this.tickFailed("scheduler tick", {}, error);
     } finally {

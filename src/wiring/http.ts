@@ -3,6 +3,7 @@ import type { GitHubAppAuth } from "@overlord/github";
 import { automationHttp } from "../http/automation.js";
 import type { BackendCatalog } from "../backend-catalog.js";
 import { knowledgeHttp } from "../http/knowledge.js";
+import { monitoringHttp, type MonitoringDeps } from "../http/monitoring.js";
 import type { KnowledgeStore } from "../knowledge.js";
 import { oidcFromEnv } from "../http/oidc.js";
 import type { createOrchestrationIntegration } from "../orchestration.js";
@@ -53,6 +54,7 @@ export async function createHttp(options: {
   knowledge: KnowledgeStore;
   providers: ProviderRegistry;
   providerHost: ProviderHost;
+  reconciliation: MonitoringDeps["reconciliation"];
 }) {
   const { storage, settings, scheduler, catalog, runtimes, providers, providerHost } = options;
   const { stores, profiles, registry, approvals } = storage;
@@ -69,6 +71,34 @@ export async function createHttp(options: {
       ...(executionPort === undefined ? {} : { executionPort }),
     },
     [
+      monitoringHttp({
+        stores,
+        scheduler,
+        reconciliation: options.reconciliation,
+        backends: () =>
+          catalog.list().map(({ key }) => ({
+            key,
+            problems: catalog.readinessOf(key).filter((check) => check.status === "problem").length,
+          })),
+        logins: () =>
+          Promise.all(
+            [
+              ...new Set(
+                agents()
+                  .filter((agent) => agent.enabled !== false)
+                  .map((agent) => agent.runtime),
+              ),
+            ].map(async (runtime) => ({
+              runtime,
+              // A login that cannot be read is as good as missing.
+              ready: await Promise.resolve(runtimes.instance(runtime)?.login.ready()).then(
+                Boolean,
+                () => false,
+              ),
+            })),
+          ),
+        tokens: [process.env.OVERLORD_API_TOKEN, process.env.OVERLORD_METRICS_TOKEN],
+      }),
       options.workRoute,
       { protectedRouter: workCommandsHttp(options.commands), close: async () => {} },
       {
@@ -86,12 +116,6 @@ export async function createHttp(options: {
       },
       {
         protectedRouter: routingHttp(configuration, stores, scheduler, catalog),
-        health: () => ({
-          queued: stores.executions.countExecutionsByStatus("queued"),
-          provisioning: stores.executions.countExecutionsByStatus("provisioning"),
-          running: stores.executions.countExecutionsByStatus("running"),
-          unroutable: stores.inbox.countUnroutableEvents(),
-        }),
         close: async () => {},
       },
       options.orchestration,
