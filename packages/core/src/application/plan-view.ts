@@ -1,8 +1,8 @@
-import { createHash } from "node:crypto";
 import {
   awaitingSteps as stepsOf,
   boardStage,
   decideStep,
+  sha256Hex,
   taskProgress,
   type ApprovalEvent,
   type AutonomyMode,
@@ -49,7 +49,7 @@ export function requirementsRevision(
     .map((requirement) => requirement.id + "\u0000" + requirement.text)
     .sort()
     .join("\u0001");
-  return parseInt(createHash("sha256").update(text).digest("hex").slice(0, 8), 16);
+  return parseInt(sha256Hex(text).slice(0, 8), 16);
 }
 
 /** False while the requirements of the Work wait for the owner (or were rejected); true when none, or decided, or skipped. */
