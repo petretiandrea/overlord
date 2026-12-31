@@ -120,10 +120,13 @@ test("a Linear session message that is a command is decided, never given to the 
     const requests: unknown[] = [];
     const activities: string[] = [];
     f.linearStore.saveCredential("org", "fixture", null, null);
-    const bridge = createLinearIntake(f.service, f.linearStore, new Map(), async (request) => {
-      requests.push(request);
-      return { message: "Approved the plan." };
-    });
+    const bridge = createLinearIntake(
+      f.linearHost(async (request) => {
+        requests.push(request);
+        return { message: "Approved the plan." };
+      }),
+      f.linearStore,
+    );
     adapter = new LinearAdapter(
       f.linearStore,
       { clientId: "f", clientSecret: "f", redirectUri: "https://example.com/cb" },

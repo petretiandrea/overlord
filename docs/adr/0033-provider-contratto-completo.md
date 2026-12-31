@@ -29,3 +29,10 @@ derive from the registry.
 - Still outside the contract: where a webhook or schedule posts its result (`reply`: Slack or GitHub), the
   guided setup pages under Integrations, and pull requests, which only GitHub publishes.
 - As in ADR 0006, a provider is controller code, not a loadable plugin.
+
+## Update: registration is the controller's (SBR-215)
+
+A Provider whose integration the owner can see and change (Linear: one per organization) declares it with
+`ProviderHost.register`; the controller saves it, or completes one saved by an older release. A Provider no
+longer edits routing settings, so `ProviderWork` has no `configuration`. Built-in channel integrations
+(Slack, GitHub, webhooks, schedules) are still not saved.

@@ -11,8 +11,7 @@ import type {
 } from "@overlord/provider";
 import { LinearCommentPublisher } from "./action-publisher.js";
 import { LinearClient } from "./client.js";
-import { LinearExecutionPublisher } from "./execution-publisher.js";
-import { createLinearIntake } from "./intake.js";
+import { createLinearIntake } from "./connection.js";
 import { createManagedLinearIntegration } from "./managed.js";
 import type { LinearStore } from "./store.js";
 
@@ -109,22 +108,14 @@ export class LinearProvider implements Provider {
     return publishers;
   }
   async http(host: ProviderHost) {
-    const intake = createLinearIntake(host.work(), this.store, host.publishers, host.approvals);
+    const intake = createLinearIntake(host, this.store);
     this.managed = await createManagedLinearIntegration(
       join(this.dataDir, "state.db"),
       this.dataDir,
       intake,
     );
-    for (const organizationId of this.store.installedOrganizations()) {
-      await intake.installed(organizationId);
-      host.publishers.set(
-        "linear:" + organizationId,
-        new LinearExecutionPublisher(organizationId, this.store, () => {
-          new ScopedCredentials().authorize("linear.write", host.execution());
-          return this.managed!.executionClient(organizationId);
-        }),
-      );
-    }
+    for (const organizationId of this.store.installedOrganizations())
+      await intake.installed(organizationId, this.managed);
     return this.managed;
   }
 }

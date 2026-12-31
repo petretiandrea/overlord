@@ -8,4 +8,5 @@ export * from "./store.js";
 export * from "./action-publisher.js";
 export * from "./execution-publisher.js";
 export * from "./intake.js";
+export * from "./connection.js";
 export * from "./provider.js";

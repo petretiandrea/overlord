@@ -83,7 +83,7 @@ test("manual and signed-normalized Linear use one durable scheduler, pin routes 
     await f.commands.followUp(first.id, "Continue research", "follow-one");
     assert.equal(f.repository.works.listInputs(first.id).length, 2);
     f.linearStore.saveCredential("org", "fixture", null, null);
-    const bridge = createLinearIntake(f.service, f.linearStore, f.publishers);
+    const bridge = createLinearIntake(f.linearHost(), f.linearStore);
     adapter = new LinearAdapter(
       f.linearStore,
       {
@@ -451,7 +451,7 @@ test("Linear inbox commits before bridge processing and never calls previous wor
 test("new OAuth organization becomes rule input before first work event", async () => {
   const f = await fixture();
   try {
-    const bridge = createLinearIntake(f.service, f.linearStore, new Map());
+    const bridge = createLinearIntake(f.linearHost(), f.linearStore);
     await bridge.installed!("new-org");
     await bridge.installed!("new-org");
     const updated = await f.configuration.load();
@@ -466,7 +466,7 @@ test("new OAuth organization becomes rule input before first work event", async 
 test("Linear session links exact Work; failed link retries without duplicating input or execution", async () => {
   const f = await fixture();
   f.linearStore.saveCredential("org", "fixture", null, null);
-  const bridge = createLinearIntake(f.service, f.linearStore, new Map());
+  const bridge = createLinearIntake(f.linearHost(), f.linearStore);
   const links: { session: string; label: string; url: string }[] = [];
   let activities = 0;
   const adapter = new LinearAdapter(
@@ -553,7 +553,7 @@ test("fresh Linear prompt resumes same closed Work; stale deliveries and duplica
   const f = await fixture();
   f.linearStore.saveCredential("org", "fixture", null, null);
   const replies: { sessionId: string; type: string; body: string }[] = [];
-  const bridge = createLinearIntake(f.service, f.linearStore, new Map());
+  const bridge = createLinearIntake(f.linearHost(), f.linearStore);
   const adapter = new LinearAdapter(
     f.linearStore,
     {
@@ -669,7 +669,7 @@ test("fresh Linear prompt resumes same closed Work; stale deliveries and duplica
 test("Linear Done completes the Work once its run is over; Canceled cancels it; other issues are left alone", async () => {
   const f = await fixture();
   f.linearStore.saveCredential("org", "fixture", null, null);
-  const bridge = createLinearIntake(f.service, f.linearStore, new Map());
+  const bridge = createLinearIntake(f.linearHost(), f.linearStore);
   const issue = (id: string) => ({
     id,
     identifier: "OVL-" + id,
