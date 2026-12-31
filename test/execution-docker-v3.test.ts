@@ -125,7 +125,7 @@ process.stdin.on('end', () => {
       };
       assert.equal(await runtime.validateHandle(resume, AbortSignal.timeout(30000)), true);
       assert.equal((await runtime.resume(resume, AbortSignal.timeout(30000))).output, "resumed");
-      // Cancellation delegates through the backend signal; Docker removes remote exec too.
+      // Cancellation delegates through the backend signal; Docker kills the remote exec and keeps the container.
       const long = runtime.start(
         { ...request, executionId: "long", context: "WAIT" },
         AbortSignal.timeout(30000),
@@ -139,10 +139,7 @@ process.stdin.on('end', () => {
       ]);
       await runtime.cancel("long", AbortSignal.timeout(30000));
       await rejected;
-      assert.equal(
-        (await backend.inspect(environment, AbortSignal.timeout(30000))).state,
-        "terminated",
-      );
+      assert.equal((await backend.inspect(environment, AbortSignal.timeout(30000))).state, "ready");
     } finally {
       for (const instance of await backend.listManaged(AbortSignal.timeout(30000)))
         await backend.destroy(instance, AbortSignal.timeout(30000));

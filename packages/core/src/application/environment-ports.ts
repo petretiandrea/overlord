@@ -1,4 +1,4 @@
-import type { UnitOfWork, WorkRepository } from "./persistence.js";
+import type { UnitOfWork, ExecutionRepository, WorkRepository } from "./persistence.js";
 import type {
   Allocation,
   EnvironmentRecord,
@@ -54,6 +54,7 @@ export interface EnvironmentRepository {
 export interface EnvironmentStores {
   uow: UnitOfWork;
   works: Pick<WorkRepository, "getWork">;
+  executions: Pick<ExecutionRepository, "getExecution">;
   environments: EnvironmentRepository;
 }
 

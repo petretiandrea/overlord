@@ -18,6 +18,7 @@ import type {
   EnvironmentSpec,
   ExecutionBackend,
 } from "@overlord/core/application";
+import { killScript, startScript } from "./exec.js";
 
 export type DockerCommand = (
   args: string[],
@@ -350,6 +351,8 @@ export class DockerExecutionBackend implements ExecutionBackend {
       argv = ["/bin/sh", "-c", environmentScript, "overlord", sentinel, ...argv];
       input = environmentPayload(command.environment, sentinel, input);
     }
+    const pidfile = `/tmp/overlord-exec-${randomUUID()}`;
+    argv = ["/bin/sh", "-c", startScript, "overlord", pidfile, ...argv];
     const args = ["exec", "--workdir", cwd];
     if (input !== undefined) args.push("--interactive");
     try {
@@ -360,10 +363,21 @@ export class DockerExecutionBackend implements ExecutionBackend {
         command.onLine,
       );
     } catch (error) {
-      // Killing docker exec's client does not stop its remote command. Remove owned compute too.
-      if (signal.aborted) await this.destroy(instance, AbortSignal.timeout(30_000));
+      if (signal.aborted) await this.cancel(instance, observed.providerResourceId, pidfile);
       throw error;
     }
+  }
+
+  /** Cancel = kill the processes; the container is removed only if even that fails. */
+  private async cancel(instance: EnvironmentInstance, container: string, pidfile: string) {
+    const killed = await this.invoke(
+      ["exec", "--", container, "/bin/sh", "-c", killScript, "overlord", pidfile],
+      AbortSignal.timeout(30_000),
+    ).then(
+      (result) => result.exitCode === 0,
+      () => false,
+    );
+    if (!killed) await this.destroy(instance, AbortSignal.timeout(30_000));
   }
 
   async destroy(instance: EnvironmentInstance, signal: AbortSignal): Promise<void> {

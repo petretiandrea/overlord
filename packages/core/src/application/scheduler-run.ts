@@ -35,6 +35,8 @@ interface ExecutionRun {
   allocated: boolean;
   cleanupFailed: boolean;
   progressTail: Promise<void>;
+  /** Settles when the runtime has returned, its own cleanup included, even after an abort. */
+  runtimeSettled: Promise<unknown>;
   timings: ExecutionTimings;
   /** The open Agent phase, and what the runtime has reported inside it. */
   agentSpan?: TraceSpan;
@@ -54,6 +56,7 @@ export interface ExecutionRunnerOptions {
   logins: LoginGate;
   taskRuns: TaskCoordinator;
   outcomes: ExecutionOutcomes;
+  runtimeCleanupMs?: number;
 }
 
 /** Carries one claimed execution from preparation to its recorded outcome. */
@@ -65,6 +68,7 @@ export class ExecutionRunner extends SchedulerPart {
   private readonly logins: LoginGate;
   private readonly taskRuns: TaskCoordinator;
   private readonly outcomes: ExecutionOutcomes;
+  private readonly runtimeCleanupMs: number;
   constructor(context: SchedulerContext, options: ExecutionRunnerOptions) {
     super(context);
     this.runtimes = options.runtimes;
@@ -74,6 +78,7 @@ export class ExecutionRunner extends SchedulerPart {
     this.logins = options.logins;
     this.taskRuns = options.taskRuns;
     this.outcomes = options.outcomes;
+    this.runtimeCleanupMs = options.runtimeCleanupMs ?? 90_000;
   }
 
   /** The session an execution runs in: its Task's, or the Work's own when it has no Task. */
@@ -138,6 +143,7 @@ export class ExecutionRunner extends SchedulerPart {
       allocated: false,
       cleanupFailed: false,
       progressTail: Promise.resolve(),
+      runtimeSettled: Promise.resolve(),
       timings: {},
       toolSpans: new Map(),
       untracedTools: 0,
@@ -322,13 +328,17 @@ export class ExecutionRunner extends SchedulerPart {
     worktrees: readonly TaskWorktree[];
     signal: AbortSignal;
     activity: (event: RuntimeActivity) => void;
+    run: ExecutionRun;
   }): Promise<AgentRunResult> {
     const { runtime, request, continuity, session, work, execution, owner, worktrees, signal } =
       call;
+    const invoke = (mode: "start" | "resume") => {
+      const running = runtime[mode](request, signal, call.activity);
+      call.run.runtimeSettled = running.catch(() => {});
+      return this.bounded(running, signal);
+    };
     try {
-      return continuity === "resume"
-        ? await this.bounded(runtime.resume(request, signal, call.activity), signal)
-        : await this.bounded(runtime.start(request, signal, call.activity), signal);
+      return await invoke(continuity === "resume" ? "resume" : "start");
     } catch (error) {
       if (!(error instanceof SessionUnavailable) || continuity !== "resume") throw error;
       request.session = {
@@ -350,7 +360,7 @@ export class ExecutionRunner extends SchedulerPart {
         })
       )
         throw new ExecutionFailure("runtime", "Execution lease lost before rehydration");
-      return await this.bounded(runtime.start(request, signal, call.activity), signal);
+      return await invoke("start");
     }
   }
 
@@ -367,6 +377,8 @@ export class ExecutionRunner extends SchedulerPart {
     const { execution, owner, error, recovering, timeout, signal, run } = failed;
     // Before retrying or accepting a stale completion, stop any possibly live command.
     await this.bounded(run.progressTail, signal).catch(() => {});
+    // The abort stopped the wait, not the runtime: it still needs the environment and the login.
+    await bounded(run.runtimeSettled, AbortSignal.timeout(this.runtimeCleanupMs)).catch(() => {});
     try {
       await this.resources.abortAllocation(execution.id, AbortSignal.timeout(120000));
       run.allocated = false;
@@ -577,6 +589,7 @@ export class ExecutionRunner extends SchedulerPart {
         worktrees,
         signal,
         activity,
+        run,
       });
       run.timings.agentMs = this.clock() - agentStartedAt;
       // A tool the runtime never reported back on did not finish.
@@ -623,7 +636,7 @@ export class ExecutionRunner extends SchedulerPart {
       await this.recordFailure({ execution, owner, error, recovering, timeout, signal, run });
     } finally {
       clearInterval(heartbeat);
-      // The runtime has already written the refreshed login back; only now can another run start.
+      // The runtime has had its chance to write the refreshed login back; now another run can start.
       this.logins.leaseFor(execution)?.release(execution.id);
       signal.removeEventListener("abort", abortRuntime);
       if (run.allocated)

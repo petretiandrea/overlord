@@ -116,6 +116,7 @@ export class ExecutionScheduler extends SchedulerPart {
       logins: this.logins,
       taskRuns: this.taskRuns,
       outcomes,
+      runtimeCleanupMs: options.runtimeCleanupMs,
     });
   }
 

@@ -6,6 +6,7 @@ import {
   SameWorkEnvironmentReuse,
   BoundedEnvironmentTimeouts,
   IsolatedWorkMaterialization,
+  type ScheduledExecution,
   type Work,
 } from "@overlord/core/domain";
 import {
@@ -173,6 +174,23 @@ test("idle expiry destroys compute, then reprovisions same Work without losing d
   assert.notEqual(next.environment.id, first.environment.id);
   assert.equal(next.workspace.id, first.workspace.id);
   assert.equal(workspaces.data.get(work.id), "patch");
+  await service.close();
+});
+
+test("a canceled Work's environment is left to its run while that run's lease is alive", async () => {
+  const { service, work, repository, now } = fixture();
+  const first = await service.allocate(work.id, "exec-1", signal());
+  const state = () => repository.getEnvironment(first.environment.id)?.instance.state;
+  let expiresAt = new Date(now() + 1000).toISOString();
+  repository.getExecution = (id) =>
+    ({ id, status: "running", lease: { owner: "controller", expiresAt } }) as ScheduledExecution;
+  repository.works.set(work.id, { ...work, status: "canceled" });
+  await service.reconcile(signal());
+  assert.equal(state(), "busy");
+  // Nobody renews it: the run is gone, so its compute is stopped here.
+  expiresAt = new Date(now() - 1).toISOString();
+  await service.reconcile(signal());
+  assert.equal(state(), "terminated");
   await service.close();
 });
 

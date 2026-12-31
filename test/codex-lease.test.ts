@@ -68,7 +68,7 @@ function fixture(lease = new AgentLoginLease("codex", { name: "Codex" })) {
     await scheduler.close();
     await resources.close();
   };
-  return { repository, works, runtimes, scheduler, lease, close };
+  return { repository, works, runtimes, resources, scheduler, lease, close };
 }
 const until = async (condition: () => boolean) => {
   for (let i = 0; i < 200 && !condition(); i++) await new Promise((r) => setTimeout(r, 5));
@@ -116,6 +116,46 @@ test("the lease is released when the execution fails", async () => {
     assert.equal(f.lease.status().state, "active");
     assert.equal(f.lease.status().heldBy, null);
   } finally {
+    await f.close();
+  }
+});
+
+test("a stopped run keeps its environment and the lease until the runtime has cleaned up", async () => {
+  const f = fixture();
+  const cleanup = Promise.withResolvers<void>();
+  let cleaning = false;
+  let destroyed = false;
+  const abortAllocation = f.resources.abortAllocation.bind(f.resources);
+  f.resources.abortAllocation = (id, signal) => {
+    destroyed ||= id === f.runtimes.codex.calls[0]?.request.executionId;
+    return abortAllocation(id, signal);
+  };
+  // Like a runtime reading the refreshed login back in its `finally`.
+  f.runtimes.codex.run = async (_request, signal) => {
+    try {
+      return await new Promise((_, reject) =>
+        signal.addEventListener("abort", () => reject(signal.reason), { once: true }),
+      );
+    } finally {
+      cleaning = true;
+      await cleanup.promise;
+    }
+  };
+  try {
+    await f.scheduler.tick();
+    await until(() => f.runtimes.codex.calls.length === 1);
+    const { executionId } = f.runtimes.codex.calls[0].request;
+    const closing = f.scheduler.close();
+    await until(() => cleaning);
+    await new Promise((r) => setTimeout(r, 50));
+    assert.equal(destroyed, false, "compute must outlive the runtime cleanup");
+    assert.equal(f.lease.status().heldBy, executionId);
+    cleanup.resolve();
+    await closing;
+    assert.equal(destroyed, true);
+    assert.equal(f.lease.status().heldBy, null);
+  } finally {
+    cleanup.resolve();
     await f.close();
   }
 });
