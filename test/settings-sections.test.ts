@@ -6,8 +6,11 @@ import {
   orchestrationConfigSchema,
   sectionNames,
   settingsSections,
-} from "../src/orchestration-config.js";
-import { DatabaseConfigurationStore, editableSections } from "../src/orchestration-config-store.js";
+} from "../src/config/orchestration-config.js";
+import {
+  DatabaseConfigurationStore,
+  editableSections,
+} from "../src/config/orchestration-config-store.js";
 import { config } from "./fixtures/orchestration.js";
 
 const seed = () => orchestrationConfigSchema.parse(config());

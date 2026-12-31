@@ -25,7 +25,7 @@ import { repositoryPolicy } from "../src/repository-policy.js";
 import { repositoryTools } from "../src/repository-tools.js";
 import { WorkTools } from "../src/work/tools.js";
 import { UnifiedWorkService } from "../src/work/service.js";
-import type { ConfigurationStore } from "../src/orchestration-config-store.js";
+import type { ConfigurationStore } from "../src/config/orchestration-config-store.js";
 import { config, event } from "./fixtures/orchestration.js";
 import { FakeBackend, FakeWorkspaces } from "./fixtures/environments.js";
 import { FakeRuntime } from "./fixtures/executions.js";

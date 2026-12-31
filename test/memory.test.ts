@@ -4,8 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { notesBudget, selectNotes, type MemoryNote } from "@overlord/core/domain";
-import { KnowledgeStore, knowledgeFor, knowledgeHttp } from "../src/knowledge.js";
-import { createOverlordServer } from "../src/server.js";
+import { KnowledgeStore, knowledgeFor } from "../src/knowledge.js";
+import { knowledgeHttp } from "../src/http/knowledge.js";
+import { createOverlordServer } from "../src/http/server.js";
 import { fixture } from "./fixtures/engine.js";
 
 const NOW = Date.parse("2026-12-22T10:00:00.000Z");

@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import express from "express";
 import { EnvironmentError } from "@overlord/core/domain";
-import { GITHUB_WEBHOOK_EVENTS, GitHubAppAuth } from "./auth.js";
+import { GITHUB_WEBHOOK_EVENTS, GitHubAppApiError, GitHubAppAuth } from "./auth.js";
 
 /** HTTPS origin, or a loopback http origin for local setups. */
 function consoleOrigin(value: unknown): URL {
@@ -24,6 +24,10 @@ function consoleOrigin(value: unknown): URL {
     );
   return origin;
 }
+
+/** GitHub answered with an error: a fault upstream, not of the request. */
+export const githubErrorStatus = (error: Error) =>
+  error instanceof GitHubAppApiError ? 502 : undefined;
 
 export function createGitHubAuthIntegration(
   auth: GitHubAppAuth,
@@ -153,5 +157,10 @@ export function createGitHubAuthIntegration(
     );
   });
 
-  return { publicRouter, protectedRouter, close: async () => states.clear() };
+  return {
+    publicRouter,
+    protectedRouter,
+    errorStatus: githubErrorStatus,
+    close: async () => states.clear(),
+  };
 }

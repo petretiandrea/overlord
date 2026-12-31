@@ -4,7 +4,7 @@ import test from "node:test";
 import { defaultExecutionConfig } from "@overlord/core/domain";
 import { GitHubIssueIntake, githubWebhookHttp } from "@overlord/github";
 import { slackHttp, verifySlackSignature } from "@overlord/slack";
-import { createOverlordServer } from "../src/server.js";
+import { createOverlordServer } from "../src/http/server.js";
 import { fixture } from "./fixtures/engine.js";
 
 const channel = {

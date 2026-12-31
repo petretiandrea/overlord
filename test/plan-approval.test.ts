@@ -6,7 +6,7 @@ import { stepBlocked, type AutonomyMode, type Work } from "@overlord/core/domain
 import { SqliteApprovalRepository } from "@overlord/core/adapters/sqlite-approvals";
 import { stepDecisionsHttp } from "../src/http/step-decisions.js";
 import { WorkTools } from "../src/work/tools.js";
-import { createOverlordServer } from "../src/server.js";
+import { createOverlordServer } from "../src/http/server.js";
 import { fixture } from "./fixtures/engine.js";
 
 const checkout = {

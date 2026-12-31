@@ -7,8 +7,8 @@ import { join } from "node:path";
 import test from "node:test";
 import { SqliteRegistryRepository } from "@overlord/core/adapters/sqlite-registry";
 import type { RegistrySkill } from "@overlord/core/domain";
-import { createOverlordServer } from "../src/server.js";
-import { registryHttp } from "../src/registry-http.js";
+import { createOverlordServer } from "../src/http/server.js";
+import { registryHttp } from "../src/http/registry.js";
 import {
   SourceError,
   catalogOf,

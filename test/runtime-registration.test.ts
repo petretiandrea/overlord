@@ -14,15 +14,15 @@ import {
   type Command,
 } from "@overlord/core/application";
 import { defaultExecutionConfig, RuntimeCatalog, ScopedCredentials } from "@overlord/core/domain";
-import { runtimeHttp } from "../src/runtime-http.js";
+import { runtimeHttp } from "../src/http/runtime.js";
 import { builtinRuntimes, createRuntimes } from "../src/runtimes.js";
-import { createOverlordServer } from "../src/server.js";
+import { createOverlordServer } from "../src/http/server.js";
 import { spawnCheck } from "../src/spawn-check.js";
 import { BackendCatalog } from "../src/backend-catalog.js";
 import { FakeBackend, FakeWorkspaces } from "./fixtures/environments.js";
 import { MemoryExecutionRepository } from "./fixtures/executions.js";
 import { parrotRuntime } from "./fixtures/fake-runtime.js";
-import { registryHttp } from "../src/registry-http.js";
+import { registryHttp } from "../src/http/registry.js";
 import { config, event, MemoryIngestionRepository } from "./fixtures/orchestration.js";
 
 // The one registration: everything below derives from it.

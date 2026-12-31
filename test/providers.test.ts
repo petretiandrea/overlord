@@ -2,11 +2,11 @@ import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import test from "node:test";
 import type { TriggerEvent, WebhookSourceConfig } from "@overlord/core/domain";
-import { orchestrationConfigSchema } from "../src/orchestration-config.js";
+import { orchestrationConfigSchema } from "../src/config/orchestration-config.js";
 import type { Provider } from "@overlord/provider";
-import { ProviderRegistry } from "../src/providers.js";
-import { createOverlordServer } from "../src/server.js";
-import { automationHttp } from "../src/automation-http.js";
+import { ProviderRegistry } from "../src/providers/registry.js";
+import { createOverlordServer } from "../src/http/server.js";
+import { automationHttp } from "../src/http/automation.js";
 import { cronMatches, parseCron, SchedulePoller } from "../src/providers/schedules.js";
 import {
   filterMatches,

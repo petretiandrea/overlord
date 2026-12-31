@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { createGitHubAuthIntegration, GitHubAppAuth, GitHubAppApiError } from "@overlord/github";
-import { createOverlordServer } from "../src/server.js";
+import { createOverlordServer } from "../src/http/server.js";
 
 test("GitHub App uses repository installation token for git and gh", async () => {
   const dir = mkdtempSync(join(tmpdir(), "overlord-github-app-"));

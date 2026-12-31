@@ -57,7 +57,8 @@ Those keys are now ignored in `orchestration.json`, so a new installation needs 
 ## Providers
 
 To integrate a service fully (incoming events, replies, credentials, tools) you
-implement the `Provider` contract (`src/providers.ts`) and register it in `src/main.ts`:
+implement the `Provider` contract (`@overlord/provider`, in `packages/provider`), usually in a package
+of its own, and add it to the list in `src/provider-plugins.ts`:
 
 ```ts
 interface Provider {

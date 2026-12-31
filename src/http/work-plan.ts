@@ -1,4 +1,4 @@
-import { pageRequest, sendPage, workStatuses } from "../pagination.js";
+import { pageRequest, sendPage, workStatuses } from "./pagination.js";
 import {
   boardEntry,
   describePlan,

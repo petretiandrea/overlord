@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { parseAllDocuments } from "yaml";
 import { accessName, parseKubernetesConfig, requiredAccess } from "@overlord/kubernetes";
-import { orchestrationConfigSchema } from "../src/orchestration-config.js";
+import { orchestrationConfigSchema } from "../src/config/orchestration-config.js";
 
 const hasHelm = spawnSync("helm", ["version", "--short"]).status === 0;
 

@@ -28,6 +28,11 @@ export interface HttpExtension {
   /** Agent-facing routes (tools, Linear, GitHub credentials), authenticated by the execution token. */
   executionRouter?: Router;
   protectedRouter?: Router;
+  /**
+   * The HTTP status of an error this module throws that the client may be told about; undefined for any other.
+   * Every listener applies the statuses of every extension.
+   */
+  errorStatus?(error: Error): number | undefined;
   close(): Promise<void>;
 }
 

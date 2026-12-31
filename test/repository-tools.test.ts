@@ -1,5 +1,5 @@
 import type { Work } from "@overlord/core/domain";
-import type { McpServer } from "../src/provider-mcp.js";
+import type { McpServer } from "../src/providers/mcp.js";
 import { openStores } from "./fixtures/sqlite.js";
 import assert from "node:assert/strict";
 import test from "node:test";

@@ -8,7 +8,7 @@ import { LinearAdapter, LinearExecutionPublisher, type LinearAgentClient } from 
 import { ExecutionFailure, type ExternalAction } from "@overlord/core/domain";
 import { unifiedWorkHttp } from "../src/http/work.js";
 import { createLinearIntake } from "@overlord/linear";
-import { createOverlordServer } from "../src/server.js";
+import { createOverlordServer } from "../src/http/server.js";
 import { event } from "./fixtures/orchestration.js";
 
 import { fixture } from "./fixtures/engine.js";
@@ -371,6 +371,15 @@ test("OAuth Linear reply ledger prevents duplicate and uncertain writes", async 
 
 test("production root constructs one execution scheduler and no previous execution workers", async () => {
   const main = await readFile(new URL("../src/main.ts", import.meta.url), "utf8");
+  // The root composes through wiring/: the scheduler and the Work routes are built there.
+  const wiring = (
+    await Promise.all(
+      ["execution.ts", "work.ts"].map((file) =>
+        readFile(new URL("../src/wiring/" + file, import.meta.url), "utf8"),
+      ),
+    )
+  ).join("\n");
+  const root = main + "\n" + wiring;
   for (const retired of [
     "Coordinator",
     "ConversationCoordinator",
@@ -378,9 +387,10 @@ test("production root constructs one execution scheduler and no previous executi
     "CodexAgent",
     "WorkService",
   ]) {
-    assert.doesNotMatch(main, new RegExp("new " + retired + "\\("));
+    assert.doesNotMatch(root, new RegExp("new " + retired + "\\("));
   }
-  assert.equal(main.match(/new ExecutionScheduler\(/g)?.length, 1);
+  assert.equal(root.match(/new ExecutionScheduler\(/g)?.length, 1);
+  assert.match(main, /createScheduler\(/);
   assert.ok(
     main.indexOf("server.listen(") < main.indexOf("await engine.start()"),
     "the listener comes up before the engine starts, so the startup probe is answered meanwhile",
@@ -393,7 +403,8 @@ test("production root constructs one execution scheduler and no previous executi
     await readFile(new URL("../packages/linear/src/provider.ts", import.meta.url), "utf8"),
     /createLinearIntake/,
   );
-  assert.match(main, /unifiedWorkHttp/);
+  assert.match(wiring, /unifiedWorkHttp/);
+  assert.match(main, /wireWork\(/);
 });
 
 test("Linear inbox commits before bridge processing and never calls previous worker", async () => {

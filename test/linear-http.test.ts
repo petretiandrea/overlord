@@ -13,7 +13,7 @@ import {
   type LinearIntake,
   type LinearAgentClient,
 } from "@overlord/linear";
-import { createOverlordServer } from "../src/server.js";
+import { createOverlordServer } from "../src/http/server.js";
 
 test("official MCP authenticates as installed App, refreshes token and restricts destination/read-only endpoint", async () => {
   const directory = await mkdtemp(join(tmpdir(), "overlord-linear-mcp-"));

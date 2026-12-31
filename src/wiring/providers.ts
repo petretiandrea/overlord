@@ -2,7 +2,7 @@ import type { ExternalActionPublisher } from "@overlord/core/application";
 import { approvalCommandHandler } from "../approval/commands.js";
 import { stepMode } from "@overlord/core/domain";
 import type { ProviderHost } from "@overlord/provider";
-import type { ProviderRegistry } from "../providers.js";
+import type { ProviderRegistry } from "../providers/registry.js";
 import { liveProfilePolicies } from "../work/task-execution.js";
 import type { UnifiedWorkService } from "../work/service.js";
 import type { WorkCommands } from "../work/commands.js";

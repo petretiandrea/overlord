@@ -8,11 +8,11 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { EnvironmentService, IngestEvent } from "@overlord/core/application";
 import { ArchiveClosedWorkspaces, validateProfile, type Work } from "@overlord/core/domain";
-import { DatabaseConfigurationStore } from "../src/orchestration-config-store.js";
+import { DatabaseConfigurationStore } from "../src/config/orchestration-config-store.js";
 import {
   orchestrationConfigSchema,
   type OrchestrationSettings,
-} from "../src/orchestration-config.js";
+} from "../src/config/orchestration-config.js";
 import {
   config,
   event,

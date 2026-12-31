@@ -10,7 +10,7 @@ import type {
 } from "@overlord/provider";
 import express from "express";
 import { z } from "zod";
-import type { OrchestrationSettings } from "./orchestration-config.js";
+import type { OrchestrationSettings } from "../config/orchestration-config.js";
 
 export class ProviderRegistry {
   private readonly providers = new Map<string, Provider>();

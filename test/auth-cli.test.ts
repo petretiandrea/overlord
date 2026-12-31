@@ -51,11 +51,15 @@ exit 1
       OVERLORD_DATA_DIR: dataDir,
       OVERLORD_CODEX_AUTH_FILE: join(root, "missing-host-auth.json"),
     };
-    const output = execFileSync(process.execPath, ["--import", "tsx", "src/auth-cli.ts", "setup"], {
-      cwd: process.cwd(),
-      env,
-      encoding: "utf8",
-    });
+    const output = execFileSync(
+      process.execPath,
+      ["--import", "tsx", "src/config/auth-cli.ts", "setup"],
+      {
+        cwd: process.cwd(),
+        env,
+        encoding: "utf8",
+      },
+    );
     assert.match(output, /Codex ChatGPT: ready/);
     assert.match(output, /GitHub App: ready/);
     assert.equal(
@@ -65,7 +69,7 @@ exit 1
     assert.equal(existsSync(join(root, "gh-called")), false);
     const status = execFileSync(
       process.execPath,
-      ["--import", "tsx", "src/auth-cli.ts", "status"],
+      ["--import", "tsx", "src/config/auth-cli.ts", "status"],
       { cwd: process.cwd(), env, encoding: "utf8" },
     );
     assert.match(status, /Codex ChatGPT: ready/);

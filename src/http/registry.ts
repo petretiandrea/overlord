@@ -15,7 +15,7 @@ import {
   parseSource,
   sourceKey,
   type GithubFiles,
-} from "./skill-sources.js";
+} from "../skill-sources.js";
 import {
   DEFAULT_AGENT_ID,
   type SqliteRegistryRepository,

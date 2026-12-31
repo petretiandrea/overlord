@@ -8,7 +8,7 @@ import test from "node:test";
 import { SqliteTaskRepository } from "@overlord/core/adapters/sqlite-tasks";
 import { defaultExecutionConfig } from "@overlord/core/domain";
 import { githubWebhookHttp, PullRequestFollower, verifySignature } from "@overlord/github";
-import { createOverlordServer } from "../src/server.js";
+import { createOverlordServer } from "../src/http/server.js";
 import { fixture } from "./fixtures/engine.js";
 
 test("PR review and failed CI reopen the work through the webhook; bots and unrelated PRs do not", async () => {

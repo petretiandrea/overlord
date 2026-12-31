@@ -1,4 +1,4 @@
-import { pageRequest, sendPage, workStatuses } from "./pagination.js";
+import { pageRequest, sendPage, workStatuses } from "./http/pagination.js";
 import express from "express";
 import {
   type EnvironmentService,
@@ -7,8 +7,8 @@ import {
   type SessionRepository,
   type WorkRepository,
 } from "@overlord/core/application";
-import { orchestrationConfigSchema } from "./orchestration-config.js";
-import type { ConfigurationStore } from "./orchestration-config-store.js";
+import { orchestrationConfigSchema } from "./config/orchestration-config.js";
+import type { ConfigurationStore } from "./config/orchestration-config-store.js";
 
 export interface OrchestrationStores {
   works: Pick<WorkRepository, "getWork" | "pageWorks" | "listInputs">;

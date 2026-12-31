@@ -1,6 +1,6 @@
 import express from "express";
 import type { SqliteProfileRepository } from "@overlord/core/adapters/sqlite-profiles";
-import { intakeRuleRequestSchema } from "./orchestration-config.js";
+import { intakeRuleRequestSchema } from "../config/orchestration-config.js";
 
 /** Admin API for Profiles and Intake rules (ADR 0017). Every PUT creates the next version. */
 export function profilesHttp(

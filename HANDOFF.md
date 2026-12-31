@@ -66,17 +66,17 @@ current state read the code, the [roadmap](docs/roadmap-tasks.md) and the provid
 
 ## Files to know
 
-| Area                    | Files                                                                                             |
-| ----------------------- | ------------------------------------------------------------------------------------------------- |
-| Composition root        | `src/main.ts`, `src/wiring/`                                                                      |
+| Area | Files |
+| --- | --- |
+| Composition root | `src/main.ts`, `src/wiring/` |
 | Intake and conversation | `src/work/service.ts`, `packages/linear/src/intake.ts`, `packages/core/src/application/ingest.ts` |
-| Scheduler and Tasks     | `packages/core/src/application/scheduler*.ts`, `src/work/task-execution.ts`                       |
-| Persistence             | `packages/core/src/adapters/sqlite-*.ts`, `directory-workspaces.ts`                               |
-| Managed Git             | `packages/core/src/adapters/git-checkouts.ts`                                                     |
-| Runtimes                | `src/runtimes.ts`, `packages/codex`, `packages/claude`                                            |
-| Grants and tools        | `src/repository-tools.ts`, `src/work/tools.ts`, `src/provider-mcp.ts`                             |
-| Providers               | `packages/provider`, `packages/github`, `packages/linear`, `packages/slack`                       |
-| Console                 | `ui/src/App.tsx`, `ui/src/pages/`                                                                 |
+| Scheduler and Tasks | `packages/core/src/application/scheduler*.ts`, `src/work/task-execution.ts` |
+| Persistence | `packages/core/src/adapters/sqlite-*.ts`, `directory-workspaces.ts` |
+| Managed Git | `packages/core/src/adapters/git-checkouts.ts` |
+| Runtimes | `src/runtimes.ts`, `packages/codex`, `packages/claude` |
+| Grants and tools | `src/repository-tools.ts`, `src/work/tools.ts`, `src/providers/mcp.ts` |
+| Providers | `packages/provider`, `packages/github`, `packages/linear`, `packages/slack` |
+| Console | `ui/src/App.tsx`, `ui/src/pages/` |
 
 ## Finishing
 

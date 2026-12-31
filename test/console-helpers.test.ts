@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 test("every guided-setup toolchain produces a blueprint the configuration accepts", async () => {
   const { toolchains, roles } = await import("../ui/src/pages/Setup.js");
-  const { orchestrationConfigSchema } = await import("../src/orchestration-config.js");
+  const { orchestrationConfigSchema } = await import("../src/config/orchestration-config.js");
   for (const [id, toolchain] of Object.entries(toolchains)) {
     const parsed = orchestrationConfigSchema.safeParse({
       version: 1,

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { Server } from "node:http";
 import express from "express";
-import { createOverlordServer } from "../src/server.js";
+import { createOverlordServer } from "../src/http/server.js";
 import { protectedExtension } from "./fixtures/protected.js";
 
 function listen(server: Server): Promise<string> {

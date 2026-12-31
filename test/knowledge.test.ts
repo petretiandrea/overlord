@@ -4,9 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import type { EnvironmentService } from "@overlord/core/application";
-import { KnowledgeInstructions, KnowledgeStore, knowledgeHttp } from "../src/knowledge.js";
+import { KnowledgeInstructions, KnowledgeStore } from "../src/knowledge.js";
+import { knowledgeHttp } from "../src/http/knowledge.js";
 import { WorkTools } from "../src/work/tools.js";
-import { createOverlordServer } from "../src/server.js";
+import { createOverlordServer } from "../src/http/server.js";
 import { fixture } from "./fixtures/engine.js";
 
 test("notes, agent memory and playbooks reach later Works as trusted-vs-unverified context", async () => {
@@ -137,7 +138,7 @@ test("notes, agent memory and playbooks reach later Works as trusted-vs-unverifi
 });
 
 test("execution.playbooks is no longer configuration: playbooks come from the registry", async () => {
-  const { orchestrationConfigSchema } = await import("../src/orchestration-config.js");
+  const { orchestrationConfigSchema } = await import("../src/config/orchestration-config.js");
   const { config } = await import("./fixtures/orchestration.js");
   const base = config();
   assert.ok(orchestrationConfigSchema.safeParse(base).success);

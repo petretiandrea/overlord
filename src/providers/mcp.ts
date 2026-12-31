@@ -2,7 +2,7 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { Request, Response } from "express";
 import type { Work } from "@overlord/core/domain";
-import type { ProviderRegistry } from "./providers.js";
+import type { ProviderRegistry } from "./registry.js";
 
 /** The MCP server a Work may use now (`ProviderRegistry.mcp`). */
 export type McpServer = NonNullable<ReturnType<ProviderRegistry["mcp"]>>;

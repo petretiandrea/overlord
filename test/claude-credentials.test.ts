@@ -4,9 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { ClaudeCredentials } from "@overlord/claude";
-import { runtimeHttp } from "../src/runtime-http.js";
+import { runtimeHttp } from "../src/http/runtime.js";
 import { builtinRuntimes, createRuntimes } from "../src/runtimes.js";
-import { createOverlordServer } from "../src/server.js";
+import { createOverlordServer } from "../src/http/server.js";
 
 test("a stored Claude credential wins over the environment and is never exposed", async () => {
   const dir = await mkdtemp(join(tmpdir(), "claude-cred-"));

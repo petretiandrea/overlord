@@ -1,8 +1,8 @@
 import express from "express";
 import type { ExecutionRepository, InboxRepository } from "@overlord/core/application";
 import { EnvironmentError } from "@overlord/core/domain";
-import type { BackendCatalog } from "./backend-catalog.js";
-import type { DatabaseConfigurationStore } from "./orchestration-config-store.js";
+import type { BackendCatalog } from "../backend-catalog.js";
+import type { DatabaseConfigurationStore } from "../config/orchestration-config-store.js";
 
 export interface EngineControl {
   setDraining(value: boolean): void;

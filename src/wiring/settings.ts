@@ -2,8 +2,8 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { ArchiveClosedWorkspaces, type WorkspaceRetentionPolicy } from "@overlord/core/domain";
 import { ensureGeneralTeam } from "../default-team.js";
-import { DatabaseConfigurationStore } from "../orchestration-config-store.js";
-import { orchestrationConfigSchema } from "../orchestration-config.js";
+import { DatabaseConfigurationStore } from "../config/orchestration-config-store.js";
+import { orchestrationConfigSchema } from "../config/orchestration-config.js";
 import { registryAgentDefinitions } from "../registry-agents.js";
 import type { Storage } from "./storage.js";
 

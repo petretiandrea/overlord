@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { orchestrationConfigSchema } from "../src/orchestration-config.js";
+import { orchestrationConfigSchema } from "../src/config/orchestration-config.js";
 import { config } from "./fixtures/orchestration.js";
 
 const withBackends = (backends: unknown, backend = "docker") => {

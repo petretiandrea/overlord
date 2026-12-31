@@ -5,8 +5,8 @@ import test from "node:test";
 import express from "express";
 import { z } from "zod";
 import { EnvironmentError, ExecutionFailure } from "@overlord/core/domain";
-import { GitHubAppApiError } from "@overlord/github";
-import { createOverlordServer } from "../src/server.js";
+import { GitHubAppApiError, githubErrorStatus } from "@overlord/github";
+import { createOverlordServer } from "../src/http/server.js";
 
 const failures: Record<string, () => unknown> = {
   unknown: () => new Error("database is locked: /data/overlord.sqlite"),
@@ -29,7 +29,7 @@ const router = () => {
 test("every router and listener answers errors the same way and logs only the faults", async (t) => {
   const log = t.mock.method(console, "error", () => {});
   const server = createOverlordServer({ apiToken: "t", executionPort: 0 }, [
-    { protectedRouter: router(), close: async () => {} },
+    { protectedRouter: router(), errorStatus: githubErrorStatus, close: async () => {} },
     {
       executionRouter: express.Router().get("/agent", () => {
         throw new Error("boom");

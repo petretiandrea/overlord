@@ -4,7 +4,7 @@ import { mkdtemp, readFile, writeFile, rm, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { bootstrapOrchestration } from "../deploy/bootstrap-orchestration.mjs";
-import { orchestrationConfigSchema } from "../src/orchestration-config.js";
+import { orchestrationConfigSchema } from "../src/config/orchestration-config.js";
 test("Compose seeds fresh configuration once; preserves edits without importing anything", async () => {
   const directory = await mkdtemp(join(tmpdir(), "overlord-bootstrap-"));
   try {

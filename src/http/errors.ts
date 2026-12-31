@@ -12,9 +12,7 @@ import {
   RegistryError,
   RequirementError,
 } from "@overlord/core/domain";
-import { GitHubAppApiError } from "@overlord/github";
 import { z } from "zod";
-import { SourceError } from "./skill-sources.js";
 
 interface HttpError {
   status: number;
@@ -29,8 +27,11 @@ const ENVIRONMENT_STATUS: Record<EnvironmentError["code"], number> = {
   infrastructure: 503,
 };
 
+/** The status of an error a module declares the client may be told about (`HttpExtension.errorStatus`). */
+export type ErrorStatus = (error: Error) => number | undefined;
+
 /** The answer for an error the client may be told about; undefined for any other. */
-function knownError(error: unknown): HttpError | undefined {
+function knownError(error: unknown, modules: readonly ErrorStatus[]): HttpError | undefined {
   if (!(error instanceof Error)) return undefined;
   const answer = (status: number) => ({ status, body: { error: error.message } });
   if (error instanceof EnvironmentError)
@@ -49,8 +50,10 @@ function knownError(error: unknown): HttpError | undefined {
   if (error instanceof RegistryError)
     return answer(error.code === "invalid_transition" || error.code === "in_use" ? 409 : 422);
   if (error instanceof ProfileError || error instanceof AutonomyError) return answer(422);
-  if (error instanceof SourceError) return answer(error.code === "invalid_source" ? 422 : 502);
-  if (error instanceof GitHubAppApiError) return answer(502);
+  for (const statusOf of modules) {
+    const status = statusOf(error);
+    if (status !== undefined) return answer(status);
+  }
   if (
     error instanceof ExecutionFailure &&
     (error.failureClass === "policy_denied" || error.failureClass === "unsupported_capability")
@@ -63,15 +66,17 @@ function knownError(error: unknown): HttpError | undefined {
   return undefined;
 }
 
-export const httpErrors: ErrorRequestHandler = (error: unknown, request, response, next) => {
-  const known = knownError(error);
-  const status = known?.status ?? 500;
-  if (status >= 500)
-    console.error(
-      `HTTP ${status} on ${request.method} ${request.path}:`,
-      error instanceof Error ? (error.stack ?? error.message) : String(error),
-    );
-  // A stream already under way can only be cut.
-  if (response.headersSent) next(error);
-  else response.status(status).json(known?.body ?? { error: "Internal server error" });
-};
+export const httpErrors =
+  (modules: readonly ErrorStatus[] = []): ErrorRequestHandler =>
+  (error: unknown, request, response, next) => {
+    const known = knownError(error, modules);
+    const status = known?.status ?? 500;
+    if (status >= 500)
+      console.error(
+        `HTTP ${status} on ${request.method} ${request.path}:`,
+        error instanceof Error ? (error.stack ?? error.message) : String(error),
+      );
+    // A stream already under way can only be cut.
+    if (response.headersSent) next(error);
+    else response.status(status).json(known?.body ?? { error: "Internal server error" });
+  };

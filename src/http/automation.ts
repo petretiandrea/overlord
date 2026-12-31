@@ -1,7 +1,7 @@
 import express from "express";
 import { EnvironmentError } from "@overlord/core/domain";
-import type { DatabaseConfigurationStore } from "./orchestration-config-store.js";
-import { automationKeys, automationSchema } from "./orchestration-config.js";
+import type { DatabaseConfigurationStore } from "../config/orchestration-config-store.js";
+import { automationKeys, automationSchema } from "../config/orchestration-config.js";
 import type { ProviderStatus } from "@overlord/provider";
 
 /**
