@@ -1,4 +1,5 @@
 import type { ExternalActionPublisher } from "@overlord/core/application";
+import { z } from "zod";
 import { ExecutionFailure, type ExternalAction, type WorkReply } from "@overlord/core/domain";
 
 /** Publisher id of the Slack thread reply. */
@@ -9,6 +10,20 @@ export const slackReply = (channel: string, thread?: string): WorkReply => ({
   publisher: slackReplyPublisher,
   target: { provider: "slack", type: "thread", id: `${channel}:${thread ?? ""}` },
 });
+
+/** A Slack channel (and optionally a thread) as the reply destination of a webhook source or a schedule. */
+export const slackReplyDestination = {
+  schema: z.strictObject({
+    provider: z.literal("slack"),
+    channel: z.string().regex(/^[A-Z0-9]+$/),
+    thread: z
+      .string()
+      .regex(/^\d+\.\d+$/)
+      .optional(),
+  }),
+  reply: (config: { channel: string; thread?: string }) =>
+    slackReply(config.channel, config.thread),
+};
 
 export type SlackPost = (
   token: string,

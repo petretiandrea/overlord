@@ -2,7 +2,7 @@ import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import express from "express";
 import type { WebhookFilter, WebhookSourceConfig } from "@overlord/core/domain";
 import { channelEvent, titleOf, type Ingest, type Provider } from "@overlord/provider";
-import { replyFromConfig } from "./replies.js";
+import { replyFromConfig } from "../reply-plugins.js";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Payload = Record<string, any>;

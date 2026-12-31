@@ -226,9 +226,8 @@ test("its source item is referenced by the pull request of the Work", async () =
   );
 });
 
-test("src/ names no tracker or chat outside the provider list and the reply settings", () => {
-  // The reply settings (config/) and the built-in channel helpers (providers/) still name their destinations.
-  const allowed = /^(provider-plugins\.ts|config\/|providers\/(replies|channel-events)\.ts)/;
+test("src/ names no tracker or chat outside the plugin lists", () => {
+  const allowed = /^(provider-plugins|reply-plugins)\.ts$/;
   const files = readdirSync(new URL("../src/", import.meta.url), { recursive: true })
     .map(String)
     .map((file) => file.replaceAll("\\", "/"))

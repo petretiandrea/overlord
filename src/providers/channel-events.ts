@@ -1,14 +1,19 @@
 import type { Integration } from "@overlord/core/domain";
+import { channelProviders } from "../reply-plugins.js";
 
 /**
- * The integration behind a channel's id: `github`, `slack`, `webhook:<source>`, `schedule:<id>`. They are
- * built in rather than saved in the settings, so a follow-up still works after its source was removed.
+ * The integration behind a channel's id: a channel provider (`channelProviders`), `webhook:<source>` or
+ * `schedule:<id>`. They are built in rather than saved in the settings, so a follow-up still works after its
+ * source was removed.
  */
 export function channelIntegration(id: string): Integration | undefined {
-  if (!/^(github|slack|webhook:.+|schedule:.+)$/.test(id)) return undefined;
+  const channel =
+    (channelProviders as readonly string[]).includes(id) || /^(webhook|schedule):.+$/.test(id);
+  if (!channel) return undefined;
+  const provider = id.split(":")[0];
   return {
     id,
-    provider: id.split(":")[0],
+    provider,
     eventTypes: ["work.requested", "input.received"],
     createWorkOn: ["work.requested"],
   };

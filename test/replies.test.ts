@@ -10,7 +10,7 @@ import {
   type Work,
 } from "@overlord/core/domain";
 import { GitHubIssueReplyPublisher } from "@overlord/github";
-import { replyFromConfig } from "../src/providers/replies.js";
+import { replyFromConfig } from "../src/reply-plugins.js";
 import { GitHubIssueIntake, githubReply } from "@overlord/github";
 import { SlackReplyPublisher, slackReply } from "@overlord/slack";
 

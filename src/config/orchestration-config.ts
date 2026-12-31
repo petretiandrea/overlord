@@ -1,24 +1,11 @@
 import { z } from "zod";
 import { parseCron } from "../providers/schedules.js";
 import { builtinBackends, remoteBackend, type RemoteMachine } from "../backend-plugins.js";
+import { replyConfigSchema } from "../reply-plugins.js";
 import { defaultExecutionConfig, readStoredProfile, type Profile } from "@overlord/core/domain";
 
 const id = z.string().trim().min(1);
-const replyTarget = z.discriminatedUnion("provider", [
-  z.strictObject({
-    provider: z.literal("slack"),
-    channel: z.string().regex(/^[A-Z0-9]+$/),
-    thread: z
-      .string()
-      .regex(/^\d+\.\d+$/)
-      .optional(),
-  }),
-  z.strictObject({
-    provider: z.literal("github"),
-    repository: z.string().regex(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/),
-    issue: z.number().int().min(1),
-  }),
-]);
+const replyTarget = replyConfigSchema;
 /**
  * Entry channels named where their Work ran before Intake rules chose it. A settings file written then must
  * still start the controller, so those keys are accepted and dropped.

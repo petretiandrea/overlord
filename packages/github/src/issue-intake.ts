@@ -1,3 +1,4 @@
+import { z } from "zod";
 import type { ExecutionConfig, WorkReply } from "@overlord/core/domain";
 import { channelEvent, titleOf, type Ingest } from "@overlord/provider";
 import type { FollowResult } from "./pr-follow.js";
@@ -15,6 +16,17 @@ export const githubReply = (repository: string, issue: number): WorkReply => ({
   publisher: githubReplyPublisher,
   target: { provider: "github", type: "issue", id: `${repository}#${issue}` },
 });
+
+/** An issue or pull request conversation as the reply destination of a webhook source or a schedule. */
+export const githubReplyDestination = {
+  schema: z.strictObject({
+    provider: z.literal("github"),
+    repository: z.string().regex(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/),
+    issue: z.number().int().min(1),
+  }),
+  reply: (config: { repository: string; issue: number }) =>
+    githubReply(config.repository, config.issue),
+};
 
 /**
  * Asks for Work on a GitHub issue: a `/overlord` comment or an `overlord` label. One issue is one Work.
