@@ -7,14 +7,14 @@ import type { Provider } from "@overlord/provider";
 import { ProviderRegistry } from "../src/providers.js";
 import { createOverlordServer } from "../src/server.js";
 import { automationHttp } from "../src/automation-http.js";
-import { cronMatches, parseCron, SchedulePoller } from "../src/schedules.js";
+import { cronMatches, parseCron, SchedulePoller } from "../src/providers/schedules.js";
 import {
   filterMatches,
   readPath,
   renderTemplate,
   verifyHmac,
   webhookSourcesHttp,
-} from "../src/webhook-source.js";
+} from "../src/providers/webhook-source.js";
 import { fixture } from "./fixtures/engine.js";
 
 const source = (extra: Partial<WebhookSourceConfig> = {}): WebhookSourceConfig => ({

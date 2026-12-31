@@ -233,3 +233,5 @@ export interface Provider {
     | undefined
     | Promise<HttpExtension | HttpExtension[] | undefined>;
 }
+
+export * from "./channel.js";

@@ -15,7 +15,7 @@ import { ProviderRegistry, providersHttp } from "../src/providers.js";
 import type { ProviderHost } from "@overlord/provider";
 import { repositoryTools } from "../src/repository-tools.js";
 import { WorkTools } from "../src/work-tools.js";
-import { LinearProvider } from "../src/builtin-providers.js";
+import { LinearProvider } from "@overlord/linear";
 import { fixture } from "./fixtures/engine.js";
 
 const published: string[] = [];

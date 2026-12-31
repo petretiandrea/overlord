@@ -26,14 +26,14 @@ Stripe-like, internal tools), add a source to `execution.webhooks` in
 3. The signature is the hex HMAC-SHA256 of the raw body, with or without the `sha256=` prefix, in the
    `signatureHeader` header (default `x-signature-256`; Linear uses `linear-signature`).
 
-| Field                                | Meaning                                                                  |
-| ------------------------------------ | ------------------------------------------------------------------------ |
-| `eventPath` + `events`               | Payload value that must be one of the `events`                           |
-| `filters`                            | All must be true: `equals`, `notEquals`, `contains`, `matches`, `exists` |
-| `template`                           | Task text; `{{path.in[0].payload}}`, values truncated to 6000            |
-| `idempotencyPath`                    | Path that identifies the event; without it, a hash of the body           |
+| Field                                | Meaning                                                                   |
+| ------------------------------------ | ------------------------------------------------------------------------- |
+| `eventPath` + `events`               | Payload value that must be one of the `events`                            |
+| `filters`                            | All must be true: `equals`, `notEquals`, `contains`, `matches`, `exists`  |
+| `template`                           | Task text; `{{path.in[0].payload}}`, values truncated to 6000             |
+| `idempotencyPath`                    | Path that identifies the event; without it, a hash of the body            |
 | `resourcePath`                       | What the event is about: same value, same Work; without it, one Work each |
-| `timestampPath` + `toleranceSeconds` | Discards old events (seconds or milliseconds), against replays           |
+| `timestampPath` + `toleranceSeconds` | Discards old events (seconds or milliseconds), against replays            |
 
 Paths: `a.b[0].c`. Regular expressions are limited to 300 characters and applied to the first 4000
 of the value.
@@ -71,7 +71,7 @@ interface Provider {
 }
 ```
 
-GitHub, Linear, Slack and generic webhooks are built-in providers (`src/builtin-providers.ts`).
+GitHub, Linear, Slack and generic webhooks are built-in providers (`src/provider-plugins.ts`; each one lives in its package).
 It is controller code, not a plugin: see [ADR 0006](../adr/0006-provider.md) and
 [ADR 0033](../adr/0033-provider-contratto-completo.md).
 
@@ -107,12 +107,12 @@ of week are restricted, it is enough for either to match (classic cron).
 The final result of a Work started from a channel goes back **to where the request came from**, unless otherwise
 specified:
 
-| Origin                  | Default reply                                       | To change it                         |
-| ----------------------- | --------------------------------------------------- | ------------------------------------ |
-| Linear                  | Comment on the ticket (as before)                   | `postExecution.comment` of the rule  |
-| Slack mention           | In the mention's thread (requires `SLACK_BOT_TOKEN`) | `channels.slack.reply: false`       |
-| GitHub issue/comment    | Comment on the issue (no longer `gh issue comment`) | `channels.github.reply: false`       |
-| Webhook, schedule       | None                                                | `reply` in the source                |
+| Origin               | Default reply                                        | To change it                        |
+| -------------------- | ---------------------------------------------------- | ----------------------------------- |
+| Linear               | Comment on the ticket (as before)                    | `postExecution.comment` of the rule |
+| Slack mention        | In the mention's thread (requires `SLACK_BOT_TOKEN`) | `channels.slack.reply: false`       |
+| GitHub issue/comment | Comment on the issue (no longer `gh issue comment`)  | `channels.github.reply: false`      |
+| Webhook, schedule    | None                                                 | `reply` in the source               |
 
 Explicit `reply` for webhooks and schedules:
 

@@ -8,7 +8,7 @@ import {
   type ApprovalEvent,
   type AutonomyMode,
 } from "@overlord/core/domain";
-import { PullRequestFollower } from "../src/pr-follow.js";
+import { PullRequestFollower } from "@overlord/github";
 import { createTaskExecution } from "../src/task-execution.js";
 import { fixture } from "./fixtures/engine.js";
 

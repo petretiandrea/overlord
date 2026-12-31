@@ -6,13 +6,7 @@ import {
   type ExternalActionPublisher,
 } from "@overlord/core/application";
 import { GitHubAppAuth } from "@overlord/github";
-import {
-  githubProvider,
-  LinearProvider,
-  scheduleProvider,
-  slackProvider,
-  webhookProvider,
-} from "./builtin-providers.js";
+import { providerPlugins } from "./provider-plugins.js";
 import { KnowledgeStore } from "./knowledge.js";
 import { acquireControllerLock } from "./controller-lock.js";
 import { createEngineLoop } from "./engine-loop.js";
@@ -47,12 +41,11 @@ const githubAuth = new GitHubAppAuth(dataDir);
 await githubAuth.load();
 const storage = openStorage(dataDir);
 const settings = await openSettings(dataDir, storage);
-const providers = new ProviderRegistry()
-  .register(githubProvider(githubAuth))
-  .register(new LinearProvider(dataDir, storage.linearStore))
-  .register(slackProvider())
-  .register(webhookProvider())
-  .register(scheduleProvider());
+const providers = providerPlugins({
+  githubAuth,
+  dataDir,
+  linearStore: storage.linearStore,
+}).reduce((registry, provider) => registry.register(provider), new ProviderRegistry());
 const publishers = new Map<string, ExternalActionPublisher>();
 const compute = await wireCompute(dataDir, storage, settings);
 const { resources } = compute;

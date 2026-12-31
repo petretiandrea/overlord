@@ -1,7 +1,6 @@
 import type { ScheduleConfig } from "@overlord/core/domain";
-import type { Ingest } from "@overlord/provider";
-import { channelEvent, titleOf } from "./channel-events.js";
-import { replyFromConfig } from "./replies.js";
+import { channelEvent, titleOf, type Ingest, type Provider } from "@overlord/provider";
+import { replyFromConfig } from "../replies.js";
 
 const ranges = [
   [0, 59],
@@ -148,4 +147,34 @@ export class SchedulePoller {
     }
     return started;
   }
+}
+
+/** Recurring Work from `execution.schedules` (cron, UTC). */
+export function scheduleProvider(): Provider {
+  let poller: SchedulePoller | undefined;
+  return {
+    id: "schedules",
+    descriptor: { name: "Schedules" },
+    status: (host) => {
+      const schedules = host.execution().schedules ?? [];
+      return {
+        id: "schedules",
+        label: "Schedules",
+        configured: !!poller,
+        checks: [],
+        endpoints: [],
+        activity: schedules.map((schedule) => ({
+          id: schedule.id,
+          at: poller?.lastStarted.get(schedule.id),
+          result: schedule.enabled
+            ? `next: ${nextRun(schedule.cron, Date.now()) ?? "—"}`
+            : "paused",
+        })),
+      };
+    },
+    start: (host) => {
+      poller = new SchedulePoller(() => host.execution().schedules ?? [], host.ingest);
+      return poller.start();
+    },
+  };
 }

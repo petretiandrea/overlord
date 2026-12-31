@@ -7,7 +7,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { SqliteTaskRepository } from "@overlord/core/adapters/sqlite-tasks";
 import { defaultExecutionConfig } from "@overlord/core/domain";
-import { githubWebhookHttp, PullRequestFollower, verifySignature } from "../src/pr-follow.js";
+import { githubWebhookHttp, PullRequestFollower, verifySignature } from "@overlord/github";
 import { createOverlordServer } from "../src/server.js";
 import { fixture } from "./fixtures/engine.js";
 

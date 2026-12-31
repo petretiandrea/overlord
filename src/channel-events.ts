@@ -1,6 +1,4 @@
-/** How the entry channels (GitHub issues, Slack, webhooks, schedules) speak to intake: as TriggerEvents. */
-import { createHash, randomUUID } from "node:crypto";
-import type { Integration, TriggerEvent, WorkReply } from "@overlord/core/domain";
+import type { Integration } from "@overlord/core/domain";
 
 /**
  * The integration behind a channel's id: `github`, `slack`, `webhook:<source>`, `schedule:<id>`. They are
@@ -25,39 +23,4 @@ export function withChannelIntegration<T extends { integrations: Integration[] }
   return !channel || settings.integrations.some((entry) => entry.id === id)
     ? settings
     : { ...settings, integrations: [...settings.integrations, channel] };
-}
-
-export const titleOf = (text: string) => text.split("\n")[0].slice(0, 140);
-
-export function channelEvent(request: {
-  integrationId: string;
-  resource: { type: string; id: string; display?: string; title?: string };
-  delivery: string;
-  actor: string;
-  context: Record<string, string>;
-  input: string;
-  repositoryHints?: readonly string[];
-  reply: WorkReply | null;
-}): TriggerEvent {
-  const provider = request.integrationId.split(":")[0];
-  const now = new Date().toISOString();
-  return {
-    schemaVersion: 1,
-    id: randomUUID(),
-    integrationId: request.integrationId,
-    provider,
-    providerEventId: request.delivery,
-    eventType: "work.requested",
-    resource: { provider, ...request.resource },
-    actor: { id: request.actor },
-    occurredAt: now,
-    receivedAt: now,
-    payloadRef: `sha256:${createHash("sha256").update(request.input).digest("hex")}`,
-    context: request.context,
-    input: request.input,
-    // A new request on the same resource reopens its Work.
-    intent: "reopen",
-    repositoryHints: request.repositoryHints,
-    reply: request.reply,
-  };
 }

@@ -7,7 +7,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { LinearAdapter, LinearExecutionPublisher, type LinearAgentClient } from "@overlord/linear";
 import { ExecutionFailure, type ExternalAction } from "@overlord/core/domain";
 import { unifiedWorkHttp } from "../src/unified-work.js";
-import { createLinearIntake } from "../src/unified-linear.js";
+import { createLinearIntake } from "@overlord/linear";
 import { createOverlordServer } from "../src/server.js";
 import { event } from "./fixtures/orchestration.js";
 
@@ -385,9 +385,12 @@ test("production root constructs one execution scheduler and no previous executi
     main.indexOf("server.listen(") < main.indexOf("await engine.start()"),
     "the listener comes up before the engine starts, so the startup probe is answered meanwhile",
   );
-  assert.match(main, /new LinearProvider\(/);
   assert.match(
-    await readFile(new URL("../src/builtin-providers.ts", import.meta.url), "utf8"),
+    await readFile(new URL("../src/provider-plugins.ts", import.meta.url), "utf8"),
+    /new LinearProvider\(/,
+  );
+  assert.match(
+    await readFile(new URL("../packages/linear/src/provider.ts", import.meta.url), "utf8"),
     /createLinearIntake/,
   );
   assert.match(main, /unifiedWorkHttp/);

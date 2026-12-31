@@ -1,5 +1,5 @@
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
-import type { PullRequestStores, SignalIntake } from "@overlord/provider";
+import type { ProviderPlans, PullRequestStores, SignalIntake } from "@overlord/provider";
 import express from "express";
 import {
   addUntrustedSignal,
@@ -14,7 +14,6 @@ import {
   type SignalKind,
   type Work,
 } from "@overlord/core/domain";
-import type { SqliteTaskRepository } from "@overlord/core/adapters/sqlite-tasks";
 
 export interface FollowResult {
   status: "followed" | "ignored";
@@ -36,7 +35,7 @@ export class PullRequestFollower {
     private readonly intake: SignalIntake,
     private readonly config: () => ExecutionConfig,
     private readonly options: {
-      plans: Pick<SqliteTaskRepository, "getPlan" | "savePlan">;
+      plans: ProviderPlans;
       /** Correction rounds a Work may get from feedback; absent means `maxFollowUps` of the config. */
       maxCorrections?: (work: Work) => number | undefined;
       /** How the Work's Team runs the `feedback` step; absent means `auto`. */
