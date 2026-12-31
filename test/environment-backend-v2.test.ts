@@ -83,7 +83,7 @@ executionBackendContract(
 );
 
 test(
-  "Docker preserves mounted dirty files across replacement and removes remote commands on cancellation",
+  "Docker preserves mounted dirty files across replacement and stops remote commands on cancellation",
   { skip: process.env.OVERLORD_V2_DOCKER_TEST !== "1" },
   async () => {
     const root = await mkdtemp(join(tmpdir(), "overlord-volume-v2-"));
@@ -136,7 +136,7 @@ test(
       await started;
       controller.abort();
       await rejected;
-      assert.equal((await backend.inspect(second, signal)).state, "terminated");
+      assert.equal((await backend.inspect(second, signal)).state, "ready");
       assert.equal(await readFile(join(location, "dirty.txt"), "utf8"), "patch");
     } finally {
       for (const resource of await backend.listManaged(AbortSignal.timeout(30000)))

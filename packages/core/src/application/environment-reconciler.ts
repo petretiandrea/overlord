@@ -4,6 +4,7 @@ import {
   type EnvironmentRecord,
   type TimeoutPolicy,
 } from "../domain/environment-policy.js";
+import { isOpenWork } from "../domain/works.js";
 import type { ExecutionBackend } from "./execution-ports.js";
 
 import type { EnvironmentStores, ReconciliationReport } from "./environment-ports.js";
@@ -84,11 +85,10 @@ export class EnvironmentReconciler {
           const observed = await this.records
             .backend(current.instance.backend)
             .inspect(current.instance, operationSignal);
-          const decision = this.cleanup.decide(
-            current,
-            this.stores.works.getWork(current.workId),
-            this.clock(),
-          );
+          const work = this.stores.works.getWork(current.workId);
+          if (work && !isOpenWork(work) && observed.state === "ready" && this.windingDown(current))
+            return;
+          const decision = this.cleanup.decide(current, work, this.clock());
           const releasedExecution =
             (current.instance.scope.kind === "execution" || current.instance.state === "busy") &&
             !this.stores.environments
@@ -131,6 +131,24 @@ export class EnvironmentReconciler {
         });
       }
     }
+  }
+
+  /**
+   * A closed Work's run is still stopping: it releases the environment itself, after its runtime has
+   * cleaned up. Once its lease expires nobody will, and the environment is terminated here.
+   */
+  private windingDown(record: EnvironmentRecord): boolean {
+    return this.stores.environments
+      .allocationsForEnvironment(record.instance.id)
+      .filter((allocation) => ["active", "allocating"].includes(allocation.status))
+      .some((allocation) => {
+        const execution = this.stores.executions.getExecution(allocation.executionId);
+        return (
+          !!execution &&
+          ["provisioning", "running"].includes(execution.status) &&
+          Date.parse(execution.lease?.expiresAt ?? "") > this.clock()
+        );
+      });
   }
 
   /** Destroys resources a backend owns that have no live durable record. */

@@ -147,6 +147,11 @@ export interface SchedulerOptions {
   clock?: () => number;
   policies?: SchedulerPolicies;
   loginLeases?: readonly AgentLoginLease[];
+  /**
+   * How long a stopped runtime may take to clean up (kill its command, read a refreshed login back)
+   * before its compute is destroyed anyway. Default 90 s.
+   */
+  runtimeCleanupMs?: number;
   /** Absent means plans are not run as Tasks. */
   tasks?: TaskExecution;
   failures?: FailureLogger;

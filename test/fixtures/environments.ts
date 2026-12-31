@@ -1,7 +1,7 @@
 import type { StageReporter } from "@overlord/core/application";
 import type { PageRequest } from "@overlord/core/application";
 import { randomUUID } from "node:crypto";
-import type { PersistentScope } from "@overlord/core/domain";
+import type { PersistentScope, ScheduledExecution } from "@overlord/core/domain";
 import {
   EnvironmentError,
   type Allocation,
@@ -162,6 +162,10 @@ export function memoryPage<T>(items: T[], { limit, before = items.length + 1 }: 
 }
 
 export class MemoryEnvironmentRepository implements EnvironmentRepository {
+  /** Only environments here: `MemoryExecutionRepository` knows the executions. */
+  getExecution(_id: string): ScheduledExecution | null {
+    return null;
+  }
   readonly works = new Map<string, Work>();
   readonly workspaces = new Map<string, WorkspaceInstance>();
   readonly environments = new Map<string, EnvironmentRecord>();

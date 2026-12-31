@@ -218,6 +218,10 @@ export function executionBackendContract(
           controller.signal,
         );
         await assert.rejects(running);
+        // The environment outlives the cancel: a runtime still has to read its files back.
+        assert.equal((await backend.inspect(instance, signal)).state, "ready");
+        const after = await backend.exec(instance, shell("echo alive"), signal);
+        assert.equal(after.output, "alive\n");
         await sleep(5000);
         const fresh = await backend.provision({ ...request, instanceId: randomUUID() }, signal);
         const probe = await backend.exec(

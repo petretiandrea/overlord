@@ -40,6 +40,7 @@ function fixture(
   mode: "per_work" | "per_execution" = "per_work",
   overrides: Partial<ExecutionConfig> = {},
   traces?: TraceRepository,
+  runtimeCleanupMs?: number,
 ) {
   const logged: string[] = [];
   let now = Date.now();
@@ -89,6 +90,7 @@ function fixture(
     newId: randomUUID,
     config: executionConfig,
     clock: () => now,
+    runtimeCleanupMs,
     failures: createFailureLogger(["s3cr3t-value"], (line) => logged.push(line)),
   });
   const add = (text: string) =>
@@ -528,7 +530,7 @@ test("closing idle Work terminates retained compute and durably closes logical s
 });
 
 test("run deadline terminates compute even if runtime fails to settle its promise", async () => {
-  const f = fixture("per_work", { runTimeoutMs: 30 });
+  const f = fixture("per_work", { runTimeoutMs: 30 }, undefined, 50);
   f.runtime.run = async () => new Promise(() => {});
   try {
     await step(f.scheduler);
