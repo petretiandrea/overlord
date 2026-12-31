@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { page } from "../api";
-import { Badge, Empty, PageHeader, Panel } from "../components";
+import { Badge, Empty, Notice, PageHeader, Panel, PollNotice } from "../components";
+import { usePoll } from "../poll";
 
 interface Totals {
   executions: number;
@@ -18,31 +19,45 @@ const tokens = (n: number) => (n >= 1000 ? (n / 1000).toFixed(1) + "k" : String(
 const minutes = (ms: number) => (ms / 60000).toFixed(1) + " min";
 const cost = (n: number) => (n ? "$" + n.toFixed(2) : "—");
 
-export function UsagePage() {
-  const [report, setReport] = useState<UsageReport>();
-  const [next, setNext] = useState<string | null>(null);
-  useEffect(() => {
-    void page<UsageReport>("/usage").then(({ data, next }) => {
-      setReport(data);
-      setNext(next);
-    });
-  }, []);
-  async function more() {
+/** The report with the first `pages` pages of Works. */
+async function readUsage(pages: number) {
+  let { data: report, next } = await page<UsageReport>("/usage");
+  let read = 1;
+  for (; read < pages && next; read++) {
     const result = await page<UsageReport>("/usage", next);
-    setReport((current) => ({
-      ...result.data,
-      works: [...(current?.works ?? []), ...result.data.works],
-    }));
-    setNext(result.next);
+    report = { ...result.data, works: [...report.works, ...result.data.works] };
+    next = result.next;
   }
-  if (!report) return null;
+  return { report, pages: read, more: next !== null };
+}
+
+export function UsagePage() {
+  const [pages, setPages] = useState(1);
+  const usage = usePoll("usage", () => readUsage(pages), { intervalMs: 30_000 });
+  useEffect(() => {
+    if (pages > 1) void usage.refresh();
+  }, [pages]);
+  const header = (
+    <PageHeader
+      eyebrow="WORK"
+      title="Costs and usage"
+      description="Tokens, time and cost per execution, aggregated by agent and by Work. Spending limits are set in each Team (budget)."
+    />
+  );
+  if (!usage.data)
+    return (
+      <>
+        {header}
+        {usage.loading && <Notice>Loading usage…</Notice>}
+        <PollNotice poll={usage} what="usage" />
+      </>
+    );
+  const { report, more } = usage.data;
+  const loadingMore = usage.data.pages < pages && !usage.error;
   return (
     <>
-      <PageHeader
-        eyebrow="WORK"
-        title="Costs and usage"
-        description="Tokens, time and cost per execution, aggregated by agent and by Work. Spending limits are set in each Team (budget)."
-      />
+      {header}
+      <PollNotice poll={usage} what="usage" />
       <Panel title="Total">
         <p>
           {report.total.executions} {report.total.executions === 1 ? "execution" : "executions"} ·{" "}
@@ -78,9 +93,13 @@ export function UsagePage() {
         ) : (
           <Empty title="No Works" description="No Works recorded." />
         )}
-        {next && (
-          <button className="button" onClick={() => void more()}>
-            Show older Works
+        {more && (
+          <button
+            className="button"
+            disabled={loadingMore}
+            onClick={() => setPages(usage.data!.pages + 1)}
+          >
+            {loadingMore ? "Loading…" : "Show older Works"}
           </button>
         )}
       </Panel>

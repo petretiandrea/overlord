@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import type { BoardEntry, OrchestrationConfig, Work, WorkDetail } from "@overlord/core/domain";
 import { useProviders } from "../providers";
 import { api, list, stream, type BackendInfo } from "../api";
-import { Notice, PageHeader, Panel } from "../components";
+import { Notice, PageHeader, Panel, PollNotice } from "../components";
+import { errorMessage, usePoll, type Poll } from "../poll";
 import { Board } from "./Board";
 import { WorkDetailView } from "./WorkDetail";
 import { GettingStarted } from "./GettingStarted";
@@ -14,15 +15,28 @@ const DONE_PAGE = 8;
 const matchesBackend = (backends: BackendInfo[], provider: string | undefined, backend: string) =>
   (provider ?? "directory") ===
   (backends.find((entry) => entry.key === backend)?.workspaceProvider ?? backend);
-export function ActivityPage({ board }: { board: readonly BoardEntry[] }) {
+async function readWorks(doneCount: number) {
+  const [works, closed, closedBoard, envelope, status, backends] = await Promise.all([
+    list<Row>("/work?state=open"),
+    list<Row>("/work?state=closed", doneCount),
+    list<BoardEntry>("/board?state=closed", doneCount),
+    api<{ configuration: OrchestrationConfig }>("/orchestration/configuration"),
+    api<{ enabled: boolean }>("/engine/status"),
+    api<BackendInfo[]>("/backends"),
+  ]);
+  return {
+    rows: [...works.items, ...closed.items],
+    done: { board: closedBoard.items, more: closed.more },
+    catalog: envelope.configuration,
+    enabled: status.enabled,
+    backends,
+  };
+}
+
+export function ActivityPage({ board }: { board: Poll<BoardEntry[]> }) {
   const providers = useProviders();
-  const [rows, setRows] = useState<Row[]>([]),
-    [done, setDone] = useState<{ board: BoardEntry[]; more: boolean }>({ board: [], more: false }),
-    [doneCount, setDoneCount] = useState(DONE_PAGE),
-    [catalog, setCatalog] = useState<OrchestrationConfig>(),
-    [backends, setBackends] = useState<BackendInfo[]>([]);
-  const [selected, setSelected] = useState(fromUrl),
-    [detail, setDetail] = useState<WorkDetail>();
+  const [doneCount, setDoneCount] = useState(DONE_PAGE);
+  const [selected, setSelected] = useState(fromUrl);
   const [agentId, setAgent] = useState(""),
     [environmentId, setEnvironment] = useState(""),
     [workspaceId, setWorkspace] = useState(""),
@@ -30,119 +44,68 @@ export function ActivityPage({ board }: { board: readonly BoardEntry[] }) {
   const [prompt, setPrompt] = useState(""),
     [hints, setHints] = useState("");
   const [composing, setComposing] = useState(false),
-    [loaded, setLoaded] = useState(false),
-    [enabled, setEnabled] = useState(false),
     [busy, setBusy] = useState(false),
-    [error, setError] = useState("");
+    /** Why the last action of the owner failed; reading errors belong to the polls. */
+    [actionError, setActionError] = useState("");
   const creationKey = useRef(crypto.randomUUID());
-  const currentSelection = useRef(selected);
-  currentSelection.current = selected;
-  async function refresh() {
-    const [works, closed, closedBoard, envelope, status, registered] = await Promise.all([
-      list<Row>("/work?state=open"),
-      list<Row>("/work?state=closed", doneCount),
-      list<BoardEntry>("/board?state=closed", doneCount),
-      api<{ configuration: OrchestrationConfig }>("/orchestration/configuration"),
-      api<{ enabled: boolean }>("/engine/status"),
-      api<BackendInfo[]>("/backends"),
-    ]);
-    setBackends(registered);
-    setRows([...works.items, ...closed.items]);
-    setDone({ board: closedBoard.items, more: closed.more });
-    setLoaded(true);
-    setCatalog(envelope.configuration);
-    setEnabled(status.enabled);
+  const works = usePoll("works", () => readWorks(doneCount), { intervalMs: 5000 });
+  const path = `/work/${encodeURIComponent(selected)}`;
+  const work = usePoll<WorkDetail>(selected || null, () => api<WorkDetail>(path), {
+    intervalMs: 3000,
+    // Live stream; if it drops or is blocked by a proxy, the poll takes over.
+    subscribe: (next, signal) => stream<WorkDetail>(path + "/events", next, signal),
+  });
+  const detail = work.data;
+  const loaded = works.data !== undefined;
+  const rows = works.data?.rows ?? [],
+    done = works.data?.done ?? { board: [], more: false },
+    catalog = works.data?.catalog,
+    backends = works.data?.backends ?? [],
+    enabled = works.data?.enabled ?? false;
+  useEffect(() => {
+    if (!catalog) return;
     setAgent(
-      (current) =>
-        current || envelope.configuration.agents.find((agent) => agent.enabled !== false)?.id || "",
+      (current) => current || catalog.agents.find((agent) => agent.enabled !== false)?.id || "",
     );
     setEnvironment(
       (current) =>
         current ||
-        envelope.configuration.environments.find(
-          (environment) => environment.id === "codex-default",
-        )?.id ||
-        envelope.configuration.environments[0]?.id ||
+        catalog.environments.find((environment) => environment.id === "codex-default")?.id ||
+        catalog.environments[0]?.id ||
         "",
     );
-  }
+  }, [catalog]);
+  useEffect(() => {
+    if (doneCount > DONE_PAGE) void works.refresh();
+  }, [doneCount]);
   function select(id: string) {
     const url = new URL(location.href);
     if (id) url.searchParams.set("work", id);
     else url.searchParams.delete("work");
     history.pushState(null, "", url.pathname + url.search);
-    setDetail(undefined);
     setSelected(id);
     setComposing(false);
-    setError("");
+    setActionError("");
   }
   useEffect(() => {
-    const pop = () => setSelected(fromUrl());
+    const pop = () => {
+      setSelected(fromUrl());
+      setActionError("");
+    };
     addEventListener("popstate", pop);
     return () => removeEventListener("popstate", pop);
   }, []);
-  useEffect(() => {
-    let mounted = true;
-    const poll = () =>
-      void refresh().catch((error) => {
-        if (mounted) setError(String(error));
-      });
-    poll();
-    const timer = setInterval(poll, 5000);
-    return () => {
-      mounted = false;
-      clearInterval(timer);
-    };
-  }, [doneCount]);
-  useEffect(() => {
-    setDetail(undefined);
-    if (!selected) return;
-    let mounted = true;
-    const path = `/work/${encodeURIComponent(selected)}`;
-    const poll = () =>
-      void api<WorkDetail>(path)
-        .then((value) => {
-          if (mounted) setDetail(value);
-        })
-        .catch((error) => {
-          if (mounted) setError(String(error));
-        });
-    // Live stream; if it drops or is blocked by a proxy, fall back to polling.
-    const abort = new AbortController();
-    let timer: ReturnType<typeof setInterval> | undefined;
-    const fallback = () => {
-      if (!mounted || timer) return;
-      poll();
-      timer = setInterval(poll, 3000);
-    };
-    stream<WorkDetail>(
-      path + "/events",
-      (value) => {
-        if (mounted) setDetail(value);
-      },
-      abort.signal,
-    ).then(fallback, fallback);
-    return () => {
-      mounted = false;
-      abort.abort();
-      if (timer) clearInterval(timer);
-    };
-  }, [selected]);
   async function run(action: () => Promise<void>) {
     if (busy) return false;
     setBusy(true);
-    setError("");
+    setActionError("");
     try {
       await action();
-      await refresh();
-      const id = currentSelection.current;
-      if (id) {
-        const value = await api<WorkDetail>(`/work/${encodeURIComponent(id)}`);
-        if (currentSelection.current === id) setDetail(value);
-      }
+      // A failed refresh shows as stale data: the action itself did succeed.
+      await Promise.all([works.refresh(), work.refresh(), board.refresh()]);
       return true;
     } catch (error) {
-      setError(String(error));
+      setActionError(errorMessage(error));
       return false;
     } finally {
       setBusy(false);
@@ -198,9 +161,12 @@ export function ActivityPage({ board }: { board: readonly BoardEntry[] }) {
           ) : undefined
         }
       />
-      {error && <Notice tone="error">{error}</Notice>}
+      {actionError && <Notice tone="error">{actionError}</Notice>}
+      <PollNotice poll={works} what="the Works" />
+      {!selected && <PollNotice poll={board} what="the Board" />}
+      {selected && <PollNotice poll={work} what="this Work" />}
       {!selected && <GettingStarted />}
-      {!enabled && (
+      {loaded && !enabled && (
         <Notice>
           Engine paused: requests are kept in the queue. It can be enabled in the Compose
           configuration.
@@ -209,10 +175,12 @@ export function ActivityPage({ board }: { board: readonly BoardEntry[] }) {
       <div>
         <section className="work-content" aria-label="Selected Work">
           {!selected ? (
-            !showForm ? (
+            !loaded && !composing ? (
+              works.loading && <Notice>Loading Works…</Notice>
+            ) : !showForm ? (
               <Board
                 cards={cards}
-                board={[...board, ...done.board]}
+                board={[...(board.data ?? []), ...done.board]}
                 onOpen={select}
                 onMoreDone={
                   done.more ? () => setDoneCount((count) => count + DONE_PAGE) : undefined
@@ -249,7 +217,7 @@ export function ActivityPage({ board }: { board: readonly BoardEntry[] }) {
                   onSubmit={(event) => {
                     event.preventDefault();
                     void run(async () => {
-                      const work = await api<Work>("/work", {
+                      const created = await api<Work>("/work", {
                         method: "POST",
                         body: JSON.stringify({
                           prompt,
@@ -266,7 +234,7 @@ export function ActivityPage({ board }: { board: readonly BoardEntry[] }) {
                       });
                       creationKey.current = crypto.randomUUID();
                       setPrompt("");
-                      select(work.id);
+                      select(created.id);
                     });
                   }}
                 >
@@ -428,7 +396,7 @@ export function ActivityPage({ board }: { board: readonly BoardEntry[] }) {
               </Panel>
             )
           ) : !detail ? (
-            <Notice>Loading Work…</Notice>
+            work.loading && <Notice>Loading Work…</Notice>
           ) : (
             <WorkDetailView
               key={detail.work.id}
