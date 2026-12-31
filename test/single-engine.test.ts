@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { LinearAdapter, LinearExecutionPublisher, type LinearAgentClient } from "@overlord/linear";
 import { ExecutionFailure, type ExternalAction } from "@overlord/core/domain";
-import { unifiedWorkHttp } from "../src/unified-work.js";
+import { unifiedWorkHttp } from "../src/http/work.js";
 import { createLinearIntake } from "@overlord/linear";
 import { createOverlordServer } from "../src/server.js";
 import { event } from "./fixtures/orchestration.js";

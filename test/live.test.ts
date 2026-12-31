@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createOverlordServer } from "../src/server.js";
-import { unifiedWorkHttp } from "../src/unified-work.js";
+import { unifiedWorkHttp } from "../src/http/work.js";
 import { fixture } from "./fixtures/engine.js";
 
 test("work events stream pushes changes and diff is refused when nothing is running", async () => {

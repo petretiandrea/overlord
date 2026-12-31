@@ -5,7 +5,7 @@ import { join } from "node:path";
 import test from "node:test";
 import type { EnvironmentService } from "@overlord/core/application";
 import { KnowledgeInstructions, KnowledgeStore, knowledgeHttp } from "../src/knowledge.js";
-import { WorkTools } from "../src/work-tools.js";
+import { WorkTools } from "../src/work/tools.js";
 import { createOverlordServer } from "../src/server.js";
 import { fixture } from "./fixtures/engine.js";
 

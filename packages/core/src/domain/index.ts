@@ -16,3 +16,4 @@ export * from "./feedback.js";
 export * from "./memory.js";
 export * from "./task-prompt.js";
 export * from "./runtimes.js";
+export * from "./sha256.js";

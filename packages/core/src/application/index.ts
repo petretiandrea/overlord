@@ -19,3 +19,4 @@ export * from "./runtime-registration.js";
 export type { ConversationUpdate } from "./outbox.js";
 export * from "./backend-registration.js";
 export * from "./trace.js";
+export * from "./plan-view.js";

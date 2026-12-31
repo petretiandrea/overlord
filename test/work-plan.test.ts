@@ -14,7 +14,8 @@ import {
 } from "@overlord/core/domain";
 import { createOverlordServer } from "../src/server.js";
 import { boardStage } from "@overlord/core/domain";
-import { awaitingSteps, describePlan, workPlanHttp } from "../src/work-plan-http.js";
+import { awaitingSteps, describePlan } from "@overlord/core/application";
+import { workPlanHttp } from "../src/http/work-plan.js";
 import { fixture } from "./fixtures/engine.js";
 
 test("the plan of a Work says whether its current revision still waits for the owner", async () => {

@@ -18,11 +18,11 @@ import {
 } from "@overlord/core/domain";
 import type { SqliteTaskRepository } from "@overlord/core/adapters/sqlite-tasks";
 import type { SqliteRequirementRepository } from "@overlord/core/adapters/sqlite-requirements";
-import type { EnvironmentChecks } from "./checks.js";
+import type { EnvironmentChecks } from "../checks.js";
 import { updateRequirementAndFlag } from "./requirement-update.js";
-import type { KnowledgeStore } from "./knowledge.js";
-import type { ProviderRegistry } from "./providers.js";
-import type { AssignableAgent } from "./task-agents.js";
+import type { KnowledgeStore } from "../knowledge.js";
+import type { ProviderRegistry } from "../providers.js";
+import type { AssignableAgent } from "../task-agents.js";
 
 export interface ExecutionTool {
   name: string;

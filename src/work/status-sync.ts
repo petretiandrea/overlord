@@ -1,36 +1,12 @@
 import { createHash } from "node:crypto";
-import type { ConversationUpdate } from "@overlord/core/application";
-import type { AwaitingStep, ScheduledExecution, Task, TaskPlan, Work } from "@overlord/core/domain";
-
-type PlanStatus = "pending" | "inProgress" | "completed" | "canceled";
+import { planSteps, type ConversationUpdate } from "@overlord/core/application";
+import type { AwaitingStep, ScheduledExecution, TaskPlan, Work } from "@overlord/core/domain";
 
 const STILL_WORKING_AFTER_MS = 8 * 60 * 1000;
 const TOOL_THROTTLE_MS = 20 * 1000;
 const SETTLE_MS = 20 * 1000;
 const EXPIRES_AFTER_MS = 30 * 1000;
 const ACTIVE = ["queued", "provisioning", "running"];
-
-/** How a Task is shown in a tracker's plan. A failed Task waits for a retry, so it is not shown as running. */
-export function planStatus(task: Pick<Task, "status">): PlanStatus {
-  if (task.status === "running") return "inProgress";
-  if (task.status === "done") return "completed";
-  if (task.status === "skipped" || task.status === "failed" || task.status === "conflict")
-    return "canceled";
-  return "pending";
-}
-
-/** The plan as a tracker shows it: one line per Task, in plan order. */
-export function planSteps(plan: TaskPlan): { content: string; status: PlanStatus }[] {
-  return plan.tasks.map((task) => ({
-    content:
-      task.status === "failed"
-        ? `${task.title} (failed, waiting for a retry)`
-        : task.status === "conflict"
-          ? `${task.title} (conflict, waiting for a decision)`
-          : task.title,
-    status: planStatus(task),
-  }));
-}
 
 /** What the owner is asked, in words a tracker can show next to the choices. */
 export function askForStep(

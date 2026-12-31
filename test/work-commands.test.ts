@@ -3,8 +3,8 @@ import test from "node:test";
 import { ExecutionFailure } from "@overlord/core/domain";
 import { createEngineLoop } from "../src/engine-loop.js";
 import { createOverlordServer } from "../src/server.js";
-import { workCommandsHttp } from "../src/work-commands-http.js";
-import { WorkCommands } from "../src/work-commands.js";
+import { workCommandsHttp } from "../src/http/work.js";
+import { WorkCommands } from "../src/work/commands.js";
 import { fixture } from "./fixtures/engine.js";
 
 type Fixture = Awaited<ReturnType<typeof fixture>>;

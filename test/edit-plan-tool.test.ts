@@ -7,7 +7,7 @@ import test from "node:test";
 import type { EnvironmentService } from "@overlord/core/application";
 import { SqliteTaskRepository } from "@overlord/core/adapters/sqlite-tasks";
 import { parsePlanOperations } from "@overlord/core/domain";
-import { WorkTools } from "../src/work-tools.js";
+import { WorkTools } from "../src/work/tools.js";
 import { fixture } from "./fixtures/engine.js";
 
 test("edit_plan edits the Task plan with compare-and-set and reports a stale revision as data", async () => {

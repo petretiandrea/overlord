@@ -7,7 +7,7 @@ import test from "node:test";
 import type { EnvironmentService } from "@overlord/core/application";
 import { SqliteRequirementRepository } from "@overlord/core/adapters/sqlite-requirements";
 import { SqliteTaskRepository } from "@overlord/core/adapters/sqlite-tasks";
-import { WorkTools } from "../src/work-tools.js";
+import { WorkTools } from "../src/work/tools.js";
 import { fixture } from "./fixtures/engine.js";
 
 type Result = {

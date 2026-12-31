@@ -4,9 +4,10 @@ import { ApprovalReminders } from "../approval-reminders.js";
 import { stepMode } from "../approval.js";
 import type { ProviderHost } from "@overlord/provider";
 import type { ProviderRegistry } from "../providers.js";
-import { liveProfilePolicies } from "../task-execution.js";
-import { awaitingSteps, type PlanViewOptions } from "../work-plan-http.js";
-import { WorkStatusSync } from "../work-status-sync.js";
+import { liveProfilePolicies } from "../work/task-execution.js";
+import { awaitingSteps } from "@overlord/core/application";
+import type { PlanViewOptions } from "../http/work-plan.js";
+import { WorkStatusSync } from "../work/status-sync.js";
 import type { Storage } from "./storage.js";
 
 /** The periodic passes over open Works: approval reminders and status updates. Returns how to stop them. */

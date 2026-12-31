@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { ExecutionFailure } from "@overlord/core/domain";
-import { unifiedWorkHttp } from "../src/unified-work.js";
-import { workCommandsHttp } from "../src/work-commands-http.js";
+import { unifiedWorkHttp, workCommandsHttp } from "../src/http/work.js";
 import { routingHttp } from "../src/routing-http.js";
 import { createOverlordServer } from "../src/server.js";
 import { fixture } from "./fixtures/engine.js";

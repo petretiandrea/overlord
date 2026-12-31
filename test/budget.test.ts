@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { budgetExceeded, sumUsage } from "@overlord/core/domain";
-import { unifiedWorkHttp } from "../src/unified-work.js";
+import { unifiedWorkHttp } from "../src/http/work.js";
 import { createOverlordServer } from "../src/server.js";
 import { fixture } from "./fixtures/engine.js";
 

@@ -6,7 +6,8 @@ import test from "node:test";
 import type { ExternalAction } from "@overlord/core/domain";
 import type { ConversationUpdate } from "@overlord/core/application";
 import { LinearClient, LinearExecutionPublisher, LinearStore } from "@overlord/linear";
-import { WorkStatusSync, askForStep, planSteps } from "../src/work-status-sync.js";
+import { planSteps } from "@overlord/core/application";
+import { WorkStatusSync, askForStep } from "../src/work/status-sync.js";
 
 const work = {
   id: "work",

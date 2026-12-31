@@ -9,7 +9,7 @@ import {
   type AutonomyStep,
 } from "@overlord/core/domain";
 import type { SqliteApprovalRepository } from "@overlord/core/adapters/sqlite-approvals";
-import type { WorkCommands } from "./work-commands.js";
+import type { WorkCommands } from "./work/commands.js";
 
 const decisionRequest = z.strictObject({
   step: z.enum(AUTONOMY_STEPS),

@@ -1,11 +1,8 @@
-import { pageRequest, sendPage, workStatuses } from "./pagination.js";
 import { createHash, randomUUID } from "node:crypto";
-import express from "express";
 import { z } from "zod";
 import {
   IngestEvent,
   stopWork,
-  type EnvironmentService,
   type ExecutionRepository,
   type InboxRepository,
   type IngestionStores,
@@ -15,16 +12,9 @@ import {
   type StopWorkStores,
   type WorkRepository,
   type ExecutionScheduler,
-  type WorkReconciler,
 } from "@overlord/core/application";
 import {
   defaultPolicySet,
-  diagnoseRecovery,
-  workSituation,
-  type CheckoutDiff,
-  type PlanView,
-  type WorkDetail,
-  sumUsage,
   EnvironmentError,
   repositoryName,
   integrationMatches,
@@ -34,15 +24,15 @@ import {
   type Work,
   type PolicySet,
 } from "@overlord/core/domain";
-import { BackendCatalog, providerOf } from "./backend-catalog.js";
-import { withChannelIntegration } from "./channel-events.js";
-import type { ConfigurationStore } from "./orchestration-config-store.js";
+import { BackendCatalog, providerOf } from "../backend-catalog.js";
+import { withChannelIntegration } from "../channel-events.js";
+import type { ConfigurationStore } from "../orchestration-config-store.js";
 import {
   repositoriesIn,
   withToolchains,
   withToolchainVariant,
   type DetectedToolchain,
-} from "./toolchain.js";
+} from "../toolchain.js";
 
 const createWorkRequest = z.strictObject({
   prompt: z.string().trim().min(1).max(100000),
@@ -339,214 +329,4 @@ export function consoleEvent(
     context: { trigger: "manual" },
     input,
   };
-}
-
-export function unifiedWorkHttp(
-  service: UnifiedWorkService,
-  resources: EnvironmentService,
-  planView: (work: Work) => PlanView,
-  reconciler?: WorkReconciler,
-) {
-  const router = express.Router();
-  // Reprocessing a request that still has no rule records it again, so the same ticket can appear many times:
-  // the list shows the newest record of each resource.
-  router.get("/routing/unassigned", (request, response) => {
-    const page = service.stores.inbox.pageUnassignedEvents(pageRequest(request.query));
-    sendPage(response, page, page.items);
-  });
-  router.post("/routing/events/:id/retry", async (request, response) => {
-    const record = service.stores.inbox.getEvent(String(request.params.id));
-    if (!record || record.status !== "unroutable")
-      throw new EnvironmentError("not_found", "Request not found among entries without a rule");
-    const existing = service.stores.works.findWork(
-      record.event.integrationId,
-      record.event.resource,
-    );
-    if (existing) {
-      response.json({ workId: existing.id });
-      return;
-    }
-    const result = await service.ingest(
-      {
-        ...record.event,
-        id: randomUUID(),
-        providerEventId: "admin-retry:" + randomUUID(),
-        receivedAt: new Date().toISOString(),
-      },
-      JSON.stringify(record.event),
-    );
-    if (result.record.status !== "routed")
-      throw new EnvironmentError("conflict", result.record.reason);
-    response.status(202).json(result);
-  });
-  router.get("/work", (request, response) => {
-    const page = service.stores.works.pageWorks(
-      pageRequest(request.query),
-      workStatuses(request.query),
-    );
-    sendPage(
-      response,
-      page,
-      page.items.map((work) => {
-        const inputs = service.stores.works.listInputs(work.id);
-        const consumed = service.stores.sessions.getExecutionSession(work.id).consumedThrough;
-        return {
-          ...work,
-          title:
-            work.resource.title ??
-            work.resource.display ??
-            inputs[0]?.input.split("\n")[0].slice(0, 140) ??
-            work.resource.id,
-          executions: service.stores.executions.listExecutions(work.id).length,
-          pendingInputs: inputs.filter((input) => input.sequence > consumed).length,
-        };
-      }),
-    );
-  });
-  router.post("/work", async (request, response) =>
-    response.status(202).json(await service.create(request.body)),
-  );
-  // The totals cover every Work; the per-Work breakdown is paginated.
-  router.get("/usage", (request, response) => {
-    const page = service.stores.works.pageWorks(pageRequest(request.query));
-    const agents = service.stores.executions.usageByAgent();
-    sendPage(response, page, {
-      total: agents.reduce(
-        (sum, agent) => ({
-          executions: sum.executions + agent.executions,
-          inputTokens: sum.inputTokens + agent.inputTokens,
-          outputTokens: sum.outputTokens + agent.outputTokens,
-          costUsd: sum.costUsd + agent.costUsd,
-          durationMs: sum.durationMs + agent.durationMs,
-        }),
-        sumUsage([]),
-      ),
-      agents,
-      works: page.items.map((work) => ({
-        id: work.id,
-        title: work.resource.title ?? work.resource.display ?? work.resource.id,
-        status: work.status,
-        agent: work.route.agent.id,
-        ...sumUsage(service.stores.executions.listExecutions(work.id)),
-      })),
-    });
-  });
-  const detail = (work: Work): WorkDetail => {
-    const inputs = service.stores.works.listInputs(work.id);
-    const executions = service.stores.executions.listExecutions(work.id);
-    const outbox = service.stores.outbox.listOutbox(work.id);
-    const workspace = resources.workspace(work.id);
-    return {
-      work,
-      inputs,
-      session: service.stores.sessions.getExecutionSession(work.id),
-      executions,
-      outbox,
-      workspace,
-      environments: resources.list(work.id),
-      recovery: diagnoseRecovery({ work, executions, outbox, workspace }),
-      situation: workSituation({ work, inputs, executions, outbox, plan: planView(work) }),
-    };
-  };
-  router.get("/work/:id", (request, response) => {
-    const work = service.stores.works.getWork(String(request.params.id));
-    if (!work) {
-      response.status(404).json({ error: "Work not found" });
-      return;
-    }
-    response.json(detail(work));
-  });
-  // The timed steps, apart from the detail: they are many and only read when the trace is open.
-  router.get("/work/:id/trace", (request, response) => {
-    const id = String(request.params.id);
-    if (!service.stores.works.getWork(id))
-      throw new EnvironmentError("not_found", "Work not found");
-    response.json({ spans: service.stores.traces.listSpans(id) });
-  });
-  // Server-sent events: pushes the full detail whenever it changes (activity, plan, status).
-  router.get("/work/:id/events", (request, response) => {
-    const id = String(request.params.id);
-    if (!service.stores.works.getWork(id)) {
-      response.status(404).json({ error: "Work not found" });
-      return;
-    }
-    response.writeHead(200, {
-      "Content-Type": "text/event-stream",
-      "Cache-Control": "no-cache",
-      Connection: "keep-alive",
-    });
-    let last = "";
-    const send = () => {
-      const work = service.stores.works.getWork(id);
-      if (!work) return;
-      const body = JSON.stringify(detail(work));
-      if (body === last) return;
-      last = body;
-      response.write("data: " + body + "\n\n");
-    };
-    send();
-    const timer = setInterval(send, 1000);
-    const heartbeat = setInterval(() => response.write(": ping\n\n"), 15000);
-    request.on("close", () => {
-      clearInterval(timer);
-      clearInterval(heartbeat);
-    });
-  });
-  // Read-only diff of the live workspace; only possible while an execution holds the environment.
-  router.get("/work/:id/diff", async (request, response) => {
-    const id = String(request.params.id);
-    if (!service.stores.works.getWork(id))
-      throw new EnvironmentError("not_found", "Work not found");
-    const running = service.stores.executions
-      .listExecutions(id)
-      .find((execution) => execution.status === "running");
-    const checkouts = (resources.workspace(id)?.repositories ?? []).filter(
-      (checkout) => checkout.status === "ready",
-    );
-    if (!running || !checkouts.length)
-      throw new EnvironmentError(
-        "conflict",
-        "Changes are readable only while the agent works in a repository",
-      );
-    const signal = AbortSignal.timeout(20000);
-    const diffs: CheckoutDiff[] = [];
-    for (const checkout of checkouts) {
-      const result = await resources.execute(
-        id,
-        running.id,
-        {
-          executable: "sh",
-          args: [
-            "-c",
-            "git status --short && git diff --no-color --stat HEAD && git diff --no-color HEAD",
-          ],
-          cwd: checkout.directory,
-          environment: {},
-        },
-        signal,
-      );
-      diffs.push({
-        checkoutId: checkout.id,
-        repository: checkout.fullName,
-        branch: checkout.branch,
-        diff: result.output.slice(0, 200000),
-        truncated: result.output.length > 200000,
-      });
-    }
-    response.json({ diffs });
-  });
-  router.post("/work/:id/reconcile", async (request, response) => {
-    if (!reconciler) {
-      response.status(503).json({ error: "Reconciliation not available" });
-      return;
-    }
-    response.json(
-      await reconciler.reconcile(String(request.params.id), AbortSignal.timeout(30000)),
-    );
-  });
-  router.get("/workspaces", (request, response) => {
-    const page = resources.pageWorkspaceInventory(pageRequest(request.query));
-    sendPage(response, page, page.items);
-  });
-  return router;
 }
