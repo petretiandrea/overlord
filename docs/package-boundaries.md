@@ -19,7 +19,8 @@ Domain and application do not import SDKs, filesystem, database or transports.
 Adapters implement ports; the root wires up dependencies. `src/main.ts` only composes the modules in `src/wiring/`
 (storage, settings, compute, providers, tools, execution, work, approvals, supervision, HTTP).
 Provider packages import nothing from `src/`; `src/provider-plugins.ts` lists them, like `src/backend-plugins.ts`
-lists the backends. In `src/`, routes live in `http/` and only translate HTTP; each `HttpExtension` declares the
+lists the backends; `src/reply-plugins.ts` lists the channel providers and the reply destinations their packages
+export. Outside those two lists `src/` names no provider (`test/provider-registration.test.ts`). In `src/`, routes live in `http/` and only translate HTTP; each `HttpExtension` declares the
 status of its own errors (`errorStatus`).
 
 In core/application, `ExecutionScheduler` and `EnvironmentService` are the public surface; their responsibilities
