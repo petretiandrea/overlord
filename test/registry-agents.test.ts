@@ -73,6 +73,28 @@ test("a Task without an agent keeps the Work's; a draft, missing or disallowed o
   assert.throws(() => resolve(agent("active"), []), /cannot be used/);
 });
 
+test("an agent that lists an MCP tool fails its Task instead of running without the server", async () => {
+  const mcp: RegistryTool = {
+    kind: "tool",
+    id: "docs",
+    version: 1,
+    state: "active",
+    name: "Docs",
+    toolKind: "mcp",
+    server: { url: "https://x", args: [], envRefs: [] },
+  };
+  const entity = { ...agent("active"), tools: [{ id: "docs", version: 1 }] };
+  const instructions = new RegistryInstructions({
+    get: () => entity,
+    list: (kind) => (kind === "skill" ? [skill] : [mcp]),
+  });
+  const pinned = { route: { agent: registryAgentDefinition(entity) } } as unknown as Work;
+  await assert.rejects(instructions.skills(pinned, new AbortController().signal), {
+    failureClass: "unsupported_capability",
+    message: /MCP tools are not delivered/,
+  });
+});
+
 test("instructions are the agent's text; its skills arrive as on-demand skills with their files", async () => {
   const withFiles: RegistrySkill = { ...skill, files: [{ path: "LOGIC.md", content: "logic" }] };
   const instructions = new RegistryInstructions({

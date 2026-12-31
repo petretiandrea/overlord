@@ -3,6 +3,7 @@ import {
   agentAllowed,
   ExecutionFailure,
   latestActive,
+  RegistryError,
   resolveAgent,
   type AgentDefinition,
   type Playbook,
@@ -84,17 +85,26 @@ export class RegistryInstructions implements AgentInstructions {
     const skills = this.registry
       .list("skill")
       .filter((entity): entity is RegistrySkill => entity.kind === "skill");
-    return resolveAgent(
-      // A "latest" skill that was retired since is no longer given; a pinned version must still resolve.
-      {
-        ...agent,
-        skills: agent.skills.filter(
-          (ref) => ref.version !== "latest" || latestActive(skills, ref.id),
-        ),
-      },
-      skills,
-      this.registry.list("tool").filter((entity): entity is RegistryTool => entity.kind === "tool"),
-    );
+    try {
+      return resolveAgent(
+        // A "latest" skill that was retired since is no longer given; a pinned version must still resolve.
+        {
+          ...agent,
+          skills: agent.skills.filter(
+            (ref) => ref.version !== "latest" || latestActive(skills, ref.id),
+          ),
+        },
+        skills,
+        this.registry
+          .list("tool")
+          .filter((entity): entity is RegistryTool => entity.kind === "tool"),
+      );
+    } catch (error) {
+      // A definition that cannot be used stays unusable: fail the Task with the reason, without retries.
+      if (error instanceof RegistryError)
+        throw new ExecutionFailure("unsupported_capability", error.message);
+      throw error;
+    }
   }
   async load(work: Work, signal: AbortSignal): Promise<string> {
     signal.throwIfAborted();

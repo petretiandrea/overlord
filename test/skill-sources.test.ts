@@ -115,6 +115,7 @@ test("the catalog follows the marketplace: its plugins, the skills they list, th
     description: "Build a throwaway prototype",
     files: ["LOGIC.md", "UI.md"],
     ignored: ["agents/openai.yaml", "scripts/run.sh"],
+    missing: [],
   });
   assert.ok(
     requests.every((r) => r.startsWith("tree") || r.includes("@aaaaaaa")),
@@ -140,6 +141,42 @@ test("a repository without a marketplace offers every SKILL.md it has", async ()
     ],
   );
   assert.deepEqual(catalog.skipped, [{ path: "d", reason: "SKILL.md has no description" }]);
+});
+
+test("a skill that refers to files that are not imported says so, in the catalog and on install", async () => {
+  const many = Object.fromEntries(
+    Array.from({ length: 31 }, (_, i) => [`s/ref${String(i).padStart(2, "0")}.md`, "r"]),
+  );
+  const github = fakeGithub({
+    ...many,
+    "s/SKILL.md": skillMd(
+      "s",
+      "d",
+      "Run `./scripts/check.sh`, then the tools in bin/. Also read ref30.md and config.json.",
+    ),
+    "s/ref00.md": "Uses helper.py.",
+    "s/scripts/check.sh": "echo",
+    "s/scripts/other.sh": "echo",
+    "s/bin/tool": "x",
+    "s/helper.py": "x",
+    "s/config.json": "{}",
+    "s/app.js": "x",
+    "s/unrelated.sh": "x",
+  });
+  const [skill] = (await catalogOf(github, { repo: "a/b" })).plugins[0].skills;
+  assert.deepEqual(skill.missing.sort(), [
+    "bin/tool",
+    "config.json",
+    "ref30.md",
+    "scripts/check.sh",
+  ]);
+  assert.ok(skill.ignored.includes("ref30.md"), "files over the cap are not dropped silently");
+  const registry = onDatabase(
+    join(mkdtempSync(join(tmpdir(), "overlord-ss-")), "r.db"),
+    (db) => new SqliteRegistryRepository(db, builtinRuntimes),
+  );
+  const result = await installSkills(github, registry, { source: { repo: "a/b" }, paths: ["s"] });
+  assert.ok(result.created[0].missing?.includes("helper.py"), "companion files are read too");
 });
 
 test("installing creates drafts with provenance and files, and never overwrites a different skill", async () => {

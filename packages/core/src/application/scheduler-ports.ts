@@ -48,6 +48,8 @@ export interface SchedulerStores {
 }
 export interface AgentInstructions {
   load(work: Work, signal: AbortSignal): Promise<string>;
+  /** Rules of the checked-out repositories. Asked at every run, not snapshotted with the session. */
+  rules?(work: Work, signal: AbortSignal): Promise<string>;
   /** Optional administrator skills for this Work. */
   skills?(work: Work, signal: AbortSignal): Promise<AgentSkill[]>;
 }

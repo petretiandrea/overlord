@@ -13,6 +13,7 @@ import type { githubPermissionPolicy } from "../permission-policy.js";
 import type { ProviderHost } from "@overlord/provider";
 import type { ProviderRegistry } from "../providers/registry.js";
 import { checkoutRefused } from "../repository-policy.js";
+import { repositoryRules } from "../repository-rules.js";
 import { repositoryTools } from "../repository-tools.js";
 import { assignableAgents, planAgentProblem } from "../task-agents.js";
 import { liveProfilePolicies, worktreeKeyOf } from "../work/task-execution.js";
@@ -56,7 +57,12 @@ export function wireTools(options: {
     (work) => liveProfilePolicies(profiles, work)?.requireVerification ?? false,
     (execution) => worktreeKeyOf(storage.plans, execution),
   );
+  const rules = repositoryRules(async (repository, path) => {
+    const lease = await permissions.checkoutLease(repository);
+    return lease ? githubAuth.defaultBranchFile(repository, path, lease.token) : null;
+  });
   const tools = repositoryTools({
+    rules,
     stores,
     repositories,
     url: () => {
@@ -95,5 +101,5 @@ export function wireTools(options: {
     feedbackSignals: (work) =>
       providers.followsPullRequests(providerHost) && gate.mode("feedback", work) !== "off",
   });
-  return { checkouts, checks, tools };
+  return { checkouts, checks, rules, tools };
 }

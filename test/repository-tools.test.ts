@@ -72,6 +72,7 @@ test("scoped MCP attaches multiple repositories and creates separate authorized 
       source: async () => null,
       publication: (e, c, g) => service.confirmPublished(e, c, g),
     }),
+    rules: async (checkouts) => "Rules of " + checkouts.map((entry) => entry.fullName).join(),
     github: {
       available: () => true,
       async issue(selected) {
@@ -145,6 +146,7 @@ test("scoped MCP attaches multiple repositories and creates separate authorized 
     assert.match(checkout.path, /^\/workspace\/repos\/backend-/);
     assert.equal(checkout.ref, "main");
     assert.equal(checkout.status, "ready");
+    assert.equal(checkout.repositoryRules, "Rules of acme/backend");
     await invoke("checkout_repository", { repository: "frontend" });
     assert.equal(
       (await invoke("checkout_repository", { repository: "acme/backend", ref: "different" }))

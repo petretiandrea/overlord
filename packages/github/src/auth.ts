@@ -427,6 +427,27 @@ export class GitHubAppAuth {
     };
   }
 
+  /** A file as it is on the repository's default branch, or null when there is none. */
+  async defaultBranchFile(repository: string, path: string, token: string): Promise<string | null> {
+    if (!this.settings) return null;
+    const { owner, name } = repositoryName(repository);
+    let file: { type?: string; encoding?: string; content?: string };
+    try {
+      file = await this.api(
+        `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/contents/${encodeURIComponent(path)}`,
+        this.settings,
+        { token },
+      );
+    } catch (error) {
+      if (error instanceof GitHubAppApiError && error.status === 404) return null;
+      throw error;
+    }
+    if (file.type !== "file") return null;
+    // GitHub leaves the content out of files over 1 MB.
+    if (file.encoding !== "base64") throw new Error("File too large to read");
+    return Buffer.from(file.content ?? "", "base64").toString("utf8");
+  }
+
   /** Bot display identity only. Lookup is authenticated; installation tokens never enter agent environment. */
   async gitIdentity(token?: string): Promise<RepositoryLease["gitIdentity"] | null> {
     if (!this.settings) return null;

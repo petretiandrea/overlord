@@ -124,7 +124,13 @@ export class KnowledgeInstructions implements AgentInstructions {
     private readonly config: () => ExecutionConfig,
     /** The playbooks that apply now: skills of the registry that have a `match`. */
     private readonly playbooks: () => readonly Playbook[] = () => [],
+    /** The rules of the repositories the Work has checked out now. */
+    private readonly repositoryRules: (work: Work) => Promise<string> = async () => "",
   ) {}
+  async rules(work: Work, signal: AbortSignal): Promise<string> {
+    signal.throwIfAborted();
+    return this.repositoryRules(work);
+  }
   async skills(work: Work, signal: AbortSignal): Promise<AgentSkill[]> {
     signal.throwIfAborted();
     const first = this.works.listInputs(work.id)[0]?.input ?? "";

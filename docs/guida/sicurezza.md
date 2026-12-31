@@ -70,6 +70,14 @@ restart. If the GitHub permission is missing, GitHub responds 422 and no token i
   Verified with a capture proxy (without the flags they reached the model if present in the working
   folder). Codex has `project_doc_max_bytes=0` for `AGENTS.md`. Not verified for Codex: other
   project files such as `.codex/`.
+- **Repository rules**: the root `AGENTS.md` and `CLAUDE.md` reach the agent only as Overlord reads
+  them through the GitHub API from the repository's **default branch**, never from a checkout: the
+  agent chooses the branch of a checkout and can edit its files. They come back with
+  `checkout_repository` and are part of the instructions of later runs, at most 16 KiB per file and
+  32 KiB in total. Whoever can merge to the default branch can instruct agents working there.
+  Nested rule files and `@` imports are not followed.
+- **Registry MCP tools** are not delivered to agents. An agent that lists one cannot be activated,
+  and one activated earlier fails its Tasks with that reason.
 - **Tools**: `overlord_repositories` MCP server (repositories + Work, filtered by policy), `linear` only
   for Linear Works, `playwright` only with the `browser` capability.
 - **Layered prompt**: a short static base and one section for each capability present

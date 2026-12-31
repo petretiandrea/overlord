@@ -508,6 +508,10 @@ export class ExecutionRunner extends SchedulerPart {
               signal,
             )
           : [];
+      const rules = await this.bounded(
+        this.instructions.rules?.(work, signal) ?? Promise.resolve(""),
+        signal,
+      );
       const request: AgentRunRequest = {
         executionId: execution.id,
         work,
@@ -515,7 +519,8 @@ export class ExecutionRunner extends SchedulerPart {
         environment: prepared.environment,
         workspace: prepared.workspace,
         context: "",
-        instructions: session.instructionsSnapshot ?? "",
+        // Repository rules come before the agent's own instructions (design v3, prompt assembly).
+        instructions: [rules, session.instructionsSnapshot].filter(Boolean).join("\n\n"),
         skills: await this.bounded(
           this.instructions.skills?.(work, signal) ?? Promise.resolve([]),
           signal,

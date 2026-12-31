@@ -21,7 +21,8 @@ name: Dependency update
 description: How to update a dependency safely
 match: "(upgrade|update).*(dependency|package)"
 body: Update one package at a time, run the tests after each, and note breaking changes.`,
-  tools: `kind: tool
+  tools: `# MCP tools are not delivered to agents yet: an agent that lists one cannot be activated.
+kind: tool
 id: docs-search
 name: Docs search
 toolKind: mcp

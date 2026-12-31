@@ -41,6 +41,7 @@ function fixture(
   overrides: Partial<ExecutionConfig> = {},
   traces?: TraceRepository,
   runtimeCleanupMs?: number,
+  rules?: () => Promise<string>,
 ) {
   const logged: string[] = [];
   let now = Date.now();
@@ -86,6 +87,7 @@ function fixture(
       async load() {
         return "Trusted instructions";
       },
+      rules,
     },
     newId: randomUUID,
     config: executionConfig,
@@ -123,6 +125,27 @@ async function step(scheduler: ExecutionScheduler) {
   await scheduler.tick();
   await scheduler.drain();
 }
+
+test("repository rules are asked at every run and come before the snapshotted instructions", async () => {
+  let version = 0;
+  const f = fixture("per_work", {}, undefined, undefined, async () => "Rules v" + ++version);
+  try {
+    f.runtime.run = async () => {
+      throw new ExecutionFailure("task", "CI failed");
+    };
+    await step(f.scheduler);
+    f.add("Again");
+    f.scheduler.retryWork(f.work.id);
+    await step(f.scheduler);
+    assert.deepEqual(
+      f.runtime.calls.map((call) => call.request.instructions),
+      ["Rules v1\n\nTrusted instructions", "Rules v2\n\nTrusted instructions"],
+    );
+  } finally {
+    await f.scheduler.close();
+    await f.resources.close();
+  }
+});
 
 test("explicit retry coalesces failed request and corrective input without duplicate execution", async () => {
   const f = fixture();
