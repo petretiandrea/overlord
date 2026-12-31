@@ -1,5 +1,5 @@
 import type { EnvironmentService, ExecutionScheduler } from "@overlord/core/application";
-import { stepMode } from "../approval.js";
+import { stepMode } from "@overlord/core/domain";
 import { repositoryPolicy } from "../repository-policy.js";
 import { updateRequirementAndFlag } from "../work/requirement-update.js";
 import { liveProfilePolicies } from "../work/task-execution.js";

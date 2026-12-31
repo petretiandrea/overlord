@@ -1,6 +1,6 @@
 import type { ExternalActionPublisher } from "@overlord/core/application";
-import { approvalCommandHandler } from "../approval-commands.js";
-import { stepMode } from "../approval.js";
+import { approvalCommandHandler } from "../approval/commands.js";
+import { stepMode } from "@overlord/core/domain";
 import type { ProviderHost } from "@overlord/provider";
 import type { ProviderRegistry } from "../providers.js";
 import { liveProfilePolicies } from "../work/task-execution.js";

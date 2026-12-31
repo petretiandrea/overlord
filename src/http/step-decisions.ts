@@ -2,14 +2,10 @@ import { randomUUID } from "node:crypto";
 import type { WorkRepository } from "@overlord/core/application";
 import express from "express";
 import { z } from "zod";
-import {
-  AUTONOMY_STEPS,
-  EnvironmentError,
-  type ApprovalEvent,
-  type AutonomyStep,
-} from "@overlord/core/domain";
+import { AUTONOMY_STEPS, EnvironmentError, type ApprovalEvent } from "@overlord/core/domain";
 import type { SqliteApprovalRepository } from "@overlord/core/adapters/sqlite-approvals";
-import type { WorkCommands } from "./work/commands.js";
+import { continueAfterDecision } from "../approval/decisions.js";
+import type { WorkCommands } from "../work/commands.js";
 
 const decisionRequest = z.strictObject({
   step: z.enum(AUTONOMY_STEPS),
@@ -18,33 +14,6 @@ const decisionRequest = z.strictObject({
   revision: z.number().int().min(0).optional(),
   note: z.string().max(4000).optional(),
 });
-
-/** What the agent is told when a step is decided; the next turn starts so it proceeds or revises. */
-export function followUpText(step: AutonomyStep, granted: boolean, note?: string): string {
-  const reason = note ? (granted ? " Note: " : " Reason: ") + note : "";
-  if (granted) return `Step "${step}" approved. Proceed.` + reason;
-  return `Step "${step}" rejected.` + reason + " Revise it and ask for approval again.";
-}
-
-/**
- * What a recorded decision sets off. A feedback decision starts or skips its Task by itself, and the scheduler runs
- * the Tasks of an approved plan: a turn of the coordinator would repeat that work. An approved plan still reopens a
- * parked or closed Work, or nothing would run it.
- */
-export async function continueAfterDecision(
-  service: {
-    followUp: (workId: string, prompt: string, key: string) => Promise<unknown>;
-    reopen: (workId: string) => void;
-  },
-  workId: string,
-  decision: { step: AutonomyStep; granted: boolean; note?: string },
-  key: string,
-) {
-  const { step, granted, note } = decision;
-  if (step === "feedback") return;
-  if (step === "plan" && granted) service.reopen(workId);
-  else await service.followUp(workId, followUpText(step, granted, note), key);
-}
 
 /**
  * The single approval event over HTTP (ADR 0016): console, Linear and chat adapters all end up recording the

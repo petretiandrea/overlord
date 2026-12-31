@@ -1,12 +1,13 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { ExternalActionPublisher } from "@overlord/core/application";
 import {
+  parseApprovalCommand,
   ScopedCredentials,
   allowsExternalWrite,
   type Integration,
   type TriggerEvent,
 } from "@overlord/core/domain";
-import { parseApprovalCommand, type ApprovalRequest, type ProviderWork } from "@overlord/provider";
+import type { ApprovalRequest, ProviderWork } from "@overlord/provider";
 import type { LinearIntake } from "./adapter.js";
 import { parseAgentEvent, parseIssueStateChange, parseProjectCommentMention } from "./client.js";
 import { LinearExecutionPublisher } from "./execution-publisher.js";

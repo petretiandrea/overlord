@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { LinearAdapter, type LinearAgentClient } from "@overlord/linear";
 import type { ApprovalEvent, Work } from "@overlord/core/domain";
-import { approvalCommandHandler } from "../src/approval-commands.js";
-import { parseApprovalCommand } from "@overlord/provider";
+import { approvalCommandHandler } from "../src/approval/commands.js";
+import { parseApprovalCommand } from "@overlord/core/domain";
 import { createLinearIntake } from "@overlord/linear";
 import { fixture } from "./fixtures/engine.js";
 

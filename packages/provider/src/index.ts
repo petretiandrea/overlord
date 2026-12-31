@@ -11,8 +11,8 @@ import type {
   WorkRepository,
 } from "@overlord/core/application";
 import type {
+  ApprovalCommand,
   AutonomyMode,
-  AwaitingStep,
   ExecutionConfig,
   Integration,
   TaskPlan,
@@ -92,12 +92,6 @@ export type SignalIntake = (
 export interface ProviderPlans {
   getPlan(workId: string): TaskPlan;
   savePlan(next: TaskPlan, computedFromRevision: number, now: string): TaskPlan;
-}
-
-export interface ApprovalCommand {
-  decision: "approve" | "reject";
-  step?: AwaitingStep["step"];
-  note?: string;
 }
 
 /** An approval written as a command in a tracker or chat (`/approve`, `/reject`, ADR 0016). */

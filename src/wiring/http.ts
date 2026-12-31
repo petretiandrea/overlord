@@ -17,7 +17,7 @@ import type { HttpExtension } from "@overlord/provider";
 import { createOverlordServer } from "../server.js";
 import { settingsHttp } from "../settings-http.js";
 import { spawnCheckHttp } from "../spawn-check.js";
-import { stepDecisionsHttp } from "../step-decisions.js";
+import { stepDecisionsHttp } from "../http/step-decisions.js";
 import type { UnifiedWorkService } from "../work/service.js";
 import { workCommandsHttp } from "../http/work.js";
 import type { WorkCommands } from "../work/commands.js";
