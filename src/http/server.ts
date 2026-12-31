@@ -20,7 +20,7 @@ export function createOverlordServer(
 ): { server: Server; executionServer?: Server; close: () => Promise<void> } {
   if (!config.apiToken) throw new Error("OVERLORD_API_TOKEN required");
   const app = express();
-  const uiRoot = join(import.meta.dirname, "..", "dist", "ui");
+  const uiRoot = join(import.meta.dirname, "..", "..", "dist", "ui");
   app.use("/assets", express.static(join(uiRoot, "assets"), { immutable: true, maxAge: "1y" }));
   for (const route of ["/", "/app/:page"])
     app.get(route, (_req, res) =>

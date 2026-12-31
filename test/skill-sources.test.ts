@@ -15,6 +15,7 @@ import {
   fetchGithubFiles,
   installSkills,
   parseSource,
+  sourceErrorStatus,
   sourceKey,
   type GithubFiles,
 } from "../src/skill-sources.js";
@@ -257,6 +258,7 @@ test("the admin API saves sources, shows the catalog and installs drafts", async
       protectedRouter: registryHttp(registry, builtinRuntimes, {
         github: fakeGithub(marketplaceRepo),
       }),
+      errorStatus: sourceErrorStatus,
       close: async () => {},
     },
   ]);
