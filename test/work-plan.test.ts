@@ -1,3 +1,4 @@
+import { testGate } from "./fixtures/step-gate.js";
 import { onDatabase } from "./fixtures/sqlite.js";
 import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
@@ -14,7 +15,6 @@ import {
 } from "@overlord/core/domain";
 import { createOverlordServer } from "../src/http/server.js";
 import { boardStage } from "@overlord/core/domain";
-import { awaitingSteps, describePlan } from "@overlord/core/application";
 import { workPlanHttp } from "../src/http/work-plan.js";
 import { fixture } from "./fixtures/engine.js";
 
@@ -49,10 +49,11 @@ test("the plan of a Work says whether its current revision still waits for the o
     {
       protectedRouter: workPlanHttp({
         work: (id) => f.repository.works.getWork(id) ?? undefined,
-        plan: (workId) => ({ ...plan, workId }),
-        requirements: () => [],
-        planMode: () => mode,
-        planDecision: (workId, revision) => approvals.find(workId, "plan", undefined, revision),
+        gate: testGate({
+          plan: (workId) => ({ ...plan, workId }),
+          autonomy: () => ({ plan: mode }),
+          approvals,
+        }),
       }),
       close: async () => {},
     },
@@ -123,13 +124,11 @@ test("the plan view says when the requirements wait for the owner", async () => 
     {
       protectedRouter: workPlanHttp({
         work: (id) => f.repository.works.getWork(id) ?? undefined,
-        plan: (workId) => ({ workId, revision: 0, tasks: [] }),
-        requirements: () => requirements,
-        planMode: () => "auto",
-        planDecision: () => undefined,
-        requirementsMode: () => "approve",
-        requirementsDecision: (workId, revision) =>
-          approvals.find(workId, "requirements", undefined, revision),
+        gate: testGate({
+          requirements: () => requirements,
+          autonomy: () => ({ plan: "auto", requirements: "approve" }),
+          approvals,
+        }),
       }),
       close: async () => {},
     },
@@ -173,18 +172,11 @@ test("publishing is awaited once per Work until the owner decides it", async () 
     join(mkdtempSync(join(tmpdir(), "overlord-plan-http-")), "a.db"),
     (db) => new SqliteApprovalRepository(db),
   );
-  const options = {
-    work: () => undefined,
-    plan: (workId: string): TaskPlan => ({ workId, revision: 0, tasks: [] }),
-    requirements: () => [],
-    planMode: () => "auto" as AutonomyMode,
-    planDecision: () => undefined,
-    publishMode: () => "approve" as AutonomyMode,
-    publishDecision: (workId: string) => approvals.find(workId, "publish"),
-  };
+  let publish: AutonomyMode = "approve";
+  const gate = testGate({ autonomy: () => ({ publish }), approvals });
   const work = { id: "w1" } as unknown as Work;
-  assert.equal(describePlan(options, work).awaitingPublish, true);
-  assert.deepEqual(awaitingSteps(options, work), [{ step: "publish" }]);
+  assert.equal(gate.describe(work).awaitingPublish, true);
+  assert.deepEqual(gate.awaiting(work), [{ step: "publish" }]);
   approvals.record({
     type: "approval.granted",
     workId: "w1",
@@ -192,13 +184,10 @@ test("publishing is awaited once per Work until the owner decides it", async () 
     actor: "owner",
     at: "2026-01-01T00:00:00.000Z",
   });
-  assert.equal(describePlan(options, work).awaitingPublish, false);
-  assert.deepEqual(awaitingSteps(options, work), []);
-  assert.equal(
-    describePlan({ ...options, publishMode: () => "auto" as AutonomyMode }, { id: "w2" } as Work)
-      .awaitingPublish,
-    false,
-  );
+  assert.equal(gate.describe(work).awaitingPublish, false);
+  assert.deepEqual(gate.awaiting(work), []);
+  publish = "auto";
+  assert.equal(gate.describe({ id: "w2" } as Work).awaitingPublish, false);
   approvals.close();
 });
 
@@ -213,10 +202,7 @@ test("the owner edits, waives and reopens a requirement; the agent's evidence ru
     {
       protectedRouter: workPlanHttp({
         work: (id) => f.repository.works.getWork(id) ?? undefined,
-        plan: (workId): TaskPlan => ({ workId, revision: 0, tasks: [] }),
-        requirements: (workId) => requirements.list(workId),
-        planMode: () => "auto",
-        planDecision: () => undefined,
+        gate: testGate({ requirements: (workId) => requirements.list(workId) }),
         updateRequirement: (workId, id, update) => {
           flagged.push(id);
           return requirements.update(workId, id, update, "owner", "2026-01-02T00:00:00.000Z");
@@ -289,10 +275,7 @@ test("retrying a Task goes through the scheduler and its refusals become 404 and
     {
       protectedRouter: workPlanHttp({
         work: (id) => f.repository.works.getWork(id) ?? undefined,
-        plan: (workId): TaskPlan => ({ workId, revision: 0, tasks: [] }),
-        requirements: () => [],
-        planMode: () => "auto",
-        planDecision: () => undefined,
+        gate: testGate(),
         retryTask: (workId, taskId) => {
           calls.push(`${workId}:${taskId}`);
           if (taskId === "done") throw new EnvironmentError("conflict", "Only a failed Task");
@@ -407,10 +390,7 @@ test("GET /board lists every Work with what waits for the owner", async () => {
       protectedRouter: workPlanHttp({
         work: (id) => f.repository.works.getWork(id) ?? undefined,
         works: (page, statuses) => f.repository.works.pageWorks(page, statuses),
-        plan: (workId) => ({ ...plan, workId }),
-        requirements: () => [],
-        planMode: () => "approve",
-        planDecision: (workId, revision) => approvals.find(workId, "plan", undefined, revision),
+        gate: testGate({ plan: (workId) => ({ ...plan, workId }), approvals }),
       }),
       close: async () => {},
     },

@@ -14,7 +14,7 @@ import { builtinRuntimes, createRuntimes } from "./runtimes.js";
 import { drainForShutdown, shutdownDrainMs } from "./shutdown.js";
 import type { UnifiedWorkService } from "./work/service.js";
 import type { WorkCommands } from "./work/commands.js";
-import { createPlanView } from "./wiring/approvals.js";
+import { createPlanView, createStepGate } from "./wiring/approvals.js";
 import { guardComputeSettings, prebuildImages, wireCompute } from "./wiring/compute.js";
 import { createScheduler } from "./wiring/execution.js";
 import { createHttp } from "./wiring/http.js";
@@ -46,11 +46,12 @@ const publishers = new Map<string, ExternalActionPublisher>();
 const compute = await wireCompute(dataDir, storage, settings);
 const { resources } = compute;
 // The scheduler and the Work service are built below: what comes first asks for them at each use.
-const planView = createPlanView(storage, resources, () => scheduler);
+const gate = createStepGate(storage, resources, () => commands);
+const planView = createPlanView(storage, gate, () => scheduler);
 const providerHost = createProviderHost({
   storage,
   settings,
-  planView,
+  gate,
   publishers,
   work: () => work,
   commands: () => commands,
@@ -64,6 +65,7 @@ const { checkouts, checks, tools } = wireTools({
   providers,
   providerHost,
   knowledge,
+  gate,
   scheduler: () => scheduler,
 });
 guardComputeSettings(storage, settings, compute);
@@ -76,6 +78,7 @@ const scheduler: ExecutionScheduler = createScheduler({
   knowledge,
   checkouts,
   checks,
+  gate,
   publishers,
   gitIdentity: permissions.botIdentity,
   issueTools: (executionId) => tools.issue(executionId),
@@ -114,6 +117,7 @@ const { server, executionServer, close, host, port, executionPort } = await crea
   work,
   commands,
   planView,
+  gate,
   scheduler,
   catalog: compute.catalog,
   orchestration,
@@ -140,7 +144,7 @@ const stopProviders = providers.start(providerHost);
 const stopSupervision = startSupervision({
   storage,
   scheduler,
-  planView,
+  gate,
   publishers,
   providers,
   providerHost,

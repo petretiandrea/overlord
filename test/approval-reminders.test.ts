@@ -1,3 +1,4 @@
+import { testGate } from "./fixtures/step-gate.js";
 import { onDatabase } from "./fixtures/sqlite.js";
 import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
@@ -28,9 +29,10 @@ function setup() {
   let fail = false;
   const reminders = new ApprovalReminders({
     openWorks: () => [work],
-    plan: () => current,
-    planMode: () => mode,
-    planDecision: (workId, revision) => approvals.find(workId, "plan", undefined, revision),
+    view: (entry) =>
+      testGate({ plan: () => current, autonomy: () => ({ plan: mode }), approvals }).describe(
+        entry,
+      ),
     afterMs: () => 24 * HOUR,
     state: {
       get: (workId, revision) => approvals.reminderState(workId, "plan", revision),

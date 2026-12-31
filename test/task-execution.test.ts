@@ -1,3 +1,4 @@
+import { testGate } from "./fixtures/step-gate.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { CheckoutOperations } from "@overlord/core/application";
@@ -53,14 +54,23 @@ test("the Task prompt carries the request, the linked requirements and the workt
       [{ id: "r1", status: "approved", text: "Login redirects to Google" }] as Requirement[],
     workspace: () => null,
     checkouts: {} as CheckoutOperations,
-    planMode: () => "auto",
-    planDecision: () => ({
-      type: "approval.granted",
-      workId: "w1",
-      step: "plan",
-      actor: "owner",
-      note: "keep the old login too",
-      at: "2026-12-23T10:00:00.000Z",
+    gate: testGate({
+      autonomy: () => ({ plan: "auto" }),
+      approvals: {
+        find: (_workId, step) =>
+          step === "plan"
+            ? {
+                type: "approval.granted",
+                workId: "w1",
+                step: "plan",
+                actor: "owner",
+                note: "keep the old login too",
+                at: "2026-12-23T10:00:00.000Z",
+              }
+            : undefined,
+        record: (event) => ({ event, recorded: true }),
+        list: () => [],
+      },
     }),
   });
   const prompt = execution.context(
@@ -94,8 +104,7 @@ test("prepare and integrate run git with the Task key inside the given execution
     requirements: () => [],
     workspace: () => ({ repositories: [checkout] }) as never,
     checkouts,
-    planMode: () => "auto",
-    planDecision: () => undefined,
+    gate: testGate({ autonomy: () => ({ plan: "auto" }) }),
   });
   const signal = AbortSignal.timeout(1000);
   const trees = await execution.prepare!(work, plan.tasks[0], "exec-9", signal);
@@ -117,8 +126,14 @@ test("a plan that needs approval starts only with a grant for its current revisi
     requirements: () => [],
     workspace: () => null,
     checkouts: {} as CheckoutOperations,
-    planMode: () => mode,
-    planDecision: (_workId, revision) => decisions.get(revision),
+    gate: testGate({
+      autonomy: () => ({ plan: mode }),
+      approvals: {
+        find: (_workId, _step, _target, revision) => decisions.get(revision!),
+        record: (event) => ({ event, recorded: true }),
+        list: () => [],
+      },
+    }),
   });
   const event = (type: ApprovalEvent["type"]): ApprovalEvent => ({
     type,
@@ -187,10 +202,16 @@ test("requirements that need approval hold the plan until the owner approves exa
     requirements: () => list,
     workspace: () => null,
     checkouts: {} as CheckoutOperations,
-    planMode: () => "auto",
-    planDecision: () => undefined,
-    requirementsMode: () => mode,
-    requirementsDecision: (_workId, revision) => decisions.get(revision),
+    gate: testGate({
+      requirements: () => list,
+      autonomy: () => ({ plan: "auto", requirements: mode }),
+      approvals: {
+        find: (_workId, step, _target, revision) =>
+          step === "requirements" ? decisions.get(revision!) : undefined,
+        record: (event) => ({ event, recorded: true }),
+        list: () => [],
+      },
+    }),
   });
   const decision = (type: ApprovalEvent["type"]): ApprovalEvent => ({
     type,

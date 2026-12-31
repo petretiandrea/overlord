@@ -1,38 +1,47 @@
-import type { EnvironmentService, ExecutionScheduler } from "@overlord/core/application";
-import { stepMode } from "@overlord/core/domain";
-import { repositoryPolicy } from "../repository-policy.js";
+import {
+  StepGate,
+  type EnvironmentService,
+  type ExecutionScheduler,
+} from "@overlord/core/application";
 import { updateRequirementAndFlag } from "../work/requirement-update.js";
+import type { WorkCommands } from "../work/commands.js";
 import { liveProfilePolicies } from "../work/task-execution.js";
 import type { PlanViewOptions } from "../http/work-plan.js";
 import type { Storage } from "./storage.js";
 
-/** What the owner is asked about a Work: the plan and requirements, with the modes and decisions in force. */
-export function createPlanView(
+/** The one step gate of the controller: what waits for the owner, and what a decision sets off. */
+export function createStepGate(
   storage: Storage,
   resources: EnvironmentService,
-  scheduler: () => ExecutionScheduler,
-): PlanViewOptions {
-  const { database, stores, plans, requirements, approvals, profiles } = storage;
-  return {
-    work: (id) => stores.works.getWork(id) ?? undefined,
-    works: (page, statuses) => stores.works.pageWorks(page, statuses),
+  /** Built after the gate, so it is asked for at each use. */
+  commands: () => WorkCommands,
+): StepGate {
+  const { plans, requirements, approvals, profiles } = storage;
+  return new StepGate({
     plan: (workId) => plans.getPlan(workId),
     requirements: (workId) => requirements.list(workId),
-    planMode: (entry) => stepMode("plan", liveProfilePolicies(profiles, entry)?.autonomy),
-    planDecision: (workId, revision) => approvals.atRevision(workId, "plan", revision),
-    requirementsMode: (entry) =>
-      stepMode("requirements", liveProfilePolicies(profiles, entry)?.autonomy),
-    requirementsDecision: (workId, revision) =>
-      approvals.atRevision(workId, "requirements", revision),
-    feedbackMode: (entry) => stepMode("feedback", liveProfilePolicies(profiles, entry)?.autonomy),
-    feedbackDecision: (workId, taskId, revision) =>
-      approvals.find(workId, "feedback", taskId, revision),
-    publishMode: (entry) =>
-      repositoryPolicy({ profiles, approvals }).publishMode(
-        entry,
-        (resources.workspace(entry.id)?.repositories ?? []).map((item) => item.fullName),
-      ),
-    publishDecision: (workId) => approvals.find(workId, "publish"),
+    autonomy: (work, repository) => liveProfilePolicies(profiles, work, repository)?.autonomy,
+    repositories: (workId) =>
+      (resources.workspace(workId)?.repositories ?? []).map((item) => item.fullName),
+    approvals,
+    work: {
+      followUp: (workId, prompt, key) => commands().followUp(workId, prompt, key),
+      reopen: (workId) => commands().reopen(workId),
+    },
+  });
+}
+
+/** What the plan and Board routes read and change. */
+export function createPlanView(
+  storage: Storage,
+  gate: StepGate,
+  scheduler: () => ExecutionScheduler,
+): PlanViewOptions {
+  const { database, stores, plans, requirements } = storage;
+  return {
+    gate,
+    work: (id) => stores.works.getWork(id) ?? undefined,
+    works: (page, statuses) => stores.works.pageWorks(page, statuses),
     retryTask: (workId, taskId) => scheduler().retryTask(workId, taskId),
     updateRequirement: (workId, id, update) =>
       updateRequirementAndFlag(

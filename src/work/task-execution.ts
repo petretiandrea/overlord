@@ -1,19 +1,16 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
-  requirementsSettled,
   TaskGitIntegration,
+  type StepGate,
   type CheckoutOperations,
   type TaskExecution,
   type TaskPlanStore,
 } from "@overlord/core/application";
 import {
   buildTaskPrompt,
-  decideStep,
   effectiveProfile,
   planVerificationCorrection,
   repositoriesToVerify,
-  type ApprovalEvent,
-  type AutonomyMode,
   type Profile,
   type Requirement,
   type ScheduledExecution,
@@ -47,24 +44,8 @@ export function createTaskExecution(options: {
   requirements: (workId: string) => readonly Requirement[];
   workspace: (workId: string) => WorkspaceInstance | null;
   checkouts: CheckoutOperations;
-  /** How the `plan` step is run for this Work (ADR 0016). */
-  planMode: (work: Work) => AutonomyMode;
-  /** The decision recorded for this exact plan revision, if any. */
-  planDecision: (workId: string, revision: number) => ApprovalEvent | undefined;
-  /**
-   * How the `requirements` step is run (ADR 0016). With `approve`, a Work that has requirements does not start its
-   * plan until the owner approved them; absent means the requirements gate nothing.
-   */
-  requirementsMode?: (work: Work) => AutonomyMode;
-  /** The decision recorded for exactly this set of requirements (`requirementsRevision`), if any. */
-  requirementsDecision?: (workId: string, revision: number) => ApprovalEvent | undefined;
-  /** How the `feedback` step is run (ADR 0021), and the decision on one round of one signal Task. */
-  feedbackMode?: (work: Work) => AutonomyMode;
-  feedbackDecision?: (
-    workId: string,
-    taskId: string,
-    revision: number,
-  ) => ApprovalEvent | undefined;
+  /** Which Tasks may start, according to the steps the owner gates. */
+  gate: Pick<StepGate, "mayStart" | "feedbackGate" | "planNote">;
   /** Tasks of this Work that may run at once; absent means the execution config's limit. */
   parallelism?: (work: Work) => number | undefined;
   /** The budget of the Work's Profile; absent means the execution config's budget. */
@@ -82,20 +63,8 @@ export function createTaskExecution(options: {
   const git = new TaskGitIntegration(options.workspace, options.checkouts, taskKey);
   return {
     plans: options.plans,
-    // Silence is never consent: a plan that needs approval waits for a decision on its current revision, so any
-    // edit of the plan asks again.
-    mayStart: (work, plan) =>
-      requirementsSettled(options, work) &&
-      decideStep(options.planMode(work), options.planDecision(work.id, plan.revision)).action ===
-        "proceed",
-    feedbackGate: (work, task) => {
-      if (!task.signal) return "wait";
-      const action = decideStep(
-        options.feedbackMode?.(work) ?? "auto",
-        options.feedbackDecision?.(work.id, task.id, task.signal.revision),
-      ).action;
-      return action === "proceed" ? "start" : action === "wait" ? "wait" : "skip";
-    },
+    mayStart: (work, plan) => options.gate.mayStart(work, plan),
+    feedbackGate: (work, task) => options.gate.feedbackGate(work, task),
     maxParallel: options.parallelism,
     budget: options.budget,
     agent: options.agent,
@@ -107,7 +76,7 @@ export function createTaskExecution(options: {
         requirements: options.requirements(work.id),
         notes: [],
         request,
-        approvalNote: task.signal ? undefined : options.planDecision(work.id, plan.revision)?.note,
+        approvalNote: task.signal ? undefined : options.gate.planNote(work, plan.revision),
         worktrees,
       }),
     // A signal Task works on the Work's branch itself, to push it: no worktree and nothing to merge.

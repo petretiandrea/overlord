@@ -15,7 +15,7 @@ terms (Work, Agent, Execution backend, Blueprint, Readiness check...) and avoid 
 | `packages/codex`, `claude`, `acp` | Agent runtimes and logins, registered in `src/runtimes.ts` (ADR 0028). |
 | `packages/provider` | The Provider contract (ADR 0033) and the channel helpers every provider package uses. |
 | `packages/linear`, `github`, `slack` | One package per Provider: intake, publishers, HTTP routes; listed in `src/provider-plugins.ts`. |
-| `src/` | Composition root: `main.ts` only composes the modules in `wiring/`. `work/` is the Work module (service, commands, Task execution, status sync, agent tools), `approval/` what a decision sets off, `http/` the routes and the server, `config/` the settings schema and store, `providers/` the registry and the built-in webhook and schedule providers; also the timers (`engine-loop.ts`), GitHub credential rules (`permission-policy.ts`) and spawn/readiness checks. |
+| `src/` | Composition root: `main.ts` only composes the modules in `wiring/`. `work/` is the Work module (service, commands, Task execution, status sync, agent tools), `approval/` the `/approve` and `/reject` commands of trackers and chat, `http/` the routes and the server, `config/` the settings schema and store, `providers/` the registry and the built-in webhook and schedule providers; also the timers (`engine-loop.ts`), GitHub credential rules (`permission-policy.ts`) and spawn/readiness checks. |
 | `ui/` | React console (Vite). |
 | `charts/overlord` | Helm chart (wraps `stakater/application`). |
 | `test/` | `node --test` suite, one file per area. |

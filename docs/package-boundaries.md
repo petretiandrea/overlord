@@ -25,3 +25,7 @@ status of its own errors (`errorStatus`).
 
 In core/application, `ExecutionScheduler` and `EnvironmentService` are the public surface; their responsibilities
 live in the `scheduler-*.ts` and `environment-*.ts` modules beside them. Both take one options object.
+
+`StepGate` (`step-gate.ts`) is the only place that answers how a step of a Work is run, what waits for the owner and
+what a decision sets off (ADR 0016). Routes, chat commands, reminders, the scheduler and publishing ask it; the root
+builds one.

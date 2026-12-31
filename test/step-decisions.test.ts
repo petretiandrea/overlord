@@ -1,3 +1,4 @@
+import { testGate } from "./fixtures/step-gate.js";
 import { onDatabase } from "./fixtures/sqlite.js";
 import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
@@ -17,7 +18,10 @@ test("one approval event over HTTP: first decision wins, a repeat starts no new 
   );
   const server = createOverlordServer({ apiToken: "t" }, [
     {
-      protectedRouter: stepDecisionsHttp(f.commands, f.repository.works, approvals),
+      protectedRouter: stepDecisionsHttp(
+        testGate({ approvals, work: f.commands }),
+        f.repository.works,
+      ),
       close: async () => {},
     },
   ]);
@@ -101,7 +105,10 @@ test("approving a plan queues no turn and reopens a parked Work", async () => {
   );
   const server = createOverlordServer({ apiToken: "t" }, [
     {
-      protectedRouter: stepDecisionsHttp(f.commands, f.repository.works, approvals),
+      protectedRouter: stepDecisionsHttp(
+        testGate({ approvals, work: f.commands }),
+        f.repository.works,
+      ),
       close: async () => {},
     },
   ]);

@@ -1,5 +1,4 @@
 import {
-  describePlan,
   WorkReconciler,
   type EnvironmentService,
   type ExecutionScheduler,
@@ -45,7 +44,7 @@ export function wireWork(options: {
     protectedRouter: unifiedWorkHttp(
       work,
       options.resources,
-      (entry) => describePlan(options.planView, entry),
+      (entry) => options.planView.gate.describe(entry),
       new WorkReconciler(storage.stores, options.publishers),
     ),
     close: async () => {},

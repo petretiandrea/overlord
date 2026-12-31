@@ -1,3 +1,4 @@
+import { testGate } from "./fixtures/step-gate.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
@@ -49,11 +50,16 @@ async function setup(options: { mode?: AutonomyMode; files?: string[]; cap?: num
       requirements: () => [],
       workspace: () => null,
       checkouts: {} as never,
-      // The default: a plan waits for the owner. A signal must not.
-      planMode: () => "approve",
-      planDecision: () => undefined,
-      feedbackMode: () => options.mode ?? "auto",
-      feedbackDecision: (_work, task, revision) => decisions.get(`${task}:${revision}`),
+      // By default a plan waits for the owner. A signal must not.
+      gate: testGate({
+        autonomy: () => (options.mode ? { feedback: options.mode } : {}),
+        approvals: {
+          find: (_work, step, target, revision) =>
+            step === "feedback" ? decisions.get(`${target}:${revision}`) : undefined,
+          record: (event) => ({ event, recorded: true }),
+          list: () => [],
+        },
+      }),
     });
     return {
       tasks: {

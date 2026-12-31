@@ -1,14 +1,13 @@
 import {
   ApprovalReminders,
-  awaitingSteps,
   type ExecutionScheduler,
   type ExternalActionPublisher,
+  type StepGate,
 } from "@overlord/core/application";
-import { OPEN_WORK_STATUSES, PROFILE_DEFAULTS, stepMode } from "@overlord/core/domain";
+import { OPEN_WORK_STATUSES, PROFILE_DEFAULTS } from "@overlord/core/domain";
 import type { ProviderHost } from "@overlord/provider";
 import type { ProviderRegistry } from "../providers/registry.js";
 import { liveProfilePolicies } from "../work/task-execution.js";
-import type { PlanViewOptions } from "../http/work-plan.js";
 import { WorkStatusSync } from "../work/status-sync.js";
 import type { Storage } from "./storage.js";
 
@@ -16,18 +15,16 @@ import type { Storage } from "./storage.js";
 export function startSupervision(options: {
   storage: Storage;
   scheduler: ExecutionScheduler;
-  planView: PlanViewOptions;
+  gate: StepGate;
   publishers: ReadonlyMap<string, ExternalActionPublisher>;
   providers: ProviderRegistry;
   providerHost: ProviderHost;
 }) {
-  const { storage, scheduler, planView, publishers, providers, providerHost } = options;
+  const { storage, scheduler, gate, publishers, providers, providerHost } = options;
   const { stores, plans, approvals, profiles } = storage;
   const reminders = new ApprovalReminders({
     openWorks: () => stores.works.listWorks(OPEN_WORK_STATUSES),
-    plan: (workId) => plans.getPlan(workId),
-    planMode: (entry) => stepMode("plan", liveProfilePolicies(profiles, entry)?.autonomy),
-    planDecision: (workId, revision) => approvals.atRevision(workId, "plan", revision),
+    view: (entry) => gate.describe(entry),
     afterMs: (entry) =>
       liveProfilePolicies(profiles, entry)?.reminderAfterMs ?? PROFILE_DEFAULTS.reminderAfterMs,
     state: {
@@ -58,7 +55,7 @@ export function startSupervision(options: {
   const statusSync = new WorkStatusSync({
     openWorks: () => stores.works.listWorks(OPEN_WORK_STATUSES),
     plan: (workId) => plans.getPlan(workId),
-    awaiting: (entry) => awaitingSteps(planView, entry),
+    awaiting: (entry) => gate.awaiting(entry),
     executions: (workId) => stores.executions.listExecutions(workId),
     supports: (integrationId) => publishers.get(integrationId)?.supports("session.plan") ?? false,
     send: (workId, update, expiresInMs) => scheduler.tellConversation(workId, update, expiresInMs),
