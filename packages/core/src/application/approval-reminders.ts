@@ -1,12 +1,4 @@
-import {
-  decideStep,
-  shouldRemind,
-  type ApprovalEvent,
-  type AutonomyMode,
-  type ReminderState,
-  type TaskPlan,
-  type Work,
-} from "../domain/index.js";
+import { shouldRemind, type PlanView, type ReminderState, type Work } from "../domain/index.js";
 
 /**
  * Reminds the owner of a plan that still waits for a decision (ADR 0016): once after the Profile's delay, then at
@@ -17,9 +9,8 @@ export class ApprovalReminders {
   constructor(
     private readonly options: {
       openWorks: () => Work[];
-      plan: (workId: string) => TaskPlan;
-      planMode: (work: Work) => AutonomyMode;
-      planDecision: (workId: string, revision: number) => ApprovalEvent | undefined;
+      /** The same answer the console shows (`StepGate.describe`). */
+      view: (work: Work) => PlanView;
       afterMs: (work: Work) => number;
       state: {
         get(workId: string, revision: number): ReminderState | undefined;
@@ -39,11 +30,8 @@ export class ApprovalReminders {
     const now = (this.options.now ?? Date.now)();
     let sent = 0;
     for (const work of this.options.openWorks()) {
-      const plan = this.options.plan(work.id);
-      // Signal Tasks are gated by `feedback`, not by the plan.
-      if (!plan.tasks.some((task) => !task.signal)) continue;
-      const decision = this.options.planDecision(work.id, plan.revision);
-      if (decideStep(this.options.planMode(work), decision).action !== "wait") continue;
+      const { plan, awaitingDecision } = this.options.view(work);
+      if (!awaitingDecision) continue;
       const known = this.options.state.get(work.id, plan.revision);
       if (!known) {
         this.options.state.save(work.id, plan.revision, { waitingSince: now });

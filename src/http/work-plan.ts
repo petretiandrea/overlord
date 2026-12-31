@@ -1,11 +1,10 @@
 import { pageRequest, sendPage, workStatuses } from "./pagination.js";
 import {
   boardEntry,
-  describePlan,
   requirementsRevision,
   type Page,
   type PageRequest,
-  type PlanViewSources,
+  type StepGate,
 } from "@overlord/core/application";
 import express from "express";
 import {
@@ -19,7 +18,8 @@ import {
  * Read side of a Work's plan for the console and the chat adapters (ADR 0016), plus what the routes need besides it.
  * Decisions themselves go through `POST /work/:id/decisions`.
  */
-export interface PlanViewOptions extends PlanViewSources {
+export interface PlanViewOptions {
+  gate: Pick<StepGate, "describe">;
   work: (id: string) => Work | undefined;
   /** Every Work, for the Board; absent when the Board is not served. */
   works?: (page: PageRequest, statuses?: Work["status"][]) => Page<Work>;
@@ -37,13 +37,13 @@ export function workPlanHttp(options: PlanViewOptions) {
     sendPage(
       response,
       page,
-      page.items.map((work) => boardEntry(options, work)),
+      page.items.map((work) => boardEntry(work, options.gate.describe(work))),
     );
   });
   router.get("/work/:id/plan", (request, response) => {
     const work = options.work(String(request.params.id));
     if (!work) throw new EnvironmentError("not_found", "Work not found");
-    response.json(describePlan(options, work));
+    response.json(options.gate.describe(work));
   });
   router.patch("/work/:id/requirements/:requirementId", (request, response) => {
     const work = options.work(String(request.params.id));

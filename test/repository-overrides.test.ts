@@ -1,3 +1,4 @@
+import { testGate } from "./fixtures/step-gate.js";
 import { openStores } from "./fixtures/sqlite.js";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -20,8 +21,9 @@ import {
   type ApprovalEvent,
   type AutonomySettings,
   type Work,
+  effectiveProfile,
 } from "@overlord/core/domain";
-import { repositoryPolicy } from "../src/repository-policy.js";
+import { checkoutRefused } from "../src/repository-policy.js";
 import { repositoryTools } from "../src/repository-tools.js";
 import { WorkTools } from "../src/work/tools.js";
 import { UnifiedWorkService } from "../src/work/service.js";
@@ -43,10 +45,19 @@ const careful = (
     repositories,
   });
 
-const policyFor = (profile: ReturnType<typeof careful>, decision?: ApprovalEvent) =>
-  repositoryPolicy({
-    profiles: { getProfile: () => profile },
-    approvals: { find: () => decision },
+const policyFor = (
+  profile: ReturnType<typeof careful>,
+  decision?: ApprovalEvent,
+  repositories: readonly string[] = [],
+) =>
+  testGate({
+    autonomy: (_work, repository) => effectiveProfile(profile, repository).autonomy,
+    repositories: () => repositories,
+    approvals: {
+      find: () => decision,
+      record: (event) => ({ event, recorded: true }),
+      list: () => [],
+    },
   });
 
 const work = { id: "w", route: { profileId: "alpha", environment: { id: "go" } } } as Work;
@@ -58,36 +69,40 @@ test("publish and pr follow each repository's own mode", () => {
       "acme/reviewed": { autonomy: { publish: "approve", pr: "off" } },
     }),
   );
-  assert.match(policy.publishBlocked(work, "Acme/Secret") ?? "", /publish step is turned off/);
-  assert.equal(policy.publishBlocked(work, "acme/open"), null);
-  assert.equal(policy.prBlocked(work, "acme/open"), null);
-  assert.match(policy.publishBlocked(work, "acme/reviewed") ?? "", /needs the owner's approval/);
-  assert.match(policy.prBlocked(work, "acme/reviewed") ?? "", /pr step is turned off/);
+  assert.match(policy.blocked("publish", work, "Acme/Secret") ?? "", /publish step is turned off/);
+  assert.equal(policy.blocked("publish", work, "acme/open"), null);
+  assert.equal(policy.blocked("pr", work, "acme/open"), null);
+  assert.match(
+    policy.blocked("publish", work, "acme/reviewed") ?? "",
+    /needs the owner's approval/,
+  );
+  assert.match(policy.blocked("pr", work, "acme/reviewed") ?? "", /pr step is turned off/);
 });
 
 test("the owner is asked to approve publishing when any repository of the Work needs it", () => {
-  const policy = policyFor(
-    careful({
-      "acme/secret": { autonomy: { publish: "off" } },
-      "acme/reviewed": { autonomy: { publish: "approve" } },
-    }),
-  );
-  assert.equal(policy.publishMode(work, []), "auto");
-  assert.equal(policy.publishMode(work, ["acme/secret", "acme/reviewed"]), "approve");
-  assert.equal(policy.publishMode(work, ["acme/secret", "acme/open"]), "auto");
-  assert.equal(policy.publishMode(work, ["acme/secret"]), "off");
+  const profile = careful({
+    "acme/secret": { autonomy: { publish: "off" } },
+    "acme/reviewed": { autonomy: { publish: "approve" } },
+  });
+  const mode = (entry: typeof profile, repositories: string[]) =>
+    policyFor(entry, undefined, repositories).publishMode(work);
+  assert.equal(mode(profile, []), "auto");
+  assert.equal(mode(profile, ["acme/secret", "acme/reviewed"]), "approve");
+  assert.equal(mode(profile, ["acme/secret", "acme/open"]), "auto");
+  assert.equal(mode(profile, ["acme/secret"]), "off");
   // A repository may loosen the Profile: then nothing is left to ask.
-  const strict = policyFor(
-    careful({ "acme/open": { autonomy: { publish: "auto" } } }, { publish: "approve" }),
+  const strict = careful(
+    { "acme/open": { autonomy: { publish: "auto" } } },
+    { publish: "approve" },
   );
-  assert.equal(strict.publishMode(work, []), "approve");
-  assert.equal(strict.publishMode(work, ["acme/open"]), "auto");
+  assert.equal(mode(strict, []), "approve");
+  assert.equal(mode(strict, ["acme/open"]), "auto");
 });
 
 test("an approval never lifts a repository that is off", () => {
   const granted = { type: "approval.granted" } as ApprovalEvent;
   const policy = policyFor(careful({ "acme/secret": { autonomy: { publish: "off" } } }), granted);
-  assert.match(policy.publishBlocked(work, "acme/secret") ?? "", /turned off/);
+  assert.match(policy.blocked("publish", work, "acme/secret") ?? "", /turned off/);
 });
 
 test("overrides of Work-wide steps are rejected instead of being stored and ignored", () => {
@@ -139,10 +154,17 @@ test("publish: off on a repository blocks its credentials, push and PR but not a
     "acme/secret": { autonomy: { publish: "off" } },
     "acme/isolated": { environment: "python" },
   });
-  const policy = repositoryPolicy({
-    profiles: { getProfile: (id) => settings.profiles.find((profile) => profile.id === id) },
-    approvals: { find: () => undefined },
+  const profiles = {
+    getProfile: (id: string) => settings.profiles.find((profile) => profile.id === id),
+  };
+  const gate = testGate({
+    autonomy: (entry, repository) => {
+      const profile = profiles.getProfile(entry.route.profileId);
+      return profile && effectiveProfile(profile, repository).autonomy;
+    },
   });
+  const publishBlocked = (entry: Work, repository?: string) =>
+    gate.blocked("publish", entry, repository);
   const pushed: string[] = [];
   const service = new WorkRepositories(
     repository,
@@ -166,7 +188,7 @@ test("publish: off on a repository blocks its credentials, push and PR but not a
       },
     },
     hash,
-    policy.checkoutRefused,
+    (entry, repository) => checkoutRefused(profiles, entry, repository),
   );
   const app = express();
   const server = createServer(app);
@@ -182,9 +204,9 @@ test("publish: off on a repository blocks its credentials, push and PR but not a
       resources,
       scheduler: () => scheduler,
       source: async () => null,
-      publishBlocked: policy.publishBlocked,
+      publishBlocked,
       publication: (e, c, g) => service.confirmPublished(e, c, g),
-      prBlocked: policy.prBlocked,
+      prBlocked: (entry, repository) => gate.blocked("pr", entry, repository),
     }),
     github: {
       available: () => true,
@@ -193,7 +215,7 @@ test("publish: off on a repository blocks its credentials, push and PR but not a
         return { token: "fixture-app-token", expiresAt: Date.now() + 60000 };
       },
     },
-    publishBlocked: policy.publishBlocked,
+    publishBlocked,
   });
   app.use(tools.executionRouter);
   new IngestEvent(repository, settings, randomUUID).execute(event());

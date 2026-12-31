@@ -1,3 +1,4 @@
+import { testGate } from "./fixtures/step-gate.js";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -144,8 +145,7 @@ async function setup(options: { maxCorrections?: number } = {}) {
     requirements: () => [],
     workspace: () => resources.workspace() as never,
     checkouts: git_,
-    planMode: () => "auto",
-    planDecision: () => undefined,
+    gate: testGate({ autonomy: () => ({ plan: "auto" }) }),
     verification: {
       checks,
       savePlan: (next) => (plan = next),

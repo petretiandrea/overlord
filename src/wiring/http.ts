@@ -1,4 +1,5 @@
 import type { ExecutionScheduler } from "@overlord/core/application";
+import type { StepGate } from "@overlord/core/application";
 import type { GitHubAppAuth } from "@overlord/github";
 import { automationHttp } from "../http/automation.js";
 import type { BackendCatalog } from "../backend-catalog.js";
@@ -44,6 +45,7 @@ export async function createHttp(options: {
   work: UnifiedWorkService;
   commands: WorkCommands;
   planView: PlanViewOptions;
+  gate: StepGate;
   scheduler: ExecutionScheduler;
   catalog: BackendCatalog;
   orchestration: ReturnType<typeof createOrchestrationIntegration>;
@@ -55,7 +57,7 @@ export async function createHttp(options: {
   providerHost: ProviderHost;
 }) {
   const { storage, settings, scheduler, catalog, runtimes, providers, providerHost } = options;
-  const { stores, profiles, registry, approvals } = storage;
+  const { stores, profiles, registry } = storage;
   const { configuration, agents } = settings;
   const providerRoutes = await providers.httpExtensions(providerHost);
   const executionPort = process.env.OVERLORD_EXECUTION_PORT
@@ -72,7 +74,7 @@ export async function createHttp(options: {
       options.workRoute,
       { protectedRouter: workCommandsHttp(options.commands), close: async () => {} },
       {
-        protectedRouter: stepDecisionsHttp(options.commands, stores.works, approvals),
+        protectedRouter: stepDecisionsHttp(options.gate, stores.works),
         close: async () => {},
       },
       { protectedRouter: workPlanHttp(options.planView), close: async () => {} },

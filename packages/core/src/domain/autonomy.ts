@@ -121,12 +121,6 @@ export function shouldRemind(state: ReminderState, now: number, afterMs: number)
   return now - state.lastReminderAt >= DAY_MS;
 }
 
-/** The mode of a step for a Work, from the latest version of its Profile; defaults when the Profile is not stored. */
-export const stepMode = (
-  step: Parameters<typeof resolveMode>[0],
-  autonomy: Parameters<typeof resolveMode>[1] | undefined,
-): AutonomyMode => resolveMode(step, autonomy ?? {});
-
 /**
  * Why a step may not run now, or null (ADR 0016): `off` never runs, `approve` needs an approval recorded for it,
  * `auto` runs. Silence is never consent, and a rejection stays a rejection until a new decision is recorded.

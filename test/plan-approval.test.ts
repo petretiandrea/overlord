@@ -1,3 +1,4 @@
+import { testGate } from "./fixtures/step-gate.js";
 import { onDatabase } from "./fixtures/sqlite.js";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -37,7 +38,10 @@ test("publishing waits for the owner's decision on the publish step, then resume
   });
   const server = createOverlordServer({ apiToken: "t" }, [
     {
-      protectedRouter: stepDecisionsHttp(f.commands, f.repository.works, approvals),
+      protectedRouter: stepDecisionsHttp(
+        testGate({ approvals, work: f.commands }),
+        f.repository.works,
+      ),
       close: async () => {},
     },
   ]);

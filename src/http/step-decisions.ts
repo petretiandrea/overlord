@@ -1,11 +1,8 @@
 import { randomUUID } from "node:crypto";
-import type { WorkRepository } from "@overlord/core/application";
+import type { StepGate, WorkRepository } from "@overlord/core/application";
 import express from "express";
 import { z } from "zod";
 import { AUTONOMY_STEPS, EnvironmentError, type ApprovalEvent } from "@overlord/core/domain";
-import type { SqliteApprovalRepository } from "@overlord/core/adapters/sqlite-approvals";
-import { continueAfterDecision } from "../approval/decisions.js";
-import type { WorkCommands } from "../work/commands.js";
 
 const decisionRequest = z.strictObject({
   step: z.enum(AUTONOMY_STEPS),
@@ -21,16 +18,15 @@ const decisionRequest = z.strictObject({
  * wins; a repeat answers with the decision in force and starts no new turn.
  */
 export function stepDecisionsHttp(
-  commands: Pick<WorkCommands, "followUp" | "reopen">,
+  gate: Pick<StepGate, "decisions" | "decide">,
   works: Pick<WorkRepository, "getWork">,
-  approvals: Pick<SqliteApprovalRepository, "list" | "record">,
   actor: () => string = () => "owner",
 ) {
   const router = express.Router();
   router.get("/work/:id/decisions", (request, response) => {
     const id = String(request.params.id);
     if (!works.getWork(id)) throw new EnvironmentError("not_found", "Work not found");
-    response.json({ decisions: approvals.list(id) });
+    response.json({ decisions: gate.decisions(id) });
   });
   router.post("/work/:id/decisions", async (request, response) => {
     const id = String(request.params.id);
@@ -49,14 +45,7 @@ export function stepDecisionsHttp(
       ...(body.note !== undefined && { note: body.note }),
       at: new Date().toISOString(),
     };
-    const result = approvals.record(event);
-    if (result.recorded)
-      await continueAfterDecision(
-        commands,
-        id,
-        { step: body.step, granted: event.type === "approval.granted", note: body.note },
-        randomUUID(),
-      );
+    const result = await gate.decide(event, randomUUID());
     response.status(result.recorded ? 202 : 200).json({
       recorded: result.recorded,
       decision: result.event,

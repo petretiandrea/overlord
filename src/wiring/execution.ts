@@ -7,8 +7,9 @@ import {
   type Command,
   type ExternalActionPublisher,
   type SchedulerOptions,
+  type StepGate,
 } from "@overlord/core/application";
-import { stepMode, ExecutionFailure, resolveMode, ScopedCredentials } from "@overlord/core/domain";
+import { ExecutionFailure, ScopedCredentials } from "@overlord/core/domain";
 import { KnowledgeInstructions, type KnowledgeStore } from "../knowledge.js";
 import { RegistryInstructions, registryPlaybooks, taskAgent } from "../registry-agents.js";
 import type { createRuntimes, RuntimeController } from "../runtimes.js";
@@ -32,12 +33,13 @@ export function schedulerOptions(options: {
   knowledge: KnowledgeStore;
   checkouts: GitCheckouts;
   checks: EnvironmentChecks;
+  gate: StepGate;
   publishers: ReadonlyMap<string, ExternalActionPublisher>;
   gitIdentity: RuntimeController["gitIdentity"];
   issueTools: RuntimeController["tools"];
 }): SchedulerOptions {
   const { storage, settings, compute, runtimes, checkouts } = options;
-  const { stores, registry, profiles, plans, requirements, approvals } = storage;
+  const { stores, registry, profiles, plans, requirements } = storage;
   const { backends, resources } = compute;
   const { execution } = settings;
   const credentials = new ScopedCredentials();
@@ -78,19 +80,11 @@ export function schedulerOptions(options: {
         maxCorrections: (work) =>
           liveProfilePolicies(profiles, work)?.maxFeedbackCorrections ?? execution().maxFollowUps,
       },
-      // The Profile's current version, so a step's mode and the parallelism change on a running Work.
-      planMode: (work) => resolveMode("plan", liveProfilePolicies(profiles, work)?.autonomy ?? {}),
+      gate: options.gate,
+      // The Profile's current version, so the parallelism changes on a running Work.
       parallelism: (work) => liveProfilePolicies(profiles, work)?.maxParallelTasks,
       budget: (work) => liveProfilePolicies(profiles, work)?.budget,
       agent: taskAgent(registry, (work) => profiles.getProfile(work.route.profileId)),
-      planDecision: (workId, revision) => approvals.atRevision(workId, "plan", revision),
-      feedbackMode: (work) => stepMode("feedback", liveProfilePolicies(profiles, work)?.autonomy),
-      feedbackDecision: (workId, taskId, revision) =>
-        approvals.find(workId, "feedback", taskId, revision),
-      requirementsMode: (work) =>
-        stepMode("requirements", liveProfilePolicies(profiles, work)?.autonomy),
-      requirementsDecision: (workId, revision) =>
-        approvals.atRevision(workId, "requirements", revision),
     }),
     // Controller secrets taken from the environment are removed from the logged causes by value.
     failures: createFailureLogger(

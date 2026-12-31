@@ -1,3 +1,4 @@
+import { testGate } from "./fixtures/step-gate.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { LinearAdapter, type LinearAgentClient } from "@overlord/linear";
@@ -41,19 +42,30 @@ function handler(
   const turns: string[] = [];
   const reopened: string[] = [];
   const work = { id: "w1" } as unknown as Work;
+  const gate = testGate({
+    approvals: {
+      find: () => undefined,
+      record: (event) => {
+        const again = recorded.some((entry) => entry.step === event.step);
+        if (!again) recorded.push(event);
+        return { event, recorded: !again };
+      },
+      list: () => recorded,
+    },
+    work: {
+      followUp: async (_id, prompt) => {
+        turns.push(prompt);
+      },
+      reopen: (id) => reopened.push(id),
+    },
+  });
   const handle = approvalCommandHandler({
     findWork: (_integration, resource) => (resource.id === "issue" ? work : undefined),
     approvers: () => overrides.approvers ?? ["ana"],
-    awaiting: () => overrides.awaiting ?? [{ step: "plan", revision: 3 }],
-    record: (event) => {
-      const again = recorded.some((entry) => entry.step === event.step);
-      if (!again) recorded.push(event);
-      return { recorded: !again };
+    gate: {
+      awaiting: () => overrides.awaiting ?? [{ step: "plan", revision: 3 }],
+      decide: (event, key) => gate.decide(event, key),
     },
-    followUp: async (_id, prompt) => {
-      turns.push(prompt);
-    },
-    reopen: (id) => reopened.push(id),
     now: () => new Date("2026-12-23T10:00:00.000Z"),
   });
   const ask = (actorId: string | undefined, text: string, resourceId = "issue") =>

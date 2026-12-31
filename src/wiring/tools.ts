@@ -1,14 +1,18 @@
 import { createHash } from "node:crypto";
 import { GitCheckouts } from "@overlord/core/adapters/git-checkouts";
-import { WorkRepositories, type ExecutionScheduler } from "@overlord/core/application";
-import { stepMode, ExecutionFailure } from "@overlord/core/domain";
+import {
+  WorkRepositories,
+  type ExecutionScheduler,
+  type StepGate,
+} from "@overlord/core/application";
+import { ExecutionFailure, type Work } from "@overlord/core/domain";
 import type { GitHubAppAuth } from "@overlord/github";
 import { EnvironmentChecks } from "../checks.js";
 import type { KnowledgeStore } from "../knowledge.js";
 import type { githubPermissionPolicy } from "../permission-policy.js";
 import type { ProviderHost } from "@overlord/provider";
 import type { ProviderRegistry } from "../providers/registry.js";
-import { repositoryPolicy } from "../repository-policy.js";
+import { checkoutRefused } from "../repository-policy.js";
 import { repositoryTools } from "../repository-tools.js";
 import { assignableAgents, planAgentProblem } from "../task-agents.js";
 import { liveProfilePolicies, worktreeKeyOf } from "../work/task-execution.js";
@@ -25,24 +29,26 @@ export function wireTools(options: {
   providers: ProviderRegistry;
   providerHost: ProviderHost;
   knowledge: KnowledgeStore;
+  gate: StepGate;
   /** Built after the tools, so it is asked for at each use. */
   scheduler: () => ExecutionScheduler;
 }) {
-  const { storage, resources, githubAuth, permissions, providers, providerHost } = options;
-  const { stores, profiles, approvals } = storage;
+  const { storage, resources, githubAuth, permissions, providers, providerHost, gate } = options;
+  const publishBlocked = (work: Work, repository?: string) =>
+    gate.blocked("publish", work, repository);
+  const { stores, profiles } = storage;
   const checkouts = new GitCheckouts((executionId, command, signal) => {
     const execution = stores.executions.getExecution(executionId);
     if (!execution) throw new ExecutionFailure("policy_denied", "Execution unavailable");
     return resources.execute(execution.workId, executionId, command, signal);
   }, permissions.checkoutLease);
-  const policy = repositoryPolicy({ profiles, approvals });
   const repositories = new WorkRepositories(
     stores,
     resources,
     { list: () => githubAuth.listRepositories() },
     checkouts,
     (value) => createHash("sha256").update(value).digest("hex"),
-    (work, repository) => policy.checkoutRefused(work, repository),
+    (work, repository) => checkoutRefused(profiles, work, repository),
   );
   const checks = new EnvironmentChecks(
     stores,
@@ -68,7 +74,7 @@ export function wireTools(options: {
       scheduler: options.scheduler,
       source: (work) => providers.sourceLink(providerHost, work),
       checks,
-      publishBlocked: policy.publishBlocked,
+      publishBlocked,
       knowledge: options.knowledge,
       publication: (executionId, checkoutId, signal) =>
         repositories.confirmPublished(executionId, checkoutId, signal),
@@ -80,15 +86,14 @@ export function wireTools(options: {
         ),
       agents: (work) =>
         assignableAgents(storage.registry, profiles.getProfile(work.route.profileId)),
-      prBlocked: policy.prBlocked,
+      prBlocked: (work, repository) => gate.blocked("pr", work, repository),
     }),
     mcp: (work) => providers.mcp(providerHost, work),
     github: permissions.agentCredentials,
     checks,
-    publishBlocked: policy.publishBlocked,
+    publishBlocked,
     feedbackSignals: (work) =>
-      providers.followsPullRequests(providerHost) &&
-      stepMode("feedback", liveProfilePolicies(profiles, work)?.autonomy) !== "off",
+      providers.followsPullRequests(providerHost) && gate.mode("feedback", work) !== "off",
   });
   return { checkouts, checks, tools };
 }

@@ -16,8 +16,7 @@ import { DatabaseConfigurationStore } from "../../src/config/orchestration-confi
 import { orchestrationConfigSchema } from "../../src/config/orchestration-config.js";
 import { BackendCatalog } from "../../src/backend-catalog.js";
 import { UnifiedWorkService } from "../../src/work/service.js";
-import { describePlan } from "@overlord/core/application";
-import type { PlanViewOptions } from "../../src/http/work-plan.js";
+import { testGate } from "./step-gate.js";
 import type { Work } from "@overlord/core/domain";
 import { WorkCommands } from "../../src/work/commands.js";
 import { config } from "./orchestration.js";
@@ -122,15 +121,9 @@ export async function fixture(
     scheduler,
     intake: service,
   });
-  const noPlan: PlanViewOptions = {
-    work: () => undefined,
-    plan: (workId) => ({ workId, revision: 0, tasks: [] }),
-    requirements: () => [],
-    planMode: () => "auto",
-    planDecision: () => undefined,
-  };
+  const gate = testGate({ autonomy: () => ({ plan: "auto" }) });
   return {
-    planView: (work: Work) => describePlan(noPlan, work),
+    planView: (work: Work) => gate.describe(work),
     directory,
     database,
     path,
