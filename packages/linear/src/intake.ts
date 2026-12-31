@@ -1,21 +1,16 @@
 import { createHash, randomUUID } from "node:crypto";
-import {
-  parseAgentEvent,
-  parseIssueStateChange,
-  parseProjectCommentMention,
-  type LinearIntake,
-} from "@overlord/linear";
 import type { ExternalActionPublisher } from "@overlord/core/application";
-import { LinearExecutionPublisher, type LinearStore } from "@overlord/linear";
 import {
   ScopedCredentials,
   allowsExternalWrite,
   type Integration,
   type TriggerEvent,
 } from "@overlord/core/domain";
-import type { ProviderWork } from "@overlord/provider";
-import type { ApprovalRequest } from "@overlord/provider";
-import { parseApprovalCommand } from "./approval-commands.js";
+import { parseApprovalCommand, type ApprovalRequest, type ProviderWork } from "@overlord/provider";
+import type { LinearIntake } from "./adapter.js";
+import { parseAgentEvent, parseIssueStateChange, parseProjectCommentMention } from "./client.js";
+import { LinearExecutionPublisher } from "./execution-publisher.js";
+import type { LinearStore } from "./store.js";
 
 /** Every event type a Linear integration handles; the first install and later upgrades register them all. */
 const LINEAR_EVENT_TYPES = [

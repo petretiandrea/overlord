@@ -1,5 +1,14 @@
 import type { ExternalActionPublisher } from "@overlord/core/application";
-import { ExecutionFailure, type ExternalAction } from "@overlord/core/domain";
+import { ExecutionFailure, type ExternalAction, type WorkReply } from "@overlord/core/domain";
+
+/** Publisher id of the Slack thread reply. */
+export const slackReplyPublisher = "slack";
+
+/** Where a Slack thread's answer goes. An empty thread posts at the top of the channel. */
+export const slackReply = (channel: string, thread?: string): WorkReply => ({
+  publisher: slackReplyPublisher,
+  target: { provider: "slack", type: "thread", id: `${channel}:${thread ?? ""}` },
+});
 
 export type SlackPost = (
   token: string,

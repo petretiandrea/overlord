@@ -1,21 +1,6 @@
-import type { ApprovalCommand, ApprovalRequest } from "@overlord/provider";
+import type { ApprovalRequest } from "@overlord/provider";
 import type { ApprovalEvent, AwaitingStep, Work } from "@overlord/core/domain";
 import { continueAfterDecision } from "./step-decisions.js";
-
-/** `/approve`, `/reject`, optionally a step, then an optional note. Anything else is not a command. */
-export function parseApprovalCommand(text: string): ApprovalCommand | null {
-  const match =
-    /^\s*\/(approve|reject)(?:\s+(plan|requirements|publish|feedback)\b)?(?:\s+([\s\S]*))?$/i.exec(
-      text,
-    );
-  if (!match) return null;
-  const note = match[3]?.trim();
-  return {
-    decision: match[1].toLowerCase() as ApprovalCommand["decision"],
-    ...(match[2] && { step: match[2].toLowerCase() as AwaitingStep["step"] }),
-    ...(note && { note: note.slice(0, 4000) }),
-  };
-}
 
 /**
  * Records an approval written in a chat or tracker (ADR 0016), so every adapter ends in the same event the console

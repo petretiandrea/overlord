@@ -1,9 +1,8 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import express from "express";
 import type { WebhookFilter, WebhookSourceConfig } from "@overlord/core/domain";
-import type { Ingest } from "@overlord/provider";
-import { channelEvent, titleOf } from "./channel-events.js";
-import { replyFromConfig } from "./replies.js";
+import { channelEvent, titleOf, type Ingest, type Provider } from "@overlord/provider";
+import { replyFromConfig } from "../replies.js";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Payload = Record<string, any>;
@@ -172,4 +171,39 @@ export function webhookSourcesHttp(options: {
     },
   );
   return { publicRouter, close: async () => {} };
+}
+
+/** Any signed webhook described in `execution.webhooks`: no code needed to add a source. */
+export function webhookProvider(): Provider {
+  const seen = new Map<string, { at: string; result: string }>();
+  return {
+    id: "webhooks",
+    descriptor: { name: "Generic webhooks" },
+    status: (host) => {
+      const sources = host.execution().webhooks ?? [];
+      return {
+        id: "webhooks",
+        label: "Generic webhooks",
+        configured:
+          sources.length > 0 && sources.every((source) => !!host.secret(source.secretEnv)),
+        checks: sources.map((source) => ({
+          name: source.secretEnv,
+          ok: !!host.secret(source.secretEnv),
+          hint: `Secret for source ${source.id}`,
+        })),
+        endpoints: sources.map((source) => ({
+          label: source.id,
+          path: `/webhooks/${source.id}`,
+        })),
+        activity: sources.map((source) => ({ id: source.id, ...seen.get(source.id) })),
+      };
+    },
+    http: (host) =>
+      webhookSourcesHttp({
+        sources: () => host.execution().webhooks ?? [],
+        secret: host.secret,
+        ingest: host.ingest,
+        onDelivery: (id, result) => void seen.set(id, { at: new Date().toISOString(), result }),
+      }),
+  };
 }

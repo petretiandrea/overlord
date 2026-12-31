@@ -3,7 +3,7 @@ import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { DockerExecutionBackend } from "@overlord/docker";
 import type { ExternalActionPublisher } from "@overlord/core/application";
-import { LinearProvider } from "../src/builtin-providers.js";
+import { LinearProvider } from "@overlord/linear";
 import type { ProviderHost } from "@overlord/provider";
 import { ProviderRegistry } from "../src/providers.js";
 import { fixture } from "./fixtures/engine.js";

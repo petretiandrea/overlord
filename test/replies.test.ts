@@ -10,9 +10,9 @@ import {
   type Work,
 } from "@overlord/core/domain";
 import { GitHubIssueReplyPublisher } from "@overlord/github";
-import { githubReply, replyFromConfig, slackReply } from "../src/replies.js";
-import { SlackReplyPublisher } from "../src/slack-reply.js";
-import { GitHubIssueIntake } from "../src/channels.js";
+import { replyFromConfig } from "../src/replies.js";
+import { GitHubIssueIntake, githubReply } from "@overlord/github";
+import { SlackReplyPublisher, slackReply } from "@overlord/slack";
 
 const work = (reply = slackReply("C1", "1.5")) =>
   ({

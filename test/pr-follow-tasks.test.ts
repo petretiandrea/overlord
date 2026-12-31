@@ -7,7 +7,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { SqliteTaskRepository } from "@overlord/core/adapters/sqlite-tasks";
 import { defaultExecutionConfig, type ExecutionConfig } from "@overlord/core/domain";
-import { PullRequestFollower } from "../src/pr-follow.js";
+import { PullRequestFollower } from "@overlord/github";
 import { fixture } from "./fixtures/engine.js";
 
 const repository = { full_name: "Acme/Backend" };

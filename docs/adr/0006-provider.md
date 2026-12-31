@@ -16,7 +16,7 @@ Two levels, both inside the existing trust boundary.
      `ProviderHost` offers only what is needed (active policy, creating/continuing a Work,
      repositories, secrets from the environment, the publisher map). `main.ts` registers the
      providers and knows nothing more about them. GitHub, Linear, Slack and the webhook sources are
-     built-in providers (`src/builtin-providers.ts`).
+     built-in providers (`src/provider-plugins.ts`; each one lives in its package).
 2. **Generic webhook sources** (`execution.webhooks`, `webhooks` provider): any service that signs
    the body with HMAC-SHA256 is added through configuration, without code. A source defines the
    secret (environment variable name), the signature header, a filter on payload paths, the task

@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { LinearAdapter, type LinearAgentClient } from "@overlord/linear";
 import type { ApprovalEvent, Work } from "@overlord/core/domain";
-import { approvalCommandHandler, parseApprovalCommand } from "../src/approval-commands.js";
-import { createLinearIntake } from "../src/unified-linear.js";
+import { approvalCommandHandler } from "../src/approval-commands.js";
+import { parseApprovalCommand } from "@overlord/provider";
+import { createLinearIntake } from "@overlord/linear";
 import { fixture } from "./fixtures/engine.js";
 
 test("only /approve and /reject at the start are commands", () => {

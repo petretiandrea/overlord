@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import test from "node:test";
 import { defaultExecutionConfig } from "@overlord/core/domain";
-import { GitHubIssueIntake, slackHttp, verifySlackSignature } from "../src/channels.js";
-import { githubWebhookHttp } from "../src/pr-follow.js";
+import { GitHubIssueIntake, githubWebhookHttp } from "@overlord/github";
+import { slackHttp, verifySlackSignature } from "@overlord/slack";
 import { createOverlordServer } from "../src/server.js";
 import { fixture } from "./fixtures/engine.js";
 
