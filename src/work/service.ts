@@ -18,8 +18,7 @@ import {
   EnvironmentError,
   repositoryName,
   integrationMatches,
-  type IntakeRule,
-  type Profile,
+  snapshotProfile,
   type TriggerEvent,
   type Work,
   type PolicySet,
@@ -208,15 +207,6 @@ export class UnifiedWorkService {
       ...structuredClone(preset?.runtime ?? {}),
       postExecution: { comment: false },
     };
-    if (
-      input.repositoryHints &&
-      (!Array.isArray(input.repositoryHints) ||
-        input.repositoryHints.length > 20 ||
-        input.repositoryHints.some(
-          (hint) => typeof hint !== "string" || !hint.trim() || hint.length > 512,
-        ))
-    )
-      throw new EnvironmentError("policy_denied", "Invalid reference repositories");
     // The owner chose the environment: a repository that requires another one is refused, not switched silently.
     for (const hint of input.repositoryHints ?? []) {
       const required = preset?.repositories?.[repositoryName(hint)]?.environment;
@@ -227,68 +217,40 @@ export class UnifiedWorkService {
         );
     }
     const resourceId = input.idempotencyKey ?? randomUUID();
-    if (!/^[A-Za-z0-9_-]{1,128}$/.test(resourceId))
-      throw new EnvironmentError("policy_denied", "Invalid idempotency key");
-    // A manual start has no Intake rule: it picks a Profile directly (ADR 0017) or runs under a plain one, with
-    // the agent and environment the owner chose and the policies resolved above.
-    const profile: Profile = {
-      ...(preset ?? {
-        id: "manual",
-        version: 1,
-        name: "Manual",
-        autonomy: {},
-        allowedAgents: [],
-      }),
-      coordinator: agent.id,
-      defaultEnvironment: environment.id,
-      runtime: policies,
-    };
-    const rule: IntakeRule = {
-      id: `manual:${resourceId}`,
-      version: 1,
-      enabled: true,
-      integrationId: "manual",
-      match: {},
-      priority: 0,
-      profileId: profile.id,
-      repositoryHints: input.repositoryHints ?? [],
-    };
     const event = consoleEvent(
       "manual",
       "manual",
       "request",
       resourceId,
       "work.requested",
-      input.prompt.trim(),
+      input.prompt,
       resourceId,
     );
     event.resource.title = input.prompt.split("\n")[0].slice(0, 140);
-    const routed = await this.withToolchains(config, [input.prompt], input.repositoryHints ?? []);
+    const repositories = input.repositoryHints ?? [];
+    const routed = await this.withToolchains(config, [input.prompt], repositories);
+    // A manual start skips the Intake rules (ADR 0017): the chosen Profile, or a plain one, with the agent,
+    // workspace and environment the owner picked and the policies resolved above.
+    const route = snapshotProfile(
+      {
+        ...(preset ?? {
+          id: "manual",
+          version: 1,
+          name: "Manual",
+          autonomy: {},
+          allowedAgents: [],
+        }),
+        coordinator: agent.id,
+        defaultEnvironment: environment.id,
+        runtime: policies,
+      },
+      { ...routed, workspaces: [workspace] },
+      "Manual start",
+      { repositories },
+    );
     const result = this.stores.uow.transaction(() => {
-      const existing = this.stores.works.findWork("manual", event.resource);
-      if (existing) {
-        const first = this.stores.works.listInputs(existing.id)[0];
-        if (
-          first?.input !== input.prompt.trim() ||
-          existing.route.agent.id !== agent.id ||
-          existing.route.workspace.id !== workspace.id ||
-          existing.route.environment.id !== environment.id ||
-          JSON.stringify(existing.route.repositoryHints ?? []) !==
-            JSON.stringify(input.repositoryHints ?? []) ||
-          JSON.stringify(existing.route.policies.postExecution) !==
-            JSON.stringify(policies.postExecution)
-        )
-          throw new EnvironmentError(
-            "conflict",
-            "Idempotency key already used with a different request",
-          );
-      }
       this.stores.inbox.savePayload(event.payloadRef, input.prompt);
-      return new IngestEvent(
-        this.stores,
-        { ...routed, workspaces: [workspace], profiles: [profile], intakeRules: [rule] },
-        randomUUID,
-      ).execute(event);
+      return new IngestEvent(this.stores, config, randomUUID).execute(event, route);
     });
     if (!result.record.workId || result.record.status !== "routed")
       throw new EnvironmentError("policy_denied", result.record.reason);

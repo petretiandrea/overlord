@@ -7,6 +7,8 @@ import {
   SubscribedTriggerPolicy,
   type InboundEventRecord,
   type OrchestrationConfig,
+  type RouteDecision,
+  type RouteSnapshot,
   type RoutingFailurePolicy,
   type RoutingPolicy,
   type TriggerEligibilityPolicy,
@@ -47,6 +49,16 @@ interface WorkControl {
   /** Completes the Work now, or once its running execution and deliveries are over. */
   requestClose?(workId: string): void;
 }
+/** What the sender of a chosen start asked for, as recorded on the Work. */
+const chosenParts = (route: RouteSnapshot) =>
+  JSON.stringify([
+    route.agent.id,
+    route.workspace.id,
+    route.environment.id,
+    route.repositoryHints ?? [],
+    route.policies.postExecution,
+  ]);
+
 export class IngestEvent {
   private config: OrchestrationConfig;
   private readonly policies: IngestionPolicies;
@@ -68,7 +80,11 @@ export class IngestEvent {
     this.config = structuredClone(config);
   }
 
-  execute(input: TriggerEvent): IngestionResult {
+  /**
+   * `chosen` is the route of a start whose sender already picked it (a manual start, ADR 0017): no Intake rule
+   * applies, and its delivery id is an idempotency key that only the same request may reuse.
+   */
+  execute(input: TriggerEvent, chosen?: RouteDecision): IngestionResult {
     // Snapshot before any adapter callbacks; callers cannot mutate persisted decisions.
     const event = structuredClone(input);
     if (
@@ -89,10 +105,13 @@ export class IngestEvent {
         event.provider,
         event.providerEventId,
       );
-      if (previous) return { duplicate: true, record: previous };
+      if (previous) {
+        if (chosen) this.assertSameStart(event, previous, chosen);
+        return { duplicate: true, record: previous };
+      }
       const integration = this.config.integrations.find((item) => item.id === event.integrationId);
       const ineligible = this.policies.eligibility.decide(event, integration);
-      const record = this.resolve(event, ineligible);
+      const record = this.resolve(event, ineligible, chosen);
       this.stores.inbox.saveEvent(record);
       if (
         record.status === "routed" &&
@@ -112,7 +131,30 @@ export class IngestEvent {
     });
   }
 
-  private resolve(event: TriggerEvent, ineligible: string | null): InboundEventRecord {
+  private assertSameStart(
+    event: TriggerEvent,
+    previous: InboundEventRecord,
+    chosen: RouteDecision,
+  ): void {
+    const work = this.stores.works.findWork(event.integrationId, event.resource);
+    if (!work) return;
+    // Without a route the request cannot be compared with the Work: refuse it rather than guess.
+    if (chosen.outcome === "unroutable") throw new EnvironmentError("policy_denied", chosen.reason);
+    if (
+      previous.event.input !== event.input ||
+      chosenParts(work.route) !== chosenParts(chosen.route)
+    )
+      throw new EnvironmentError(
+        "conflict",
+        "Idempotency key already used with a different request",
+      );
+  }
+
+  private resolve(
+    event: TriggerEvent,
+    ineligible: string | null,
+    chosen?: RouteDecision,
+  ): InboundEventRecord {
     // Existing Work snapshots remain pinned even after explicit configuration updates.
     if (ineligible) return { event, status: "ignored", workId: null, reason: ineligible };
     const integration = this.config.integrations.find((item) => item.id === event.integrationId)!;
@@ -185,7 +227,7 @@ export class IngestEvent {
         workId: existing.id,
         reason: `Existing work ${existing.id}; pinned profile ${existing.route.profileId}@${existing.route.profileVersion}`,
       };
-    const decision = this.policies.routing.resolve(event, this.config);
+    const decision = chosen ?? this.policies.routing.resolve(event, this.config);
     if (decision.outcome === "unroutable")
       return this.policies.failure.decide(event, decision.reason);
     const work: Work = {
