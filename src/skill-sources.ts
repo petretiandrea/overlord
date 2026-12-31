@@ -22,6 +22,10 @@ export class SourceError extends Error {
   }
 }
 
+/** A source the owner named is invalid (422), or GitHub could not serve it (502). */
+export const sourceErrorStatus = (error: Error) =>
+  error instanceof SourceError ? (error.code === "invalid_source" ? 422 : 502) : undefined;
+
 export interface Source {
   repo: string;
   /** A branch, tag or commit; undefined means the default branch. */

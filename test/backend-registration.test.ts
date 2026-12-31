@@ -6,7 +6,7 @@ import test from "node:test";
 import type { BackendContext, BackendPlugin } from "@overlord/core/application";
 import { builtinBackends } from "../src/backend-plugins.js";
 import { composeBackends } from "../src/compose-backends.js";
-import { backendSwitches } from "../src/orchestration-config.js";
+import { backendSwitches } from "../src/config/orchestration-config.js";
 import { FakeBackend, FakeWorkspaces } from "./fixtures/environments.js";
 
 async function context(env: Record<string, string> = {}): Promise<BackendContext> {

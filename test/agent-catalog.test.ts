@@ -10,9 +10,9 @@ import { SqliteRegistryRepository } from "@overlord/core/adapters/sqlite-registr
 import { EXECUTION_MIGRATIONS } from "@overlord/core/adapters/sqlite-schema";
 import type { Work } from "@overlord/core/domain";
 import { RegistryInstructions, registryAgentDefinitions } from "../src/registry-agents.js";
-import { registryHttp } from "../src/registry-http.js";
+import { registryHttp } from "../src/http/registry.js";
 import { builtinRuntimes } from "../src/runtimes.js";
-import { createOverlordServer } from "../src/server.js";
+import { createOverlordServer } from "../src/http/server.js";
 
 async function databasePath(t: TestContext) {
   const directory = await mkdtemp(join(tmpdir(), "overlord-catalog-"));

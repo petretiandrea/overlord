@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { GitCheckouts } from "@overlord/core/adapters/git-checkouts";
 import {
   createFailureLogger,
+  ExecutionScheduler,
   type AgentRunRequest,
   type Command,
   type ExternalActionPublisher,
@@ -16,6 +17,11 @@ import { createTaskExecution, liveProfilePolicies } from "../work/task-execution
 import type { Compute } from "./compute.js";
 import type { Settings } from "./settings.js";
 import type { Storage } from "./storage.js";
+
+/** The one execution scheduler of the controller (ADR 0026: one engine for every Work). */
+export function createScheduler(options: Parameters<typeof schedulerOptions>[0]) {
+  return new ExecutionScheduler(schedulerOptions(options));
+}
 
 /** What the scheduler runs on: the agent runtimes, their instructions and the Tasks of a plan. */
 export function schedulerOptions(options: {

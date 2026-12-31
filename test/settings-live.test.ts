@@ -5,7 +5,7 @@ import { DockerExecutionBackend } from "@overlord/docker";
 import type { ExternalActionPublisher } from "@overlord/core/application";
 import { LinearProvider } from "@overlord/linear";
 import type { ProviderHost } from "@overlord/provider";
-import { ProviderRegistry } from "../src/providers.js";
+import { ProviderRegistry } from "../src/providers/registry.js";
 import { fixture } from "./fixtures/engine.js";
 
 const manual = (key: string) => ({

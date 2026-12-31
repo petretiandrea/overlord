@@ -7,14 +7,15 @@ import { join } from "node:path";
 import test from "node:test";
 import { SqliteRegistryRepository } from "@overlord/core/adapters/sqlite-registry";
 import type { RegistrySkill } from "@overlord/core/domain";
-import { createOverlordServer } from "../src/server.js";
-import { registryHttp } from "../src/registry-http.js";
+import { createOverlordServer } from "../src/http/server.js";
+import { registryHttp } from "../src/http/registry.js";
 import {
   SourceError,
   catalogOf,
   fetchGithubFiles,
   installSkills,
   parseSource,
+  sourceErrorStatus,
   sourceKey,
   type GithubFiles,
 } from "../src/skill-sources.js";
@@ -257,6 +258,7 @@ test("the admin API saves sources, shows the catalog and installs drafts", async
       protectedRouter: registryHttp(registry, builtinRuntimes, {
         github: fakeGithub(marketplaceRepo),
       }),
+      errorStatus: sourceErrorStatus,
       close: async () => {},
     },
   ]);

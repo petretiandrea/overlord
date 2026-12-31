@@ -5,8 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { SqliteProfileRepository } from "@overlord/core/adapters/sqlite-profiles";
-import { createOverlordServer } from "../src/server.js";
-import { profilesHttp } from "../src/profiles-http.js";
+import { createOverlordServer } from "../src/http/server.js";
+import { profilesHttp } from "../src/http/profiles.js";
 
 test("profiles and intake rules are managed over HTTP and every PUT is a new version", async () => {
   const profiles = onDatabase(

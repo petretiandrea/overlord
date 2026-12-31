@@ -1,34 +1,29 @@
 import { mkdir } from "node:fs/promises";
 import { resolve } from "node:path";
-import {
-  describePlan,
-  ExecutionScheduler,
-  WorkReconciler,
-  type ExternalActionPublisher,
-} from "@overlord/core/application";
+import type { ExecutionScheduler, ExternalActionPublisher } from "@overlord/core/application";
 import { GitHubAppAuth } from "@overlord/github";
+import type { HttpExtension } from "@overlord/provider";
 import { providerPlugins } from "./provider-plugins.js";
 import { KnowledgeStore } from "./knowledge.js";
 import { acquireControllerLock } from "./controller-lock.js";
 import { createEngineLoop } from "./engine-loop.js";
 import { createOrchestrationIntegration } from "./orchestration.js";
 import { githubPermissionPolicy } from "./permission-policy.js";
-import { ProviderRegistry } from "./providers.js";
+import { ProviderRegistry } from "./providers/registry.js";
 import { builtinRuntimes, createRuntimes } from "./runtimes.js";
-import { githubToolchainDetector } from "./toolchain.js";
 import { drainForShutdown, shutdownDrainMs } from "./shutdown.js";
-import { unifiedWorkHttp } from "./http/work.js";
-import { UnifiedWorkService } from "./work/service.js";
-import { WorkCommands } from "./work/commands.js";
+import type { UnifiedWorkService } from "./work/service.js";
+import type { WorkCommands } from "./work/commands.js";
 import { createPlanView } from "./wiring/approvals.js";
 import { guardComputeSettings, prebuildImages, wireCompute } from "./wiring/compute.js";
-import { schedulerOptions } from "./wiring/execution.js";
+import { createScheduler } from "./wiring/execution.js";
 import { createHttp } from "./wiring/http.js";
 import { connectProviders, createProviderHost } from "./wiring/providers.js";
 import { openSettings } from "./wiring/settings.js";
 import { openStorage } from "./wiring/storage.js";
 import { startSupervision } from "./wiring/supervision.js";
 import { wireTools } from "./wiring/tools.js";
+import { wireWork } from "./wiring/work.js";
 
 const dataDir = resolve(process.env.OVERLORD_DATA_DIR ?? ".overlord");
 await mkdir(dataDir, { recursive: true, mode: 0o700 });
@@ -73,20 +68,18 @@ const { checkouts, checks, tools } = wireTools({
 });
 guardComputeSettings(storage, settings, compute);
 await connectProviders(providers, providerHost, settings);
-const scheduler: ExecutionScheduler = new ExecutionScheduler(
-  schedulerOptions({
-    storage,
-    settings,
-    compute,
-    runtimes,
-    knowledge,
-    checkouts,
-    checks,
-    publishers,
-    gitIdentity: permissions.botIdentity,
-    issueTools: (executionId) => tools.issue(executionId),
-  }),
-);
+const scheduler: ExecutionScheduler = createScheduler({
+  storage,
+  settings,
+  compute,
+  runtimes,
+  knowledge,
+  checkouts,
+  checks,
+  publishers,
+  gitIdentity: permissions.botIdentity,
+  issueTools: (executionId) => tools.issue(executionId),
+});
 const orchestration = createOrchestrationIntegration(
   storage.stores,
   settings.startup,
@@ -94,18 +87,19 @@ const orchestration = createOrchestrationIntegration(
   scheduler,
   settings.configuration,
 );
-const work: UnifiedWorkService = new UnifiedWorkService(storage.stores, settings.configuration, {
+const {
+  work,
+  commands,
+  route: workRoute,
+}: { work: UnifiedWorkService; commands: WorkCommands; route: HttpExtension } = wireWork({
+  storage,
+  settings,
+  compute,
+  resources,
   scheduler,
-  detectToolchains: githubToolchainDetector((repository) =>
-    githubAuth.lease(repository, { permissions: { contents: "read" } }),
-  ),
-  backends: compute.catalog,
-});
-const commands: WorkCommands = new WorkCommands({
-  works: storage.stores.works,
-  configuration: settings.configuration,
-  scheduler,
-  intake: work,
+  githubAuth,
+  planView,
+  publishers,
 });
 const engine = createEngineLoop({
   resources,
@@ -116,15 +110,7 @@ await prebuildImages(settings, compute.catalog);
 const { server, executionServer, close, host, port, executionPort } = await createHttp({
   storage,
   settings,
-  workRoute: {
-    protectedRouter: unifiedWorkHttp(
-      work,
-      resources,
-      (entry) => describePlan(planView, entry),
-      new WorkReconciler(storage.stores, publishers),
-    ),
-    close: async () => {},
-  },
+  workRoute,
   work,
   commands,
   planView,

@@ -7,10 +7,10 @@ import { join } from "node:path";
 import test from "node:test";
 import express from "express";
 
-import { orchestrationConfigSchema } from "../src/orchestration-config.js";
-import { DatabaseConfigurationStore } from "../src/orchestration-config-store.js";
-import { settingsHttp } from "../src/settings-http.js";
-import { httpErrors } from "../src/http-errors.js";
+import { orchestrationConfigSchema } from "../src/config/orchestration-config.js";
+import { DatabaseConfigurationStore } from "../src/config/orchestration-config-store.js";
+import { settingsHttp } from "../src/http/settings.js";
+import { httpErrors } from "../src/http/errors.js";
 import { config } from "./fixtures/orchestration.js";
 
 interface Body {
@@ -116,7 +116,7 @@ test("the settings API edits the security perimeter key by key, with a trace and
         restart: () => restarted++,
       }).protectedRouter,
     );
-    app.use(httpErrors);
+    app.use(httpErrors());
     const server: Server = await new Promise((resolve) => {
       const listening = app.listen(0, "127.0.0.1", () => resolve(listening));
     });

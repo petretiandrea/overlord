@@ -5,8 +5,8 @@ import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { oidcFromEnv, type OidcOptions } from "../src/oidc.js";
-import { createOverlordServer } from "../src/server.js";
+import { oidcFromEnv, type OidcOptions } from "../src/http/oidc.js";
+import { createOverlordServer } from "../src/http/server.js";
 import { protectedExtension } from "./fixtures/protected.js";
 
 const listen = async (server: Server) => {

@@ -6,7 +6,7 @@ import {
   type SituationFacts,
   type WorkDetail,
 } from "@overlord/core/domain";
-import { createOverlordServer } from "../src/server.js";
+import { createOverlordServer } from "../src/http/server.js";
 import { unifiedWorkHttp } from "../src/http/work.js";
 import { fixture } from "./fixtures/engine.js";
 import { FakeBackend } from "./fixtures/environments.js";

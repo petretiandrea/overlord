@@ -7,9 +7,9 @@ import { tmpdir } from "node:os";
 import { randomUUID } from "node:crypto";
 import { IngestEvent, EnvironmentService } from "@overlord/core/application";
 import { createOrchestrationIntegration } from "../src/orchestration.js";
-import { DatabaseConfigurationStore } from "../src/orchestration-config-store.js";
-import { orchestrationConfigSchema } from "../src/orchestration-config.js";
-import { createOverlordServer } from "../src/server.js";
+import { DatabaseConfigurationStore } from "../src/config/orchestration-config-store.js";
+import { orchestrationConfigSchema } from "../src/config/orchestration-config.js";
+import { createOverlordServer } from "../src/http/server.js";
 import { config, event } from "./fixtures/orchestration.js";
 import { FakeBackend, FakeWorkspaces } from "./fixtures/environments.js";
 

@@ -6,7 +6,7 @@ import {
 } from "@overlord/core/application";
 import { OPEN_WORK_STATUSES, PROFILE_DEFAULTS, stepMode } from "@overlord/core/domain";
 import type { ProviderHost } from "@overlord/provider";
-import type { ProviderRegistry } from "../providers.js";
+import type { ProviderRegistry } from "../providers/registry.js";
 import { liveProfilePolicies } from "../work/task-execution.js";
 import type { PlanViewOptions } from "../http/work-plan.js";
 import { WorkStatusSync } from "../work/status-sync.js";

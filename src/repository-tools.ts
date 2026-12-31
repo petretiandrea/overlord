@@ -9,7 +9,7 @@ import { activeExecution, type WorkRepositories } from "@overlord/core/applicati
 import type { Work } from "@overlord/core/domain";
 import type { WorkTools } from "./work/tools.js";
 import type { EnvironmentChecks } from "./checks.js";
-import { relayMcp, type McpResolver } from "./provider-mcp.js";
+import { relayMcp, type McpResolver } from "./providers/mcp.js";
 
 /** Execution-scoped MCP endpoint. Administrative API token never enters compute. */
 export interface RepositoryToolsOptions {

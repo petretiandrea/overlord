@@ -1,6 +1,6 @@
 import { copyFile, mkdir, readFile, writeFile, chmod } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { orchestrationConfigSchema } from "../dist/orchestration-config.js";
+import { orchestrationConfigSchema } from "../dist/config/orchestration-config.js";
 import { builtinRuntimes } from "../dist/runtimes.js";
 import { registryAgentDefinitions } from "../dist/registry-agents.js";
 import { SqliteRegistryRepository } from "@overlord/core/adapters/sqlite-registry";

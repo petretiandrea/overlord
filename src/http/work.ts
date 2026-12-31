@@ -7,7 +7,7 @@ import {
   type PlanView,
   type Work,
 } from "@overlord/core/domain";
-import { pageRequest, sendPage, workStatuses } from "../pagination.js";
+import { pageRequest, sendPage, workStatuses } from "./pagination.js";
 import type { WorkCommands } from "../work/commands.js";
 import type { UnifiedWorkService } from "../work/service.js";
 import { usageReport, workDetail, workListItem } from "../work/views.js";

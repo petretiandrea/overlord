@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import type { ExecutionScheduler, WorkRepository } from "@overlord/core/application";
 import { EnvironmentError, isOpenWork, type Work } from "@overlord/core/domain";
-import { withChannelIntegration } from "../channel-events.js";
-import type { ConfigurationStore } from "../orchestration-config-store.js";
+import { withChannelIntegration } from "../providers/channel-events.js";
+import type { ConfigurationStore } from "../config/orchestration-config-store.js";
 import { consoleEvent, type UnifiedWorkService } from "./service.js";
 
 type Settings = Awaited<ReturnType<ConfigurationStore["load"]>>;

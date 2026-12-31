@@ -3,9 +3,9 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import test from "node:test";
-import { createOverlordServer } from "../src/server.js";
+import { createOverlordServer } from "../src/http/server.js";
 import { CodexChatGptCredentials } from "@overlord/codex";
-import { runtimeHttp } from "../src/runtime-http.js";
+import { runtimeHttp } from "../src/http/runtime.js";
 import { builtinRuntimes, createRuntimes } from "../src/runtimes.js";
 
 async function codexStatus(base: string) {

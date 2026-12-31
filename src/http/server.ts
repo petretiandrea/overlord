@@ -3,7 +3,7 @@ import { createServer, type Server } from "node:http";
 import { timingSafeEqual } from "node:crypto";
 import { join } from "node:path";
 import express from "express";
-import { httpErrors } from "./http-errors.js";
+import { httpErrors } from "./errors.js";
 import { createOidcAuth, type OidcOptions } from "./oidc.js";
 /** Time open requests get to finish when the server closes. */
 const CLOSE_GRACE_MS = 2000;
@@ -20,7 +20,7 @@ export function createOverlordServer(
 ): { server: Server; executionServer?: Server; close: () => Promise<void> } {
   if (!config.apiToken) throw new Error("OVERLORD_API_TOKEN required");
   const app = express();
-  const uiRoot = join(import.meta.dirname, "..", "dist", "ui");
+  const uiRoot = join(import.meta.dirname, "..", "..", "dist", "ui");
   app.use("/assets", express.static(join(uiRoot, "assets"), { immutable: true, maxAge: "1y" }));
   for (const route of ["/", "/app/:page"])
     app.get(route, (_req, res) =>
@@ -72,8 +72,9 @@ export function createOverlordServer(
   for (const extension of extensions)
     if (extension.protectedRouter) app.use(extension.protectedRouter);
   app.use((_req, res) => res.status(404).json({ error: "Not found" }));
-  app.use(httpErrors);
-  executionApp?.use(httpErrors);
+  const errors = httpErrors(extensions.flatMap((extension) => extension.errorStatus ?? []));
+  app.use(errors);
+  executionApp?.use(errors);
   const server = createServer(app);
   const executionServer = executionApp && createServer(executionApp);
   return {

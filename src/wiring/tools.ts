@@ -7,7 +7,7 @@ import { EnvironmentChecks } from "../checks.js";
 import type { KnowledgeStore } from "../knowledge.js";
 import type { githubPermissionPolicy } from "../permission-policy.js";
 import type { ProviderHost } from "@overlord/provider";
-import type { ProviderRegistry } from "../providers.js";
+import type { ProviderRegistry } from "../providers/registry.js";
 import { repositoryPolicy } from "../repository-policy.js";
 import { repositoryTools } from "../repository-tools.js";
 import { assignableAgents, planAgentProblem } from "../task-agents.js";

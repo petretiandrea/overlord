@@ -1,21 +1,23 @@
 import type { ExecutionScheduler } from "@overlord/core/application";
 import type { GitHubAppAuth } from "@overlord/github";
-import { automationHttp } from "../automation-http.js";
+import { automationHttp } from "../http/automation.js";
 import type { BackendCatalog } from "../backend-catalog.js";
-import { knowledgeHttp, type KnowledgeStore } from "../knowledge.js";
-import { oidcFromEnv } from "../oidc.js";
+import { knowledgeHttp } from "../http/knowledge.js";
+import type { KnowledgeStore } from "../knowledge.js";
+import { oidcFromEnv } from "../http/oidc.js";
 import type { createOrchestrationIntegration } from "../orchestration.js";
-import { profilesHttp } from "../profiles-http.js";
+import { profilesHttp } from "../http/profiles.js";
 import type { ProviderHost } from "@overlord/provider";
-import { providersHttp, type ProviderRegistry } from "../providers.js";
-import { registryHttp } from "../registry-http.js";
+import { providersHttp, type ProviderRegistry } from "../providers/registry.js";
+import { registryHttp } from "../http/registry.js";
+import { sourceErrorStatus } from "../skill-sources.js";
 import type { repositoryTools } from "../repository-tools.js";
-import { routingHttp } from "../routing-http.js";
-import { runtimeHttp } from "../runtime-http.js";
+import { routingHttp } from "../http/routing.js";
+import { runtimeHttp } from "../http/runtime.js";
 import { builtinRuntimes, type createRuntimes } from "../runtimes.js";
 import type { HttpExtension } from "@overlord/provider";
-import { createOverlordServer } from "../server.js";
-import { settingsHttp } from "../settings-http.js";
+import { createOverlordServer } from "../http/server.js";
+import { settingsHttp } from "../http/settings.js";
 import { spawnCheckHttp } from "../spawn-check.js";
 import { stepDecisionsHttp } from "../http/step-decisions.js";
 import type { UnifiedWorkService } from "../work/service.js";
@@ -79,6 +81,7 @@ export async function createHttp(options: {
         protectedRouter: registryHttp(registry, builtinRuntimes, {
           profiles: () => profiles.listProfiles(),
         }),
+        errorStatus: sourceErrorStatus,
         close: async () => {},
       },
       {

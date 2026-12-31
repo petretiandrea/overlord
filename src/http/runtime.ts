@@ -2,7 +2,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import express from "express";
 import { loginCredential } from "@overlord/core/domain";
-import type { Runtimes } from "./runtimes.js";
+import type { Runtimes } from "../runtimes.js";
 import type { HttpExtension } from "@overlord/provider";
 
 type LoginJob = {

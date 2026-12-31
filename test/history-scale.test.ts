@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { SqliteTaskRepository } from "@overlord/core/adapters/sqlite-tasks";
-import { createOverlordServer } from "../src/server.js";
+import { createOverlordServer } from "../src/http/server.js";
 import { unifiedWorkHttp } from "../src/http/work.js";
 import { fixture } from "./fixtures/engine.js";
 import { seedClosedWorks } from "./fixtures/history.js";

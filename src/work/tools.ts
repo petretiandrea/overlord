@@ -21,7 +21,7 @@ import type { SqliteRequirementRepository } from "@overlord/core/adapters/sqlite
 import type { EnvironmentChecks } from "../checks.js";
 import { updateRequirementAndFlag } from "./requirement-update.js";
 import type { KnowledgeStore } from "../knowledge.js";
-import type { ProviderRegistry } from "../providers.js";
+import type { ProviderRegistry } from "../providers/registry.js";
 import type { AssignableAgent } from "../task-agents.js";
 
 export interface ExecutionTool {

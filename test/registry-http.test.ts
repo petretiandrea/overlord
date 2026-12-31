@@ -6,8 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { SqliteRegistryRepository } from "@overlord/core/adapters/sqlite-registry";
-import { createOverlordServer } from "../src/server.js";
-import { registryHttp } from "../src/registry-http.js";
+import { createOverlordServer } from "../src/http/server.js";
+import { registryHttp } from "../src/http/registry.js";
 
 const files = `kind: skill
 id: checklist

@@ -1,6 +1,6 @@
 import { z } from "zod";
-import { parseCron } from "./providers/schedules.js";
-import { builtinBackends, remoteBackend, type RemoteMachine } from "./backend-plugins.js";
+import { parseCron } from "../providers/schedules.js";
+import { builtinBackends, remoteBackend, type RemoteMachine } from "../backend-plugins.js";
 import { defaultExecutionConfig, readStoredProfile, type Profile } from "@overlord/core/domain";
 
 const id = z.string().trim().min(1);

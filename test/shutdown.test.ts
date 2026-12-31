@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import express from "express";
 import { acquireControllerLock } from "../src/controller-lock.js";
-import { createOverlordServer } from "../src/server.js";
+import { createOverlordServer } from "../src/http/server.js";
 import { drainForShutdown, shutdownDrainMs } from "../src/shutdown.js";
 
 function engine(active: number) {

@@ -25,8 +25,8 @@ import {
   type PolicySet,
 } from "@overlord/core/domain";
 import { BackendCatalog, providerOf } from "../backend-catalog.js";
-import { withChannelIntegration } from "../channel-events.js";
-import type { ConfigurationStore } from "../orchestration-config-store.js";
+import { withChannelIntegration } from "../providers/channel-events.js";
+import type { ConfigurationStore } from "../config/orchestration-config-store.js";
 import {
   repositoriesIn,
   withToolchains,

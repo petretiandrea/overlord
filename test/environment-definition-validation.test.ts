@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { BackendCatalog } from "../src/backend-catalog.js";
-import { routingHttp } from "../src/routing-http.js";
-import { createOverlordServer } from "../src/server.js";
+import { routingHttp } from "../src/http/routing.js";
+import { createOverlordServer } from "../src/http/server.js";
 import { fixture } from "./fixtures/engine.js";
 
 test("saving a Docker environment rejects legacy configuration and a missing blueprint", async () => {

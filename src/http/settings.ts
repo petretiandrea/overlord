@@ -1,10 +1,10 @@
 import express from "express";
-import { builtinBackends } from "./backend-plugins.js";
+import { builtinBackends } from "../backend-plugins.js";
 import {
   editableSections,
   type DatabaseConfigurationStore,
   type EditableSection,
-} from "./orchestration-config-store.js";
+} from "../config/orchestration-config-store.js";
 
 export interface SettingsControl {
   /** Executions running or waiting; the controller restarts only when this is zero. */

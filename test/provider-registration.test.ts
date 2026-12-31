@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import test from "node:test";
 import express from "express";
 import { createServer } from "node:http";
@@ -11,7 +11,7 @@ import {
 } from "@overlord/core/application";
 import type { ExternalAction, Work } from "@overlord/core/domain";
 import type { Provider } from "@overlord/provider";
-import { ProviderRegistry, providersHttp } from "../src/providers.js";
+import { ProviderRegistry, providersHttp } from "../src/providers/registry.js";
 import type { ProviderHost } from "@overlord/provider";
 import { repositoryTools } from "../src/repository-tools.js";
 import { WorkTools } from "../src/work/tools.js";
@@ -226,8 +226,15 @@ test("its source item is referenced by the pull request of the Work", async () =
   );
 });
 
-test("the composition root and the work tools name no tracker or chat", () => {
-  for (const file of ["main.ts", "work/tools.ts", "repository-tools.ts", "provider-mcp.ts"]) {
+test("src/ names no tracker or chat outside the provider list and the reply settings", () => {
+  // The reply settings (config/) and the built-in channel helpers (providers/) still name their destinations.
+  const allowed = /^(provider-plugins\.ts|config\/|providers\/(replies|channel-events)\.ts)/;
+  const files = readdirSync(new URL("../src/", import.meta.url), { recursive: true })
+    .map(String)
+    .map((file) => file.replaceAll("\\", "/"))
+    .filter((file) => file.endsWith(".ts") && !allowed.test(file));
+  assert.ok(files.includes("main.ts") && files.includes("work/tools.ts"));
+  for (const file of files) {
     const source = readFileSync(new URL("../src/" + file, import.meta.url), "utf8");
     assert.doesNotMatch(source, /["'`](linear|slack)["'`:.]/, file);
   }

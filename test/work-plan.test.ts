@@ -12,7 +12,7 @@ import {
   type TaskPlan,
   type Work,
 } from "@overlord/core/domain";
-import { createOverlordServer } from "../src/server.js";
+import { createOverlordServer } from "../src/http/server.js";
 import { boardStage } from "@overlord/core/domain";
 import { awaitingSteps, describePlan } from "@overlord/core/application";
 import { workPlanHttp } from "../src/http/work-plan.js";
