@@ -1,3 +1,4 @@
+import type { AwaitingStep } from "./situation.js";
 /**
  * Autonomy per step and the single approval event (ADR 0016, design v3 section 3).
  * Pure: the Profile supplies the modes, adapters (console, Linear, chat) emit the events.
@@ -118,4 +119,49 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 export function shouldRemind(state: ReminderState, now: number, afterMs: number): boolean {
   if (state.lastReminderAt === undefined) return now - state.waitingSince >= afterMs;
   return now - state.lastReminderAt >= DAY_MS;
+}
+
+/** The mode of a step for a Work, from the latest version of its Profile; defaults when the Profile is not stored. */
+export const stepMode = (
+  step: Parameters<typeof resolveMode>[0],
+  autonomy: Parameters<typeof resolveMode>[1] | undefined,
+): AutonomyMode => resolveMode(step, autonomy ?? {});
+
+/**
+ * Why a step may not run now, or null (ADR 0016): `off` never runs, `approve` needs an approval recorded for it,
+ * `auto` runs. Silence is never consent, and a rejection stays a rejection until a new decision is recorded.
+ */
+export function stepBlocked(
+  step: string,
+  mode: AutonomyMode,
+  decision: { type: "approval.granted" | "approval.rejected"; note?: string } | undefined,
+): string | null {
+  if (mode === "auto") return null;
+  if (mode === "off") return `The ${step} step is turned off for this Work.`;
+  if (decision?.type === "approval.granted") return null;
+  if (decision?.type === "approval.rejected")
+    return `The ${step} step was rejected${decision.note ? `: ${decision.note}` : ""}. Revise and ask the owner again.`;
+  return `The ${step} step needs the owner's approval: say so and end the turn; you will be told when it is approved.`;
+}
+
+/** An approval written as a command in a tracker or chat (`/approve`, `/reject`, ADR 0016). */
+export interface ApprovalCommand {
+  decision: "approve" | "reject";
+  step?: AwaitingStep["step"];
+  note?: string;
+}
+
+/** `/approve`, `/reject`, optionally a step, then an optional note. Anything else is not a command. */
+export function parseApprovalCommand(text: string): ApprovalCommand | null {
+  const match =
+    /^\s*\/(approve|reject)(?:\s+(plan|requirements|publish|feedback)\b)?(?:\s+([\s\S]*))?$/i.exec(
+      text,
+    );
+  if (!match) return null;
+  const note = match[3]?.trim();
+  return {
+    decision: match[1].toLowerCase() as ApprovalCommand["decision"],
+    ...(match[2] && { step: match[2].toLowerCase() as AwaitingStep["step"] }),
+    ...(note && { note: note.slice(0, 4000) }),
+  };
 }

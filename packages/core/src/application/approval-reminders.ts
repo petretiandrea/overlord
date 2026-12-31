@@ -6,7 +6,7 @@ import {
   type ReminderState,
   type TaskPlan,
   type Work,
-} from "@overlord/core/domain";
+} from "../domain/index.js";
 
 /**
  * Reminds the owner of a plan that still waits for a decision (ADR 0016): once after the Profile's delay, then at

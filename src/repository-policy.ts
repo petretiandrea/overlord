@@ -1,11 +1,12 @@
-import type {
-  ApprovalEvent,
-  AutonomyMode,
-  AutonomyStep,
-  Profile,
-  Work,
+import {
+  stepBlocked,
+  stepMode,
+  type ApprovalEvent,
+  type AutonomyMode,
+  type AutonomyStep,
+  type Profile,
+  type Work,
 } from "@overlord/core/domain";
-import { stepBlocked, stepMode } from "./approval.js";
 import { liveProfilePolicies } from "./work/task-execution.js";
 
 /**

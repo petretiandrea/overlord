@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { stepBlocked } from "../src/approval.js";
+import { stepBlocked } from "@overlord/core/domain";
 
 test("a step runs by itself, never, or only with an approval recorded for it", () => {
   assert.equal(stepBlocked("pr", "auto", undefined), null);

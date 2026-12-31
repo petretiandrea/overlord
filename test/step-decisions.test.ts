@@ -6,7 +6,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { SqliteApprovalRepository } from "@overlord/core/adapters/sqlite-approvals";
 import { createOverlordServer } from "../src/server.js";
-import { stepDecisionsHttp } from "../src/step-decisions.js";
+import { stepDecisionsHttp } from "../src/http/step-decisions.js";
 import { fixture } from "./fixtures/engine.js";
 
 test("one approval event over HTTP: first decision wins, a repeat starts no new turn", async () => {

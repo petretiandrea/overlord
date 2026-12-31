@@ -1,7 +1,6 @@
 /** How an entry channel (an issue tracker, a chat, a webhook) speaks to intake: as TriggerEvents. */
 import { createHash, randomUUID } from "node:crypto";
-import type { AwaitingStep, TriggerEvent, WorkReply } from "@overlord/core/domain";
-import type { ApprovalCommand } from "./index.js";
+import type { TriggerEvent, WorkReply } from "@overlord/core/domain";
 
 export const titleOf = (text: string) => text.split("\n")[0].slice(0, 140);
 
@@ -35,20 +34,5 @@ export function channelEvent(request: {
     intent: "reopen",
     repositoryHints: request.repositoryHints,
     reply: request.reply,
-  };
-}
-
-/** `/approve`, `/reject`, optionally a step, then an optional note. Anything else is not a command. */
-export function parseApprovalCommand(text: string): ApprovalCommand | null {
-  const match =
-    /^\s*\/(approve|reject)(?:\s+(plan|requirements|publish|feedback)\b)?(?:\s+([\s\S]*))?$/i.exec(
-      text,
-    );
-  if (!match) return null;
-  const note = match[3]?.trim();
-  return {
-    decision: match[1].toLowerCase() as ApprovalCommand["decision"],
-    ...(match[2] && { step: match[2].toLowerCase() as AwaitingStep["step"] }),
-    ...(note && { note: note.slice(0, 4000) }),
   };
 }

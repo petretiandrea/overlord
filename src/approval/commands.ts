@@ -1,6 +1,6 @@
 import type { ApprovalRequest } from "@overlord/provider";
 import type { ApprovalEvent, AwaitingStep, Work } from "@overlord/core/domain";
-import { continueAfterDecision } from "./step-decisions.js";
+import { continueAfterDecision } from "./decisions.js";
 
 /**
  * Records an approval written in a chat or tracker (ADR 0016), so every adapter ends in the same event the console

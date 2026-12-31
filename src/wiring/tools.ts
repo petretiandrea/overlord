@@ -1,9 +1,8 @@
 import { createHash } from "node:crypto";
 import { GitCheckouts } from "@overlord/core/adapters/git-checkouts";
 import { WorkRepositories, type ExecutionScheduler } from "@overlord/core/application";
-import { ExecutionFailure } from "@overlord/core/domain";
+import { stepMode, ExecutionFailure } from "@overlord/core/domain";
 import type { GitHubAppAuth } from "@overlord/github";
-import { stepMode } from "../approval.js";
 import { EnvironmentChecks } from "../checks.js";
 import type { KnowledgeStore } from "../knowledge.js";
 import type { githubPermissionPolicy } from "../permission-policy.js";

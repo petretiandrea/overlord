@@ -6,7 +6,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { SqliteApprovalRepository } from "@overlord/core/adapters/sqlite-approvals";
 import type { AutonomyMode, ReminderState, TaskPlan, Work } from "@overlord/core/domain";
-import { ApprovalReminders } from "../src/approval-reminders.js";
+import { ApprovalReminders } from "@overlord/core/application";
 
 const HOUR = 3_600_000;
 const work = { id: "w1" } as unknown as Work;

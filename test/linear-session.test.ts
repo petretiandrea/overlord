@@ -148,7 +148,7 @@ test("the agent's question is asked once its turn is over, with its answers as c
 });
 
 test("the choices are the commands the approval handler understands", async () => {
-  const { parseApprovalCommand } = await import("@overlord/provider");
+  const { parseApprovalCommand } = await import("@overlord/core/domain");
   for (const step of ["plan", "requirements", "publish"] as const) {
     const [approve, reject] = askForStep({ step }, { workId: "w", revision: 1, tasks: [] }).options;
     assert.deepEqual(parseApprovalCommand(approve.value), { decision: "approve", step });

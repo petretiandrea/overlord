@@ -7,8 +7,7 @@ import {
   type ExternalActionPublisher,
   type SchedulerOptions,
 } from "@overlord/core/application";
-import { ExecutionFailure, resolveMode, ScopedCredentials } from "@overlord/core/domain";
-import { stepMode } from "../approval.js";
+import { stepMode, ExecutionFailure, resolveMode, ScopedCredentials } from "@overlord/core/domain";
 import { KnowledgeInstructions, type KnowledgeStore } from "../knowledge.js";
 import { RegistryInstructions, registryPlaybooks, taskAgent } from "../registry-agents.js";
 import type { createRuntimes, RuntimeController } from "../runtimes.js";
