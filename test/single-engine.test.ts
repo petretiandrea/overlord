@@ -72,6 +72,23 @@ test("manual Work needs objective, agent and environment; storage resolves autom
   }
 });
 
+test("intake takes a manual start as chosen: no Intake rule, and only an identical replay returns the Work", async () => {
+  const f = await fixture();
+  try {
+    const request = { ...manual, repositoryHints: ["acme/api", "acme/api"] };
+    const work = await f.service.create(request);
+    assert.equal(work.route.profileId, "manual");
+    assert.equal(work.route.ruleId, undefined);
+    assert.equal((await f.service.create(request)).id, work.id);
+    for (const changed of [{ prompt: "Changed" }, { repositoryHints: ["acme/web"] }])
+      await assert.rejects(f.service.create({ ...request, ...changed }), /already used/);
+    assert.equal(f.repository.works.listWorks().length, 1);
+    assert.equal(f.repository.works.listInputs(work.id).length, 1);
+  } finally {
+    await f.close();
+  }
+});
+
 test("manual and signed-normalized Linear use one durable scheduler, pin routes and preserve files", async () => {
   const f = await fixture();
   let adapter: LinearAdapter | undefined;
