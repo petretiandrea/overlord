@@ -10,16 +10,19 @@ function logReconciliationErrors(errors: { instanceId: string; reason: string; c
 
 /**
  * What keeps the engine moving: environment reconciliation and retention every minute, a scheduler tick twice a
- * second. `close` stops the timers, then the scheduler and the environments.
+ * second, data retention when it is due. `close` stops the timers, then the scheduler and the environments.
  */
 export function createEngineLoop({
   resources,
   scheduler,
   retentionEnabled,
+  pruneData,
 }: {
   resources: EnvironmentService;
   scheduler: ExecutionScheduler;
   retentionEnabled: () => boolean;
+  /** Data retention (ADR 0036): called at each pass, it decides whether one is due. */
+  pruneData: (signal: AbortSignal) => Promise<void>;
 }) {
   let timer: NodeJS.Timeout | undefined;
   let schedulerTimer: NodeJS.Timeout | undefined;
@@ -52,6 +55,9 @@ export function createEngineLoop({
             completed(report.errors.length);
             if (retentionEnabled())
               await resources.retainClosedWorkspaces(AbortSignal.timeout(120_000));
+            await pruneData(AbortSignal.timeout(120_000)).catch((error) =>
+              console.error("Data retention failed:", error),
+            );
           })
           .catch(() => console.error("V2 environment reconciliation failed"))
           .finally(() => {

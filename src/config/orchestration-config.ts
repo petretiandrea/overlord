@@ -286,6 +286,17 @@ export const settingsSections = {
       })
       .default({ enabled: false, archiveAfterMs: 172800000, releaseAfterMs: 604800000 }),
   },
+  /** Old history, blueprint images and caches. Off until asked: what it deletes does not come back. */
+  dataRetention: {
+    restart: false,
+    editedBy: "settings",
+    schema: z
+      .strictObject({
+        enabled: z.boolean().default(false),
+        afterMs: z.number().int().min(86400000).max(31536000000).default(2592000000),
+      })
+      .default({ enabled: false, afterMs: 2592000000 }),
+  },
   /** The local backends; one switched off is not registered, so it is never inventoried or used. */
   backends: {
     restart: true,

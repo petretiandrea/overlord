@@ -62,6 +62,7 @@ export const sshBackend: RemoteBackendPlugin<SshMachine> = {
       workspaces,
       images: {
         check: (blueprint, tools, signal) => backend.checkImage(blueprint, tools, signal),
+        prune: (keep, signal) => backend.pruneImages(keep, signal),
         prepare: (blueprint, signal, options) => backend.prepareImage(blueprint, signal, options),
       },
     };

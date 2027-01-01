@@ -20,6 +20,10 @@
       "types": "./dist/adapters/sqlite-migrations.d.ts",
       "default": "./dist/adapters/sqlite-migrations.js"
     },
+    "./adapters/sqlite-retention": {
+      "types": "./dist/adapters/sqlite-retention.d.ts",
+      "default": "./dist/adapters/sqlite-retention.js"
+    },
     "./adapters/sqlite-database": {
       "types": "./dist/adapters/sqlite-database.d.ts",
       "default": "./dist/adapters/sqlite-database.js"

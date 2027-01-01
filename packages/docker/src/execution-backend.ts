@@ -2,7 +2,12 @@ import { createHash, randomUUID } from "node:crypto";
 import { isAbsolute, posix, relative, resolve } from "node:path";
 import { realpath, stat } from "node:fs/promises";
 import { environmentPayload, run } from "@overlord/core";
-import { blueprintCreateArguments, blueprintDockerfile, blueprintTag } from "./blueprint.js";
+import {
+  blueprintCreateArguments,
+  blueprintDockerfile,
+  blueprintTag,
+  cacheVolumeName,
+} from "./blueprint.js";
 import {
   EnvironmentError,
   InvalidEnvironmentDefinition,
@@ -202,6 +207,27 @@ export class DockerExecutionBackend implements ExecutionBackend {
       state: "ready",
       missing: probe.exitCode === 0 ? probe.output.split("\n").filter(Boolean) : [...tools],
     };
+  }
+  /**
+   * Removes the derived images no blueprint in `keep` uses, each after its cache volume. Neither is forced, so
+   * Docker refuses what a container still uses: it is left for a later pass.
+   */
+  async pruneImages(keep: readonly EnvironmentBlueprint[], signal: AbortSignal): Promise<string[]> {
+    const kept = new Set([...keep.map(blueprintTag), ...this.builds.keys()]);
+    const listed = await this.checked(
+      ["image", "ls", "--format", "{{.Repository}}:{{.Tag}}", "overlord-blueprint"],
+      signal,
+    );
+    const removed: string[] = [];
+    for (const tag of listed.output.split(/\r?\n/)) {
+      if (!/^overlord-blueprint:[0-9a-f]{12}$/.test(tag) || kept.has(tag)) continue;
+      // The volume first: its name is derived from the tag, which is lost with the image.
+      const volume = cacheVolumeName(this.owner, tag);
+      const dropped = await this.invoke(["volume", "rm", volume], signal);
+      if (dropped.exitCode !== 0 && !/no such volume/i.test(dropped.output)) continue;
+      if ((await this.invoke(["image", "rm", tag], signal)).exitCode === 0) removed.push(tag);
+    }
+    return removed;
   }
   capabilities() {
     return {

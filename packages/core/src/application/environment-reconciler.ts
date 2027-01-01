@@ -21,6 +21,8 @@ export class EnvironmentReconciler {
   private readonly timeouts: TimeoutPolicy;
   private readonly locks: EnvironmentLocks;
   private readonly records: EnvironmentRecords;
+  /** What is failing now: an outage is audited when it starts, not again at every pass. */
+  private readonly failing = new Set<string>();
   constructor(options: {
     stores: EnvironmentStores;
     backends: ReadonlyMap<string, ExecutionBackend>;
@@ -117,10 +119,13 @@ export class EnvironmentReconciler {
         },
         record.taskId,
       );
+      this.failing.delete(`environment:${record.instance.id}`);
     } catch (error) {
       if (!(error instanceof EnvironmentError && error.code === "conflict")) {
         const reason = "Environment reconciliation failed; retry required";
-        this.records.audit(record, "reconcile.failed", reason);
+        const key = `environment:${record.instance.id}`;
+        if (!this.failing.has(key)) this.records.audit(record, "reconcile.failed", reason);
+        this.failing.add(key);
         report.errors.push({
           instanceId: record.instance.id,
           reason,
@@ -170,15 +175,18 @@ export class EnvironmentReconciler {
             report.orphans.push(instance.id);
           }
         }
+        this.failing.delete(`backend:${key}`);
       } catch (error) {
         const reason = "Managed resource inventory/cleanup failed; retry required";
-        this.stores.environments.auditEnvironment(
-          "",
-          null,
-          "inventory.failed",
-          reason,
-          new Date(this.clock()).toISOString(),
-        );
+        if (!this.failing.has(`backend:${key}`))
+          this.stores.environments.auditEnvironment(
+            "",
+            null,
+            "inventory.failed",
+            reason,
+            new Date(this.clock()).toISOString(),
+          );
+        this.failing.add(`backend:${key}`);
         report.errors.push({
           instanceId: key,
           reason,

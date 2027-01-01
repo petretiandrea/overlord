@@ -391,3 +391,23 @@ test("a failing inventory is reported with the cause and the backend it concerns
   );
   await service.close();
 });
+
+test("an outage is audited when it starts, not at every reconciliation", async () => {
+  const { service, backend, repository } = fixture();
+  const list = backend.listManaged;
+  const down = async () => {
+    throw new Error("unreachable");
+  };
+  const failures = () =>
+    repository.audits.filter((audit) => JSON.stringify(audit).includes("inventory.failed")).length;
+  backend.listManaged = down;
+  await service.reconcile(signal());
+  await service.reconcile(signal());
+  assert.equal(failures(), 1);
+  backend.listManaged = list;
+  await service.reconcile(signal());
+  backend.listManaged = down;
+  await service.reconcile(signal());
+  assert.equal(failures(), 2, "a new outage is a new row");
+  await service.close();
+});

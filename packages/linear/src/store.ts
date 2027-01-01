@@ -104,6 +104,18 @@ export class LinearStore {
     );
   }
 
+  /**
+   * Empties the payload of processed webhooks received before `before` (ISO). The rows stay: the delivery id
+   * and body hash are what refuses a replay.
+   */
+  prunePayloads(before: string): number {
+    return this.db
+      .prepare(
+        "UPDATE linear_webhook_inbox SET payload='' WHERE status='done' AND created_at<? AND payload<>''",
+      )
+      .run(before).changes;
+  }
+
   markWebhookDone(deliveryId: string): void {
     this.db
       .prepare("UPDATE linear_webhook_inbox SET status='done' WHERE delivery_id=?")
