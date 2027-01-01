@@ -17,6 +17,11 @@ export interface FeedbackSignal {
   at: string;
 }
 
+/** Longest text of one signal: a whole review comment, or a failed check with the end of its log. */
+export const SIGNAL_TEXT_LIMIT = 8000;
+/** Notes of a signal Task, and what its prompt keeps of them: room for a few signals coalesced together. */
+export const SIGNAL_NOTES_LIMIT = 24000;
+
 export interface TrustPolicy {
   /** Logins allowed to start work (case-insensitive). When empty, repository membership decides. */
   owners: readonly string[];
@@ -75,8 +80,10 @@ const marker = (signal: Pick<FeedbackSignal, "repository" | "pullRequest">) =>
 const roundsOf = (task: Task) => task.corrections ?? (task.kind === "correction" ? 1 : 0);
 
 /** Keeps the newest entry whole when the notes outgrow their limit. */
-const append = (notes: string, entry: string) =>
-  notes ? `${notes.slice(0, Math.max(0, 3999 - entry.length))}\n${entry}` : entry.slice(0, 4000);
+const append = (notes: string, entry: string, limit = 4000) =>
+  notes
+    ? `${notes.slice(0, Math.max(0, limit - 1 - entry.length))}\n${entry}`
+    : entry.slice(0, limit);
 
 /** The one finished Task that changed every one of these files, or undefined when that is not clear. */
 function ownerOf(plan: TaskPlan, files: readonly string[]): Task | undefined {
@@ -134,7 +141,7 @@ export function planCorrection(
       taskId: open.id,
       plan: replace({
         ...open,
-        notes: append(open.notes, entry),
+        notes: append(open.notes, entry, SIGNAL_NOTES_LIMIT),
         signal: { ...open.signal!, revision: open.signal!.revision + 1 },
         updatedAt: now,
       }),
@@ -156,7 +163,7 @@ export function planCorrection(
         status: "ready",
         attempts: 0,
         corrections: roundsOf(owner) + 1,
-        notes: append(owner.notes, entry),
+        notes: append(owner.notes, entry, SIGNAL_NOTES_LIMIT),
         // Approvals are kept per revision, so a new round must not reuse the last one's.
         signal: { pullRequest: tag, since: now, revision: (roundsOf(owner) + 1) * 1000 },
         updatedAt: now,
@@ -173,7 +180,7 @@ export function planCorrection(
     title,
     status: "pending",
     dependsOn: [],
-    notes: append("", entry),
+    notes: append("", entry, SIGNAL_NOTES_LIMIT),
     requirementIds: [],
     kind: "correction",
     corrections: 1,
@@ -188,6 +195,32 @@ export function planCorrection(
     taskId: id,
     plan: { ...plan, tasks: recomputeReadiness([...plan.tasks, task], now) },
   };
+}
+
+/**
+ * The pull request is merged or closed: a signal Task that has not started has nothing left to push. A correction
+ * Task is skipped; a planned Task that was reopened goes back to done.
+ */
+export function dropSignalTasks(
+  plan: TaskPlan,
+  pullRequest: Pick<FeedbackSignal, "repository" | "pullRequest">,
+  now: string,
+): TaskPlan {
+  const tag = marker(pullRequest);
+  const waiting = (task: Task) =>
+    task.signal?.pullRequest === tag && (task.status === "pending" || task.status === "ready");
+  if (!plan.tasks.some(waiting)) return plan;
+  const tasks = plan.tasks.map((task): Task => {
+    if (!waiting(task)) return task;
+    const next: Task = {
+      ...task,
+      status: task.kind === "correction" ? "skipped" : "done",
+      updatedAt: now,
+    };
+    delete next.signal;
+    return next;
+  });
+  return { ...plan, tasks: recomputeReadiness(tasks, now) };
 }
 
 const VERIFY_FLAG = "verify:";

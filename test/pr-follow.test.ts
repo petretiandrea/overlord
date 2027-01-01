@@ -232,3 +232,150 @@ test("a PR's own events record how it ended and a person's push, and start nothi
   assert.equal(recorded().outcome?.state, "merged");
   assert.equal(plans.getPlan(work.id).tasks.length, 0);
 });
+
+test("the Work closes when its last pull request ends, and that PR's signals are dropped", async () => {
+  const f = await fixture();
+  const plans = onDatabase(
+    join(mkdtempSync(join(tmpdir(), "overlord-prc-")), "p.db"),
+    (db) => new SqliteTaskRepository(db),
+  );
+  const follower = new PullRequestFollower(
+    f.repository,
+    (id, event, alongside) => f.service.signal(id, event, alongside),
+    () => ({ ...defaultExecutionConfig }),
+    { plans, requestClose: (id) => f.scheduler.requestClose(id) },
+  );
+  try {
+    const work = await f.service.create({
+      prompt: "Fix it",
+      agentId: "developer",
+      workspaceId: "empty",
+      environmentId: "docker",
+      idempotencyKey: "pr-close-1",
+    });
+    await f.scheduler.tick();
+    await f.scheduler.drain();
+    f.repository.works.saveWorkState({
+      ...f.repository.works.getWork(work.id)!,
+      pullRequests: [7, 8].map((number) => ({
+        url: `https://github.com/acme/backend/pull/${number}`,
+        repository: "acme/backend",
+        number,
+      })),
+    });
+    const repository = { full_name: "acme/backend" };
+    const sender = { login: "rev", type: "User" };
+    const comment = (delivery: string) =>
+      follower.handle("issue_comment", delivery, {
+        action: "created",
+        repository,
+        sender,
+        issue: { number: 7, pull_request: {} },
+        comment: { body: "Please rename", author_association: "OWNER" },
+      });
+    const close = (number: number, merged: boolean) =>
+      follower.handle("pull_request", `close-${number}`, {
+        action: "closed",
+        repository,
+        sender,
+        pull_request: { number, merged },
+      });
+    const status = () => f.repository.works.getWork(work.id)!.status;
+
+    assert.equal((await comment("c1")).status, "followed");
+    await close(7, true);
+    assert.equal(plans.getPlan(work.id).tasks.at(-1)!.status, "skipped");
+    assert.notEqual(status(), "completed");
+    await close(8, false);
+    assert.equal(status(), "completed");
+
+    assert.equal((await comment("c2")).reason, "pull request is merged or closed");
+    assert.equal(status(), "completed");
+    // A redelivery does not close a Work resumed since.
+    f.scheduler.retryWork(work.id);
+    await close(8, false);
+    assert.notEqual(status(), "completed");
+  } finally {
+    plans.close();
+    await f.close();
+  }
+});
+
+test("a long review and the end of a failed job's log reach the Task whole", async () => {
+  const f = await fixture();
+  const plans = onDatabase(
+    join(mkdtempSync(join(tmpdir(), "overlord-prl-")), "p.db"),
+    (db) => new SqliteTaskRepository(db),
+  );
+  const jobs: number[] = [];
+  const follower = new PullRequestFollower(
+    f.repository,
+    (id, event, alongside) => f.service.signal(id, event, alongside),
+    () => ({ ...defaultExecutionConfig }),
+    {
+      plans,
+      jobLog: async (_repository, jobId) => {
+        jobs.push(jobId);
+        const stamp = "2027-01-01T10:00:00.0000000Z ";
+        return [
+          "noise ".repeat(2000),
+          "\u001b[31mexpected 1, got 2\u001b[0m",
+          "##[error]Process completed with exit code 1.",
+          "Post job cleanup.",
+        ]
+          .map((line) => stamp + line)
+          .join("\n");
+      },
+    },
+  );
+  try {
+    const work = await f.service.create({
+      prompt: "Fix it",
+      agentId: "developer",
+      workspaceId: "empty",
+      environmentId: "docker",
+      idempotencyKey: "pr-log-1",
+    });
+    await f.scheduler.tick();
+    await f.scheduler.drain();
+    f.repository.works.saveWorkState({
+      ...f.repository.works.getWork(work.id)!,
+      pullRequests: [
+        { url: "https://github.com/acme/backend/pull/7", repository: "acme/backend", number: 7 },
+      ],
+    });
+    const repository = { full_name: "Acme/Backend" };
+    const sender = { login: "rev", type: "User" };
+    await follower.handle("pull_request_review", "r1", {
+      action: "submitted",
+      repository,
+      sender,
+      pull_request: { number: 7, html_url: "https://github.com/acme/backend/pull/7" },
+      review: {
+        state: "changes_requested",
+        body: "a".repeat(5000) + " last point",
+        author_association: "OWNER",
+      },
+    });
+    await follower.handle("check_run", "ci1", {
+      action: "completed",
+      repository,
+      sender,
+      check_run: {
+        name: "ci",
+        conclusion: "failure",
+        details_url: "https://github.com/acme/backend/actions/runs/1/job/42",
+        pull_requests: [{ number: 7 }],
+      },
+    });
+    const [task] = plans.getPlan(work.id).tasks;
+    assert.deepEqual(jobs, [42]);
+    assert.match(task.notes, /last point\nRead the comments/);
+    assert.match(task.notes, /> expected 1, got 2\n> ##\[error\]Process completed/);
+    assert.doesNotMatch(task.notes, /Post job cleanup|2027-01-01T10|\[31m/);
+    assert.match(task.notes, /<ci1>$/);
+  } finally {
+    plans.close();
+    await f.close();
+  }
+});
