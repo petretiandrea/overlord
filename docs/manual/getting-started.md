@@ -1,6 +1,6 @@
 # Getting started
 
-1. Prepare .env and start [Docker Compose](../compose.md), or install the chart on [Kubernetes](kubernetes.md).
+1. Prepare .env and start [Docker Compose](install-compose.md), or install the chart on [Kubernetes](install-kubernetes.md).
 2. Open http://127.0.0.1:3000/ and enter the admin token.
 3. In Integrations, connect an engine: Codex or Claude Code.
 4. In Agents, edit the instructions and model of the General agent, or create another agent.
@@ -9,7 +9,7 @@
 6. For code changes, connect the GitHub App in Integrations. Settings → Repositories shows the accessible
    catalog; you can name repositories in the request without registering them.
 7. For Linear, create the app and complete OAuth in Integrations; then create a Team and an Intake rule
-   ([Triggers](trigger.md)).
+   ([Triggers](teams-and-intake.md)).
 
 To steer the result, say in the request whether you want analysis, changes or a PR. Creating a PR requires a GitHub App
 installed with write access. Files belong to the Work and remain after the environment is stopped.

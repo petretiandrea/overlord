@@ -50,7 +50,7 @@ An Intake rule names an integration, an optional match (project, team, attribute
 and a Profile. Project takes precedence over team, then attributes; on a tie the higher priority wins, and a
 complete tie blocks the start. A request that matches no rule, or whose repositories require different
 environments, stays listed under Settings → Triggers and is reprocessed only on demand.
-See [Triggers](trigger.md) and the [sources](../api.md#which-team-runs-a-request).
+See [Triggers](../manual/teams-and-intake.md) and the [sources](../manual/api.md#which-team-runs-a-request).
 
 Routing chooses no repository. The agent searches the GitHub catalog and requests an explicit checkout;
 ambiguous names require clarification.
@@ -84,7 +84,7 @@ and the workspace of a closed Work is archived, then deleted ([ADR 0025](../adr/
 
 ## Compose
 
-Supported start: [Docker Compose](../compose.md).
+Supported start: [Docker Compose](../manual/install-compose.md).
 The seed is copied only on first start. Active configuration: /overlord/data/orchestration.json.
 General agent, empty folder and Codex environment make up the initial configuration.
 Agents, Teams and Intake rules are created from the console; no data is imported.
@@ -94,7 +94,7 @@ execution.db holds core state; state.db holds Linear OAuth and inbox.
 ## Admin APIs
 
 All require the admin token or a console sign-in ([ADR 0024](../adr/0024-accesso-oidc.md)). The main ones are
-below; the [API reference](../api.md) covers sources, registry and settings.
+below; the [API reference](../manual/api.md) covers sources, registry and settings.
 
 | Endpoint                                                | Use                                 |
 | ------------------------------------------------------- | ----------------------------------- |

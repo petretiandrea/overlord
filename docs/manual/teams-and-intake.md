@@ -1,4 +1,41 @@
-# Triggers: what starts a Work
+# Teams and intake
+
+Two things decide what happens to a request: an **Intake rule** says whether it starts a Work and which **Team**
+runs it; the Team says how.
+
+```mermaid
+flowchart LR
+  E[TriggerEvent<br/>integration, project, team, attributes] --> M{Intake rules<br/>most specific wins}
+  M -- no match or a tie --> U[Requests without a rule<br/>Settings → Triggers, reprocess]
+  M -- match --> T[Team]
+  T --> W[Work<br/>coordinator, environment, autonomy, budget]
+```
+
+## Teams
+
+A Team (a **Profile** in the API) is edited under Teams. A Work pins its Team when it starts; the autonomy, the
+budget and the parallelism are read live, so a change applies to open Works too, and the rest applies to new Works.
+
+| Field                    | Default           | Meaning                                                                                   |
+| ------------------------ | ----------------- | ----------------------------------------------------------------------------------------- |
+| `name`                   | required          | Shown in the console.                                                                     |
+| `coordinator`            | required          | The agent that writes requirements and the plan, and runs a Work with no plan.           |
+| `allowedAgents`          | `[]`              | Agents (or roles) a Task may be given. Empty: only the coordinator.                       |
+| `defaultEnvironment`     | required          | The environment of its Works.                                                             |
+| `autonomy`               | see below         | `auto`, `approve` or `off` for each step ([How a Work runs](work-lifecycle.md)).          |
+| `approvers`              | `[]`              | People (as the provider names them, for example a Linear user id) who may approve from a chat. |
+| `maxParallelTasks`       | `2`               | Tasks of one Work running at the same time.                                               |
+| `requireVerification`    | `false`           | A pull request needs a passed verification on the latest commit.                          |
+| `maxFeedbackCorrections` | `3`               | Correction Tasks from PR feedback per Work; beyond it the Work needs attention.           |
+| `reminderAfterMs`        | 24 hours          | Delay before the first reminder of a pending approval.                                   |
+| `budget`                 | `execution.budget` | `maxTokens`, `maxCostUsd`, `maxExecutions`, `maxMinutes` per Work.                     |
+| `runtime`                | defaults          | Environment lifecycle (`per_execution`, `per_work`, `persistent`; idle timeout 30 minutes, max lifetime 24 hours), where the result is posted, Workspace retention. |
+| `repositories`           | none              | Per repository (`owner/name`): another environment, and the autonomy of `publish` and `pr`. |
+
+Default autonomy: `requirements: auto`, `plan: approve`, `execution: auto`, `publish: auto`, `pr: auto` (behind a
+passed verification when required), `feedback: auto`, `merge: approve` (it can never be `auto`).
+
+## Intake rules
 
 **Agents** defines who does the work: name, engine, instructions and model. A repository does not belong to an
 agent. **Teams** defines how a Work is run: coordinator, allowed agents, default environment, autonomy per step
@@ -12,7 +49,7 @@ and budget. **Intake rules** say which events start a Work and which Team runs i
 
 An issue assigned to the bot has the `trigger` attribute `linear.issue`; a mention in a project comment has
 `linear.project-comment`. GitHub, Slack, webhooks and schedules are routed the same way
-(see the [API](../api.md#which-team-runs-a-request) and [webhooks](webhook.md)).
+(see the [API](api.md#which-team-runs-a-request) and [webhooks](webhooks-and-schedules.md)).
 
 When the Linear session is created, besides the title, description and comments that Linear already sends, the Work also receives
 what surrounds the issue: parent issue, sub-issues (with status), relations (blocks, related),
@@ -49,4 +86,4 @@ A manual start from the Board chooses the Team, agent and environment itself and
 A follow-up continues the same Work with the route it started with. The Team's autonomy, budget and parallelism
 are read live; other changes apply to new Works.
 
-[Implemented design](design-v2.md).
+[Implemented design](../design/design-v2.md).

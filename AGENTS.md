@@ -17,13 +17,14 @@ terms (Work, Agent, Execution backend, Blueprint, Readiness check...) and avoid 
 | `packages/linear`, `github`, `slack` | One package per Provider: intake, publishers, HTTP routes; listed in `src/provider-plugins.ts`. |
 | `src/` | Composition root: `main.ts` only composes the modules in `wiring/`. `work/` is the Work module (service, commands, Task execution, status sync, agent tools), `approval/` the `/approve` and `/reject` commands of trackers and chat, `http/` the routes and the server, `config/` the settings schema and store, `providers/` the registry and the built-in webhook and schedule providers; also the timers (`engine-loop.ts`), GitHub credential rules (`permission-policy.ts`) and spawn/readiness checks. |
 | `ui/` | React console (Vite). |
+| `docs/manual/` | The user manual, also served by the console at `/app/docs`; `reference/` is generated. |
 | `charts/overlord` | Helm chart (wraps `stakater/application`). |
 | `test/` | `node --test` suite, one file per area. |
 | `deploy/` | `bump-version.mjs` and release helpers. |
 
-More: [package boundaries](docs/package-boundaries.md), [implemented design](docs/guida/design-v2.md),
-[API](docs/api.md), [ADRs](docs/adr/README.md), [roadmap](docs/roadmap-tasks.md),
-[Kubernetes guide](docs/guida/kubernetes.md), [releasing](docs/releasing.md),
+More: [package boundaries](docs/package-boundaries.md), [implemented design](docs/design/design-v2.md),
+[API](docs/manual/api.md), [ADRs](docs/adr/README.md), [roadmap](docs/roadmap-tasks.md),
+[Kubernetes guide](docs/manual/install-kubernetes.md), [releasing](docs/releasing.md),
 [how Kubernetes support was planned](docs/plans/kubernetes-backend.md).
 `HANDOFF.md` holds operational constraints and lessons, no dated state; where it disagrees with this file, this file wins.
 
@@ -44,6 +45,10 @@ More: [package boundaries](docs/package-boundaries.md), [implemented design](doc
 - **Compose/DinD must keep working** unchanged. Do not `docker compose down -v` on existing data and do not restart
   the controller while executions are active.
 - Do not run Prettier on Go templates under `charts/`.
+- **The manual ships with the code.** A change users can see updates its page in `docs/manual/`. After changing the
+  settings schema or `charts/overlord/values.yaml`, run `npm run docs:reference`: `test/settings-reference.test.ts`
+  fails on a stale reference or an undescribed setting (`src/config/settings-descriptions.ts`). A new page goes in
+  `ui/src/docs/contents.ts`; `test/manual-links.test.ts` checks every link.
 - Tests never call real AI or publish to Linear/GitHub. Do not weaken or skip tests to get green.
 - No migration or back-compat layers with the old engine. Upgrades between releases of this engine must keep
   existing data (ADR 0026): change a database only with a new step at the end of its migration list

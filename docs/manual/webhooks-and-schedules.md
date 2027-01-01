@@ -1,8 +1,9 @@
 # Generic webhooks
 
 To start a Work from any service that signs the body with HMAC-SHA256 (Linear, Sentry,
-Stripe-like, internal tools), add a source to `execution.webhooks` in
-`orchestration.json`. No code and no restart: edit it from the Automations page (see below).
+Stripe-like, internal tools), add a source to `execution.webhooks`. No code and no restart: edit it in
+Settings → Triggers, under Automations (see below). Every field is in the
+[settings reference](reference/settings.md#execution).
 
 ```json
 "webhooks": [
@@ -49,10 +50,10 @@ of the value.
 
 ## Which Team runs it
 
-A source names no agent or environment: an [Intake rule](../api.md#which-team-runs-a-request) with integration
+A source names no agent or environment: an [Intake rule](api.md#which-team-runs-a-request) with integration
 `webhook:<id>` or `schedule:<id>` chooses the Team. **Without a rule nothing starts.** On upgrade, the
 `agentId`, `environmentId` and `profileId` saved on channels, webhooks and schedules become a Team and a rule.
-Those keys are now ignored in `orchestration.json`, so a new installation needs the rules created.
+Those keys are now ignored, so a new installation needs the rules created.
 
 ## Providers
 
@@ -135,9 +136,9 @@ The `deploy/orchestration.json` seed includes them.
   to "needs attention".
 - A failed execution also publishes the reply, with the reason.
 
-## Console: Automations page
+## Console: Automations
 
-The **Automations** page (side menu) shows and edits all this without touching the JSON:
+**Automations**, in Settings → Triggers below the Intake rules, shows and edits all this without touching the JSON:
 
 - **Providers**: for GitHub, Slack, Linear, webhooks and schedules it shows whether the secrets are present
   (never the value), the URLs to register in the external service and the latest activity (last delivery of

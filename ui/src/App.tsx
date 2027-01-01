@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { Bot, CircleHelp, KeyRound, LayoutGrid, Settings2, Users } from "lucide-react";
+import { lazy, Suspense, useEffect, useState } from "react";
+import { BookOpen, Bot, CircleHelp, KeyRound, LayoutGrid, Settings2, Users } from "lucide-react";
 import { api, ApiError, onUnauthorized } from "./api";
 import { useBoard, waitingCount } from "./board";
 import { BrandMark } from "./components";
@@ -13,8 +13,20 @@ import { SettingsPage } from "./pages/Settings";
 import { SetupPage } from "./pages/Setup";
 import { HowItWorksPage } from "./pages/HowItWorks";
 
+/** The manual and its renderer load only when it is opened. */
+const DocsPage = lazy(() =>
+  import("./pages/Docs").then((module) => ({ default: module.DocsPage })),
+);
+
 type Page =
-  "dashboard" | "setup" | "agents" | "integrations" | "teams" | "settings" | "how-it-works";
+  | "dashboard"
+  | "setup"
+  | "agents"
+  | "integrations"
+  | "teams"
+  | "settings"
+  | "how-it-works"
+  | "docs";
 
 /** `dashboard` keeps its path: links already sent to Linear point at /app/dashboard?work=<id>. */
 const navigation = [
@@ -24,12 +36,15 @@ const navigation = [
   { id: "teams", label: "Teams", icon: Users, group: "Set up" },
   { id: "settings", label: "Settings", icon: Settings2, group: "Set up" },
   { id: "how-it-works", label: "How it works", icon: CircleHelp, group: "Help" },
+  { id: "docs", label: "Manual", icon: BookOpen, group: "Help" },
 ] as const;
 
 function pageFromPath(): Page {
   const path = location.pathname.startsWith("/app/")
     ? location.pathname.slice(5)
     : location.pathname.slice(1);
+  // The manual keeps its page in the rest of the path: /app/docs/architecture.
+  if (path === "docs" || path.startsWith("docs/")) return "docs";
   return navigation.some((item) => item.id === path) || path === "setup"
     ? (path as Page)
     : "dashboard";
@@ -213,6 +228,11 @@ export function App() {
           {page === "settings" && <SettingsPage />}
           {page === "setup" && <SetupPage />}
           {page === "how-it-works" && <HowItWorksPage />}
+          {page === "docs" && (
+            <Suspense fallback={<p role="status">Loading the manual…</p>}>
+              <DocsPage />
+            </Suspense>
+          )}
         </main>
       </div>
     </div>

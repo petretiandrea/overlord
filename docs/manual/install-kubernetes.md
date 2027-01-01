@@ -3,7 +3,7 @@
 Guide to installing and managing Overlord with the Helm chart in `charts/overlord/`. It describes what the
 chart and the backend do today; the decisions are in the ADRs
 [0008](../adr/0008-backend-kubernetes-pod.md)–[0014](../adr/0014-chart-helm.md). For Docker Compose
-see [Docker Compose](../compose.md).
+see [Docker Compose](install-compose.md).
 
 How it is built: the **controller** runs in a Deployment (one replica) in the release namespace; each
 environment of a Work is a **Pod** in the agents namespace (`<release>-agents`), with a **PVC** for
@@ -58,7 +58,7 @@ kubectl -n overlord get secret overlord-secrets \
   -o jsonpath='{.data.OVERLORD_API_TOKEN}' | base64 -d
 ```
 
-Open `http://127.0.0.1:3000/` and enter the token, then continue with [Getting started](primi-passi.md).
+Open `http://127.0.0.1:3000/` and enter the token, then continue with [Getting started](getting-started.md).
 
 ### Main values
 
@@ -183,7 +183,7 @@ rejected; the chart seed uses `egress` (or `orchestration.network`).
 
 The liveness and startup probes use `/health`, which answers 503 after a minute without a successful scheduler tick:
 a stuck engine gets its Pod restarted (after the drain, like any stop). Readiness uses `/health/live`, so the console
-and `/metrics` stay reachable meanwhile. See [Health and metrics](../api.md#health-and-metrics).
+and `/metrics` stay reachable meanwhile. See [Health and metrics](api.md#health-and-metrics).
 
 With the Prometheus Operator installed:
 

@@ -267,7 +267,7 @@ jobs:
           node --import tsx --test --test-reporter=spec test/kubernetes-network-kind.test.ts
       # The only clash that remains: the agents Namespace is cluster-scoped and remembers the
       # namespace of the release that created it. Same name, another namespace: Helm refuses
-      # until the annotation is moved (documented in docs/guida/kubernetes.md).
+      # until the annotation is moved (documented in docs/manual/install-kubernetes.md).
       - name: Install under the same name in another namespace needs the adoption step
         run: |
           helm uninstall ovl --namespace overlord-ci --wait
