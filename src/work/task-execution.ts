@@ -68,7 +68,7 @@ export function createTaskExecution(options: {
     maxParallel: options.parallelism,
     budget: options.budget,
     agent: options.agent,
-    context: (work, task, plan, worktrees, request) =>
+    context: (work, task, plan, worktrees, request, previousError) =>
       buildTaskPrompt({
         rules: "",
         task,
@@ -78,10 +78,11 @@ export function createTaskExecution(options: {
         request,
         approvalNote: task.signal ? undefined : options.gate.planNote(work, plan.revision),
         worktrees,
+        previousError,
       }),
     // A signal Task works on the Work's branch itself, to push it: no worktree and nothing to merge.
-    prepare: async (work, task, executionId, signal) =>
-      task.signal ? [] : git.prepare(work, task, executionId, signal),
+    prepare: async (work, task, executionId, signal, fresh) =>
+      task.signal ? [] : git.prepare(work, task, executionId, signal, fresh),
     integrate: async (work, task, executionId, signal) =>
       task.signal ? { outcome: "merged" } : git.integrate(work, task, executionId, signal),
     verify: async (work, task, executionId, files, signal) => {

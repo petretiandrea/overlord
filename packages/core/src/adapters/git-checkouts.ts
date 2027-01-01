@@ -48,11 +48,25 @@ process.stdin.on('end',async()=>{try{
    const branchExists=async()=>{try{await git([...args,'rev-parse','--verify','refs/heads/'+tbranch]);return true}catch{return false}};
    if(p.op==='worktree'){
      await fs.mkdir(tparent,{recursive:true,mode:448});if((await fs.lstat(tparent)).isSymbolicLink()||await fs.realpath(tparent)!==tparent)throw Error('path');
+     const backup=tbranch+'-attempt-';
+     if(p.fresh&&(await exists(wt)||await branchExists())){
+       let head;
+       if(await exists(wt)){
+         await git(['-C',wt,'add','-A']);
+         try{await git(['-C',wt,'diff','--cached','--quiet'])}catch{await git(['-C',wt,'commit','--no-verify','-m','Uncommitted changes of an earlier attempt'])}
+         head=await git(['-C',wt,'rev-parse','HEAD']);
+       }else head=await git([...args,'rev-parse','refs/heads/'+tbranch]);
+       try{await git([...args,'merge-base','--is-ancestor',head,'HEAD'])}
+       catch{let n=1;while(true){try{await git([...args,'rev-parse','--verify','refs/heads/'+backup+n]);n++}catch{break}}await git([...args,'branch',backup+n,head]);}
+       if(await exists(wt))await git([...args,'worktree','remove','--force','--',wt]);else await git([...args,'worktree','prune']);
+       if(await branchExists())await git([...args,'branch','-D',tbranch]);
+     }
      if(!await exists(wt)){
        if(await branchExists())await git([...args,'worktree','add','--',wt,tbranch]);
        else await git([...args,'worktree','add','-b',tbranch,'--',wt,'HEAD']);
      }
-     console.log(JSON.stringify({directory:'tasks/'+p.task+'/'+path.basename(c.directory),branch:tbranch,base:await git([...args,'merge-base',tbranch,'HEAD'])}));
+     let previousBranch;if(p.fresh)for(let n=1;;n++){try{await git([...args,'rev-parse','--verify','refs/heads/'+backup+n]);previousBranch=backup+n}catch{break}}
+     console.log(JSON.stringify({directory:'tasks/'+p.task+'/'+path.basename(c.directory),branch:tbranch,base:await git([...args,'merge-base',tbranch,'HEAD']),previousBranch}));
    }else{
      if(!await branchExists()){console.log(JSON.stringify({status:'merged',head:await git([...args,'rev-parse','HEAD'])}));return;}
      const done=async(files=[])=>{if(await exists(wt))await git([...args,'worktree','remove','--force','--',wt]);await git([...args,'branch','-D',tbranch]);console.log(JSON.stringify({status:'merged',head:await git([...args,'rev-parse','HEAD']),...(files.length&&{files})}))};
@@ -102,15 +116,23 @@ export class GitCheckouts implements CheckoutOperations {
   published(executionId: string, checkout: RepositoryCheckout, signal: AbortSignal) {
     return this.invoke<{ head: string }>("published", executionId, checkout, signal);
   }
-  /** Creates (or reuses) the Task's worktree of a Work checkout, on its own branch cut from the Work branch. */
-  worktree(executionId: string, checkout: RepositoryCheckout, task: string, signal: AbortSignal) {
-    return this.invoke<{ directory: string; branch: string; base: string }>(
-      "worktree",
-      executionId,
-      checkout,
-      signal,
-      task,
-    );
+  /**
+   * Creates (or reuses) the Task's worktree of a Work checkout, on its own branch cut from the Work branch. With
+   * `fresh`, changes not in the Work branch are first saved on `previousBranch` and the worktree is made anew.
+   */
+  worktree(
+    executionId: string,
+    checkout: RepositoryCheckout,
+    task: string,
+    signal: AbortSignal,
+    fresh = false,
+  ) {
+    return this.invoke<{
+      directory: string;
+      branch: string;
+      base: string;
+      previousBranch?: string;
+    }>("worktree", executionId, checkout, signal, task, fresh);
   }
   /** Merges the Task branch into the Work branch (no fast-forward, never rebase); aborts and reports paths on conflict. */
   integrate(executionId: string, checkout: RepositoryCheckout, task: string, signal: AbortSignal) {
@@ -125,6 +147,7 @@ export class GitCheckouts implements CheckoutOperations {
     checkout: RepositoryCheckout,
     signal: AbortSignal,
     task?: string,
+    fresh?: boolean,
   ): Promise<T> {
     const credential = await this.credentials(checkout.repository);
     if (!credential?.gitIdentity)
@@ -141,6 +164,7 @@ export class GitCheckouts implements CheckoutOperations {
           root: "/workspace",
           checkout,
           task,
+          fresh,
           token: credential?.token,
           identity: credential?.gitIdentity,
           allowLocal: this.allowLocal,

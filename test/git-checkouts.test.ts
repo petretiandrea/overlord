@@ -300,6 +300,22 @@ test("Task worktrees share the Work checkout; integration merges, reports confli
     await writeFile(join(trees[2], "dirty.txt"), "x\n");
     const dirty = await adapter.integrate("execution", checkout, keys[2], signal);
     assert.equal(dirty.status, "conflict");
+    // A fresh start saves the commits and uncommitted files, then cuts the worktree from the Work branch again.
+    const task = "overlord/task-abc-" + id + "-" + keys[2];
+    const again = await adapter.worktree("execution", checkout, keys[2], signal, true);
+    assert.equal(again.previousBranch, task + "-attempt-1");
+    assert.equal(await git(trees[2], ["rev-parse", "HEAD"]), before);
+    assert.equal(await git(trees[2], ["status", "--porcelain"]), "");
+    assert.equal(await git(main, ["show", task + "-attempt-1:shared.txt"]), "task c");
+    assert.equal(await git(main, ["show", task + "-attempt-1:dirty.txt"]), "x");
+    // Nothing new to save: no second branch, and the earlier one is still reported.
+    assert.deepEqual(await adapter.worktree("execution", checkout, keys[2], signal, true), again);
+    await writeFile(join(trees[2], "shared.txt"), "work edit\ntask c\n");
+    await git(trees[2], ["commit", "-am", "task c again"]);
+    assert.equal(
+      (await adapter.integrate("execution", checkout, keys[2], signal)).status,
+      "merged",
+    );
     await assert.rejects(adapter.worktree("execution", checkout, "../escape", signal), /failed/);
   } finally {
     await rm(root, { recursive: true, force: true });

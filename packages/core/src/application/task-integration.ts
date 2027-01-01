@@ -20,13 +20,18 @@ export class TaskGitIntegration {
     task: Task,
     executionId: string,
     signal: AbortSignal,
+    fresh = false,
   ): Promise<TaskWorktree[]> {
     const key = this.keyOf(task.id);
     const trees: TaskWorktree[] = [];
     for (const checkout of this.workspace(work.id)?.repositories ?? []) {
       if (checkout.status !== "ready") continue;
-      const made = await this.operations.worktree(executionId, checkout, key, signal);
-      trees.push({ fullName: checkout.fullName, directory: made.directory });
+      const made = await this.operations.worktree(executionId, checkout, key, signal, fresh);
+      trees.push({
+        fullName: checkout.fullName,
+        directory: made.directory,
+        ...(made.previousBranch && { previousBranch: made.previousBranch }),
+      });
     }
     return trees;
   }

@@ -24,7 +24,8 @@ export interface CheckoutOperations {
     checkout: RepositoryCheckout,
     task: string,
     signal: AbortSignal,
-  ): Promise<{ directory: string; branch: string; base: string }>;
+    fresh?: boolean,
+  ): Promise<{ directory: string; branch: string; base: string; previousBranch?: string }>;
   integrate(
     executionId: string,
     checkout: RepositoryCheckout,
