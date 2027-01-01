@@ -10,7 +10,7 @@
     }
   },
   "dependencies": {
-    "@linear/sdk": "^96.0.0",
+    "@linear/sdk": "^104.3.0",
     "@overlord/core": "0.1.0",
     "@overlord/provider": "0.1.0",
     "better-sqlite3": "^12.0.0",
