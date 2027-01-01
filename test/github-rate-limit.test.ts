@@ -103,6 +103,16 @@ for (const { name, action, Publisher } of publishers)
         assert.equal(calls.writes, stage === "lookup" ? 0 : 1);
       });
 
+test("a reset already past still waits a minute", async () => {
+  const past = { "x-ratelimit-remaining": "0", "x-ratelimit-reset": "1" };
+  const { request } = remote(answer(403, past));
+  const before = Date.now();
+  const failure = await failureOf(
+    new GitHubIssueReplyPublisher(async () => "t", request).publish(reply, signal()),
+  );
+  assert.ok(failure.retryAt! >= before + 60_000);
+});
+
 for (const { name, action, Publisher } of publishers) {
   test(`GitHub ${name}: a refusal that is no rate limit stays denied`, async () => {
     const { request } = remote(empty, answer(403, { "x-ratelimit-remaining": "4999" }));
@@ -141,27 +151,28 @@ for (const { name, read } of unknownLookups)
     assert.deepEqual(await publisher.verify(reply, signal()), { state: "unknown" });
   });
 
-test("a rate limit while issuing the token is honoured too", async (context) => {
-  const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
-  const dir = await mkdtemp(join(tmpdir(), "overlord-rate-limit-"));
-  context.after(() => rm(dir, { recursive: true, force: true }));
-  await writeFile(
-    join(dir, "github-app.json"),
-    JSON.stringify({
-      appId: "1",
-      privateKey: privateKey.export({ type: "pkcs8", format: "pem" }).toString(),
-    }),
-  );
-  const auth = new GitHubAppAuth(dir, remote(answer(429, { "retry-after": "300" })).request);
-  await auth.load();
-  const { request } = remote(empty);
-  const before = Date.now();
-  const failure = await failureOf(
-    new GitHubIssueReplyPublisher(async () => {
-      const lease = await auth.lease("https://github.com/acme/app.git");
-      return lease!.token;
-    }, request).publish(reply, signal()),
-  );
-  assert.equal(failure.safeToRetry, true);
-  assert.ok(failure.retryAt! >= before + 300_000);
-});
+for (const status of [429, 503])
+  test(`retry-after on a ${status} while issuing the token is honoured too`, async (context) => {
+    const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+    const dir = await mkdtemp(join(tmpdir(), "overlord-rate-limit-"));
+    context.after(() => rm(dir, { recursive: true, force: true }));
+    await writeFile(
+      join(dir, "github-app.json"),
+      JSON.stringify({
+        appId: "1",
+        privateKey: privateKey.export({ type: "pkcs8", format: "pem" }).toString(),
+      }),
+    );
+    const auth = new GitHubAppAuth(dir, remote(answer(status, { "retry-after": "300" })).request);
+    await auth.load();
+    const { request } = remote(empty);
+    const before = Date.now();
+    const failure = await failureOf(
+      new GitHubIssueReplyPublisher(async () => {
+        const lease = await auth.lease("https://github.com/acme/app.git");
+        return lease!.token;
+      }, request).publish(reply, signal()),
+    );
+    assert.equal(failure.safeToRetry, true);
+    assert.ok(failure.retryAt! >= before + 300_000);
+  });

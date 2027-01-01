@@ -5,7 +5,7 @@ import { GitHubAppApiError } from "./auth.js";
 const UNSPECIFIED_LIMIT_MS = 60_000;
 
 /** `retry-after`, in seconds or as a date, as epoch milliseconds. */
-function retryAfter(response: Response): number | undefined {
+export function retryAfter(response: Response): number | undefined {
   const value = response.headers.get("retry-after")?.trim();
   if (!value) return undefined;
   const at = /^\d+$/.test(value) ? Date.now() + Number(value) * 1000 : Date.parse(value);
@@ -28,7 +28,8 @@ export async function rateLimitedUntil(response: Response): Promise<number | nul
   if (!limited) return null;
   const reset = spent ? Number(response.headers.get("x-ratelimit-reset")) * 1000 : 0;
   const until = Math.max(after ?? 0, Number.isFinite(reset) ? reset : 0);
-  return until || Date.now() + UNSPECIFIED_LIMIT_MS;
+  // A time already past (clock skew, the reset's own second) says nothing about how long to wait.
+  return until > Date.now() ? until : Date.now() + UNSPECIFIED_LIMIT_MS;
 }
 
 /** A failure that may be retried, not before `retryAt` when GitHub named a time. */
@@ -43,8 +44,8 @@ export async function deliveryToken(issue: () => Promise<string>): Promise<strin
   try {
     return await issue();
   } catch (error) {
-    if (error instanceof GitHubAppApiError && error.rateLimited)
-      throw retryableFailure(`${error.message}: API rate limit exceeded`, error.retryAt);
+    if (error instanceof GitHubAppApiError && error.retryAt !== undefined)
+      throw retryableFailure(error.message, error.retryAt);
     throw error;
   }
 }
