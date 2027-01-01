@@ -377,10 +377,16 @@ export class OutboxDelivery {
           : publisher?.deliveryGuarantee === "guarded"
             ? "needs_attention"
             : "failed";
-        record.availableAt =
+        // The provider's own time wins over a shorter backoff.
+        const backoff =
           this.clock() + Math.min(60000, this.config().retryBaseMs * 2 ** record.attempt);
+        const retryAt = error instanceof ExecutionFailure ? (error.retryAt ?? 0) : 0;
+        record.availableAt = Math.max(backoff, retryAt);
         record.lease = null;
-        record.error = "Outbound action delivery failed; inspect delivery state";
+        record.error =
+          retryable && retryAt > backoff
+            ? `Outbound action delayed by the provider; retry after ${new Date(retryAt).toISOString()}`
+            : "Outbound action delivery failed; inspect delivery state";
         this.stores.outbox.saveOutbox(record);
       });
     } finally {

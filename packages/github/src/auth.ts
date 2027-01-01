@@ -1,4 +1,5 @@
 import { EnvironmentError } from "@overlord/core/domain";
+import { rateLimitedUntil } from "./api-failure.js";
 import { createPrivateKey, createSign, randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -60,6 +61,8 @@ export class GitHubAppApiError extends Error {
     readonly status: number,
     readonly endpoint: string,
     readonly rateLimited: boolean,
+    /** Epoch ms before which a rate limited call should not be repeated. */
+    readonly retryAt?: number,
   ) {
     super(`GitHub App API failed (${status}) at ${endpoint}`);
     this.name = "GitHubAppApiError";
@@ -577,13 +580,10 @@ export class GitHubAppAuth {
       ...(body ? { body: JSON.stringify(body) } : {}),
       signal: AbortSignal.timeout(10_000),
     });
-    if (!response.ok)
-      throw new GitHubAppApiError(
-        response.status,
-        path,
-        response.status === 429 ||
-          (response.status === 403 && response.headers.get("x-ratelimit-remaining") === "0"),
-      );
+    if (!response.ok) {
+      const retryAt = await rateLimitedUntil(response);
+      throw new GitHubAppApiError(response.status, path, retryAt !== null, retryAt ?? undefined);
+    }
     return (await response.json()) as T;
   }
 }

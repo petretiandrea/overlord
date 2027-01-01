@@ -26,6 +26,8 @@ export class ExecutionFailure extends Error {
     super(message);
     this.name = "ExecutionFailure";
   }
+  /** Epoch ms before which the provider asks not to be called again. */
+  retryAt?: number;
   /** What the run had already spent when it failed. */
   usage?: RuntimeUsage;
 }
