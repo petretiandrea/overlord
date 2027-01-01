@@ -3,6 +3,7 @@
  * form of the Work, the notes and the request, in that order. Everything else is read on demand with tools, which
  * keeps prompts small when several Tasks run in parallel. Pure.
  */
+import { SIGNAL_NOTES_LIMIT } from "./feedback.js";
 import type { Requirement } from "./requirements.js";
 import type { Task, TaskPlan } from "./tasks.js";
 import type { MemoryNote } from "./memory.js";
@@ -61,7 +62,8 @@ export function buildTaskPrompt(input: TaskPromptInput): string {
   const parts: string[] = [input.rules.trim()];
 
   const lines = [`## Your task: ${task.title}`, `Task id: ${task.id}`];
-  if (task.notes.trim()) lines.push(clip(task.notes.trim(), task.signal ? 4000 : 2000));
+  if (task.notes.trim())
+    lines.push(clip(task.notes.trim(), task.signal ? SIGNAL_NOTES_LIMIT : 2000));
   if (task.flags.includes("maybe_stale"))
     lines.push(
       "Note: a requirement this Task serves changed after it was planned. Re-read the requirements and adjust.",

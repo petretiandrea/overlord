@@ -23,6 +23,23 @@ async function checkRunFiles(token: string, repository: string, checkRunId: numb
   );
 }
 
+/** The last part of an Actions job log, which can be very large. */
+async function actionsJobLog(token: string, repository: string, jobId: number) {
+  const response = await fetch(
+    `https://api.github.com/repos/${repository}/actions/jobs/${jobId}/logs`,
+    {
+      headers: { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json" },
+      signal: AbortSignal.timeout(5000),
+    },
+  );
+  if (!response.ok || !response.body) return "";
+  const decoder = new TextDecoder();
+  let tail = "";
+  for await (const chunk of response.body)
+    tail = (tail + decoder.decode(chunk, { stream: true })).slice(-256 * 1024);
+  return tail + decoder.decode();
+}
+
 /** GitHub: PR publisher, follow-ups on review/CI, issue intake and the App setup routes. */
 export function githubProvider(auth: GitHubAppAuth): Provider {
   /** GITHUB_WEBHOOK_SECRET wins; otherwise the secret saved with the app from the console. */
@@ -115,6 +132,14 @@ export function githubProvider(auth: GitHubAppAuth): Provider {
                 });
                 return lease ? checkRunFiles(lease.token, repository, checkRunId) : [];
               },
+              jobLog: async (repository, jobId) => {
+                new ScopedCredentials().authorize("github.write", host.execution());
+                const lease = await auth.lease(`https://github.com/${repository}.git`, {
+                  permissions: { actions: "read", contents: "read" },
+                });
+                return lease ? actionsJobLog(lease.token, repository, jobId) : "";
+              },
+              requestClose: (workId) => host.requestClose?.(workId),
             }),
             new GitHubIssueIntake(host.ingest, host.execution),
           ],

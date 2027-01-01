@@ -28,6 +28,7 @@ export function createProviderHost(options: {
     ingest: (event) => work().ingest(event, event.input),
     register: (integration) => registerIntegration(settings.configuration, integration),
     followUp,
+    requestClose: (id) => commands().closeWhenIdle(id),
     signal: (id, event, alongside) => work().signal(id, event, alongside),
     work,
     stores,

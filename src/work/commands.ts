@@ -10,7 +10,10 @@ type Settings = Awaited<ReturnType<ConfigurationStore["load"]>>;
 export interface WorkCommandDependencies {
   works: Pick<WorkRepository, "getWork">;
   configuration: Pick<ConfigurationStore, "load">;
-  scheduler: Pick<ExecutionScheduler, "cancelWork" | "closeWork" | "retryWork" | "migrateWork">;
+  scheduler: Pick<
+    ExecutionScheduler,
+    "cancelWork" | "closeWork" | "requestClose" | "retryWork" | "migrateWork"
+  >;
   intake: Pick<UnifiedWorkService, "ingest">;
 }
 
@@ -25,6 +28,11 @@ export class WorkCommands {
 
   close(workId: string) {
     this.dependencies.scheduler.closeWork(workId);
+  }
+
+  /** Completes the Work once nothing of it runs or waits to be delivered. */
+  closeWhenIdle(workId: string) {
+    this.dependencies.scheduler.requestClose(workId);
   }
 
   /**

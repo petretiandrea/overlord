@@ -30,6 +30,9 @@ agent input, which is a prompt-injection path.
 7. **Dedup and coalescing.** The same delivery never creates two Tasks (`github:<delivery>`); close
    signals on one PR coalesce into one correction Task.
 
+8. **End of the PR.** A merged or closed PR gets no more signals. When every PR of a Work has ended, the Work
+   is completed once nothing of it runs. The tracker is not touched.
+
 ## Consequences
 
 - `maxFollowUps` and `PullRequestFollower` are replaced; the per-PR counter on `pullRequests[]` goes away.

@@ -171,6 +171,8 @@ export interface ProviderHost {
   register(integration: Integration): Promise<void>;
   /** Adds a turn to an existing Work. */
   followUp(workId: string, prompt: string, key: string): Promise<unknown>;
+  /** Completes a Work now, or once its running execution and deliveries are over. */
+  requestClose?(workId: string): void;
   /** A pull request signal of a Work, through intake. */
   signal: SignalIntake;
   stores: PullRequestStores;
