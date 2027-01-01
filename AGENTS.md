@@ -69,7 +69,7 @@ npm run format
 - `semantic-release` runs on every push to `main`: `fix` → patch, `feat` → minor, `feat!` → major. It bumps versions
   with `node deploy/bump-version.mjs`, tags, and `release.yml` publishes multi-arch images (amd64 + arm64 on native
   runners) and the Helm chart (OCI) to GHCR. **Never move or recreate a tag**; fix forward.
-- CI (`.github/workflows/ci.yml`): `verify` and `docker` on amd64 and arm64, `compose`, and `kubernetes` on kind
+- CI (`.github/workflows/ci.yml`): `audit` (`npm audit --omit=dev`), `verify` and `docker` on amd64 and arm64, `compose`, and `kubernetes` on kind
   (1.30 and latest). The repo is public, so Actions minutes are free; new pushes cancel older runs on the same branch.
 - Commit messages and docs are in English. The owner talks to agents in Italian; reply concisely, evidence before prose.
 
