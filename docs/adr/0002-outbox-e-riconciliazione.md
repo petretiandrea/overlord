@@ -6,5 +6,7 @@ receipt. If the outcome is uncertain it is not resent automatically (`needs_atte
 idempotent publishers. Short-lived status updates are the exception
 (ADR 0035). A read-only `verify()` and `WorkReconciler` determine whether the delivery
 happened.
+The GitHub publishers set on the failure the time GitHub asks them to wait for (rate limit or
+`Retry-After`): the retry waits for it. A publisher that cannot tell whether it already wrote does not write.
 **Consequences.** At-least-once guarantee, with duplicates avoided by idempotency; recovery is an
 explicit operator action (`diagnoseRecovery`), never a blind resend.

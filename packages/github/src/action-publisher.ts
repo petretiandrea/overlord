@@ -1,5 +1,6 @@
 import type { DeliveryVerification, ExternalActionPublisher } from "@overlord/core/application";
 import { ExecutionFailure, type ExternalAction } from "@overlord/core/domain";
+import { deliveryToken, responseFailure } from "./api-failure.js";
 
 interface PullRequest {
   number: number;
@@ -103,7 +104,7 @@ export class GitHubPullRequestPublisher implements ExternalActionPublisher {
     )
       throw new ExecutionFailure("policy_denied", "GitHub action repository/branch scope invalid");
     const [, owner, name] = match;
-    const token = await this.credential(repository);
+    const token = await deliveryToken(() => this.credential(repository));
     const endpoint = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/pulls`;
     const headers = {
       Authorization: `Bearer ${token}`,
@@ -121,11 +122,7 @@ export class GitHubPullRequestPublisher implements ExternalActionPublisher {
         per_page: "100",
       });
       const response = await this.request(`${endpoint}?${query}`, { headers, signal });
-      if (!response.ok)
-        throw new ExecutionFailure(
-          response.status === 401 || response.status === 403 ? "policy_denied" : "infrastructure",
-          "GitHub pull request lookup failed",
-        );
+      if (!response.ok) throw await responseFailure(response, "GitHub pull request lookup failed");
       const entries = (await response.json()) as PullRequest[];
       if (!Array.isArray(entries))
         throw new ExecutionFailure("infrastructure", "Invalid GitHub pull request response");
@@ -168,10 +165,7 @@ export class GitHubPullRequestPublisher implements ExternalActionPublisher {
           const duplicate = await find();
           if (duplicate) return receipt(duplicate);
         }
-        throw new ExecutionFailure(
-          response.status === 401 || response.status === 403 ? "policy_denied" : "infrastructure",
-          "GitHub pull request creation failed",
-        );
+        throw await responseFailure(response, "GitHub pull request creation failed");
       }
       return receipt((await response.json()) as PullRequest);
     } catch (error) {

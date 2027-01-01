@@ -188,6 +188,7 @@ test("the engine loop runs queued turns until it is closed, without any HTTP ser
     resources: s.f.resources,
     scheduler: s.f.scheduler,
     retentionEnabled: () => false,
+    pruneData: async () => {},
   });
   try {
     const { id } = await s.create();

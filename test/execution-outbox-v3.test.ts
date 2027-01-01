@@ -173,6 +173,39 @@ test("public progress persists and publishes while runtime waits, deduplicated b
   }
 });
 
+test("a delivery the provider delayed waits until it says, not seconds", async () => {
+  let attempts = 0;
+  let retryAt = 0;
+  const f = fixture({
+    deliveryGuarantee: "idempotent",
+    supports: () => true,
+    async publish() {
+      if (attempts++) return;
+      const failure = new ExecutionFailure("infrastructure", "rate limited", true);
+      failure.retryAt = retryAt = Date.now() + 45000;
+      throw failure;
+    },
+  });
+  try {
+    await step(f.scheduler); // the run
+    await step(f.scheduler); // the refused delivery
+    const record = () => f.repository.listOutbox()[0];
+    assert.equal(record().status, "pending");
+    assert.equal(record().availableAt, retryAt);
+    assert.match(record().error!, /retry after/i);
+    f.advance(); // 10s: past the usual backoff, before the provider's time
+    await step(f.scheduler);
+    assert.equal(attempts, 1);
+    for (let i = 0; i < 4; i++) f.advance();
+    await step(f.scheduler);
+    assert.equal(attempts, 2);
+    assert.equal(record().status, "succeeded");
+  } finally {
+    await f.scheduler.close();
+    await f.resources.close();
+  }
+});
+
 test("only exhausted retries enqueue one durable failure notification, never intermediate attempts", async () => {
   const delivered: string[] = [];
   const f = fixture({

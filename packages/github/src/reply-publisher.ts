@@ -1,5 +1,9 @@
 import type { DeliveryVerification, ExternalActionPublisher } from "@overlord/core/application";
 import { ExecutionFailure, type ExternalAction } from "@overlord/core/domain";
+import { deliveryToken, responseFailure } from "./api-failure.js";
+
+/** GitHub locks a conversation at 2500 comments: more pages than this are never expected. */
+const MAX_COMMENT_PAGES = 30;
 
 interface Comment {
   id: number;
@@ -39,28 +43,42 @@ export class GitHubIssueReplyPublisher implements ExternalActionPublisher {
   private marker(action: ExternalAction) {
     return `<!-- overlord-reply:${action.idempotencyKey} -->`;
   }
+  /** The comment already posted for this action, or null. Throws when that cannot be told. */
   private async find(action: ExternalAction, token: string, signal: AbortSignal) {
     const { owner, name, number } = parse(action);
     const base = `https://api.github.com/repos/${owner}/${name}/issues/${number}/comments`;
-    for (let page = 1; page <= 5; page++) {
+    for (let page = 1; page <= MAX_COMMENT_PAGES; page++) {
       const response = await this.request(`${base}?per_page=100&page=${page}`, {
         signal,
         headers: this.headers(token),
       });
-      if (!response.ok) return undefined;
+      if (!response.ok) throw await responseFailure(response, "GitHub comment lookup failed");
       const comments = (await response.json()) as Comment[];
-      if (!Array.isArray(comments)) return undefined;
+      if (!Array.isArray(comments))
+        throw new ExecutionFailure("infrastructure", "Invalid GitHub comment response");
       const found = comments.find((comment) => comment.body?.includes(this.marker(action)));
       if (found) return found;
       if (comments.length < 100) return null;
     }
-    return undefined;
+    throw new ExecutionFailure(
+      "infrastructure",
+      "Too many GitHub comments to rule out a duplicate",
+    );
+  }
+  private token(owner: string, name: string) {
+    return deliveryToken(() => this.credential(`${owner}/${name}`));
   }
   async verify(action: ExternalAction, signal: AbortSignal): Promise<DeliveryVerification> {
     if (!this.supports(action.kind)) return { state: "unknown" };
     const { owner, name } = parse(action);
-    const found = await this.find(action, await this.credential(`${owner}/${name}`), signal);
-    if (found === undefined) return { state: "unknown" };
+    const token = await this.token(owner, name);
+    let found: Comment | null;
+    try {
+      found = await this.find(action, token, signal);
+    } catch (error) {
+      if (error instanceof ExecutionFailure) return { state: "unknown" };
+      throw error;
+    }
     return found === null
       ? { state: "absent" }
       : { state: "delivered", receipt: { externalId: String(found.id), url: found.html_url } };
@@ -73,7 +91,7 @@ export class GitHubIssueReplyPublisher implements ExternalActionPublisher {
     const body = action.attributes.body;
     if (typeof body !== "string" || !body.trim())
       throw new ExecutionFailure("policy_denied", "Reply body required");
-    const token = await this.credential(`${owner}/${name}`);
+    const token = await this.token(owner, name);
     const existing = await this.find(action, token, signal);
     if (existing) return { externalId: String(existing.id), url: existing.html_url };
     const response = await this.request(
@@ -85,12 +103,7 @@ export class GitHubIssueReplyPublisher implements ExternalActionPublisher {
         body: JSON.stringify({ body: `${body.slice(0, 60000)}\n\n${this.marker(action)}` }),
       },
     );
-    if (!response.ok)
-      throw new ExecutionFailure(
-        "infrastructure",
-        `GitHub comment failed (${response.status})`,
-        response.status >= 500,
-      );
+    if (!response.ok) throw await responseFailure(response, "GitHub comment failed");
     const created = (await response.json()) as Comment;
     return { externalId: String(created.id), url: created.html_url };
   }

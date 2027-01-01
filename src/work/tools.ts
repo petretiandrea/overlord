@@ -120,8 +120,8 @@ const pullRequestTool: ExecutionTool = {
 const noteTool: ExecutionTool = {
   name: "remember_note",
   description:
-    "Save a durable, short fact about a repository for FUTURE Works (build/test commands, conventions, pitfalls). Not for task status. Notes are shown to later agents as unverified hints. Never include secrets.",
-  inputSchema: schema({ note: string, repository: string }, ["note"]),
+    "Save a durable, short fact about a repository for FUTURE Works (build/test commands, conventions, pitfalls). repository is the owner/name of one checked out in this Work. Not for task status. Notes are kept on one line and shown to later agents as unverified hints. Never include secrets.",
+  inputSchema: schema({ note: string, repository: string }, ["note", "repository"]),
 };
 const askTool: ExecutionTool = {
   name: "ask_owner",
@@ -357,9 +357,19 @@ export class WorkTools {
     }
     if (name === "remember_note") {
       const note = field("note", true, 1500);
-      const repository = field("repository", false, 200)?.trim() || null;
+      const repository = field("repository", false, 200)?.trim().toLowerCase();
       if (/(?:token|secret|password|api[_-]?key)\s*[:=]/i.test(note!))
         throw new Error("Notes must not contain secrets");
+      const checkouts = this.resources.workspace(work.id)?.repositories ?? [];
+      if (
+        !checkouts.some(
+          (entry) => entry.status === "ready" && entry.fullName.toLowerCase() === repository,
+        )
+      )
+        throw new ExecutionFailure(
+          "policy_denied",
+          "repository must be the owner/name of a repository checked out in this Work",
+        );
       const saved = this.knowledge!.add({
         repository,
         text: note!,

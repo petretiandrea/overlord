@@ -152,7 +152,7 @@ from before it are not counted.
    secret on GitHub (`POST /github/app/webhook`). `GITHUB_WEBHOOK_SECRET` in the controller, when set,
    wins over the saved secret. An app created from the console over HTTPS already has it all.
 2. On the app's settings page on GitHub (GitHub does not let an app change these by API): under
-   _Webhook_ tick _Active_; read permissions for _Pull requests_, _Issues_ and _Checks_; events
+   _Webhook_ tick _Active_; read permissions for _Pull requests_, _Issues_, _Checks_ and _Actions_; events
    `pull_request`, `pull_request_review`, `pull_request_review_comment`, `issue_comment`, `check_run`, `issues`. The
    console section (`GET /github/app/webhook`) shows the address GitHub has, the missing events and
    the latest deliveries. Until a secret is set, `/github/webhook` answers 503.
@@ -161,6 +161,10 @@ from before it are not counted.
    intake as events of that Work and **reopen it**. A failing check whose annotated files were all changed by
    one finished Task reopens that Task; anything else becomes a correction Task. The Task waits two minutes to
    collect the signals of the same push or review, then fixes the PR's branch and pushes it.
+   For a failed GitHub Actions job the signal ends with the tail of its log, which needs _Actions: read_ on the
+   App; without it the signal carries only what the check reported.
+   When every PR of a Work is merged or closed, the Work is completed (after any running turn), signal Tasks that
+   had not started are dropped, and later events on those PRs are ignored.
 4. Trusted means CI, or a login in `feedbackOwners` (when empty: an owner, member or collaborator of the
    repository). What others write is kept on the Work, shown as untrusted and never given to an agent. Other
    bots' comments are ignored.
@@ -251,7 +255,8 @@ An agent's `runtime`, `model` and `effort` are validated against the runtime's d
   `PATCH /knowledge/:id` `{ obsolete?, expiresAt? }` retires or dates one.
 - **Agent memory**: the `remember_note` tool saves short facts for future Works. They are
   shown as _unverified hints_, never as instructions, reject obvious secrets and are
-  limited to 30 per scope. Delete them with `DELETE /knowledge/:id`.
+  limited to 30 per scope. A note is kept on one line and must name a repository checked out in the Work; only
+  administrators write global notes, and global agent notes saved earlier are no longer injected. Delete them with `DELETE /knowledge/:id`.
 - Everything is pinned at the start of the Work's session: later changes apply to new Works.
 
 ## Entry channels

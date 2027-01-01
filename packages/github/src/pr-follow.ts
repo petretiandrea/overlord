@@ -3,10 +3,12 @@ import type { ProviderPlans, PullRequestStores, SignalIntake } from "@overlord/p
 import express from "express";
 import {
   addUntrustedSignal,
+  dropSignalTasks,
   isOpenWork,
   isTrustedSender,
   planCorrection,
   resolveMode,
+  SIGNAL_TEXT_LIMIT,
   transitionWork,
   type AutonomyMode,
   type ExecutionConfig,
@@ -24,6 +26,26 @@ export interface FollowResult {
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Payload = Record<string, any>;
+
+const LOG_TAIL = 4000;
+
+/**
+ * The end of a GitHub Actions job log, without timestamps and colors, each line quoted. It stops at the last
+ * error: what follows it is mostly the runner's cleanup.
+ */
+export function failedLogTail(log: string): string {
+  const lines = log
+    // eslint-disable-next-line no-control-regex
+    .replace(/\u001b\[[0-9;]*m/g, "")
+    .replace(/^\uFEFF?\d{4}-\d\d-\d\dT[\d:.]+Z /gm, "")
+    .trimEnd()
+    .split(/\r?\n/);
+  const error = lines.map((line) => line.startsWith("##[error]")).lastIndexOf(true);
+  const text = (error < 0 ? lines : lines.slice(0, error + 1)).join("\n");
+  if (!text) return "";
+  const end = text.length > LOG_TAIL ? "…" + text.slice(-LOG_TAIL) : text;
+  return end.replace(/^/gm, "> ");
+}
 
 /**
  * Turns review, comment and CI events on PRs opened by Overlord into intake events on their Work, which reopen a
@@ -43,6 +65,10 @@ export class PullRequestFollower {
       feedbackMode?: (work: Work) => AutonomyMode | undefined;
       /** Repository paths a failing check points at; used to find the Task that changed them. */
       annotatedFiles?: (repository: string, checkRunId: number) => Promise<string[]>;
+      /** The log of a GitHub Actions job, or at least its end. */
+      jobLog?: (repository: string, jobId: number) => Promise<string>;
+      /** Completes the Work now, or once its running execution and deliveries are over. */
+      requestClose?: (workId: string) => void;
       newId?: () => string;
       now?: () => Date;
     },
@@ -50,7 +76,7 @@ export class PullRequestFollower {
 
   async handle(event: string, delivery: string, payload: Payload): Promise<FollowResult> {
     const repo = String(payload.repository?.full_name ?? "").toLowerCase();
-    // The PR's own events are only recorded: they never start work.
+    // The PR's own events never start work: they record how it goes, and its end closes the Work.
     if (event === "pull_request") return this.track(repo, payload);
     const numbers = this.numbers(event, payload);
     const prompt = this.describe(event, payload);
@@ -66,15 +92,25 @@ export class PullRequestFollower {
       });
       return { status: "ignored", reason: "untrusted sender", workId: work.id };
     }
+    // Nothing is left to push, and a late "thanks" must not reopen the Work.
+    if (
+      work.pullRequests?.some((pr) => pr.repository === repo && pr.number === number && pr.outcome)
+    )
+      return { status: "ignored", reason: "pull request is merged or closed", workId: work.id };
     // Recorded even when the feedback step is off: the person still had to step in.
     const approved = String(payload.review?.state ?? "").toLowerCase() === "approved";
     if (signal.kind !== "ci_failure" && !approved) this.markCorrected(work.id, repo, number);
     if ((this.options.feedbackMode?.(work) ?? resolveMode("feedback", {})) === "off")
       return { status: "ignored", reason: "feedback step is off", workId: work.id };
-    return this.route(work, signal, await this.files(work.id, repo, event, payload));
+    const [files, log] = await Promise.all([
+      this.files(work.id, repo, event, payload),
+      this.log(repo, event, payload),
+    ]);
+    if (log) signal.text += "\nEnd of the failed job's log:\n" + log;
+    return this.route(work, signal, files);
   }
 
-  /** Records how a PR of a Work ended, and whether a person pushed to it. */
+  /** Records how a PR of a Work ended, closing the Work after its last one, and whether a person pushed to it. */
   private track(repo: string, p: Payload): FollowResult {
     const found = this.find(repo, this.numbers("pull_request", p));
     if (!found) return { status: "ignored", reason: "no work owns this pull request" };
@@ -84,13 +120,28 @@ export class PullRequestFollower {
     if (p.action === "closed") {
       const at = (this.options.now ?? (() => new Date()))().toISOString();
       const state = p.pull_request.merged ? "merged" : "closed";
+      const ended = found.work.pullRequests?.find(
+        (pr) => pr.repository === repo && pr.number === found.number,
+      )?.outcome;
       update((pr) => ({ ...pr, outcome: { state, at } }));
+      // Only the first time: a redelivery must not close a Work the owner has resumed since.
+      if (!ended) this.settle(workId, repo, found.number, at);
     } else if (p.action === "reopened") update((pr) => ({ ...pr, outcome: undefined }));
     // An agent pushes as the App's bot, so a push by a user is a person fixing the branch.
     else if (p.action === "synchronize" && p.sender?.type === "User")
       this.markCorrected(workId, repo, found.number);
     else return { status: "ignored", reason: "not relevant", workId };
     return { status: "followed", workId };
+  }
+
+  private settle(workId: string, repo: string, number: number, now: string): void {
+    this.stores.uow.transaction(() => {
+      const plan = this.options.plans.getPlan(workId);
+      const next = dropSignalTasks(plan, { repository: repo, pullRequest: number }, now);
+      if (next !== plan) this.options.plans.savePlan(next, plan.revision, now);
+    });
+    const pullRequests = this.stores.works.getWork(workId)!.pullRequests ?? [];
+    if (pullRequests.every((pr) => pr.outcome)) this.options.requestClose?.(workId);
   }
 
   /** What a person does after the PR is over corrects nothing. */
@@ -201,6 +252,20 @@ export class PullRequestFollower {
     }
   }
 
+  /** Only Actions jobs have a log to read; without it the signal keeps what the check reported. */
+  private async log(repo: string, event: string, payload: Payload): Promise<string> {
+    if (event !== "check_run" || !this.options.jobLog) return "";
+    const job = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/actions\/runs\/\d+\/job\/(\d+)/.exec(
+      String(payload.check_run?.details_url ?? ""),
+    );
+    if (job?.[1].toLowerCase() !== repo) return "";
+    try {
+      return failedLogTail(await this.options.jobLog(repo, Number(job[2])));
+    } catch {
+      return "";
+    }
+  }
+
   private signal(
     event: string,
     delivery: string,
@@ -225,7 +290,7 @@ export class PullRequestFollower {
         type: String(p.sender?.type ?? ""),
         association: String(p.review?.author_association ?? p.comment?.author_association ?? ""),
       },
-      text: text.slice(0, 1500),
+      text: text.slice(0, SIGNAL_TEXT_LIMIT),
       delivery,
       at: (this.options.now ?? (() => new Date()))().toISOString(),
     };
@@ -252,7 +317,7 @@ export class PullRequestFollower {
     // A check run is sent by whoever pushed, which on an agent's PR is the App's bot: it is CI all the same.
     if (p.sender?.type === "Bot" && event !== "check_run") return null;
     const user = p.sender?.login ?? "user";
-    const clip = (text: unknown) => String(text ?? "").slice(0, 6000);
+    const clip = (text: unknown, max = 6000) => String(text ?? "").slice(0, max);
     if (event === "pull_request_review" && p.action === "submitted") {
       const state = String(p.review?.state ?? "").toLowerCase();
       if (state === "approved" && !p.review?.body) return null;
@@ -274,9 +339,10 @@ export class PullRequestFollower {
       if (!["failure", "timed_out", "action_required"].includes(run?.conclusion)) return null;
       return (
         `CI failed: check "${run.name}" = ${run.conclusion} (${run.html_url ?? run.details_url}).\n` +
-        clip(run.output?.title) +
+        // Short enough to leave room for the log that follows.
+        clip(run.output?.title, 500) +
         "\n" +
-        clip(run.output?.summary) +
+        clip(run.output?.summary, 2000) +
         "\nInvestigate, fix and push."
       );
     }
