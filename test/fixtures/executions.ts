@@ -71,15 +71,17 @@ export class MemoryExecutionRepository
     return this.listExecutions().map((execution) => ({ ...execution, output: null }));
   }
   usageByAgent(): AgentUsage[] {
-    const agents = new Set(this.listWorks().map((work) => work.route.agent.id));
-    return [...agents].map((agent) => ({
-      agent,
-      ...sumUsage(
-        this.listExecutions().filter(
-          (execution) => this.works.get(execution.workId)?.route.agent.id === agent,
-        ),
-      ),
-    }));
+    const agents = new Map<string, ScheduledExecution[]>();
+    for (const work of this.listWorks()) {
+      const executions = this.listExecutions().filter((execution) => execution.workId === work.id);
+      if (!executions.length && !agents.has(work.route.agent.id))
+        agents.set(work.route.agent.id, []);
+      for (const execution of executions) {
+        const agent = execution.agent?.id ?? work.route.agent.id;
+        agents.set(agent, [...(agents.get(agent) ?? []), execution]);
+      }
+    }
+    return [...agents].map(([agent, executions]) => ({ agent, ...sumUsage(executions) }));
   }
   getOutbox(id: string) {
     return structuredClone(this.outbox.get(id) ?? null);

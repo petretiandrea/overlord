@@ -30,7 +30,7 @@ pass it back as `?cursor=` to get the next page. An invalid `limit`, `cursor` or
 | `PATCH /work/:id/requirements/:id` | Owner edit of a requirement: `{text?, status?: "open"                                                                                                                                                               | "done"                                                                                                                                                                                                      | "waived", evidence?}`. |
 | `POST /work/:id/tasks/:id/retry`   | Retry a Task that failed or is in conflict (409 for any other status).                                                                                                                                              |
 | `POST /work/:id/reconcile`         | Read-only check of external deliveries.                                                                                                                                                                             |
-| `GET /usage`                       | Tokens, cost and time per Work (paginated), per agent and totals.                                                                                                                                                   |
+| `GET /usage`                       | Tokens, cost and time per Work (paginated), per agent and totals; see below.                                                                                                                                                   |
 | `GET/POST/DELETE /knowledge`       | Per-repository notes (`{repository?, text}`), see below.                                                                                                                                                            |
 | `GET /health`                      | `{ok, engine}`; 503 if the engine is not healthy. No token.                                                                                                                                                         |
 | `GET /health/live`                 | `{ok}` as long as the process answers. No token.                                                                                                                                                                    |
@@ -40,6 +40,17 @@ pass it back as `?cursor=` to get the next page. An invalid `limit`, `cursor` or
 `state` (`label`, `description`, `tone`, `activityAt?`), `next` (`who`: `you` or `nobody`, `title`, `text`), the progress
 `steps`, the decisions `awaiting` the owner and the Task `progress`. The response types are exported by
 `@overlord/core/domain` (`WorkDetail`, `WorkSituation`, `BoardEntry`, `PlanView`, `CheckoutDiff`).
+
+## Usage and budgets
+
+Every execution whose runtime was called records its usage, whether it succeeded, failed, timed out or was
+canceled. `GET /usage` groups `agents` by the agent that ran each execution (a Task's own agent).
+
+- `inputTokens`: input not read from the prompt cache. `cachedInputTokens`: input read from it. Executions
+  recorded by earlier releases have both in `inputTokens`.
+- `maxTokens` counts `inputTokens + outputTokens`.
+- `unpricedExecutions`: executions that used tokens and reported no cost (Codex, or a Claude Code run cut off
+  before its result). `maxCostUsd` cannot count them; with it set, a Codex execution says so in `decision`.
 
 ## Quality report
 

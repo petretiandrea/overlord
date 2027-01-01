@@ -12,7 +12,11 @@ import {
   type ScheduledExecution,
 } from "../domain/execution-policy.js";
 import { EnvironmentError } from "../domain/environment-policy.js";
-import { SessionUnavailable, budgetExceeded } from "../domain/execution-policy.js";
+import {
+  SessionUnavailable,
+  budgetExceeded,
+  type RuntimeUsage,
+} from "../domain/execution-policy.js";
 import type { Work } from "../domain/orchestration.js";
 import { buildPublishPrompt, type TaskWorktree } from "../domain/task-prompt.js";
 import { planFinished } from "../domain/tasks.js";
@@ -52,6 +56,8 @@ interface ExecutionRun {
   progressTail: Promise<void>;
   /** Settles when the runtime has returned, its own cleanup included, even after an abort. */
   runtimeSettled: Promise<unknown>;
+  /** What the runtime reported, whether it returned or failed. */
+  usage?: RuntimeUsage;
   timings: ExecutionTimings;
   /** The open Agent phase, and what the runtime has reported inside it. */
   agentSpan?: TraceSpan;
@@ -349,7 +355,12 @@ export class ExecutionRunner extends SchedulerPart {
       call;
     const invoke = (mode: "start" | "resume") => {
       const running = runtime[mode](request, signal, call.activity);
-      call.run.runtimeSettled = running.catch(() => {});
+      call.run.runtimeSettled = running.then(
+        (result) => (call.run.usage = result.usage),
+        (error: unknown) => {
+          if (error instanceof ExecutionFailure) call.run.usage = error.usage;
+        },
+      );
       return this.bounded(running, signal);
     };
     try {
@@ -385,11 +396,12 @@ export class ExecutionRunner extends SchedulerPart {
     owner: string;
     error: unknown;
     recovering: boolean;
+    startedAt: number;
     timeout: AbortSignal;
     signal: AbortSignal;
     run: ExecutionRun;
   }): Promise<void> {
-    const { execution, owner, error, recovering, timeout, signal, run } = failed;
+    const { execution, owner, error, recovering, startedAt, timeout, signal, run } = failed;
     // Before retrying or accepting a stale completion, stop any possibly live command.
     await this.bounded(run.progressTail, signal).catch(() => {});
     // The abort stopped the wait, not the runtime: it still needs the environment and the login.
@@ -414,6 +426,8 @@ export class ExecutionRunner extends SchedulerPart {
       timedOut: timeout.aborted,
       // A shutdown interrupts the run without speaking against another attempt.
       aborted: signal.aborted && !this.shutdown.signal.aborted,
+      startedAt,
+      usage: run.usage,
       timings: run.timings,
     });
     // Its steps go with a wait for room: it shows as one stretch of queue when it does run.
@@ -443,6 +457,7 @@ export class ExecutionRunner extends SchedulerPart {
         name,
         startedAt,
       });
+    let runStartedAt = attemptStartedAt;
     // A recovery is not another attempt: what the lost run recorded is left as it was.
     if (!recovering) {
       const since = queuedSince(execution);
@@ -476,7 +491,7 @@ export class ExecutionRunner extends SchedulerPart {
       );
       if (exceeded)
         throw new ExecutionFailure("policy_denied", "Work budget exceeded: " + exceeded);
-      const runStartedAt = this.clock();
+      runStartedAt = this.clock();
       let session = this.sessionOf(execution);
       if (session.instructionsSnapshot === null) {
         const loading = phase("Instructions");
@@ -585,7 +600,11 @@ export class ExecutionRunner extends SchedulerPart {
           current.publishes = context.publishes;
           current.agent = executionAgent(work, request);
           current.timings = { ...run.timings };
-          current.decision = `${continuity}; input=${execution.inputWatermark}; context_chars=${context.text.length}${historyNote(context)}`;
+          const unpriced =
+            capabilities.costUnknown && this.budgetOf(work)?.maxCostUsd !== undefined
+              ? "; cost limit not enforced: this runtime reports no cost"
+              : "";
+          current.decision = `${continuity}; input=${execution.inputWatermark}; context_chars=${context.text.length}${historyNote(context)}${unpriced}`;
           this.stores.executions.saveExecution(current);
         })
       )
@@ -654,7 +673,16 @@ export class ExecutionRunner extends SchedulerPart {
       // Stopped while it ran: its environment is not to be kept.
       if (outcome === "stopped") run.allocated = true;
     } catch (error) {
-      await this.recordFailure({ execution, owner, error, recovering, timeout, signal, run });
+      await this.recordFailure({
+        execution,
+        owner,
+        error,
+        recovering,
+        startedAt: runStartedAt,
+        timeout,
+        signal,
+        run,
+      });
     } finally {
       clearInterval(heartbeat);
       // The runtime has had its chance to write the refreshed login back; now another run can start.

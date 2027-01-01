@@ -36,7 +36,9 @@ export function usageReport(stores: ReadStores, works: readonly Work[]) {
       (sum, agent) => ({
         executions: sum.executions + agent.executions,
         inputTokens: sum.inputTokens + agent.inputTokens,
+        cachedInputTokens: sum.cachedInputTokens + agent.cachedInputTokens,
         outputTokens: sum.outputTokens + agent.outputTokens,
+        unpricedExecutions: sum.unpricedExecutions + agent.unpricedExecutions,
         costUsd: sum.costUsd + agent.costUsd,
         durationMs: sum.durationMs + agent.durationMs,
       }),

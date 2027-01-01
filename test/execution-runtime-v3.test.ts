@@ -543,3 +543,20 @@ test("a login failure printed outside the JSON events still marks the login as r
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+test("Codex separates cached input tokens and reports them for a failed turn too", async () => {
+  const turn = {
+    type: "turn.completed",
+    usage: { input_tokens: 100, cached_input_tokens: 80, output_tokens: 7 },
+  };
+  const usage = { inputTokens: 20, cachedInputTokens: 80, outputTokens: 7 };
+  const done = await protocolRuntime([turn]).start(request(), AbortSignal.timeout(5000));
+  assert.deepEqual(done.usage, usage);
+  await assert.rejects(
+    protocolRuntime([turn], 1).start(request(), AbortSignal.timeout(5000)),
+    (error: ExecutionFailure) => {
+      assert.deepEqual(error.usage, usage);
+      return true;
+    },
+  );
+});

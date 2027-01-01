@@ -26,6 +26,8 @@ export class ExecutionFailure extends Error {
     super(message);
     this.name = "ExecutionFailure";
   }
+  /** What the run had already spent when it failed. */
+  usage?: RuntimeUsage;
 }
 export class SessionUnavailable extends ExecutionFailure {
   constructor() {
@@ -49,10 +51,17 @@ export function dropHandle(
 ): ExecutionSession {
   return Object.assign(session, { status, handle: null, handleEnvironmentId: null });
 }
-export interface ExecutionUsage {
+/** What a runtime reports for one run. */
+export interface RuntimeUsage {
+  /** Input that was not read from the prompt cache. */
   inputTokens: number;
+  /** Input read from the prompt cache; it does not count toward `maxTokens`. */
+  cachedInputTokens?: number;
   outputTokens: number;
+  /** Absent when no cost was reported: `maxCostUsd` cannot count this run. */
   costUsd?: number;
+}
+export interface ExecutionUsage extends RuntimeUsage {
   durationMs: number;
 }
 export interface WorkBudget {
@@ -62,11 +71,24 @@ export interface WorkBudget {
   maxMinutes?: number;
 }
 export function sumUsage(executions: readonly { usage?: ExecutionUsage }[]) {
-  const total = { executions: 0, inputTokens: 0, outputTokens: 0, costUsd: 0, durationMs: 0 };
+  const total = {
+    executions: 0,
+    inputTokens: 0,
+    cachedInputTokens: 0,
+    outputTokens: 0,
+    costUsd: 0,
+    /** Executions that used tokens at a cost nobody reported: `costUsd` is short of them. */
+    unpricedExecutions: 0,
+    durationMs: 0,
+  };
   for (const e of executions) {
     total.executions += 1;
     total.inputTokens += e.usage?.inputTokens ?? 0;
+    total.cachedInputTokens += e.usage?.cachedInputTokens ?? 0;
     total.outputTokens += e.usage?.outputTokens ?? 0;
+    const u = e.usage;
+    if (u && u.costUsd === undefined && u.inputTokens + u.outputTokens > 0)
+      total.unpricedExecutions += 1;
     total.costUsd += e.usage?.costUsd ?? 0;
     total.durationMs += e.usage?.durationMs ?? 0;
   }

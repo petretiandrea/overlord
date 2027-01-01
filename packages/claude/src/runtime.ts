@@ -45,7 +45,7 @@ interface StreamEvent {
   result?: unknown;
   usage?: unknown;
   total_cost_usd?: unknown;
-  message?: { id?: string; content?: Block[] };
+  message?: { id?: string; content?: Block[]; usage?: unknown };
 }
 interface Block {
   type?: string;
@@ -55,6 +55,17 @@ interface Block {
   input?: { command?: unknown; file_path?: unknown };
   tool_use_id?: string;
   is_error?: boolean;
+}
+
+/** Anthropic counts cache reads and writes apart from `input_tokens`; a write is new input. */
+function tokens(usage: unknown) {
+  const u = usage as Record<string, unknown> | undefined;
+  const n = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
+  return {
+    inputTokens: n(u?.input_tokens) + n(u?.cache_creation_input_tokens),
+    cachedInputTokens: n(u?.cache_read_input_tokens),
+    outputTokens: n(u?.output_tokens),
+  };
 }
 
 /** Claude Code CLI protocol only; compute operations are injected via a core-owned command DTO. */
@@ -138,6 +149,18 @@ export class ClaudeCodeRuntime implements AgentRuntime {
         /* Telemetry must not interrupt agent execution. */
       }
     };
+    let usage: AgentRunResult["usage"];
+    // Per model call, for a run cut off before its `result` event: the cost is then unknown.
+    const calls = new Map<string, ReturnType<typeof tokens>>();
+    const spent = () =>
+      usage ??
+      (calls.size
+        ? [...calls.values()].reduce((sum, call) => ({
+            inputTokens: sum.inputTokens + call.inputTokens,
+            cachedInputTokens: sum.cachedInputTokens + call.cachedInputTokens,
+            outputTokens: sum.outputTokens + call.outputTokens,
+          }))
+        : undefined);
     try {
       signal.throwIfAborted();
       notify({ kind: "setup", status: "running" });
@@ -231,7 +254,6 @@ export class ClaudeCodeRuntime implements AgentRuntime {
       let output = "";
       let nativeId = resume ? request.session.handle!.value : null;
       let completed = false;
-      let usage: AgentRunResult["usage"];
       let failed = false;
       let protocolError: string | undefined;
       const seenMessages = new Set<string>();
@@ -255,6 +277,8 @@ export class ClaudeCodeRuntime implements AgentRuntime {
         if (typeof event.session_id === "string" && sessionId.test(event.session_id))
           nativeId = event.session_id;
         const blocks = Array.isArray(event.message?.content) ? event.message.content : [];
+        if (event.type === "assistant" && event.message?.id && event.message.usage)
+          calls.set(event.message.id, tokens(event.message.usage));
         if (event.type === "assistant")
           for (const block of blocks) {
             if (block.type === "text" && typeof block.text === "string" && block.text.trim()) {
@@ -307,14 +331,8 @@ export class ClaudeCodeRuntime implements AgentRuntime {
             }
         if (event.type === "result") {
           completed = true;
-          const u = event.usage as Record<string, unknown> | undefined;
-          const n = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
           usage = {
-            inputTokens:
-              n(u?.input_tokens) +
-              n(u?.cache_read_input_tokens) +
-              n(u?.cache_creation_input_tokens),
-            outputTokens: n(u?.output_tokens),
+            ...tokens(event.usage),
             costUsd: typeof event.total_cost_usd === "number" ? event.total_cost_usd : undefined,
           };
           if (event.is_error || event.subtype !== "success") {
@@ -359,13 +377,15 @@ export class ClaudeCodeRuntime implements AgentRuntime {
         handle: nativeId ? { namespace: request.work.route.agent.runtime, value: nativeId } : null,
       };
     } catch (error) {
-      throw runtimeFailure(error, {
+      const failure = runtimeFailure(error, {
         name: claudeDescriptor.name,
         stage,
         started,
         aborted: signal.aborted,
         redact,
       });
+      failure.usage = spent();
+      throw failure;
     } finally {
       releaseTools?.();
       secrets = [];

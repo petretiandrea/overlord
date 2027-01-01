@@ -22,6 +22,8 @@ export interface ReadinessCheck {
 }
 
 export interface RuntimeCapabilities {
+  /** The runtime reports tokens but no cost, so a cost limit cannot count its runs. */
+  costUnknown?: boolean;
   nativeSessionResume: boolean;
   cancellation: boolean;
   resumeScope?: "environment" | "workspace";

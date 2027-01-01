@@ -19,6 +19,7 @@ import {
   SafeInfrastructureRetry,
   defaultExecutionConfig,
   queuedExecution,
+  sumUsage,
 } from "@overlord/core/domain";
 import { SqliteTaskRepository } from "@overlord/core/adapters/sqlite-tasks";
 import { config, event } from "./fixtures/orchestration.js";
@@ -112,6 +113,7 @@ const failure = (error: unknown, more: Partial<FailedRun> = {}): FailedRun => ({
   cleanupFailed: false,
   timedOut: false,
   aborted: false,
+  startedAt: NOW - 5000,
   timings: {},
   ...more,
 });
@@ -235,4 +237,49 @@ test("a canceled run releases its Task and drops the session handle", async (t) 
     assert.equal(committed().session.handle, null);
     assert.deepEqual(committed().tasks, ["ready"]);
   }
+});
+
+const spent = { inputTokens: 10, cachedInputTokens: 30, outputTokens: 5, costUsd: 0.5 };
+
+test("a failed run keeps what it spent", async (t) => {
+  const { outcomes, committed } = await running(t);
+  outcomes.failed("e1", "me", failure(new Error("x"), { usage: spent }));
+  assert.deepEqual(committed().executions[0].usage, { ...spent, durationMs: 5000 });
+});
+
+test("a canceled run keeps what it spent, whether it failed or finished", async (t) => {
+  for (const end of ["failed", "succeeded"] as const) {
+    const { stores, outcomes, committed } = await running(t);
+    const current = stores.executions.getExecution("e1")!;
+    stores.executions.saveExecution({ ...current, cancelRequested: true });
+    if (end === "failed") outcomes.failed("e1", "me", failure(new Error("x"), { usage: spent }));
+    else outcomes.succeeded("e1", "me", success({ result: { ...success().result, usage: spent } }));
+    const [execution] = committed().executions;
+    assert.equal(execution.status, "canceled");
+    assert.equal(execution.usage?.costUsd, 0.5);
+  }
+});
+
+test("usage by agent follows the agent that ran, and counts runs with no cost", async (t) => {
+  const { stores, outcomes, workId } = await running(t);
+  const current = stores.executions.getExecution("e1")!;
+  current.agent = { id: "reviewer", version: 1, runtime: "r", skills: [], instructionsHash: "h" };
+  stores.executions.saveExecution(current);
+  const unpriced = { inputTokens: 10, cachedInputTokens: 30, outputTokens: 5 };
+  outcomes.failed("e1", "me", failure(new Error("x"), { usage: unpriced }));
+  const rows = stores.executions.usageByAgent();
+  assert.deepEqual(rows, [
+    {
+      agent: "reviewer",
+      executions: 1,
+      inputTokens: 10,
+      cachedInputTokens: 30,
+      outputTokens: 5,
+      costUsd: 0,
+      durationMs: 5000,
+      unpricedExecutions: 1,
+    },
+  ]);
+  const { executions, ...totals } = sumUsage(stores.executions.listExecutions(workId));
+  assert.deepEqual({ agent: "reviewer", executions, ...totals }, rows[0]);
 });

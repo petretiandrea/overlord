@@ -48,6 +48,7 @@ export class CodexRuntime implements AgentRuntime {
       cancellation: true,
       resumeScope: "environment" as const,
       requiresNetwork: true,
+      costUnknown: true,
     };
   }
   start(
@@ -120,6 +121,7 @@ export class CodexRuntime implements AgentRuntime {
         /* Telemetry must not interrupt agent execution. */
       }
     };
+    let usage: AgentRunResult["usage"];
     try {
       signal.throwIfAborted();
       notify({ kind: "setup", status: "running" });
@@ -244,7 +246,6 @@ export class CodexRuntime implements AgentRuntime {
       let nativeId = resume ? request.session.handle!.value : null;
       let failed = false;
       let completed = false;
-      let usage: AgentRunResult["usage"];
       let protocolError: string | undefined;
       // Lines that are not protocol events (CLI diagnostics): the only free text that may signal a
       // login failure. Agent and tool output travels inside JSON events and never counts.
@@ -281,11 +282,15 @@ export class CodexRuntime implements AgentRuntime {
         if (event.type === "turn.completed") {
           completed = true;
           const u = event.usage as Record<string, unknown> | undefined;
-          if (u && typeof u.input_tokens === "number")
+          if (u && typeof u.input_tokens === "number") {
+            // Codex counts the cached tokens inside `input_tokens`.
+            const cached = typeof u.cached_input_tokens === "number" ? u.cached_input_tokens : 0;
             usage = {
-              inputTokens: u.input_tokens,
+              inputTokens: Math.max(0, u.input_tokens - cached),
+              cachedInputTokens: cached,
               outputTokens: typeof u.output_tokens === "number" ? u.output_tokens : 0,
             };
+          }
           pendingMessage = undefined;
           if (typeof event.summary === "string") output = event.summary;
         }
@@ -392,13 +397,15 @@ export class CodexRuntime implements AgentRuntime {
         handle: nativeId ? { namespace: request.work.route.agent.runtime, value: nativeId } : null,
       };
     } catch (error) {
-      throw runtimeFailure(error, {
+      const failure = runtimeFailure(error, {
         name: codexDescriptor.name,
         stage,
         started,
         aborted: signal.aborted,
         redact,
       });
+      failure.usage = usage;
+      throw failure;
     } finally {
       if (installedLogin && loaded?.writeBack) {
         // The refreshed token must come back before the login lease is released (ADR 0009).
