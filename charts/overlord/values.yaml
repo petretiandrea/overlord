@@ -139,7 +139,7 @@ controller:
     image:
       repository: ghcr.io/petretiandrea/overlord
       # Pinned to the release by deploy/bump-version.mjs; empty falls back to the chart appVersion.
-      tag: "1.65.0"
+      tag: "1.65.1"
       pullPolicy: IfNotPresent
     automountServiceAccountToken: true
     enableServiceLinks: false
