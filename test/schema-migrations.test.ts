@@ -106,8 +106,12 @@ test("an unversioned Linear state database is upgraded without losing data", asy
   store.close();
 
   assert.deepEqual(inspect(path), {
-    version: 3,
-    objects: [...before.objects, "linear_webhook_inbox_pending"].sort(),
+    version: 4,
+    objects: [
+      ...before.objects,
+      "linear_webhook_inbox_body",
+      "linear_webhook_inbox_pending",
+    ].sort(),
   });
 });
 

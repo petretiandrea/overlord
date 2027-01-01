@@ -1,4 +1,4 @@
-import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import type { ProviderPlans, PullRequestStores, SignalIntake } from "@overlord/provider";
 import express from "express";
 import {
@@ -274,11 +274,13 @@ export function githubWebhookHttp(handlers: WebhookHandler[], secret: () => stri
         res.status(400).json({ error: "Invalid JSON" });
         return;
       }
+      // The signature covers the body only: X-GitHub-Delivery can be changed on a replay.
+      const delivery = "sha256:" + createHash("sha256").update(raw).digest("hex");
       let result: FollowResult = { status: "ignored", reason: "not relevant" };
       for (const handler of handlers) {
         result = await handler.handle(
           String(req.headers["x-github-event"] ?? ""),
-          String(req.headers["x-github-delivery"] ?? ""),
+          delivery,
           payload,
         );
         if (result.status === "followed") break;

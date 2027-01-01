@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import Database from "better-sqlite3";
 import { migrate, type Migration } from "@overlord/core/adapters/sqlite-migrations";
 
@@ -18,6 +19,12 @@ const STATE_MIGRATIONS: readonly Migration[] = [
   // Version 3: claims made from here on send session activities with an id of ours, so they can be looked up.
   (db) =>
     db.exec("ALTER TABLE linear_execution_replies ADD COLUMN client_id INTEGER NOT NULL DEFAULT 0"),
+  // Version 4: Linear-Delivery is not signed, so a webhook is also known by the hash of its body.
+  (db) =>
+    db.exec(`
+ ALTER TABLE linear_webhook_inbox ADD COLUMN body_hash TEXT;
+ CREATE UNIQUE INDEX linear_webhook_inbox_body ON linear_webhook_inbox(body_hash);
+ `),
 ];
 export class LinearStore {
   private readonly db: Database.Database;
@@ -67,12 +74,18 @@ export class LinearStore {
     return rows.map((row) => row.organization_id);
   }
 
+  /** False when this delivery id or this body was already received. */
   receiveWebhook(deliveryId: string, payload: string): boolean {
     const info = this.db
       .prepare(
-        "INSERT OR IGNORE INTO linear_webhook_inbox (delivery_id,payload,created_at) VALUES (?,?,?)",
+        "INSERT OR IGNORE INTO linear_webhook_inbox (delivery_id,payload,created_at,body_hash) VALUES (?,?,?,?)",
       )
-      .run(deliveryId, payload, new Date().toISOString());
+      .run(
+        deliveryId,
+        payload,
+        new Date().toISOString(),
+        createHash("sha256").update(payload).digest("hex"),
+      );
     return info.changes === 1;
   }
 

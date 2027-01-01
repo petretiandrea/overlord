@@ -68,21 +68,21 @@ test("PR review and failed CI reopen the work through the webhook; bots and unre
     assert.equal((await send("ping", "d0", {}, "wrong")).status, 401);
     assert.equal(verifySignature(Buffer.from("x"), "sha256=00", secret), false);
 
-    const review = await (
-      await send("pull_request_review", "d1", {
-        action: "submitted",
-        repository,
-        sender: human,
-        pull_request: { number: 7, html_url: "https://github.com/acme/backend/pull/7" },
-        review: {
-          state: "changes_requested",
-          body: "Rename foo",
-          author_association: "MEMBER",
-        },
-      })
-    ).json();
+    const submitted = {
+      action: "submitted",
+      repository,
+      sender: human,
+      pull_request: { number: 7, html_url: "https://github.com/acme/backend/pull/7" },
+      review: { state: "changes_requested", body: "Rename foo", author_association: "MEMBER" },
+    };
+    const review = await (await send("pull_request_review", "d1", submitted)).json();
     assert.equal(review.status, "followed");
     assert.match(plans.getPlan(work.id).tasks.at(-1)!.notes, /Rename foo/);
+
+    // The delivery id is not signed: a replay with a new one changes nothing.
+    const planned = plans.getPlan(work.id);
+    await send("pull_request_review", "d1-replayed", submitted);
+    assert.deepEqual(plans.getPlan(work.id), planned);
 
     // Bot comments and unrelated PRs never wake the agent.
     for (const [event, payload] of [

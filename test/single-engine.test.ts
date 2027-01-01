@@ -459,6 +459,8 @@ test("Linear inbox commits before bridge processing and never calls previous wor
   try {
     assert.equal(adapter.receiveWebhook("delivery", "{}"), true);
     assert.equal(adapter.receiveWebhook("delivery", "{}"), false);
+    // The delivery id is not signed: a replay with a new one is still the same webhook.
+    assert.equal(adapter.receiveWebhook("replayed", "{}"), false);
     const deadline = Date.now() + 5000;
     while ((called !== 1 || f.linearStore.hasPendingWebhooks()) && Date.now() < deadline)
       await delay(20);

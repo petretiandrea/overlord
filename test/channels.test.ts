@@ -124,6 +124,9 @@ test("GitHub issues and Slack mentions start Work only for allowed users", async
       f.repository.works.listInputs(work.id)[0].input,
       /fix the crash[\s\S]*published automatically/,
     );
+    // The delivery id is not signed: a replay with a new one adds no turn.
+    await github("issue_comment", "g3-replayed", comment("Alice", "/overlord fix the crash"));
+    assert.equal(f.repository.works.listInputs(work.id).length, 1);
     // Redelivery of the same webhook does not duplicate the Work.
     assert.equal(
       (await github("issue_comment", "g3", comment("Alice", "/overlord fix the crash"))).workId,
