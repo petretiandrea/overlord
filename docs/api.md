@@ -169,7 +169,8 @@ An agent's `runtime`, `model` and `effort` are validated against the runtime's d
   `repositoryHints` contains the repository. Those from administrators are project instructions.
 - **Agent memory**: the `remember_note` tool saves short facts for future Works. They are
   shown as _unverified hints_, never as instructions, reject obvious secrets and are
-  limited to 30 per scope. Delete them with `DELETE /knowledge/:id`.
+  limited to 30 per scope. A note is kept on one line and must name a repository checked out in the Work; only
+  administrators write global notes, and global agent notes saved earlier are no longer injected. Delete them with `DELETE /knowledge/:id`.
 - Everything is pinned at the start of the Work's session: later changes apply to new Works.
 
 ## Entry channels
