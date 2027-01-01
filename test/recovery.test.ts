@@ -1,4 +1,5 @@
 import { memoryStores } from "./fixtures/memory.js";
+import { forceStatus } from "./fixtures/work-status.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { mkdtemp, mkdir, writeFile, readFile, rm } from "node:fs/promises";
@@ -42,7 +43,7 @@ async function checkoutFixture() {
     async (_id, command, operationSignal) => {
       const payload = JSON.parse(command.input!);
       payload.root = workspace.location;
-      return run(command.executable, command.args, {
+      return run(command.executable, [...command.args], {
         input: JSON.stringify(payload),
         signal: operationSignal,
       });
@@ -156,7 +157,7 @@ test("diagnoseRecovery reports only safe, existing recovery actions", async () =
     const stored = f.repository.works.getWork(work.id)!;
     const base = { work: stored, executions: [], outbox: [], workspace: null };
     assert.deepEqual(diagnoseRecovery(base), []);
-    stored.status = "needs_attention";
+    forceStatus(stored, "needs_attention");
     const outbox = [
       {
         action: { id: "a1", kind: "pull_request.ensure" },
@@ -224,7 +225,7 @@ test("reconciler settles uncertain deliveries from real provider state and never
       ["throws", "needs_attention"],
     ] as const)
       f.repository.outbox.saveOutbox(record(id, status));
-    work.status = "needs_attention";
+    forceStatus(work, "needs_attention");
     f.repository.works.saveWorkState(work);
     const verdicts: Record<string, () => Promise<never> | object> = {
       delivered: () => ({

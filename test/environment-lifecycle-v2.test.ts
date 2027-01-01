@@ -318,7 +318,13 @@ test("lease fencing prevents stale provider completion from overwriting new owne
 
 test("unsupported capabilities fail before materializing workspace", async () => {
   const { service, work, backend, workspaces } = fixture();
-  backend.capabilities = () => ({ exec: true, persistentVolume: false, cancellation: true });
+  backend.capabilities = () => ({
+    exec: true,
+    blueprint: "unsupported" as const,
+    persistentVolume: false,
+    cancellation: true,
+    concurrentExec: false,
+  });
   await assert.rejects(service.allocate(work.id, "exec-1", signal()), /persistent_volume/);
   assert.equal(workspaces.materializations, 0);
   await service.close();

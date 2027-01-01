@@ -45,7 +45,7 @@ test("multiple checkouts preserve files; only GitHub App author AND committer ca
       async (_id, command, operationSignal) => {
         const payload = JSON.parse(command.input!);
         payload.root = workspace.location;
-        return run(command.executable, command.args, {
+        return run(command.executable, [...command.args], {
           input: JSON.stringify(payload),
           signal: operationSignal,
         });
@@ -171,7 +171,7 @@ test("checkout requires App identity and rejects unsafe repository/path without 
   await assert.rejects(missing.checkout("exec", checkout, signal), /identity unavailable/);
   const adapter = new GitCheckouts(
     async (_id, command) =>
-      run(command.executable, command.args, {
+      run(command.executable, [...command.args], {
         signal,
         input: JSON.stringify({ ...JSON.parse(command.input!), root }),
       }),
@@ -220,7 +220,7 @@ test("Task worktrees share the Work checkout; integration merges, reports confli
       async (_id, command, operationSignal) => {
         const payload = JSON.parse(command.input!);
         payload.root = location;
-        return run(command.executable, command.args, {
+        return run(command.executable, [...command.args], {
           input: JSON.stringify(payload),
           signal: operationSignal,
         });

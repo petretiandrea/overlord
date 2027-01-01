@@ -116,7 +116,7 @@ test("a plan with a failed Task publishes only once the retried Task is done", a
 test("an input that arrives while the last Task runs does not take the place of the publishing turn", async (t) => {
   const f = await planned(t, [{ op: "add_task", id: "a", title: "Build the API" }]);
   const run = f.runtime.run;
-  f.runtime.run = async (request) => {
+  f.runtime.run = async (request, signal) => {
     // The owner writes while the Task works: the turn for it starts before the plan has finished.
     if (request.context === "TASK a") {
       new IngestEvent(f.stores, config(), randomUUID).execute(
@@ -131,7 +131,7 @@ test("an input that arrives while the last Task runs does not take the place of 
       // The Task ends only once that turn has its prompt.
       while (f.turns().length < 2) await new Promise((resolve) => setTimeout(resolve, 5));
     }
-    return run(request);
+    return run!(request, signal);
   };
   await f.settle();
   assert.equal(f.turns().length, 3);
@@ -143,8 +143,8 @@ test("an input that arrives while the last Task runs does not take the place of 
 test("a signal Task pushes its own branch, so no turn is asked to publish after it", async (t) => {
   const f = await planned(t, [{ op: "add_task", id: "a", title: "Answer the review" }]);
   const run = f.runtime.run;
-  f.runtime.run = async (request) => {
-    const result = await run(request);
+  f.runtime.run = async (request, signal) => {
+    const result = await run!(request, signal);
     if (f.prompts.length === 1) {
       const plan = f.plans.getPlan(f.workId);
       const signal = {

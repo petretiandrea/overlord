@@ -6,6 +6,7 @@ import {
   type KubeApi,
   type SecretManifest,
 } from "@overlord/kubernetes";
+import type { EnvironmentImages } from "@overlord/core/application";
 
 const blueprint = (base: string): EnvironmentBlueprint => ({
   base,
@@ -169,7 +170,10 @@ test("prepare builds nothing: it passes for an existing image and explains a mis
   const exists = registry(
     (entry) => new Response(null, { status: entry.url.includes("/ok/") ? 200 : 404 }),
   );
-  const images = new KubernetesEnvironmentImages({ api: secretsApi({}), fetch: exists.request });
+  const images: EnvironmentImages = new KubernetesEnvironmentImages({
+    api: secretsApi({}),
+    fetch: exists.request,
+  });
   await images.prepare(blueprint("ghcr.io/ok/agent:1"), signal(), { refresh: true });
   assert.ok(
     exists.seen.every((entry) => entry.method === "HEAD"),

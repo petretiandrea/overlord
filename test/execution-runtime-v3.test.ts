@@ -8,8 +8,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { run } from "@overlord/core";
 import { CodexRuntime } from "@overlord/codex";
-import type { RuntimeCommand } from "@overlord/codex";
 import type {
+  RuntimeCommand,
   AgentRuntime as RuntimePort,
   AgentRunRequest as RunRequest,
 } from "@overlord/core/application";
@@ -71,7 +71,7 @@ test("native GitHub runtime installs working helper files and scoped credential 
   const runtime = new CodexRuntime(
     async (_request, command, signal) => {
       if (command.executable === "node")
-        return run(process.execPath, command.args, {
+        return run(process.execPath, [...command.args], {
           input: JSON.stringify({ ...JSON.parse(command.input!), home: directory }),
           signal,
         });
@@ -407,7 +407,7 @@ function loginRuntime(
   return new CodexRuntime(
     async (_request, command, signal) => {
       if (command.executable === "sh")
-        return run("sh", command.args, {
+        return run("sh", [...command.args], {
           input: command.input,
           env: { ...process.env, ...command.environment, CODEX_HOME: directory },
           signal,

@@ -6,6 +6,7 @@ import { GitHubIssueIntake, githubWebhookHttp } from "@overlord/github";
 import { slackHttp, verifySlackSignature } from "@overlord/slack";
 import { createOverlordServer } from "../src/http/server.js";
 import { fixture } from "./fixtures/engine.js";
+import { forceStatus } from "./fixtures/work-status.js";
 
 const channel = {
   allowedUsers: ["alice", "U123"],
@@ -143,7 +144,7 @@ test("GitHub issues and Slack mentions start Work only for allowed users", async
     assert.equal(labeled.workId, work.id);
     // A second comment on the same issue continues the Work, even after it was completed.
     const stored = f.repository.works.getWork(work.id)!;
-    stored.status = "completed";
+    forceStatus(stored, "completed");
     stored.closedAt = new Date(Date.now() - 1000).toISOString();
     f.repository.works.saveWorkState(stored);
     const again = await github("issue_comment", "g5", comment("alice", "/overlord add a test"));

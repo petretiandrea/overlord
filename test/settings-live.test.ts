@@ -190,7 +190,15 @@ test("revoking network access refuses the next allocation of an egress environme
     capabilities: ["exec"],
     configuration: {},
     network: "egress" as const,
-    blueprint: { base: "node:22", initialize: [] },
+    blueprint: {
+      base: "node:22",
+      initialize: [],
+      setup: [],
+      verify: [],
+      timeoutMs: 60000,
+      env: {},
+      cache: false,
+    },
   };
   assert.match(backend.configurationKey(definition), /"network":"bridge"/);
   allowed = false;

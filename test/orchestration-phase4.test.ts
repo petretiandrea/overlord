@@ -1,4 +1,5 @@
 import { onDatabase, openStores } from "./fixtures/sqlite.js";
+import { forceStatus } from "./fixtures/work-status.js";
 import { memoryStores } from "./fixtures/memory.js";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -71,7 +72,7 @@ test("persistent reuses same Work, retains completed compute within TTL and fenc
     const second = await service.allocate(work.id, "two", signal());
     assert.equal(second.environment.id, first.environment.id);
     await service.release("two", signal());
-    work.status = "completed";
+    forceStatus(work, "completed");
     work.closedAt = new Date().toISOString();
     repository.works.set(work.id, work);
     await service.finalizeWork(work.id, signal());
@@ -119,7 +120,7 @@ test("persistent principal and tenant isolate ownership; cancellation destroys c
     repository.works.set(other.id, other);
     const second = await service.allocate(other.id, "two", signal());
     await service.release("two", signal());
-    other.status = "canceled";
+    forceStatus(other, "canceled");
     repository.works.set(other.id, other);
     await service.finalizeWork(other.id, signal());
     assert.equal(repository.getEnvironment(second.environment.id)?.instance.state, "terminated");
@@ -198,7 +199,7 @@ test("retention requires terminal closure time and no live compute; the Profile 
   };
   const policy = new ArchiveClosedWorkspaces(100);
   assert.equal(policy.decide(work, workspace, false, 1000).archive, false);
-  work.status = "completed";
+  forceStatus(work, "completed");
   work.closedAt = new Date(0).toISOString();
   assert.equal(policy.decide(work, workspace, true, 1000).archive, false);
   assert.equal(policy.decide(work, workspace, false, 1000).archive, true);

@@ -121,6 +121,7 @@ for (const scenario of scenarios) {
 
     const verified = await publisher.verify!(scenario.action, signal());
     assert.equal(verified.state, "delivered");
+    assert.ok(first);
     assert.equal(verified.receipt?.externalId, first.externalId);
   });
 

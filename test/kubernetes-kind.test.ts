@@ -166,6 +166,7 @@ test(
         workspaceClaim: (f as { claim: string }).claim,
         env: {},
         cache: false,
+        network: "isolated",
       });
       // privileged with allowPrivilegeEscalation=false is rejected by API validation (422) before Pod Security
       (pod.spec.containers[0].securityContext as Record<string, unknown>).allowPrivilegeEscalation =

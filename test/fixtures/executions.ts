@@ -87,6 +87,9 @@ export class MemoryExecutionRepository
   listOutboxByStatus(status: OutboxRecord["status"]) {
     return this.listOutbox().filter((record) => record.status === status);
   }
+  countOutboxByStatus(status: OutboxRecord["status"]) {
+    return this.listOutboxByStatus(status).length;
+  }
   pageOutbox(page: PageRequest) {
     return memoryPage(this.listOutbox(), page);
   }

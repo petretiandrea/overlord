@@ -20,12 +20,13 @@ import { fixture } from "./fixtures/engine.js";
 
 const published: string[] = [];
 const publisher: ExternalActionPublisher = {
+  deliveryGuarantee: "idempotent",
   supports: () => true,
   async publish(action) {
     published.push(action.integrationId);
-    return { actionId: action.id };
+    return { externalId: action.id };
   },
-} as ExternalActionPublisher;
+};
 
 /** A tracker the engine has never heard of: everything it offers is declared here. */
 const tracker: Provider = {

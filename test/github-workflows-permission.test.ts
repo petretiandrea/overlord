@@ -7,7 +7,7 @@ import { config } from "./fixtures/orchestration.js";
 const withGithub = (github: unknown) =>
   orchestrationConfigSchema.parse({
     ...config(),
-    execution: { ...config().execution, github },
+    execution: { github },
   });
 
 test("a repository can be granted the workflows permission, and the default stays without it", () => {

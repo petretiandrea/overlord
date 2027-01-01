@@ -159,6 +159,9 @@ export class MemoryIngestionRepository {
   insertWork(work: Work): void {
     this.works.push(structuredClone(work));
   }
+  saveWorkState(work: Work): void {
+    this.works = this.works.map((item) => (item.id === work.id ? structuredClone(work) : item));
+  }
   insertSession(session: Session): void {
     this.sessions.push(structuredClone(session));
   }
