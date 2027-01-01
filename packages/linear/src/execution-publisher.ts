@@ -1,10 +1,25 @@
 import { createHash } from "node:crypto";
-import type { ExternalActionPublisher } from "@overlord/core/application";
+import { LinearError, LinearErrorType } from "@linear/sdk";
+import type { DeliveryVerification, ExternalActionPublisher } from "@overlord/core/application";
 import { ExecutionFailure, type ExternalAction } from "@overlord/core/domain";
 import type { LinearClient } from "./client.js";
 import type { LinearStore } from "./store.js";
 
-/** OAuth-backed reply adapter. Uncertain AgentSession writes require review, never blind replay. */
+/** Linear answered and refused: nothing was written. Anything else may have been. */
+const REJECTIONS: readonly (LinearErrorType | undefined)[] = [
+  LinearErrorType.Ratelimited,
+  LinearErrorType.InvalidInput,
+  LinearErrorType.AuthenticationError,
+  LinearErrorType.Forbidden,
+  LinearErrorType.FeatureNotAccessible,
+  LinearErrorType.UsageLimitExceeded,
+];
+/** An ExecutionFailure is this adapter refusing the action before calling Linear. */
+const rejected = (error: unknown) =>
+  error instanceof ExecutionFailure ||
+  (error instanceof LinearError && REJECTIONS.includes(error.type));
+
+/** OAuth-backed reply adapter. Uncertain writes are looked up on Linear, never blindly replayed. */
 export class LinearExecutionPublisher implements ExternalActionPublisher {
   readonly deliveryGuarantee = "guarded" as const;
   constructor(
@@ -20,6 +35,8 @@ export class LinearExecutionPublisher implements ExternalActionPublisher {
         | "attachIssueUrl"
         | "addSessionExternalUrl"
         | "setSessionPlan"
+        | "findIssueComment"
+        | "hasAgentActivity"
       >
     >,
   ) {}
@@ -47,11 +64,7 @@ export class LinearExecutionPublisher implements ExternalActionPublisher {
       (action.target.type === "project-comment" && !/^[^:]+:[^:]+$/.test(action.target.id))
     )
       throw new ExecutionFailure("policy_denied", "Invalid Linear resource identity");
-    const fingerprint = createHash("sha256")
-      .update(
-        JSON.stringify({ kind: action.kind, target: action.target, attributes: action.attributes }),
-      )
-      .digest("hex");
+    const fingerprint = fingerprintOf(action);
     if (action.kind !== "resource.comment" && action.target.type !== "issue")
       throw new ExecutionFailure("policy_denied", "Linear tool requires issue context");
     const client = await this.client();
@@ -63,11 +76,63 @@ export class LinearExecutionPublisher implements ExternalActionPublisher {
     }
     const state = this.store.claimExecutionReply(action.id, fingerprint);
     if (state === "delivered") return { externalId: action.id };
-    if (state === "uncertain")
-      throw new ExecutionFailure(
-        "policy_denied",
-        "Linear reply outcome uncertain; inspect provider before retry",
-      );
+    if (state === "uncertain") {
+      const found = await this.lookUp(action, client);
+      if (found === "unknown")
+        throw new ExecutionFailure(
+          "policy_denied",
+          "Linear reply outcome uncertain; inspect provider before retry",
+        );
+      if (found === "delivered") {
+        this.store.completeExecutionReply(action.id);
+        return { externalId: action.id };
+      }
+      signal.throwIfAborted();
+    }
+    try {
+      await this.send(action, client);
+    } catch (error) {
+      if (rejected(error)) this.store.releaseExecutionReply(action.id);
+      throw error;
+    }
+    this.store.completeExecutionReply(action.id);
+    return { externalId: action.id };
+  }
+
+  /** `absent` means a resend cannot duplicate: no claim, or Linear does not have our id. */
+  async verify(action: ExternalAction, signal: AbortSignal): Promise<DeliveryVerification> {
+    signal.throwIfAborted();
+    // A status keeps no claim, so there is nothing to tell it by.
+    if (!this.supports(action.kind) || action.kind === "session.status")
+      return { state: "unknown" };
+    const claim = this.store.executionReply(action.id);
+    if (!claim) return { state: "absent" };
+    if (claim.fingerprint !== fingerprintOf(action)) return { state: "unknown" };
+    const state = claim.delivered ? "delivered" : await this.lookUp(action, await this.client());
+    return state === "delivered" ? { state, receipt: { externalId: action.id } } : { state };
+  }
+
+  /** Comments and activities are created with our id; other writes leave nothing to search for. */
+  private async lookUp(
+    action: ExternalAction,
+    client: Awaited<ReturnType<LinearExecutionPublisher["client"]>>,
+  ): Promise<DeliveryVerification["state"]> {
+    if (action.kind !== "resource.comment" && action.kind !== "session.ask") return "unknown";
+    const id = action.kind === "session.ask" ? uuidOf(action.id) : action.id;
+    if (await client.findIssueComment(id)) return "delivered";
+    if (action.target.type === "project-comment") return "absent";
+    if (await client.hasAgentActivity(id)) return "delivered";
+    // An activity sent before client ids has an id of Linear's own: not finding ours proves nothing.
+    const mayBeActivity =
+      action.attributes.delivery !== "comment" &&
+      this.store.latestExecutionSession(this.organizationId, action.target.id);
+    return mayBeActivity && !this.store.executionReply(action.id)?.clientId ? "unknown" : "absent";
+  }
+
+  private async send(
+    action: ExternalAction,
+    client: Awaited<ReturnType<LinearExecutionPublisher["client"]>>,
+  ) {
     if (action.kind.startsWith("session.")) {
       await this.publishSession(action, client);
     } else if (action.kind === "resource.link") {
@@ -103,12 +168,11 @@ export class LinearExecutionPublisher implements ExternalActionPublisher {
               ? "thought"
               : "response",
           action.attributes.body,
+          { id: action.id },
         );
       else
         await client.createIssueCommentWithId(action.id, action.target.id, action.attributes.body);
     } else throw new ExecutionFailure("unsupported_capability", "Linear resource unsupported");
-    this.store.completeExecutionReply(action.id);
-    return { externalId: action.id };
   }
 
   /**
@@ -127,6 +191,7 @@ export class LinearExecutionPublisher implements ExternalActionPublisher {
     } else if (action.kind === "session.ask") {
       if (sessionId)
         await client.createActivity(sessionId, "elicitation", body, {
+          id: uuidOf(action.id),
           select: parseList(options, "options"),
         });
       else await client.createIssueCommentWithId(uuidOf(action.id), action.target.id, body);
@@ -139,7 +204,15 @@ export class LinearExecutionPublisher implements ExternalActionPublisher {
   }
 }
 
-/** A comment id has to be a UUID; a platform message keyed by text gets the same one every time. */
+function fingerprintOf(action: ExternalAction): string {
+  return createHash("sha256")
+    .update(
+      JSON.stringify({ kind: action.kind, target: action.target, attributes: action.attributes }),
+    )
+    .digest("hex");
+}
+
+/** A comment or activity id has to be a UUID; a platform message keyed by text gets the same one every time. */
 function uuidOf(key: string): string {
   const hex = createHash("sha256").update(key).digest("hex");
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;

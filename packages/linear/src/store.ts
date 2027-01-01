@@ -15,6 +15,9 @@ const STATE_MIGRATIONS: readonly Migration[] = [
     db.exec(
       "CREATE INDEX linear_webhook_inbox_pending ON linear_webhook_inbox(created_at) WHERE status='pending'",
     ),
+  // Version 3: claims made from here on send session activities with an id of ours, so they can be looked up.
+  (db) =>
+    db.exec("ALTER TABLE linear_execution_replies ADD COLUMN client_id INTEGER NOT NULL DEFAULT 0"),
 ];
 export class LinearStore {
   private readonly db: Database.Database;
@@ -132,13 +135,31 @@ export class LinearStore {
   }
   claimExecutionReply(id: string, fingerprint: string): "new" | "delivered" | "uncertain" {
     const result = this.db
-      .prepare("INSERT OR IGNORE INTO linear_execution_replies(id,fingerprint) VALUES (?,?)")
+      .prepare(
+        "INSERT OR IGNORE INTO linear_execution_replies(id,fingerprint,client_id) VALUES (?,?,1)",
+      )
       .run(id, fingerprint);
-    const row = this.db
-      .prepare("SELECT fingerprint,delivered FROM linear_execution_replies WHERE id=?")
-      .get(id) as { fingerprint: string; delivered: number };
+    const row = this.executionReply(id)!;
     if (row.fingerprint !== fingerprint) throw new Error("Linear reply identity conflict");
     return result.changes ? "new" : row.delivered ? "delivered" : "uncertain";
+  }
+  executionReply(
+    id: string,
+  ): { fingerprint: string; delivered: boolean; clientId: boolean } | null {
+    const row = this.db
+      .prepare("SELECT fingerprint,delivered,client_id FROM linear_execution_replies WHERE id=?")
+      .get(id) as { fingerprint: string; delivered: number; client_id: number } | undefined;
+    return row
+      ? {
+          fingerprint: row.fingerprint,
+          delivered: !!row.delivered,
+          clientId: !!row.client_id,
+        }
+      : null;
+  }
+  /** Forgets the claim of a reply that certainly was not written, so it can be sent again. */
+  releaseExecutionReply(id: string) {
+    this.db.prepare("DELETE FROM linear_execution_replies WHERE id=? AND delivered=0").run(id);
   }
   completeExecutionReply(id: string) {
     this.db.prepare("UPDATE linear_execution_replies SET delivered=1 WHERE id=?").run(id);

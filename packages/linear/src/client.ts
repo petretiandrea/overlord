@@ -106,6 +106,8 @@ export function parseProjectCommentMention(payload: unknown): LinearProjectComme
 
 export type LinearActivityType = "thought" | "action" | "elicitation" | "response" | "error";
 export interface LinearActivityOptions {
+  /** A UUID to create the activity with, so it can be looked up and is never created twice. */
+  id?: string;
   /** The tool an `action` names (for example "npm test"). */
   action?: string;
   /** Shown until the next activity replaces it; only `thought` and `action` can be. */
@@ -166,6 +168,7 @@ export class LinearClient {
     options: LinearActivityOptions = {},
   ): Promise<void> {
     const result = await this.sdk().createAgentActivity({
+      ...(options.id && { id: options.id }),
       agentSessionId: sessionId,
       content:
         type === "action"
@@ -268,6 +271,11 @@ export class LinearClient {
           }
         : null,
     };
+  }
+
+  async hasAgentActivity(id: string): Promise<boolean> {
+    const activities = await this.sdk().agentActivities({ filter: { id: { eq: id } }, first: 1 });
+    return activities.nodes.length > 0;
   }
 
   async findIssueComment(id: string): Promise<{ issueId: string; body: string } | null> {
