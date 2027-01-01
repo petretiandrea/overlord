@@ -10,6 +10,7 @@ interface CatalogSkill {
   description: string;
   files: string[];
   ignored: string[];
+  missing: string[];
 }
 interface Catalog {
   repo: string;
@@ -20,7 +21,7 @@ interface Catalog {
   skipped: { path: string; reason: string }[];
 }
 interface InstallResult {
-  created: { id: string; version: number; path: string }[];
+  created: { id: string; version: number; path: string; missing?: string[] }[];
   failed: { path: string; reason: string }[];
 }
 
@@ -242,6 +243,12 @@ export function SkillImportPanel({
                               `Not imported: ${skill.ignored.length} other ${skill.ignored.length === 1 ? "file" : "files"} (scripts, manifests).`}
                           </small>
                         )}
+                        {skill.missing.length > 0 && (
+                          <small className="helper">
+                            <strong>Incomplete:</strong> it refers to files that are not imported (
+                            {skill.missing.join(", ")}).
+                          </small>
+                        )}
                       </span>
                     </label>
                   );
@@ -280,6 +287,16 @@ export function SkillImportPanel({
                   Added as drafts:{" "}
                   {result.created.map((item) => `${item.id} v${item.version}`).join(", ")}. Read
                   them in the list above, then activate.
+                </Notice>
+              )}
+              {result.created.some((item) => item.missing) && (
+                <Notice tone="error">
+                  Incomplete, these refer to files that were not imported:{" "}
+                  {result.created
+                    .filter((item) => item.missing)
+                    .map((item) => `${item.id} (${item.missing!.join(", ")})`)
+                    .join("; ")}
+                  . Read them before activating.
                 </Notice>
               )}
               {result.failed.length > 0 && (

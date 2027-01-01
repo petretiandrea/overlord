@@ -86,6 +86,7 @@ export class RegistryError extends Error {
       | "unknown_reference"
       | "reference_not_active"
       | "secret_value"
+      | "unsupported_tool"
       | "in_use",
     message: string,
   ) {
@@ -362,11 +363,19 @@ export function resolveAgent(
       throw new RegistryError("reference_not_active", `${what} ${reference.id} is still a draft`);
     return found;
   };
-  return {
+  const resolved = {
     agent,
     skills: agent.skills.map((reference) => pick(skills, reference, "skill")),
     tools: agent.tools.map((reference) => pick(tools, reference, "tool")),
   };
+  // No runtime is given a registry MCP server, so an agent that counts on one would run without it.
+  const mcp = resolved.tools.find((tool) => tool.toolKind === "mcp");
+  if (mcp)
+    throw new RegistryError(
+      "unsupported_tool",
+      `Registry MCP tools are not delivered to agents yet: remove tool ${mcp.id} from agent ${agent.id}`,
+    );
+  return resolved;
 }
 
 export interface AgentQuery {

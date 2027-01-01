@@ -149,6 +149,8 @@ export interface CatalogSkill {
   files: string[];
   /** Files that are not text references (scripts, agent manifests); they are not imported. */
   ignored: string[];
+  /** Files among `ignored` that SKILL.md refers to: the skill arrives incomplete without them. */
+  missing: string[];
 }
 
 export interface CatalogPlugin {
@@ -285,10 +287,23 @@ function companions(paths: readonly string[], dir: string) {
     path.split("/").length <= MAX_COMPANION_DEPTH &&
     !path.split("/").some((part) => !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(part)) &&
     !/^agents\//.test(path);
-  return {
-    files: below.filter(isFile).slice(0, MAX_COMPANIONS),
-    ignored: below.filter((path) => !isFile(path)),
-  };
+  const files = below.filter(isFile).slice(0, MAX_COMPANIONS);
+  return { files, ignored: below.filter((path) => !files.includes(path)) };
+}
+
+const literal = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** The files of `ignored` that a text names, by their path or as the folder they are in. */
+function referenced(text: string, ignored: readonly string[]): string[] {
+  const names = (pattern: string) => new RegExp(`(?<![A-Za-z0-9_-])${pattern}`).test(text);
+  return ignored.filter((path) => {
+    const folder = path.slice(0, path.lastIndexOf("/") + 1);
+    // "scripts/" alone refers to every file of the folder; "scripts/other.sh" only to that one.
+    return (
+      names(literal(path) + "(?![A-Za-z0-9_-])") ||
+      (folder !== "" && names(literal(folder) + "(?![A-Za-z0-9_-])"))
+    );
+  });
 }
 
 async function inBatches<T, R>(items: readonly T[], size: number, run: (item: T) => Promise<R>) {
@@ -310,9 +325,12 @@ export async function catalogOf(github: GithubFiles, source: Source): Promise<Ca
       6,
       async (dir): Promise<CatalogSkill | undefined> => {
         try {
-          const { data } = frontmatter(
-            await github.file(source.repo, tree.commit, (dir ? dir + "/" : "") + "SKILL.md"),
+          const text = await github.file(
+            source.repo,
+            tree.commit,
+            (dir ? dir + "/" : "") + "SKILL.md",
           );
+          const { data } = frontmatter(text);
           const name =
             typeof data.name === "string" && data.name.trim()
               ? data.name.trim()
@@ -320,7 +338,8 @@ export async function catalogOf(github: GithubFiles, source: Source): Promise<Ca
           const description = typeof data.description === "string" ? data.description.trim() : "";
           if (!description) throw new Error("SKILL.md has no description");
           const found = companions(tree.paths, dir);
-          return { path: dir, id: slug(name), name, description, ...found };
+          const missing = referenced(text, found.ignored);
+          return { path: dir, id: slug(name), name, description, ...found, missing };
         } catch (error) {
           skipped.push({
             path: dir,
@@ -355,7 +374,8 @@ export interface InstallRequest {
 }
 
 export interface InstallResult {
-  created: { id: string; version: number; path: string }[];
+  /** `missing`: files the skill refers to that were not imported. */
+  created: { id: string; version: number; path: string; missing?: string[] }[];
   failed: { path: string; reason: string }[];
 }
 
@@ -413,7 +433,17 @@ export async function installSkills(
       };
       validateEntity(definition);
       const created = registry.create(definition);
-      result.created.push({ id: created.id, version: created.version, path });
+      // The companion files can refer to scripts too, so they are read along with SKILL.md.
+      const missing = referenced(
+        [text, ...files.map((file) => file.content)].join("\n"),
+        skill.ignored,
+      );
+      result.created.push({
+        id: created.id,
+        version: created.version,
+        path,
+        ...(missing.length && { missing }),
+      });
     } catch (error) {
       result.failed.push({
         path,

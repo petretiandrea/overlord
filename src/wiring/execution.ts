@@ -12,6 +12,7 @@ import {
 import { ExecutionFailure, ScopedCredentials } from "@overlord/core/domain";
 import { KnowledgeInstructions, type KnowledgeStore } from "../knowledge.js";
 import { RegistryInstructions, registryPlaybooks, taskAgent } from "../registry-agents.js";
+import type { RepositoryRules } from "../repository-rules.js";
 import type { createRuntimes, RuntimeController } from "../runtimes.js";
 import type { EnvironmentChecks } from "../checks.js";
 import { createTaskExecution, liveProfilePolicies } from "../work/task-execution.js";
@@ -33,6 +34,7 @@ export function schedulerOptions(options: {
   knowledge: KnowledgeStore;
   checkouts: GitCheckouts;
   checks: EnvironmentChecks;
+  rules: RepositoryRules;
   gate: StepGate;
   publishers: ReadonlyMap<string, ExternalActionPublisher>;
   gitIdentity: RuntimeController["gitIdentity"];
@@ -65,6 +67,7 @@ export function schedulerOptions(options: {
       stores.works,
       execution,
       () => registryPlaybooks(registry),
+      (work) => options.rules(resources.workspace(work.id)?.repositories ?? []),
     ),
     newId: randomUUID,
     config: execution,

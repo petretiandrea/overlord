@@ -178,6 +178,12 @@ test("references resolve at start: latest to the newest active, pinned versions 
   fails("unknown_reference", () =>
     resolveAgent(agent, [at(skill, 1, "retired")], [at(tool, 2, "active")]),
   );
+  const server = {
+    ...tool,
+    toolKind: "mcp" as const,
+    server: { url: "https://x", args: [], envRefs: [] },
+  };
+  fails("unsupported_tool", () => resolveAgent(agent, skills, [at(server, 2, "active")]));
   const pinned = { ...agent, skills: [{ id: "checklist", version: 1 as const }] };
   assert.equal(resolveAgent(pinned, skills, [at(tool, 2, "active")]).skills[0].state, "retired");
 });

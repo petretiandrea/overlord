@@ -10,6 +10,7 @@ import type { Work } from "@overlord/core/domain";
 import type { WorkTools } from "./work/tools.js";
 import type { EnvironmentChecks } from "./checks.js";
 import { relayMcp, type McpResolver } from "./providers/mcp.js";
+import type { RepositoryRules } from "./repository-rules.js";
 
 /** Execution-scoped MCP endpoint. Administrative API token never enters compute. */
 export interface RepositoryToolsOptions {
@@ -29,6 +30,7 @@ export interface RepositoryToolsOptions {
     ): Promise<{ token: string; expiresAt: number; revoke?: () => Promise<void> } | null>;
   };
   checks?: EnvironmentChecks;
+  rules?: RepositoryRules;
   publishBlocked?: (work: Work, repository?: string) => string | null;
   /** True when events on the Work's pull requests come back to it (ADR 0021). */
   feedbackSignals?: (work: Work) => boolean;
@@ -43,6 +45,7 @@ export function repositoryTools({
   mcp,
   github,
   checks,
+  rules,
   publishBlocked,
   feedbackSignals,
   clock,
@@ -118,7 +121,7 @@ export function repositoryTools({
     {
       name: "checkout_repository",
       description:
-        "Attach an accessible repository to this work. ref is an EXISTING upstream base branch, not the new work branch to create; omit ref to use repository default. Create new publication branches with native Git after checkout. Accept owner/name, exact repository name, or GitHub clone URL. Ambiguous names require clarification. Failed preparation can be retried with corrected base. Multiple repositories are supported.",
+        "Attach an accessible repository to this work. ref is an EXISTING upstream base branch, not the new work branch to create; omit ref to use repository default. Create new publication branches with native Git after checkout. Accept owner/name, exact repository name, or GitHub clone URL. Ambiguous names require clarification. Failed preparation can be retried with corrected base. Multiple repositories are supported. The result's repositoryRules, when present, are the repository's own rules as read by Overlord from its default branch: follow them inside that checkout.",
       inputSchema: {
         type: "object",
         properties: { repository: { type: "string" }, ref: { type: "string" } },
@@ -290,12 +293,14 @@ export function repositoryTools({
             field("ref", false),
             signal,
           );
-          result = { ...checkout, path: "/workspace/" + checkout.directory };
-          if (checks) {
-            const setup = await checks.setup(executionId, checkout, signal);
-            if (setup.status !== "skipped")
-              result = { ...checkout, path: "/workspace/" + checkout.directory, setup };
-          }
+          const attached = { ...checkout, path: "/workspace/" + checkout.directory };
+          const setup = await checks?.setup(executionId, checkout, signal);
+          const repositoryRules = await rules?.([checkout]);
+          result = {
+            ...attached,
+            ...(setup && setup.status !== "skipped" && { setup }),
+            ...(repositoryRules && { repositoryRules }),
+          };
           break;
         }
         default:
