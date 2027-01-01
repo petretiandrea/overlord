@@ -1,6 +1,7 @@
 import type { EnvironmentService } from "@overlord/core/application";
 import {
   diagnoseRecovery,
+  qualityReport,
   sumUsage,
   workSituation,
   type PlanView,
@@ -49,6 +50,20 @@ export function usageReport(stores: ReadStores, works: readonly Work[]) {
       agent: work.route.agent.id,
       ...sumUsage(stores.executions.listExecutions(work.id)),
     })),
+  };
+}
+
+/** Success, rework and cost per merged PR over every Work. */
+export function qualityView(stores: ReadStores, planView: (work: Work) => PlanView) {
+  const works = stores.works.listWorks();
+  const byId = new Map(works.map((work) => [work.id, work]));
+  return {
+    rows: qualityReport({
+      works,
+      executions: stores.executions.listExecutionRecords(),
+      inputs: (workId) => stores.works.listInputs(workId),
+      tasks: (workId) => planView(byId.get(workId)!).plan.tasks,
+    }),
   };
 }
 

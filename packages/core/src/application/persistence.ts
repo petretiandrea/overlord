@@ -100,6 +100,8 @@ export interface ExecutionRepository {
   countExecutionsByStatus(status: ScheduledExecution["status"]): number;
   pageExecutions(page: PageRequest): Page<ScheduledExecution>;
   usageByAgent(): AgentUsage[];
+  /** Every execution in creation order, without its output: for reports over the whole history. */
+  listExecutionRecords(): ScheduledExecution[];
   getExecution(id: string): ScheduledExecution | null;
   insertExecution(execution: ScheduledExecution): void;
   saveExecution(execution: ScheduledExecution): void;

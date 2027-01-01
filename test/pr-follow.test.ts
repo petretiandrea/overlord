@@ -186,3 +186,49 @@ test("the GitHub webhook answers 503 until a secret is set, then accepts deliver
     await server.close();
   }
 });
+
+test("a PR's own events record how it ended and a person's push, and start nothing", async () => {
+  const f = await fixture();
+  const plans = onDatabase(
+    join(mkdtempSync(join(tmpdir(), "overlord-prf-")), "p.db"),
+    (db) => new SqliteTaskRepository(db),
+  );
+  const follower = new PullRequestFollower(
+    f.repository,
+    (id, event, alongside) => f.service.signal(id, event, alongside),
+    () => ({ ...defaultExecutionConfig }),
+    { plans },
+  );
+  const work = await f.service.create({
+    prompt: "Fix it",
+    agentId: "developer",
+    workspaceId: "empty",
+    environmentId: "docker",
+    idempotencyKey: "pr-outcome-1",
+  });
+  const pullRequest = { repository: "acme/backend", number: 7 };
+  f.repository.works.saveWorkState({
+    ...f.repository.works.getWork(work.id)!,
+    pullRequests: [{ url: "https://github.com/acme/backend/pull/7", ...pullRequest }],
+  });
+  const send = (action: string, sender: string, merged = false) =>
+    follower.handle("pull_request", action + sender, {
+      action,
+      repository: { full_name: "Acme/Backend" },
+      sender: { login: sender, type: sender },
+      pull_request: { number: 7, merged },
+    });
+  const recorded = () => f.repository.works.getWork(work.id)!.pullRequests![0];
+
+  await send("synchronize", "Bot");
+  assert.equal(recorded().humanCorrection, undefined);
+  await send("synchronize", "User");
+  assert.equal(recorded().humanCorrection, true);
+  await send("closed", "User");
+  assert.equal(recorded().outcome?.state, "closed");
+  await send("reopened", "User");
+  assert.equal(recorded().outcome, undefined);
+  await send("closed", "Bot", true);
+  assert.equal(recorded().outcome?.state, "merged");
+  assert.equal(plans.getPlan(work.id).tasks.length, 0);
+});

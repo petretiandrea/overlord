@@ -13,6 +13,7 @@ import {
   type FeedbackSignal,
   type SignalKind,
   type Work,
+  type WorkPullRequest,
 } from "@overlord/core/domain";
 
 export interface FollowResult {
@@ -49,6 +50,8 @@ export class PullRequestFollower {
 
   async handle(event: string, delivery: string, payload: Payload): Promise<FollowResult> {
     const repo = String(payload.repository?.full_name ?? "").toLowerCase();
+    // The PR's own events are only recorded: they never start work.
+    if (event === "pull_request") return this.track(repo, payload);
     const numbers = this.numbers(event, payload);
     const prompt = this.describe(event, payload);
     if (!repo || !numbers.length || !prompt) return { status: "ignored", reason: "not relevant" };
@@ -63,9 +66,55 @@ export class PullRequestFollower {
       });
       return { status: "ignored", reason: "untrusted sender", workId: work.id };
     }
+    // Recorded even when the feedback step is off: the person still had to step in.
+    const approved = String(payload.review?.state ?? "").toLowerCase() === "approved";
+    if (signal.kind !== "ci_failure" && !approved) this.markCorrected(work.id, repo, number);
     if ((this.options.feedbackMode?.(work) ?? resolveMode("feedback", {})) === "off")
       return { status: "ignored", reason: "feedback step is off", workId: work.id };
     return this.route(work, signal, await this.files(work.id, repo, event, payload));
+  }
+
+  /** Records how a PR of a Work ended, and whether a person pushed to it. */
+  private track(repo: string, p: Payload): FollowResult {
+    const found = this.find(repo, this.numbers("pull_request", p));
+    if (!found) return { status: "ignored", reason: "no work owns this pull request" };
+    const workId = found.work.id;
+    const update = (change: (pr: WorkPullRequest) => WorkPullRequest) =>
+      this.updatePullRequest(workId, repo, found.number, change);
+    if (p.action === "closed") {
+      const at = (this.options.now ?? (() => new Date()))().toISOString();
+      const state = p.pull_request.merged ? "merged" : "closed";
+      update((pr) => ({ ...pr, outcome: { state, at } }));
+    } else if (p.action === "reopened") update((pr) => ({ ...pr, outcome: undefined }));
+    // An agent pushes as the App's bot, so a push by a user is a person fixing the branch.
+    else if (p.action === "synchronize" && p.sender?.type === "User")
+      this.markCorrected(workId, repo, found.number);
+    else return { status: "ignored", reason: "not relevant", workId };
+    return { status: "followed", workId };
+  }
+
+  /** What a person does after the PR is over corrects nothing. */
+  private markCorrected(workId: string, repo: string, number: number): void {
+    this.updatePullRequest(workId, repo, number, (pr) =>
+      pr.outcome ? pr : { ...pr, humanCorrection: true },
+    );
+  }
+
+  private updatePullRequest(
+    workId: string,
+    repo: string,
+    number: number,
+    change: (pr: WorkPullRequest) => WorkPullRequest,
+  ): void {
+    this.stores.uow.transaction(() => {
+      const work = this.stores.works.getWork(workId)!;
+      this.stores.works.saveWorkState({
+        ...work,
+        pullRequests: work.pullRequests?.map((pr) =>
+          pr.repository === repo && pr.number === number ? change(pr) : pr,
+        ),
+      });
+    });
   }
 
   private async route(work: Work, signal: FeedbackSignal, files: string[]): Promise<FollowResult> {

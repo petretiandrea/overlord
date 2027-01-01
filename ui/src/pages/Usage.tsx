@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { page } from "../api";
+import type { QualityRow } from "@overlord/core/domain";
+import { api, page } from "../api";
 import { Badge, Empty, Notice, PageHeader, Panel, PollNotice } from "../components";
 import { usePoll } from "../poll";
 
@@ -18,6 +19,44 @@ interface UsageReport {
 const tokens = (n: number) => (n >= 1000 ? (n / 1000).toFixed(1) + "k" : String(n));
 const minutes = (ms: number) => (ms / 60000).toFixed(1) + " min";
 const cost = (n: number) => (n ? "$" + n.toFixed(2) : "—");
+
+const percent = (n: number | null) => (n === null ? "—" : Math.round(n * 100) + "%");
+const average = (n: number | null) => (n === null ? "—" : n.toFixed(1));
+
+function QualityPanel() {
+  const quality = usePoll("quality", () => api<{ rows: QualityRow[] }>("/usage/quality"), {
+    intervalMs: 300_000,
+  });
+  return (
+    <Panel title="Quality by agent and model">
+      <p>
+        A new agent version, model or skill version gets its own line. Merges are counted for PRs
+        whose end GitHub reported: the app's webhook needs the <code>pull_request</code> event.
+      </p>
+      <PollNotice poll={quality} what="quality" />
+      {!quality.data && quality.loading && <Notice>Loading quality…</Notice>}
+      {quality.data && !quality.data.rows.length && (
+        <Empty title="No data" description="Nothing measured yet." />
+      )}
+      {quality.data?.rows.map((row) => (
+        <p key={JSON.stringify([row.agent, row.version, row.model, row.skills])}>
+          <strong>
+            {row.agent} v{row.version}
+          </strong>{" "}
+          · {row.model ?? "default model"}
+          {row.skills.length > 0 && " · " + row.skills.join(", ")}
+          <br />
+          {row.merged} of {row.pullRequests} PRs merged ({row.mergedWithoutCorrection} without human
+          correction, {row.closedUnmerged} closed unmerged) · {average(row.correctionRounds)}{" "}
+          correction rounds per Work · {cost(row.costPerMergedPr ?? 0)} per merged PR
+          <br />
+          {row.executions} executions · {average(row.attemptsPerTask)} attempts per Task ·{" "}
+          {percent(row.failureRate)} failed · {percent(row.conflictRate)} merge conflicts
+        </p>
+      ))}
+    </Panel>
+  );
+}
 
 /** The report with the first `pages` pages of Works. */
 async function readUsage(pages: number) {
@@ -79,6 +118,7 @@ export function UsagePage() {
           <Empty title="No data" description="No executions yet." />
         )}
       </Panel>
+      <QualityPanel />
       <Panel title="By Work">
         {report.works.length ? (
           report.works.map((work) => (

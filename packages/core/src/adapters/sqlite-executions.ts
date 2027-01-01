@@ -40,6 +40,13 @@ export class SqliteExecutionRepository implements ExecutionRepository {
   pageExecutions(page: PageRequest): Page<ScheduledExecution> {
     return pageRows(this.database, `${SELECT} WHERE 1`, "orchestration_executions", page, parse);
   }
+  listExecutionRecords(): ScheduledExecution[] {
+    const rows = this.database.connection
+      .prepare("SELECT record FROM orchestration_executions ORDER BY rowid")
+      .pluck()
+      .all() as string[];
+    return rows.map((row) => ({ ...(JSON.parse(row) as ScheduledExecution), output: null }));
+  }
   usageByAgent(): AgentUsage[] {
     const sum = (field: string) =>
       `COALESCE(SUM(json_extract(e.record,'$.usage.${field}')),0) AS ${field}`;

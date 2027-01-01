@@ -7,6 +7,7 @@ export * from "./context-window.js";
 export * from "./recovery.js";
 export * from "./situation.js";
 export * from "./tasks.js";
+export * from "./quality.js";
 export * from "./works.js";
 export * from "./requirements.js";
 export * from "./autonomy.js";

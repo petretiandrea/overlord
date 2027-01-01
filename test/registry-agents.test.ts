@@ -112,6 +112,7 @@ test("instructions are the agent's text; its skills arrive as on-demand skills w
   assert.deepEqual(await instructions.skills(viaRegistry, signal), [
     {
       id: "style",
+      version: 1,
       description: "d",
       body: "Prefer small functions.",
       assigned: true,
@@ -161,6 +162,6 @@ test("playbooks are the newest active skills that have a match", () => {
     playbook("plain", 1, "active"),
   ];
   assert.deepEqual(registryPlaybooks({ list: () => list }), [
-    { id: "bugfix", match: "bug|fix", description: "d", instructions: "bugfix v2" },
+    { id: "bugfix", version: 2, match: "bug|fix", description: "d", instructions: "bugfix v2" },
   ]);
 });

@@ -58,6 +58,17 @@ test("usage is recorded per execution and the budget stops the next turn", async
     assert.equal(report.total.inputTokens, 900);
     assert.equal(report.agents[0].costUsd, 0.25);
     assert.equal(report.works[0].id, work.id);
+
+    // The run that reached its runtime recorded what it was given; the refused one did not.
+    const quality = await (
+      await fetch("http://127.0.0.1:" + address.port + "/usage/quality", {
+        headers: { Authorization: "Bearer t" },
+      })
+    ).json();
+    assert.equal(quality.rows.length, 1);
+    assert.equal(quality.rows[0].agent, "developer");
+    assert.equal(quality.rows[0].executions, 1);
+    assert.equal(quality.rows[0].failureRate, 0);
   } finally {
     await server.close();
     await f.close();

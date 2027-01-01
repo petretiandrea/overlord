@@ -331,6 +331,7 @@ test("the console sets up the app's webhook on GitHub once, keeps the secret, an
     assert.equal(before.expectedUrl, "https://overlord.example.com/github/webhook");
     assert.deepEqual(before.missingEvents, [
       "issue_comment",
+      "pull_request",
       "pull_request_review",
       "pull_request_review_comment",
     ]);
@@ -439,6 +440,7 @@ test("an app created over HTTPS gets an active webhook with the events Overlord 
       "check_run",
       "issue_comment",
       "issues",
+      "pull_request",
       "pull_request_review",
       "pull_request_review_comment",
     ]);

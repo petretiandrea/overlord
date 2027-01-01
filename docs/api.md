@@ -41,6 +41,23 @@ pass it back as `?cursor=` to get the next page. An invalid `limit`, `cursor` or
 `steps`, the decisions `awaiting` the owner and the Task `progress`. The response types are exported by
 `@overlord/core/domain` (`WorkDetail`, `WorkSituation`, `BoardEntry`, `PlanView`, `CheckoutDiff`).
 
+## Quality report
+
+`GET /usage/quality` returns `{ rows }` (`QualityRow`), one row per agent version, model and skill versions, over
+the whole history. Each execution records these, plus a hash of its instructions, in its `agent` field; executions
+from before it are not counted.
+
+- `executions`, `tasks`, `attemptsPerTask`, `failureRate`, `conflictRate`: the runs of that agent. Canceled and
+  unfinished runs count neither way. In a Work with no plan each turn is one Task.
+- `pullRequests`, `merged`, `closedUnmerged`, `mergedWithoutCorrection`: the PRs of the Works that agent led. The
+  end of a PR comes from the `pull_request` webhook event; PRs opened before it was recorded are left out.
+- A **human correction**, while the PR is open: a push by a GitHub user (the _Update branch_ button included), a
+  review or comment by a trusted sender that is not an approval, or a further input on the Work.
+- `correctionRounds`: per Work with a PR, the correction Tasks (reviews, CI failures, failed verification) plus the
+  inputs sent while a PR was open.
+- `costUsd`, `costPerMergedPr`: the whole cost of the Works whose PRs have all ended, closed unmerged ones
+  included, over their merged PRs. Works that opened no PR are not in it. `null` when the runtime reports no cost.
+
 ## Following PRs (GitHub webhook)
 
 1. In the console, **Integrations > GitHub > Pull request feedback > Set up webhook**: Overlord makes a
@@ -49,7 +66,7 @@ pass it back as `?cursor=` to get the next page. An invalid `limit`, `cursor` or
    wins over the saved secret. An app created from the console over HTTPS already has it all.
 2. On the app's settings page on GitHub (GitHub does not let an app change these by API): under
    _Webhook_ tick _Active_; read permissions for _Pull requests_, _Issues_ and _Checks_; events
-   `pull_request_review`, `pull_request_review_comment`, `issue_comment`, `check_run`, `issues`. The
+   `pull_request`, `pull_request_review`, `pull_request_review_comment`, `issue_comment`, `check_run`, `issues`. The
    console section (`GET /github/app/webhook`) shows the address GitHub has, the missing events and
    the latest deliveries. Until a secret is set, `/github/webhook` answers 503.
 3. PRs created by Overlord are recorded on the Work. Reviews (with text or change requests),

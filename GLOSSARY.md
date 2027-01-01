@@ -102,6 +102,10 @@ _Avoid_: run
 What is going on with a Work right now: its Board stage, who moves next and what waits for the owner. Derived in one place from the Work's records; clients only render it.
 _Avoid_: work state, progress
 
+**Human correction**:
+A person stepping in on a pull request while it is open: a push, a review or comment that is not an approval, or a further input on the Work.
+_Avoid_: rework (that also counts automatic corrections)
+
 **Owner question**:
 What the agent asks the owner of a Work at the end of a turn, when only they can decide or provide something; the Work waits for the reply, and the next input answers it.
 _Avoid_: suspension, interrupt

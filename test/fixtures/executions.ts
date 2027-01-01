@@ -67,6 +67,9 @@ export class MemoryExecutionRepository
   pageExecutions(page: PageRequest) {
     return memoryPage(this.listExecutions(), page);
   }
+  listExecutionRecords() {
+    return this.listExecutions().map((execution) => ({ ...execution, output: null }));
+  }
   usageByAgent(): AgentUsage[] {
     const agents = new Set(this.listWorks().map((work) => work.route.agent.id));
     return [...agents].map((agent) => ({
