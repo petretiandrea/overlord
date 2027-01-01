@@ -7,6 +7,7 @@ import {
   ExecutionFailure,
   defaultExecutionConfig,
   queuedSince,
+  type ExecutionAgent,
   type ExecutionSession,
   type ScheduledExecution,
 } from "../domain/execution-policy.js";
@@ -15,6 +16,7 @@ import { SessionUnavailable, budgetExceeded } from "../domain/execution-policy.j
 import type { Work } from "../domain/orchestration.js";
 import { buildPublishPrompt, type TaskWorktree } from "../domain/task-prompt.js";
 import { planFinished } from "../domain/tasks.js";
+import { sha256Hex } from "../domain/sha256.js";
 import type { RuntimeActivity } from "../domain/execution.js";
 import type { AgentRuntime, AgentRunRequest, AgentRunResult } from "./execution-ports.js";
 import { OutboxDelivery, bounded } from "./outbox.js";
@@ -25,6 +27,19 @@ import type { AgentInstructions, SchedulerPolicies } from "./scheduler-ports.js"
 import { LoginGate } from "./scheduler-logins.js";
 import type { ExecutionOutcomes } from "./execution-outcome.js";
 import { TaskCoordinator } from "./scheduler-tasks.js";
+/** The record of what this run was given. */
+function executionAgent({ route }: Work, request: AgentRunRequest): ExecutionAgent {
+  const { id, version, runtime, settings } = route.agent;
+  return {
+    id,
+    version,
+    runtime,
+    ...(settings?.model && { model: settings.model }),
+    skills: (request.skills ?? []).map(({ id, version }) => ({ id, version })),
+    instructionsHash: sha256Hex(request.instructions ?? ""),
+  };
+}
+
 /** Appended to an execution's decision when its prompt does not carry the whole history. */
 const historyNote = ({ omitted }: BuiltContext) => (omitted ? `; history: ${omitted}` : "");
 
@@ -568,6 +583,7 @@ export class ExecutionRunner extends SchedulerPart {
           current.environmentInstanceId = prepared.environment.id;
           current.continuity = continuity;
           current.publishes = context.publishes;
+          current.agent = executionAgent(work, request);
           current.timings = { ...run.timings };
           current.decision = `${continuity}; input=${execution.inputWatermark}; context_chars=${context.text.length}${historyNote(context)}`;
           this.stores.executions.saveExecution(current);

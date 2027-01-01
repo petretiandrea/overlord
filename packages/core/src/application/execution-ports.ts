@@ -97,6 +97,8 @@ export interface EnvironmentImages {
 /** Administrator-authored procedure the agent loads on demand (never repository content). */
 export interface AgentSkill {
   id: string;
+  /** The registry version it was read from. */
+  version?: number;
   /** One line telling the agent when to use it; this is all that sits in the prompt. */
   description: string;
   body: string;

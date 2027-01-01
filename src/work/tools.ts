@@ -462,6 +462,7 @@ export class WorkTools {
                 url: receipt.url!,
                 repository: pr[1].toLowerCase(),
                 number: Number(pr[2]),
+                openedAt: new Date().toISOString(),
               },
             ];
           this.stores.works.saveWorkState(fresh);

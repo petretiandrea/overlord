@@ -27,6 +27,7 @@ import {
   type Task,
   type TaskPlan,
 } from "@overlord/core/domain";
+import { sha256Hex } from "@overlord/core/domain";
 import {
   config,
   event,
@@ -1181,6 +1182,13 @@ test("a Task agent gets the whole request and the later inputs, windowed when ov
     await scheduler.tick();
     await scheduler.drain();
     assert.equal(requests.length, 1);
+    assert.deepEqual(taskExecutions(f)[0].agent, {
+      id: "developer",
+      version: 1,
+      runtime: "runtime-x",
+      skills: [],
+      instructionsHash: sha256Hex("Trusted instructions"),
+    });
     assert.match(requests[0], /untrusted input/);
     assert.match(requests[0], /INPUT 3\nOwner answer: use Postgres/);
     assert.match(requests[0], /over the context limit of 4000 characters/);

@@ -183,6 +183,7 @@ export function playbookSkills(
   );
   return playbooks.map((playbook) => ({
     id: playbook.id,
+    version: playbook.version,
     description: playbook.description ?? "Use when the request matches: " + playbook.match,
     body: playbook.instructions,
     ...(playbook.files && { files: playbook.files }),

@@ -54,10 +54,13 @@ export type ToolchainDetector = (repositories: string[]) => Promise<DetectedTool
 /** Intake, manual Works and the console's read side. */
 export type UnifiedWorkStores = IngestionStores &
   StopWorkStores & {
-    works: Pick<WorkRepository, "getWork" | "pageWorks" | "listInputs">;
+    works: Pick<WorkRepository, "getWork" | "listWorks" | "pageWorks" | "listInputs">;
     sessions: Pick<SessionRepository, "getExecutionSession">;
     inbox: Pick<InboxRepository, "savePayload" | "getEvent" | "pageUnassignedEvents">;
-    executions: Pick<ExecutionRepository, "listExecutions" | "usageByAgent">;
+    executions: Pick<
+      ExecutionRepository,
+      "listExecutions" | "listExecutionRecords" | "usageByAgent"
+    >;
     outbox: Pick<OutboxRepository, "listOutbox">;
     traces: Pick<TraceRepository, "listSpans">;
   };

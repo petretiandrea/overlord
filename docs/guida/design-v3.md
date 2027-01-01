@@ -337,6 +337,9 @@ GitHub webhooks `pull_request_review`, `pull_request_review_comment`, `issue_com
 intake like any provider event. The signal attaches to the Work whose `pullRequests[]` contains the PR;
 none found means ignored. The HMAC verification of the webhook stays.
 
+`pull_request` events start nothing: they record on the Work how its PR ended (merged or closed) and whether a
+person pushed to it, for the quality report (`GET /usage/quality`).
+
 ### Trust
 
 `sender` is trusted when it is the authenticated owner (a configured GitHub login) or the check run is CI

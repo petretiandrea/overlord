@@ -102,6 +102,17 @@ export interface ExecutionTimings {
   /** After the agent: a Task's merge and releasing the environment. */
   finishMs?: number;
 }
+export interface ExecutionAgent {
+  id: string;
+  version: number;
+  runtime: string;
+  /** Absent means the runtime's default. */
+  model?: string;
+  /** Skills offered to the run; `version` is absent for one that does not come from the registry. */
+  skills: { id: string; version?: number }[];
+  /** SHA-256 of the instructions as given: repository rules, agent instructions and project notes. */
+  instructionsHash: string;
+}
 export interface ScheduledExecution extends Execution {
   usage?: ExecutionUsage;
   timings?: ExecutionTimings;
@@ -118,6 +129,8 @@ export interface ScheduledExecution extends Execution {
   cancelRequested: boolean;
   continuity: "resume" | "rehydrate" | null;
   decision: string | null;
+  /** What the runtime was given, to judge a change of agent, model or skill. Absent if it never started. */
+  agent?: ExecutionAgent;
   /** This turn was told to publish the result of the finished plan. */
   publishes?: boolean;
 }
@@ -157,6 +170,8 @@ export interface OutboxRecord {
 /** Administrator playbook: instructions injected when the first request matches the pattern. */
 export interface Playbook {
   id: string;
+  /** The registry version it was read from. */
+  version?: number;
   /** Case-insensitive regular expression tested against the Work's first request. */
   match: string;
   /** When to use it (shown to the agent); defaults to the pattern. */

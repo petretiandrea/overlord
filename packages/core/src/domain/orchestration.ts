@@ -207,6 +207,12 @@ export interface WorkPullRequest {
   /** owner/name, lower-cased for matching. */
   repository: string;
   number: number;
+  /** When Overlord opened it. Absent on PRs older than outcome tracking, which the quality report leaves out. */
+  openedAt?: string;
+  /** How GitHub ended it; absent while it is open. */
+  outcome?: { state: "merged" | "closed"; at: string };
+  /** A person pushed to its branch, or a trusted one reviewed or commented without approving, while it was open. */
+  humanCorrection?: boolean;
 }
 
 export interface WorkInput {

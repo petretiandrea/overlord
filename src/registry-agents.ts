@@ -120,6 +120,7 @@ export class RegistryInstructions implements AgentInstructions {
     signal.throwIfAborted();
     return this.resolved(work).skills.map((skill) => ({
       id: skill.id,
+      version: skill.version,
       description: skill.description,
       body: skill.body,
       assigned: true,
@@ -157,6 +158,7 @@ export function registryPlaybooks(registry: Pick<Registry, "list">): Playbook[] 
   }
   return [...latest.values()].map((skill) => ({
     id: skill.id,
+    version: skill.version,
     match: skill.match!,
     description: skill.description,
     instructions: skill.body,

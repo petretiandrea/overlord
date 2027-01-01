@@ -10,7 +10,7 @@ import {
 import { pageRequest, sendPage, workStatuses } from "./pagination.js";
 import type { WorkCommands } from "../work/commands.js";
 import type { UnifiedWorkService } from "../work/service.js";
-import { usageReport, workDetail, workListItem } from "../work/views.js";
+import { qualityView, usageReport, workDetail, workListItem } from "../work/views.js";
 
 /** The Work routes: they translate HTTP to the Work module and back, nothing else. */
 export function unifiedWorkHttp(
@@ -69,6 +69,9 @@ export function unifiedWorkHttp(
   router.get("/usage", (request, response) => {
     const page = service.stores.works.pageWorks(pageRequest(request.query));
     sendPage(response, page, usageReport(service.stores, page.items));
+  });
+  router.get("/usage/quality", (_request, response) => {
+    response.json(qualityView(service.stores, planView));
   });
   const detail = (work: Work) => workDetail(service.stores, resources, planView, work);
   router.get("/work/:id", (request, response) => {
