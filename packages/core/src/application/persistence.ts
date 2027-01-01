@@ -37,13 +37,15 @@ export interface Page<T> {
   next: number | null;
 }
 
-/** Usage summed over the executions of the Works one agent leads. */
+/** Usage summed over the executions one agent ran; one that never started counts for the Work's agent. */
 export interface AgentUsage {
   agent: string;
   executions: number;
   inputTokens: number;
+  cachedInputTokens: number;
   outputTokens: number;
   costUsd: number;
+  unpricedExecutions: number;
   durationMs: number;
 }
 

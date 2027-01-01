@@ -422,3 +422,37 @@ test("the link to the workspace transcripts moves in what a run left and is idem
     await rm(root, { recursive: true, force: true });
   }
 });
+
+const calls = {
+  input_tokens: 10,
+  cache_creation_input_tokens: 20,
+  cache_read_input_tokens: 300,
+  output_tokens: 5,
+};
+const used = { inputTokens: 30, cachedInputTokens: 300, outputTokens: 5 };
+
+test("Claude Code keeps cache reads apart from input tokens", async () => {
+  const result = await runtime([{ ...happy.at(-1), usage: calls, total_cost_usd: 0.1 }]).start(
+    request(),
+    signal(),
+  );
+  assert.deepEqual(result.usage, { ...used, costUsd: 0.1 });
+});
+
+test("a failed Claude Code turn still reports what it spent", async () => {
+  const assistant = { type: "assistant", message: { id: "m1", content: [], usage: calls } };
+  const failedWith = (events: unknown[]) =>
+    runtime(events, { exitCode: 1 })
+      .start(request(), signal())
+      .then(
+        () => assert.fail("expected a failure"),
+        (error: ExecutionFailure) => error.usage,
+      );
+  const end = { type: "result", subtype: "error_max_turns", is_error: true };
+  assert.deepEqual(await failedWith([assistant, { ...end, usage: calls, total_cost_usd: 0.2 }]), {
+    ...used,
+    costUsd: 0.2,
+  });
+  // Cut off before its result: the calls seen, each once.
+  assert.deepEqual(await failedWith([assistant, assistant]), used);
+});

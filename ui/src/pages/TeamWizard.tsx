@@ -434,6 +434,11 @@ export function TeamsPage({
                 />
               </label>
             </div>
+            <small className="helper">
+              Runs with no reported cost do not count toward the USD budget (some runtimes never
+              report one): set a token or time budget too. Cached input tokens do not count toward
+              the token budget.
+            </small>
           </>
         )}
         {stage === 4 && (

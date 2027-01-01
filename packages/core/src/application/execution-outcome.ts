@@ -15,7 +15,9 @@ import {
   queuedSince,
   type ExecutionConfig,
   type ExecutionTimings,
+  type ExecutionUsage,
   type RetryPolicy,
+  type RuntimeUsage,
   type ScheduledExecution,
 } from "../domain/execution-policy.js";
 import type { WorkspaceInstance } from "../domain/execution.js";
@@ -57,6 +59,10 @@ export interface FailedRun {
   timedOut: boolean;
   /** Aborted for a reason of its own: a controller shutdown does not count. */
   aborted: boolean;
+  /** When the run began; its time counts only if the runtime was called. */
+  startedAt: number;
+  /** What the runtime had reported before the failure. */
+  usage?: RuntimeUsage;
   timings: ExecutionTimings;
 }
 
@@ -115,12 +121,6 @@ export class ExecutionOutcomes {
         current.status = "succeeded";
         current.taskOutcome = run.integrated;
         current.output = run.result.output;
-        current.usage = {
-          inputTokens: run.result.usage?.inputTokens ?? 0,
-          outputTokens: run.result.usage?.outputTokens ?? 0,
-          costUsd: run.result.usage?.costUsd,
-          durationMs: Math.max(0, clock() - run.startedAt),
-        };
         session.status = "idle";
         session.consumedThrough = current.inputWatermark;
         if (current.publishes) session.publishPending = false;
@@ -132,6 +132,8 @@ export class ExecutionOutcomes {
           this.options.workspace(work.id) ?? run.workspace,
         );
       }
+      // A stopped run spent its tokens all the same.
+      current.usage = this.usageOf(run.result.usage, run.startedAt);
       current.finishedAt = new Date(clock()).toISOString();
       current.timings = { ...run.timings };
       current.lease = null;
@@ -169,6 +171,7 @@ export class ExecutionOutcomes {
         stores.works.saveWorkState(this.moved(work, "waiting"));
         return "waiting_for_room";
       }
+      if (run.invoked) current.usage = this.usageOf(run.usage, run.startedAt);
       current.status = stopped ? "canceled" : run.timedOut ? "timed_out" : "failed";
       current.error = stopped ? "Execution canceled" : failure.message;
       current.failureClass = failure.failureClass;
@@ -288,6 +291,13 @@ export class ExecutionOutcomes {
       outcome = apply(current, stores.works.getWork(current.workId)!);
     });
     return outcome;
+  }
+
+  private usageOf(usage: RuntimeUsage | undefined, startedAt: number): ExecutionUsage {
+    return {
+      ...(usage ?? { inputTokens: 0, outputTokens: 0 }),
+      durationMs: Math.max(0, this.options.clock() - startedAt),
+    };
   }
 
   private moved(work: Work, to: WorkStatus): Work {

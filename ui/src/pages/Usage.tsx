@@ -7,8 +7,10 @@ import { usePoll } from "../poll";
 interface Totals {
   executions: number;
   inputTokens: number;
+  cachedInputTokens: number;
   outputTokens: number;
   costUsd: number;
+  unpricedExecutions: number;
   durationMs: number;
 }
 interface UsageReport {
@@ -19,6 +21,9 @@ interface UsageReport {
 const tokens = (n: number) => (n >= 1000 ? (n / 1000).toFixed(1) + "k" : String(n));
 const minutes = (ms: number) => (ms / 60000).toFixed(1) + " min";
 const cost = (n: number) => (n ? "$" + n.toFixed(2) : "—");
+const spent = (totals: Totals) =>
+  cost(totals.costUsd) +
+  (totals.unpricedExecutions ? ` (cost unknown for ${totals.unpricedExecutions})` : "");
 
 const percent = (n: number | null) => (n === null ? "—" : Math.round(n * 100) + "%");
 const average = (n: number | null) => (n === null ? "—" : n.toFixed(1));
@@ -100,8 +105,9 @@ export function UsagePage() {
       <Panel title="Total">
         <p>
           {report.total.executions} {report.total.executions === 1 ? "execution" : "executions"} ·{" "}
-          {tokens(report.total.inputTokens)} tokens in · {tokens(report.total.outputTokens)} tokens
-          out · {cost(report.total.costUsd)} · {minutes(report.total.durationMs)}
+          {tokens(report.total.inputTokens)} tokens in · {tokens(report.total.cachedInputTokens)}{" "}
+          cached · {tokens(report.total.outputTokens)} tokens out · {spent(report.total)} ·{" "}
+          {minutes(report.total.durationMs)}
         </p>
       </Panel>
       <Panel title="By agent">
@@ -110,7 +116,7 @@ export function UsagePage() {
             <p key={agent.agent}>
               <strong>{agent.agent}</strong>: {agent.executions}{" "}
               {agent.executions === 1 ? "execution" : "executions"} ·{" "}
-              {tokens(agent.inputTokens + agent.outputTokens)} tokens · {cost(agent.costUsd)} ·{" "}
+              {tokens(agent.inputTokens + agent.outputTokens)} tokens · {spent(agent)} ·{" "}
               {minutes(agent.durationMs)}
             </p>
           ))
@@ -126,7 +132,7 @@ export function UsagePage() {
               <a href={"/app/dashboard?work=" + work.id}>{work.title}</a>{" "}
               <Badge value={work.status} /> · {work.executions}{" "}
               {work.executions === 1 ? "execution" : "executions"} ·{" "}
-              {tokens(work.inputTokens + work.outputTokens)} tokens · {cost(work.costUsd)} ·{" "}
+              {tokens(work.inputTokens + work.outputTokens)} tokens · {spent(work)} ·{" "}
               {minutes(work.durationMs)}
             </p>
           ))

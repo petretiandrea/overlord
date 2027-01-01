@@ -1,3 +1,4 @@
+import type { RuntimeUsage } from "../domain/execution-policy.js";
 import type {
   EnvironmentBlueprint,
   EnvironmentDefinition,
@@ -124,7 +125,7 @@ export interface AgentRunRequest {
 export interface AgentRunResult {
   output: string;
   handle: Session["handle"];
-  usage?: { inputTokens: number; outputTokens: number; costUsd?: number };
+  usage?: RuntimeUsage;
 }
 
 export interface AgentRuntime {

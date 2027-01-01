@@ -48,14 +48,18 @@ export class SqliteExecutionRepository implements ExecutionRepository {
     return rows.map((row) => ({ ...(JSON.parse(row) as ScheduledExecution), output: null }));
   }
   usageByAgent(): AgentUsage[] {
-    const sum = (field: string) =>
-      `COALESCE(SUM(json_extract(e.record,'$.usage.${field}')),0) AS ${field}`;
+    const usage = (field: string) => `json_extract(e.record,'$.usage.${field}')`;
+    const sum = (field: string) => `COALESCE(SUM(${usage(field)}),0) AS ${field}`;
+    const fields = ["inputTokens", "cachedInputTokens", "outputTokens", "costUsd", "durationMs"];
     return this.database.connection
       .prepare(
-        `SELECT json_extract(w.snapshot,'$.route.agent.id') AS agent, COUNT(e.id) AS executions,
-           ${["inputTokens", "outputTokens", "costUsd", "durationMs"].map(sum).join(", ")}
+        `SELECT COALESCE(json_extract(e.record,'$.agent.id'),
+             json_extract(w.snapshot,'$.route.agent.id')) AS agent,
+           COUNT(e.id) AS executions, ${fields.map(sum).join(", ")},
+           COUNT(CASE WHEN ${usage("costUsd")} IS NULL
+             AND ${usage("inputTokens")}+${usage("outputTokens")}>0 THEN 1 END) AS unpricedExecutions
          FROM orchestration_works w LEFT JOIN orchestration_executions e ON e.work_id=w.id
-         GROUP BY agent ORDER BY MIN(w.rowid)`,
+         GROUP BY 1 ORDER BY MIN(w.rowid), MIN(e.rowid)`,
       )
       .all() as AgentUsage[];
   }

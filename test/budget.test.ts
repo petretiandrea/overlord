@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { budgetExceeded, sumUsage } from "@overlord/core/domain";
+import { ExecutionFailure, budgetExceeded, sumUsage } from "@overlord/core/domain";
 import { unifiedWorkHttp } from "../src/http/work.js";
 import { createOverlordServer } from "../src/http/server.js";
 import { fixture } from "./fixtures/engine.js";
@@ -71,6 +71,35 @@ test("usage is recorded per execution and the budget stops the next turn", async
     assert.equal(quality.rows[0].failureRate, 0);
   } finally {
     await server.close();
+    await f.close();
+  }
+});
+
+test("a run that fails after spending counts against the budget", async () => {
+  const f = await fixture({ budget: { maxCostUsd: 1 } });
+  try {
+    f.runtime.run = async () => {
+      const failure = new ExecutionFailure("task", "turn failed");
+      failure.usage = { inputTokens: 900, outputTokens: 200, costUsd: 2 };
+      throw failure;
+    };
+    const work = await f.service.create({
+      prompt: "Costly",
+      agentId: "developer",
+      workspaceId: "empty",
+      environmentId: "docker",
+      idempotencyKey: "budget-failed",
+    });
+    await f.scheduler.tick();
+    await f.scheduler.drain();
+    const [first] = f.repository.executions.listExecutions(work.id);
+    assert.equal(first.status, "failed");
+    assert.equal(first.usage?.costUsd, 2);
+    assert.match(
+      budgetExceeded({ maxCostUsd: 1 }, f.repository.executions.listExecutions(work.id))!,
+      /cost/,
+    );
+  } finally {
     await f.close();
   }
 });
