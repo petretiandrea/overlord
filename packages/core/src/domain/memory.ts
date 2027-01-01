@@ -30,7 +30,7 @@ function active(note: MemoryNote, now: number): boolean {
 
 /**
  * Notes for a prompt. Repository notes apply when one of the Work's repository hints contains the repository;
- * global notes always apply. Newest first, then cut at `maxChars` (a note that does not fit is skipped, older
+ * global notes always apply when the owner wrote them, never when an agent did. Newest first, then cut at `maxChars` (a note that does not fit is skipped, older
  * smaller ones may still fit). Returns the selected notes and how many were left out.
  */
 export function selectNotes<T extends MemoryNote>(
@@ -42,7 +42,9 @@ export function selectNotes<T extends MemoryNote>(
     .filter(
       (note) =>
         active(note, options.now) &&
-        (!note.repository || hints.some((hint) => hint.includes(note.repository!))),
+        (note.repository
+          ? hints.some((hint) => hint.includes(note.repository!))
+          : note.source === "admin"),
     )
     .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
   const selected: T[] = [];

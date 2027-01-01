@@ -22,7 +22,8 @@ stay small and the line between what is trusted and what is learned must stay sh
    original request and what the owner added later, windowed as in point 5; no results of other runs).
    Anything else is read on demand through a tool. This keeps prompts small with agents in parallel.
 3. **Memory scope.** Per repository plus one global set. There is no per-Work or per-Task memory: that is
-   the Work context. An agent can only propose a note; notes become visible to future Works.
+   the Work context. An agent can only propose a note; notes become visible to future Works. Agents write
+   only one-line notes about a repository checked out in their Work: the global set is the owner's.
 4. **Curation without ceremony.** A console page to view and delete notes; an optional expiry or an
    "obsolete" mark; a total size cap on injected notes that drops the oldest. No mandatory approval. Notes
    never enter `AGENTS.md` on their own.

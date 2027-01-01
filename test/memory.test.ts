@@ -14,7 +14,7 @@ const note = (id: string, text: string, overrides: Partial<MemoryNote> = {}): Me
   id,
   repository: null,
   text,
-  source: "agent",
+  source: "admin",
   createdAt: new Date(NOW - Number(id.replace(/\D/g, "")) * 1000).toISOString(),
   ...overrides,
 });
@@ -34,11 +34,12 @@ test("expired and obsolete notes are never injected", () => {
   );
 });
 
-test("repository notes apply only to Works that touch the repository; global notes always", () => {
+test("repository notes apply only to Works that touch the repository; only the owner's global notes always do", () => {
   const notes = [
     note("n1", "global"),
     note("n2", "backend", { repository: "acme/backend" }),
     note("n3", "frontend", { repository: "acme/frontend" }),
+    note("n4", "global from an agent", { source: "agent" }),
   ];
   assert.deepEqual(
     pick(notes).selected.map((n) => n.id),
