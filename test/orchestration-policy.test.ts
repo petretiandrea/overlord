@@ -1,4 +1,5 @@
 import { memoryStores } from "./fixtures/memory.js";
+import { forceStatus } from "./fixtures/work-status.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { IngestEvent } from "@overlord/core/application";
@@ -102,7 +103,7 @@ test("unknown subscriptions, missing rules and closed work have auditable outcom
     "Event cannot create work",
   );
   ingest.execute(event({ id: "fourth", providerEventId: "fourth" }));
-  repository.works[0].status = "completed";
+  forceStatus(repository.works[0], "completed");
   assert.equal(
     ingest.execute(event({ id: "fifth", providerEventId: "fifth" })).record.status,
     "ignored",

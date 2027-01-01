@@ -74,7 +74,7 @@ async function setup(options: { maxCorrections?: number } = {}) {
   const git_ = new GitCheckouts(
     async (_id, command, operationSignal) => {
       const payload = { ...JSON.parse(command.input!), root: location };
-      return run(command.executable, command.args, {
+      return run(command.executable, [...command.args], {
         input: JSON.stringify(payload),
         signal: operationSignal,
       });

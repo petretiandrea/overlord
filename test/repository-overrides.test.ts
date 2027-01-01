@@ -1,4 +1,5 @@
 import { testGate } from "./fixtures/step-gate.js";
+import { partial } from "./fixtures/partial.js";
 import { openStores } from "./fixtures/sqlite.js";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -24,6 +25,7 @@ import {
   effectiveProfile,
 } from "@overlord/core/domain";
 import { checkoutRefused } from "../src/repository-policy.js";
+import type { CheckoutOperations } from "@overlord/core/application";
 import { repositoryTools } from "../src/repository-tools.js";
 import { WorkTools } from "../src/work/tools.js";
 import { UnifiedWorkService } from "../src/work/service.js";
@@ -178,7 +180,7 @@ test("publish: off on a repository blocks its credentials, push and PR but not a
         }));
       },
     },
-    {
+    partial<CheckoutOperations>({
       async checkout() {
         return { initialHead: "a".repeat(40) };
       },
@@ -186,7 +188,7 @@ test("publish: off on a repository blocks its credentials, push and PR but not a
         pushed.push(checkout.fullName);
         return { head: "b".repeat(40) };
       },
-    },
+    }),
     hash,
     (entry, repository) => checkoutRefused(profiles, entry, repository),
   );
@@ -288,7 +290,7 @@ test("publish: off on a repository blocks its credentials, push and PR but not a
     await scheduler.tick();
     await scheduler.drain();
     const [execution] = repository.executions.listExecutions();
-    assert.equal(execution.status, "succeeded", execution.failure?.message);
+    assert.equal(execution.status, "succeeded", execution.error ?? undefined);
     assert.equal(repository.outbox.listOutbox().length, 1);
   } finally {
     await tools.close();

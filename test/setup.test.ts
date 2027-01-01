@@ -65,9 +65,10 @@ test("setup UI protects login controls and starts Codex device flow", async () =
       (await fetch(`${base}/runtimes/codex/login`, { method: "POST", headers })).status,
       202,
     );
-    let job: { state: string; output: string; deviceCode?: string } | null = null;
+    type Job = { state: string; output: string; deviceCode?: string };
+    let job = null as Job | null;
     for (let attempt = 0; attempt < 50; attempt += 1) {
-      job = (await (await fetch(`${base}/runtime-login`, { headers })).json()) as typeof job;
+      job = (await (await fetch(`${base}/runtime-login`, { headers })).json()) as Job;
       if (job?.state === "done") break;
       await new Promise((resolve) => setTimeout(resolve, 100));
     }

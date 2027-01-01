@@ -27,14 +27,15 @@ test("the image is content-addressed: only base and initialize change the tag", 
   const tag = blueprintTag(python);
   assert.match(tag, /^overlord-blueprint:[0-9a-f]{12}$/);
   assert.notEqual(tag, blueprintTag({ ...python, initialize: ["pip install poetry"] }));
+  const runtimeOnly = {
+    ...python,
+    env: { OTHER: "x" },
+    cache: false,
+    verify: ["pytest"],
+    setup: ["uv sync"],
+  };
   assert.equal(
-    blueprintTag({
-      ...python,
-      env: { OTHER: "x" },
-      cache: false,
-      verify: ["pytest"],
-      setup: ["uv sync"],
-    }),
+    blueprintTag(runtimeOnly),
     tag,
     "env, cache, setup and verify do not require a new image",
   );

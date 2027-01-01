@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { KubeError, KubernetesWorkspaces } from "@overlord/kubernetes";
+import type { WorkspaceManager } from "@overlord/core/application";
 import type { Work, WorkspaceDefinition } from "@overlord/core/domain";
 import { FakeKube } from "./fixtures/kube-fake.js";
 
@@ -88,7 +89,7 @@ test("finalize checks the claim and never deletes it", async () => {
 
 test("a PVC workspace is not shared across Task environments", () => {
   const { workspaces } = setup();
-  assert.equal(workspaces.sharesAcrossEnvironments?.(work()) ?? false, false);
+  assert.equal((workspaces as WorkspaceManager).sharesAcrossEnvironments?.(work()) ?? false, false);
 });
 
 test("a full storage quota makes the Work wait instead of failing", async () => {

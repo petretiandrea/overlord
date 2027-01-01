@@ -151,13 +151,11 @@ test("Docker configuration rejects unsupported privileges/mounts before provider
     throw new Error("Must not call Docker");
   });
   const request = spec("docker", "unused");
-  for (const configuration of [
-    { configuration: { privileged: "true" } },
-    { configuration: { user: "0:0" } },
-  ]) {
+  const configurations: Record<string, string>[] = [{ privileged: "true" }, { user: "0:0" }];
+  for (const configuration of configurations) {
     await assert.rejects(
       backend.provision(
-        { ...request, definition: { ...request.definition, ...configuration } },
+        { ...request, definition: { ...request.definition, configuration } },
         AbortSignal.timeout(5000),
       ),
       (error: unknown) =>

@@ -145,7 +145,7 @@ test("execution.playbooks is no longer configuration: playbooks come from the re
   assert.equal(
     orchestrationConfigSchema.safeParse({
       ...base,
-      execution: { ...base.execution, playbooks: [{ id: "x", match: "x", instructions: "x" }] },
+      execution: { playbooks: [{ id: "x", match: "x", instructions: "x" }] },
     }).success,
     false,
   );

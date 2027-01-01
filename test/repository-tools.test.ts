@@ -1,6 +1,8 @@
 import type { Work } from "@overlord/core/domain";
+import type { CheckoutOperations } from "@overlord/core/application";
 import type { McpServer } from "../src/providers/mcp.js";
 import { openStores } from "./fixtures/sqlite.js";
+import { partial } from "./fixtures/partial.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import express from "express";
@@ -45,7 +47,7 @@ test("scoped MCP attaches multiple repositories and creates separate authorized 
         }));
       },
     },
-    {
+    partial<CheckoutOperations>({
       async checkout(_id, checkout) {
         calls.push(checkout.fullName);
         if (checkout.ref === "feature/not-created-yet") throw Error("Base ref does not exist");
@@ -54,7 +56,7 @@ test("scoped MCP attaches multiple repositories and creates separate authorized 
       async published() {
         return { head: "b".repeat(40) };
       },
-    },
+    }),
     (value) => createHash("sha256").update(value).digest("hex"),
   );
   const app = express();
@@ -209,7 +211,7 @@ test("scoped MCP attaches multiple repositories and creates separate authorized 
     assert.equal(
       repository.executions.listExecutions()[0].status,
       "succeeded",
-      repository.executions.listExecutions()[0].failure?.message,
+      repository.executions.listExecutions()[0].error ?? undefined,
     );
     assert.equal((await rpc("tools/list")).status, 401);
     const intents = repository.outbox.listOutbox();
@@ -277,7 +279,7 @@ test("official Linear MCP works alongside durable plan and linked PR tools", asy
         ];
       },
     },
-    {
+    partial<CheckoutOperations>({
       async checkout() {
         return { initialHead: "a".repeat(40) };
       },
@@ -285,7 +287,7 @@ test("official Linear MCP works alongside durable plan and linked PR tools", asy
         if (!pushedNatively) throw Error("Branch not published");
         return { head: "b".repeat(40) };
       },
-    },
+    }),
     (value) => createHash("sha256").update(value).digest("hex"),
   );
   const actions: import("@overlord/core/domain").ExternalAction[] = [];

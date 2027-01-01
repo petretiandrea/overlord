@@ -112,7 +112,7 @@ test("at the correction cap the Work needs attention instead of silently ignorin
     "followed",
   );
   // Past the coalescing window the next signal would be a second Task, which the cap of 1 refuses.
-  const late = new PullRequestFollowerAt(f, plans, "2026-12-22T11:00:00.000Z", 1);
+  const late = followerAt(f, plans, "2026-12-22T11:00:00.000Z", 1);
   const result = await late.handle("pull_request_review", "d2", review("rev", "MEMBER", "two"));
   assert.equal(result.status, "ignored");
   assert.match(result.reason!, /limit reached/);
@@ -120,7 +120,7 @@ test("at the correction cap the Work needs attention instead of silently ignorin
   plans.close();
 });
 
-function PullRequestFollowerAt(
+function followerAt(
   f: Awaited<ReturnType<typeof fixture>>,
   plans: SqliteTaskRepository,
   now: string,

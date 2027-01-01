@@ -1,4 +1,5 @@
 import { memoryStores } from "./fixtures/memory.js";
+import { forceStatus } from "./fixtures/work-status.js";
 import { openStores } from "./fixtures/sqlite.js";
 import type { TraceRepository } from "@overlord/core/application";
 import assert from "node:assert/strict";
@@ -589,7 +590,7 @@ test("explicit Profile migration preserves Work/input history, invalidates nativ
     await step(f.scheduler);
     assert.equal(f.runtime.calls[1].mode, "start");
     assert.match(f.runtime.calls[1].request.context, /Fix bug/);
-    updated.workspaces[0].repository = "https://example.com/other.git";
+    updated.workspaces[0].version = 2;
     assert.throws(
       () => f.scheduler.migrateWork(f.work.id, "alpha", updated),
       /separate workspace migration/,
@@ -603,7 +604,7 @@ test("explicit Profile migration preserves Work/input history, invalidates nativ
 test("failed finalization of closed Work cannot starve unrelated runnable Work", async () => {
   const f = fixture("per_work", { maxConcurrent: 1 });
   const closed = f.repository.getWork(f.work.id)!;
-  closed.status = "completed";
+  forceStatus(closed, "completed");
   f.repository.saveWorkState(closed);
   const other = {
     ...structuredClone(f.work),

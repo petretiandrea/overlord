@@ -10,6 +10,8 @@ import { unifiedWorkHttp } from "../src/http/work.js";
 import { createLinearIntake } from "@overlord/linear";
 import { createOverlordServer } from "../src/http/server.js";
 import { event } from "./fixtures/orchestration.js";
+import { partial } from "./fixtures/partial.js";
+import { forceStatus } from "./fixtures/work-status.js";
 
 import { fixture } from "./fixtures/engine.js";
 const manual = {
@@ -31,7 +33,7 @@ for (const status of ["failed", "needs_attention"] as const)
       await f.scheduler.tick();
       await f.scheduler.drain();
       const failed = f.repository.works.getWork(work.id)!;
-      failed.status = status;
+      forceStatus(failed, status);
       f.repository.works.saveWorkState(failed);
       f.runtime.run = async () => ({ output: "fixed", handle: null });
       await f.commands.followUp(work.id, "Retry with corrected CI", "corrected-ci");
@@ -111,13 +113,14 @@ test("manual and signed-normalized Linear use one durable scheduler, pin routes 
       bridge,
       undefined,
       () =>
-        ({
+        partial<LinearAgentClient>({
           async getSession() {
             return {
               id: "session",
               issue: {
                 id: "issue",
                 identifier: "OVL-1",
+                url: "https://linear.app/team/issue/OVL-1",
                 title: "Fix",
                 description: "Fix issue",
                 team: { id: "team" },
@@ -125,7 +128,7 @@ test("manual and signed-normalized Linear use one durable scheduler, pin routes 
               },
             };
           },
-        }) as LinearAgentClient,
+        }),
     );
     const payload = {
       type: "AgentSessionEvent",
@@ -504,13 +507,14 @@ test("Linear session links exact Work; failed link retries without duplicating i
     bridge,
     undefined,
     () =>
-      ({
+      partial<LinearAgentClient>({
         async getSession(id: string) {
           return {
             id,
             issue: {
               id: "issue",
               identifier: "OVL-1",
+              url: "https://linear.app/team/issue/OVL-1",
               title: "Fix",
               description: "Fix",
               team: { id: "team" },
@@ -518,10 +522,10 @@ test("Linear session links exact Work; failed link retries without duplicating i
             },
           };
         },
-      }) as LinearAgentClient,
+      }),
   );
   adapter.executionClient = async () =>
-    ({
+    partial<Awaited<ReturnType<LinearAdapter["executionClient"]>>>({
       async createActivity() {
         activities++;
       },
@@ -529,7 +533,7 @@ test("Linear session links exact Work; failed link retries without duplicating i
         links.push({ session, ...link });
         if (links.length === 1) throw Error("Temporary provider failure");
       },
-    }) as Awaited<ReturnType<LinearAdapter["executionClient"]>>;
+    });
   const payload = {
     type: "AgentSessionEvent",
     action: "created",
@@ -589,13 +593,14 @@ test("fresh Linear prompt resumes same closed Work; stale deliveries and duplica
     bridge,
     undefined,
     () =>
-      ({
+      partial<LinearAgentClient>({
         async getSession(id: string) {
           return {
             id,
             issue: {
               id: "issue",
               identifier: "OVL-1",
+              url: "https://linear.app/team/issue/OVL-1",
               title: "Fix",
               description: "Fix",
               team: { id: "team" },
@@ -603,15 +608,15 @@ test("fresh Linear prompt resumes same closed Work; stale deliveries and duplica
             },
           };
         },
-      }) as LinearAgentClient,
+      }),
   );
   adapter.executionClient = async () =>
-    ({
+    partial<Awaited<ReturnType<LinearAdapter["executionClient"]>>>({
       async createActivity(sessionId: string, type: string, body: string) {
         replies.push({ sessionId, type, body });
       },
       async addSessionExternalUrl() {},
-    }) as Awaited<ReturnType<LinearAdapter["executionClient"]>>;
+    });
   const payload = (sessionId: string, action = "created") => ({
     type: "AgentSessionEvent",
     action,
@@ -668,6 +673,7 @@ test("fresh Linear prompt resumes same closed Work; stale deliveries and duplica
       issue: {
         id: "another-issue",
         identifier: "OVL-2",
+        url: "https://linear.app/team/issue/OVL-2",
         title: "Fix",
         description: "Fix",
         team: { id: "team" },
@@ -698,6 +704,7 @@ test("Linear Done completes the Work once its run is over; Canceled cancels it; 
   const issue = (id: string) => ({
     id,
     identifier: "OVL-" + id,
+    url: "https://linear.app/team/issue/OVL-" + id,
     title: "Fix",
     description: "Fix",
     team: { id: "team" },
@@ -709,17 +716,17 @@ test("Linear Done completes the Work once its run is over; Canceled cancels it; 
     bridge,
     undefined,
     () =>
-      ({
+      partial<LinearAgentClient>({
         async getSession(id: string) {
           return { id, issue: issue(id === "s2" ? "issue-2" : "issue-1") };
         },
-      }) as LinearAgentClient,
+      }),
   );
   adapter.executionClient = async () =>
-    ({
+    partial<Awaited<ReturnType<LinearAdapter["executionClient"]>>>({
       async createActivity() {},
       async addSessionExternalUrl() {},
-    }) as Awaited<ReturnType<LinearAdapter["executionClient"]>>;
+    });
   const created = (sessionId: string, issueId: string) => ({
     type: "AgentSessionEvent",
     action: "created",

@@ -278,7 +278,10 @@ test("Claude Code runtime writes MCP config privately and never puts tool tokens
 test("browser capability adds the playwright MCP server in Claude Code and Codex, and fails closed without the image", async () => {
   const withBrowser = () => {
     const entry = request();
-    (entry.work.route.environment as { capabilities: string[] }).capabilities = ["exec", "browser"];
+    (entry.work.route.environment as { capabilities: readonly string[] }).capabilities = [
+      "exec",
+      "browser",
+    ];
     return entry;
   };
   // Claude Code: written to the private MCP config.

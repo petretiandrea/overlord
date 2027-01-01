@@ -1,4 +1,5 @@
 import { memoryStores } from "./fixtures/memory.js";
+import { forceStatus } from "./fixtures/work-status.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { randomUUID } from "node:crypto";
@@ -56,11 +57,11 @@ function fixture(releaseAfterMs = 24 * hour) {
       now += ms;
     },
     reopen: () => {
-      work.status = openStatus;
+      forceStatus(work, openStatus);
       work.closedAt = undefined;
     },
     close: () => {
-      work.status = "completed";
+      forceStatus(work, "completed");
       work.closedAt = new Date(now).toISOString();
     },
   };
@@ -131,7 +132,7 @@ test("the release policy needs an archived workspace of a closed Work without li
   };
   const closedAt = new Date(0).toISOString();
   assert.equal(policy.release(work, workspace, false, 99 * hour).release, false, "Work still open");
-  work.status = "completed";
+  forceStatus(work, "completed");
   work.closedAt = closedAt;
   assert.equal(policy.release(work, workspace, true, 99 * hour).release, false, "live compute");
   assert.equal(policy.release(work, workspace, false, 9 * hour).release, false, "too early");

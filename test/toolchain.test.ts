@@ -13,6 +13,7 @@ import {
 import { BackendCatalog } from "../src/backend-catalog.js";
 import { UnifiedWorkService } from "../src/work/service.js";
 import { fixture } from "./fixtures/engine.js";
+import { partial } from "./fixtures/partial.js";
 
 const files =
   (entries: Record<string, string>): ReadRepositoryFile =>
@@ -132,7 +133,7 @@ test("the GitHub reader asks for raw contents and treats 404 as absent", async (
 test("a new Work snapshots an environment extended with the detected toolchain", async () => {
   const f = await fixture();
   try {
-    const store = {
+    const store = partial<typeof f.configuration>({
       ...f.configuration,
       load: async () => {
         const settings = await f.configuration.load();
@@ -141,7 +142,7 @@ test("a new Work snapshots an environment extended with the detected toolchain",
           environments: settings.environments.map((environment) => ({ ...environment, blueprint })),
         };
       },
-    } as typeof f.configuration;
+    });
     let asked: string[][] = [];
     const service = new UnifiedWorkService(f.repository, store, {
       detectToolchains: async (repositories) => {
@@ -175,13 +176,13 @@ test("a new Work snapshots an environment extended with the detected toolchain",
     // The switch turns detection off.
     const off = new UnifiedWorkService(
       f.repository,
-      {
+      partial<typeof f.configuration>({
         ...store,
         load: async () => {
           const settings = await store.load();
           return { ...settings, execution: { ...settings.execution, detectToolchains: false } };
         },
-      } as typeof f.configuration,
+      }),
       {
         detectToolchains: async () => {
           throw new Error("must not be asked");
@@ -198,7 +199,7 @@ test("a new Work snapshots an environment extended with the detected toolchain",
     });
     assert.deepEqual(disabled.route.environment.blueprint?.initialize, []);
   } finally {
-    await f.cleanup?.();
+    await f.close();
   }
 });
 
@@ -224,7 +225,7 @@ test("a backend that declares toolchain variants gets a variant, not install ste
   const f = await fixture();
   try {
     const agent = "ghcr.io/acme/overlord-agent:1.2.3";
-    const store = {
+    const store = partial<typeof f.configuration>({
       ...f.configuration,
       load: async () => {
         const settings = await f.configuration.load();
@@ -236,7 +237,7 @@ test("a backend that declares toolchain variants gets a variant, not install ste
           })),
         };
       },
-    } as typeof f.configuration;
+    });
     const backends = new BackendCatalog([
       {
         key: "docker",
@@ -264,6 +265,6 @@ test("a backend that declares toolchain variants gets a variant, not install ste
     assert.equal(work.route.environment.blueprint?.base, `${agent}-go`);
     assert.deepEqual(work.route.environment.blueprint?.initialize, []);
   } finally {
-    await f.cleanup?.();
+    await f.close();
   }
 });

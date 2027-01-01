@@ -45,6 +45,7 @@ function finished(workId: string, attempt: number): ScheduledExecution {
     createdAt: AT,
     availableAt: 0,
     finishedAt: AT,
+    environmentInstanceId: null,
     output: "x".repeat(4096),
     error: null,
     failureClass: null,

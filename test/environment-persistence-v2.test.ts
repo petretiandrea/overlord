@@ -1,4 +1,5 @@
 import { openStores } from "./fixtures/sqlite.js";
+import { forceStatus } from "./fixtures/work-status.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { randomUUID } from "node:crypto";
@@ -370,7 +371,7 @@ test("closing a Work stops the environments of every Task", async () => {
     await service.release("api-1", signal());
     await service.release("own-1", signal());
     const work = repository.works.getWork(workId)!;
-    work.status = "completed";
+    forceStatus(work, "completed");
     repository.works.saveWorkState(work);
     await service.finalizeWork(workId, signal());
     assert.equal(backend.resources.size, 0);

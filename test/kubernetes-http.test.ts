@@ -255,6 +255,7 @@ function buildPodStub() {
     workspaceClaim: "pvc",
     env: {},
     cache: false,
+    network: "isolated",
   });
 }
 

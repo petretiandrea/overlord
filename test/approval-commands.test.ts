@@ -1,4 +1,5 @@
 import { testGate } from "./fixtures/step-gate.js";
+import { partial } from "./fixtures/partial.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { LinearAdapter, type LinearAgentClient } from "@overlord/linear";
@@ -133,13 +134,14 @@ test("a Linear session message that is a command is decided, never given to the 
       bridge,
       undefined,
       () =>
-        ({
+        partial<LinearAgentClient>({
           async getSession() {
             return {
               id: "session",
               issue: {
                 id: "issue",
                 identifier: "OVL-1",
+                url: "https://linear.app/team/issue/OVL-1",
                 title: "Fix",
                 description: "Fix",
                 team: { id: "team" },
@@ -147,16 +149,16 @@ test("a Linear session message that is a command is decided, never given to the 
               },
             };
           },
-        }) as LinearAgentClient,
+        }),
     );
     const live = adapter;
     live.executionClient = async () =>
-      ({
+      partial<Awaited<ReturnType<LinearAdapter["executionClient"]>>>({
         async createActivity(_session: string, _type: string, body: string) {
           activities.push(body);
         },
         async addSessionExternalUrl() {},
-      }) as Awaited<ReturnType<LinearAdapter["executionClient"]>>;
+      });
     const prompted = (body: string, id: string) => ({
       type: "AgentSessionEvent",
       action: "prompted",

@@ -1,4 +1,5 @@
 import { testGate } from "./fixtures/step-gate.js";
+import { partial } from "./fixtures/partial.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { CheckoutOperations } from "@overlord/core/application";
@@ -50,8 +51,9 @@ test("a Task key is 16 hex characters, stable per Task and different between Tas
 test("the Task prompt carries the request, the linked requirements and the worktrees, without rules", () => {
   const execution = createTaskExecution({
     plans: {} as never,
-    requirements: () =>
-      [{ id: "r1", status: "approved", text: "Login redirects to Google" }] as Requirement[],
+    requirements: () => [
+      partial<Requirement>({ id: "r1", status: "open", text: "Login redirects to Google" }),
+    ],
     workspace: () => null,
     checkouts: {} as CheckoutOperations,
     gate: testGate({
@@ -83,7 +85,7 @@ test("the Task prompt carries the request, the linked requirements and the workt
   assert.match(prompt, /^## Your task: Title t1/);
   assert.match(prompt, /## The request\n[^]*INPUT 1\nAdd Google login/);
   assert.match(prompt, /note when approving the plan\nkeep the old login too/);
-  assert.match(prompt, /- r1 \[approved\] Login redirects to Google/);
+  assert.match(prompt, /- r1 \[open\] Login redirects to Google/);
   assert.match(prompt, /- acme\/api: tasks\/k\/api-1/);
 });
 

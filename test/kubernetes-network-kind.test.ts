@@ -3,7 +3,8 @@ import test from "node:test";
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
-import type { EnvironmentInstance, EnvironmentSpec } from "@overlord/core/application";
+import type { EnvironmentSpec } from "@overlord/core/application";
+import type { EnvironmentInstance } from "@overlord/core/domain";
 import { HttpKubeApi, KubernetesExecutionBackend } from "@overlord/kubernetes";
 
 /**
