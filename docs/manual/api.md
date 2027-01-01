@@ -1,7 +1,7 @@
 # Public API and entry channels
 
 All protected routes require `Authorization: Bearer $OVERLORD_API_TOKEN` or, from the console, an
-[OIDC session](auth-setup.md#console-sign-in-with-openid-connect). Errors have the
+[OIDC session](credentials.md#console-sign-in-with-openid-connect). Errors have the
 form `{ "error": "..." }` (404 not found, 409 conflict, 422 invalid request, 502 GitHub failed,
 503 not available). A body that cannot be read is a 400 (not JSON) or a 413 (too large). Any other
 failure is a 500 `Internal server error`; the cause is only in the controller's log. A write made with a
@@ -102,7 +102,7 @@ Both `PUT` and `DELETE` on definitions answer `{configuration, editable}`; a sta
 
 ## Teams, intake and automation
 
-A Team is called a Profile in the API ([ADR 0017](adr/0017-profilo-e-regola-di-ingresso.md)). Every `PUT`
+A Team is called a Profile in the API ([ADR 0017](../adr/0017-profilo-e-regola-di-ingresso.md)). Every `PUT`
 creates the next version.
 
 | Method and path                  | Purpose                                                                                                                                                                     |
@@ -211,7 +211,7 @@ instructions.
 
 ## Agents
 
-The registry is the only agent catalog ([ADR 0030](adr/0030-catalogo-agenti-unico.md)).
+The registry is the only agent catalog ([ADR 0030](../adr/0030-catalogo-agenti-unico.md)).
 
 - `GET /registry/:collection`: every version in `agents`, `skills` or `tools`; `?state=draft|active|retired`.
   `GET /registry/agents` also returns `usage` per id (`profiles`, `works`).
@@ -281,7 +281,7 @@ and whether the answer goes back to them (`reply`, default true).
 
 ### Which Team runs a request
 
-Every channel, webhook and schedule is routed by [Intake rules](adr/0017-profilo-e-regola-di-ingresso.md), like
+Every channel, webhook and schedule is routed by [Intake rules](../adr/0017-profilo-e-regola-di-ingresso.md), like
 Linear. Without a matching rule nothing starts: the request is listed under Intake rules, from where it can be
 reprocessed.
 
@@ -328,6 +328,7 @@ No token is needed for these.
 | Method and path              | Purpose                                                                                         |
 | ---------------------------- | ----------------------------------------------------------------------------------------------- |
 | `GET /` and `GET /app/:page` | The console; its files are under `/assets`.                                                     |
+| `GET /app/docs/*page`        | The manual, inside the console.                                                                  |
 | `GET /auth/config`           | `{oidc}`: whether OpenID Connect sign-in is configured. The three routes below exist only then. |
 | `GET /auth/login`            | Starts the sign-in; `?returnTo=` is where to come back.                                         |
 | `GET /auth/callback`         | The identity provider's redirect; opens the session.                                            |

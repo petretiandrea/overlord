@@ -168,7 +168,7 @@ The `requirePlanApproval` flag, `request_plan_approval` tool and `POST /work/:id
 
 ## P4 — AI software factory (design v3)
 
-Source: [design v3](guida/design-v3.md) and ADRs 0015 to 0022 (accepted). Order follows the dependencies:
+Source: [design v3](design/design-v3.md) and ADRs 0015 to 0022 (accepted). Order follows the dependencies:
 each task needs the ones before it. T12 (Following PRs) and T08 (Planning with approval) are superseded by T25
 and T21; T13 (Costs and limits) is extended by T22.
 

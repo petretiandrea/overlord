@@ -2,7 +2,7 @@
 
 > **Historical document.** This is the original design, kept for its rationale. It does not describe the current
 > system: Bindings and routing Rules, among others, no longer exist. See the
-> [implemented design](docs/guida/design-v2.md) and the [decisions](docs/adr/README.md).
+> [implemented design](docs/design/design-v2.md) and the [decisions](docs/adr/README.md).
 # Overlord — Agent Orchestration Domain Design
 
 **Status:** Proposed design / implementation specification  

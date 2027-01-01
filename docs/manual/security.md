@@ -25,6 +25,32 @@ Status verified by reading `packages/docker/src/execution-backend.ts` and the co
   is meant to run in Docker on Linux.
 - The verification gate does not cover native `git push`/`gh pr create` without plan approval.
 
+## What agents may use
+
+Two lists in Settings → Security decide what an execution may receive and do. An id missing from them is refused,
+whatever the agent asks.
+
+| `execution.allowedCredentials` | Gives the execution                                   |
+| ------------------------------ | ----------------------------------------------------- |
+| `codex.login`, `claude.login` | The login of its engine                              |
+| `repository.write`             | Overlord clones and publishes the Work's repositories |
+| `github.write`                 | Comments and pull requests through the GitHub App; with `repository.write` and `github.cli`, the agent's own GitHub token |
+| `linear.read`                  | The Linear MCP server, read-only                      |
+| `linear.write`                 | Writes through it, together with the `linear.mcp` action |
+| `slack.write`                  | Replies in Slack threads                              |
+
+| `execution.allowedActions` | Lets Overlord, on the agent's behalf                        |
+| -------------------------- | ----------------------------------------------------------- |
+| `resource.comment`         | Comment on the issue or thread the Work came from           |
+| `resource.link`            | Attach a link (for example the pull request) to it          |
+| `resource.update`          | Change its title, description or state                      |
+| `pull_request.ensure`      | Open or update the pull request                             |
+| `reply.post`               | Post the reply of a webhook or schedule                     |
+| `linear.mcp`               | Let the Linear MCP server write (with `linear.write`)       |
+| `github.cli`               | Give the agent a short-lived GitHub token for native `git` and `gh` |
+
+The seeds of Compose and the chart enable all of them.
+
 ## Agent GitHub access
 
 - The agent uses native `git` and `gh`. The token belongs to the GitHub App, limited to **one repository** and to the
@@ -55,8 +81,8 @@ installation. Apps created from the console do not request it, so the default to
 it needs `checks`, `statuses` and `actions` set to `read`. Apps created from the console already request them; an App
 created earlier must be updated by hand: on GitHub, _Settings → Developer settings → GitHub Apps →_ your App →
 _Permissions_, set Checks, Commit statuses and Actions to _Read-only_ and accept the change
-in the installation. Then add `checks`/`statuses`/`actions: "read"` to `execution.github.permissions` and
-restart. If the GitHub permission is missing, GitHub responds 422 and no token is issued.
+in the installation. Then add `checks`/`statuses`/`actions: "read"` to `execution.github.permissions` in
+Settings → Security; the next execution gets them. If the GitHub permission is missing, GitHub responds 422 and no token is issued.
 
 - No `push_repository` tool. `create_pull_request` checks that the branch assigned on the
   remote matches `HEAD` and that every new commit has the App bot as author and committer.

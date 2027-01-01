@@ -108,21 +108,23 @@ const same = (registered: string, route: string) =>
 
 /** A documented route may also spell out a parameter, as in `GET /registry/agents`. */
 const serves = (registered: string, route: string) =>
-  new RegExp(`^${registered.replace(/:\w+/g, "[^/]+")}$`).test(route);
+  new RegExp(
+    `^${registered.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/:\w+/g, "[^/]+")}$`,
+  ).test(route);
 
-test("docs/api.md lists every registered route, and no other", async () => {
+test("docs/manual/api.md lists every registered route, and no other", async () => {
   const registered = await registeredRoutes();
   const documented = documentedRoutes(
-    await readFile(join(import.meta.dirname, "..", "docs", "api.md"), "utf8"),
+    await readFile(join(import.meta.dirname, "..", "docs", "manual", "api.md"), "utf8"),
   );
   assert.deepEqual(
     registered.filter((route) => !documented.some((entry) => same(route, entry))).sort(),
     [],
-    "routes missing from docs/api.md",
+    "routes missing from docs/manual/api.md",
   );
   assert.deepEqual(
     documented.filter((entry) => !registered.some((route) => serves(route, entry))),
     [],
-    "docs/api.md names unknown routes",
+    "docs/manual/api.md names unknown routes",
   );
 });

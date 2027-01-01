@@ -1,6 +1,6 @@
 # Using Overlord
 
-Start the services with [Compose](../compose.md). Open http://127.0.0.1:3000/ and enter the admin token.
+Start the services with [Compose](install-compose.md). Open http://127.0.0.1:3000/ and enter the admin token.
 
 ## Manual start
 
@@ -15,7 +15,7 @@ On the Board press **New Work**, describe the request and choose:
 
 Press Start Work. The new Work appears on the same Board as Linear requests.
 You do not need to choose a delivery type: state in the request whether you want analysis, changes, a PR or
-updates. Recurring Works are configured as schedules (see [webhooks and providers](webhook.md)).
+updates. Recurring Works are configured as schedules (see [webhooks and providers](webhooks-and-schedules.md)).
 
 Open a Work to see the conversation, requirements, plan, Tasks, verification and confirmed links, and to approve
 what waits for you. The absence of verification does not mean it passed.
@@ -24,7 +24,7 @@ Manage Work allows retrying after an error, closing or interrupting. Reopen Work
 
 ## Linear
 
-Connect Linear in Integrations and add an Intake rule in Settings → Triggers ([Triggers](trigger.md)).
+Connect Linear in Integrations and add an Intake rule in Settings → Triggers ([Triggers](teams-and-intake.md)).
 An issue delegated to the bot or a mention in project comments produces a Work in the same engine.
 Multiple sessions of the same issue resume the same Work.
 No rule, or ambiguous rules: no agent starts; the request is listed in Settings → Triggers for reprocessing.

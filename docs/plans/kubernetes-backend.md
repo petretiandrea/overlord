@@ -1,7 +1,7 @@
 # Plan: native Kubernetes backend and Helm chart
 
 Historical record of how Kubernetes support was planned and built. The living
-sources are the ADRs and the [Kubernetes guide](../guida/kubernetes.md); this page
+sources are the ADRs and the [Kubernetes guide](../manual/install-kubernetes.md); this page
 keeps the plan itself (the original text is in Italian on the linked issues).
 
 - Wayfinder map: [#3](https://github.com/petretiandrea/overlord/issues/3)

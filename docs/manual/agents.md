@@ -1,4 +1,20 @@
-# Controls and advanced agents
+# Agents
+
+An **Agent** is a versioned entry of the registry, under Agents in the console: a name, an engine (Codex or Claude
+Code), a model, instructions, skills and tools. Teams name one as their coordinator and list the others a Task may
+use. Saving an agent creates a new version; a Work keeps the version it started with.
+
+| Part          | What it is                                                                                       |
+| ------------- | ------------------------------------------------------------------------------------------------ |
+| Engine        | The agent runtime that reasons and edits code. Each needs its login, connected in Integrations ([Credentials](credentials.md)). |
+| Instructions  | The agent's role and rules, added to Overlord's own base prompt.                                 |
+| Skills        | Registry skills (Agents → Skills), imported from GitHub. A skill with a `match` is offered when a request matches it, and loaded only when the agent needs it. |
+| Tools         | Overlord's MCP tools (repositories, plan, requirements, verification), Linear for Linear Works, Playwright with the `browser` capability. MCP servers from the registry are not delivered to agents. |
+
+A disabled agent receives no new Works. An agent that lists something the controller cannot deliver cannot be
+activated, and the readiness check of an environment says what is missing before a Work starts.
+
+## Controls
 
 Configuration under `execution`, kept in the database and edited from the console (Settings). A saved change
 applies without a restart, to Works already open too: permissions, credentials, budget, limits (`maxConcurrent`,
@@ -8,7 +24,7 @@ with network access keeps it until it ends, and with `enabled` off no new execut
 
 ## Setup and verification
 
-They are defined in the environment blueprint (`setup`, `verify`): see [Environments](ambienti.md).
+They are defined in the environment blueprint (`setup`, `verify`): see [Environments](environments.md).
 The publication criterion, `requireVerification`, belongs to the Team.
 
 - **`run_verification {checkoutId}`**: Overlord runs the `verify` commands and records on the
@@ -38,7 +54,7 @@ Limitation: approval governs **publication**, not local changes in the isolated 
 ## Browser in the environment
 
 An environment with `capabilities: ["exec", "browser"]` installs Playwright in its blueprint (see
-[Environments](ambienti.md)). Agents receive the `playwright-mcp` MCP server (headless Chromium).
+[Environments](environments.md)). Agents receive the `playwright-mcp` MCP server (headless Chromium).
 Screenshots go to `/workspace/.overlord/screenshots`; they are **not** uploaded to the Work or PR. If
 the image does not contain `playwright-mcp`, the execution fails with `unsupported_capability`.
 

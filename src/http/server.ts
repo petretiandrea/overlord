@@ -22,7 +22,8 @@ export function createOverlordServer(
   const app = express();
   const uiRoot = join(import.meta.dirname, "..", "..", "dist", "ui");
   app.use("/assets", express.static(join(uiRoot, "assets"), { immutable: true, maxAge: "1y" }));
-  for (const route of ["/", "/app/:page"])
+  // The manual keeps its page in the path: /app/docs/reference/settings.
+  for (const route of ["/", "/app/:page", "/app/docs/*page"])
     app.get(route, (_req, res) =>
       res.set("Cache-Control", "no-store").sendFile(join(uiRoot, "index.html")),
     );

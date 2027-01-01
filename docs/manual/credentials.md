@@ -28,7 +28,7 @@ The HMAC signature and payload timestamp are verified before recording a deliver
 ## Console sign-in with OpenID Connect
 
 Optional. Without it the console asks for `OVERLORD_API_TOKEN`; with it, it also offers **Sign in with SSO**
-([ADR 0024](adr/0024-accesso-oidc.md)). Every user who signs in is an administrator.
+([ADR 0024](../adr/0024-accesso-oidc.md)). Every user who signs in is an administrator.
 
 Register a client at the provider with the authorization code grant, PKCE (`S256`), redirect URI
 `https://<your-overlord>/auth/callback` and, for a confidential client, `client_secret_basic`. Then set:

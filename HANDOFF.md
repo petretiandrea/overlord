@@ -9,7 +9,7 @@ current state read the code, the [roadmap](docs/roadmap-tasks.md) and the provid
 1. Read [AGENTS.md](AGENTS.md) (rules, layout, commands, workflow and deployment) and
    [GLOSSARY.md](GLOSSARY.md).
 2. Check `git status --short`. Do not reset, clean or mass-restore.
-3. Read the [implemented design](docs/guida/design-v2.md) for the area you touch, then its
+3. Read the [implemented design](docs/design/design-v2.md) for the area you touch, then its
    [ADRs](docs/adr/README.md).
 
 ## User preferences

@@ -6,7 +6,7 @@ TypeScript hexagonal core, SQLite, durable scheduler. Domain vocabulary: [GLOSSA
 
 ## Getting started
 
-Prepare .env following the [Compose guide](docs/compose.md):
+Prepare .env following the [Compose guide](docs/manual/install-compose.md):
 
 ```sh
 docker compose up -d --build
@@ -28,12 +28,13 @@ No repository or Intake rule is imported or chosen automatically.
 - **Settings**: environments, triggers (Intake rules and automations), repositories and work files, usage,
   notes, security, limits and backends, history.
 - **How it works**: the flow, explained in the console.
+- **Manual**: this documentation, under `/app/docs`, matching the running release.
 
 A Linear issue keeps one Work, with its files, across Agent Sessions. An **Intake rule** says which events start
 a Work and which Team runs it; a request that matches none stays visible and can be reprocessed.
 
-[Operations guide](docs/guida/README.md) · [Kubernetes](docs/guida/kubernetes.md) ·
-[Implemented design](docs/guida/design-v2.md) · [API](docs/api.md) · [Decisions](docs/adr/README.md) ·
+**[Manual](docs/manual/index.md)** (also in the console) · [Kubernetes](docs/manual/install-kubernetes.md) ·
+[Implemented design](docs/design/design-v2.md) · [API](docs/manual/api.md) · [Decisions](docs/adr/README.md) ·
 [Handoff for the incoming agent](HANDOFF.md).
 
 ## Checks

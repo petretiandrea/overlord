@@ -1,8 +1,25 @@
 # Environments
 
-A Docker environment is defined in **exactly one way**: its `blueprint`, inside the `environments`
-entry of `orchestration.json` (or from the console, Settings → Environments). The blueprint brings together
-toolchain, setup, verification and limits. There are no longer hand-specified images or per-repository recipes.
+An environment is where an agent runs: an execution backend, a network mode, the capabilities it offers and a
+**blueprint**, the recipe of its image. Environments are edited in Settings → Environments and stored in the
+`environments` section of the settings ([reference](reference/settings.md#environments)). A Team names the default
+one; a manual start may pick another.
+
+| Backend      | Where the environment runs                                      | Image                                              |
+| ------------ | --------------------------------------------------------------- | -------------------------------------------------- |
+| `docker`     | A container on the controller's Docker daemon (Compose: Docker in Docker) | Built from the blueprint, content-addressed |
+| SSH backends | A container on a remote machine running Docker                  | Built there the same way                           |
+| `kubernetes` | A Pod in the agents namespace, with a PVC for the Workspace     | Never built: `base` must exist in a registry       |
+
+| Network     | What the agent can reach                                                          |
+| ----------- | --------------------------------------------------------------------------------- |
+| `isolated`  | Nothing: no internet, no DNS, no controller. No agent can work there.             |
+| `egress`    | The internet and the controller's execution endpoint. Requires `execution.allowNetworkEgress`. On Kubernetes, private ranges stay excluded when the chart's NetworkPolicies are on. |
+
+## Docker environments
+
+A Docker environment is defined in **exactly one way**: its `blueprint`. The blueprint brings together
+toolchain, setup, verification and limits.
 
 ```json
 "environments": [
@@ -108,6 +125,17 @@ repositories with different trust levels, or `cache: false`.
 | Enterprise/organization/repository levels   | one level: the environment                                                              |
 | Snapshot with repositories and dependencies | not done: repositories are cloned for every Work, the cache shortens installation       |
 | Encrypted secrets                           | not done                                                                                |
+
+## Kubernetes environments
+
+Kubernetes never builds images, so `initialize` and `maxAgeHours` are refused: put what you need in an image of
+your own and name it in `base`. The readiness check looks the image up in its registry before a Work starts.
+
+An environment whose `base` is the Overlord agent image, with any tag, follows the controller: its Pods run the
+agent image of the running release, and toolchain detection picks the `-go`, `-python` or `-go-python` variant
+instead of installing anything. To stay on a version of your own, publish it under another repository. Resources
+default to the chart's `agents.resources`; `cpus` and `memory` in the blueprint override them. See
+[Kubernetes](install-kubernetes.md).
 
 ## Not done
 
