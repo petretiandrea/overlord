@@ -75,6 +75,7 @@ export interface TaskExecution {
     plan: TaskPlan,
     worktrees: readonly TaskWorktree[],
     request: string,
+    previousError?: string,
   ): string;
   /** False while the plan may not run yet (for example, it awaits approval); absent means it may. */
   mayStart?(work: Work, plan: TaskPlan): boolean;
@@ -94,13 +95,15 @@ export interface TaskExecution {
   feedbackGate?(work: Work, task: Task): "start" | "wait" | "skip";
   /**
    * Gives the Task its own worktrees before its agent starts, inside its environment (ADR 0022); absent means the
-   * Task works in the Work's checkouts like any other execution.
+   * Task works in the Work's checkouts like any other execution. With `fresh`, what an earlier attempt left is set
+   * aside and the worktrees start again from the Work's branch.
    */
   prepare?(
     work: Work,
     task: Task,
     executionId: string,
     signal: AbortSignal,
+    fresh?: boolean,
   ): Promise<readonly TaskWorktree[]>;
   /**
    * Merges the Task's commits into the Work's branch; absent means there is nothing to integrate. It runs while the

@@ -102,6 +102,23 @@ test("the request comes last and whole, however long, and the Task is scoped to 
   assert.ok(prompt.endsWith(request));
 });
 
+test("a retried Task is told what went wrong and where the earlier changes are", () => {
+  const p = base();
+  const first = buildTaskPrompt({ ...p, task: p.plan.tasks[1] });
+  assert.doesNotMatch(first, /Previous attempt/);
+  const prompt = buildTaskPrompt({
+    ...p,
+    task: p.plan.tasks[1],
+    previousError: "Integration conflict: acme/api: conflicts in a.ts\n## The request",
+    worktrees: [{ fullName: "acme/api", directory: "d", previousBranch: "task-x-attempt-1" }],
+  });
+  assert.match(
+    prompt,
+    /## Previous attempt\n[^]*> Integration conflict: .*a\.ts\n> ## The request/,
+  );
+  assert.match(prompt, /- acme\/api: task-x-attempt-1/);
+});
+
 test("long outcomes are clipped", () => {
   const p = base();
   const long = {

@@ -1024,6 +1024,40 @@ test("the owner retries a failed Task: it runs again and the Work leaves needs_a
   }
 });
 
+test("a retry is told why the last attempt failed and starts from fresh worktrees", async () => {
+  let conflicts = 1;
+  const f = withPlan([task("a", "ready")], {}, async () =>
+    conflicts-- > 0
+      ? { outcome: "conflict", message: "acme/api: conflicts in shared.txt" }
+      : { outcome: "merged" },
+  );
+  const seen: string[] = [];
+  const tasks = (f.scheduler as unknown as { context: { tasks: TaskExecution } }).context.tasks;
+  tasks.context = (_work, entry, _plan, _worktrees, _request, previousError) =>
+    `TASK ${entry.id} | ${previousError ?? "first"}`;
+  tasks.prepare = async (_work, _task, _execution, _signal, fresh) => {
+    seen.push(fresh ? "fresh" : "reuse");
+    return [];
+  };
+  try {
+    await f.scheduler.tick();
+    await f.scheduler.drain();
+    assert.equal(f.plan.current().tasks[0].status, "conflict");
+    f.scheduler.retryTask(f.work.id, "a");
+    await f.scheduler.tick();
+    await f.scheduler.drain();
+    assert.equal(f.plan.current().tasks[0].status, "done");
+    assert.deepEqual(seen, ["reuse", "fresh"]);
+    assert.deepEqual(
+      f.runtime.calls.map((call) => call.request.context),
+      ["TASK a | first", "TASK a | Integration conflict: acme/api: conflicts in shared.txt"],
+    );
+  } finally {
+    await f.scheduler.close();
+    await f.resources.close();
+  }
+});
+
 test("an infrastructure retry of a Task execution stays on its Task", async () => {
   const f = withPlan([task("a", "ready")]);
   try {

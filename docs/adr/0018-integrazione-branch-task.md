@@ -23,7 +23,10 @@ ends up in the pull request, and verification must judge that combined result.
    `needs_attention` and nothing is merged. Overlord never resolves conflicts in files by itself. Files
    touched by two Tasks are only a non-blocking warning at planning time.
 5. **Retry is a new turn.** The Task restarts from the updated Work branch with the conflict message as
-   input, started by the owner or by the coordinator agent.
+   input, started by the owner or by the coordinator agent. The same holds after any failed attempt whose agent
+   ran, automatic retries included: its commits and uncommitted files are saved on a local
+   `<task branch>-attempt-<n>` branch, named in the prompt, and the worktree is made anew. A stopped (canceled)
+   attempt is picked up where it was.
 6. **Verification on the integrated result.** `run_verification` still records an outcome with the SHA;
    the gate before the PR (`pr` step, ADR 0016) looks at the Work branch HEAD after integration. If
    integration changes the HEAD after a verification, it must be rerun. Verification inside a Task runs on

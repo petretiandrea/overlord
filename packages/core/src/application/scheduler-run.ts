@@ -106,6 +106,27 @@ export class ExecutionRunner extends SchedulerPart {
   }
 
   /**
+   * What earlier executions of the same Task left behind. The new attempt starts fresh when the last one that
+   * reached its agent failed or could not be merged; a stopped one is picked up where it was.
+   */
+  private previousAttempt(execution: ScheduledExecution): { fresh: boolean; error?: string } {
+    const earlier = this.stores.executions
+      .listExecutions(execution.workId)
+      .filter((entry) => entry.taskId === execution.taskId && entry.id !== execution.id);
+    const unfinished = (entry: ScheduledExecution) =>
+      entry.status !== "canceled" &&
+      !(entry.status === "succeeded" && entry.taskOutcome === "done");
+    const last = earlier.filter((entry) => entry.agent).at(-1);
+    // A failure before the agent ran (no environment, say) does not hide what the last real attempt hit.
+    const failures = earlier.filter((entry) => unfinished(entry) && entry.error);
+    const reported = failures.filter((entry) => entry.agent).at(-1) ?? failures.at(-1);
+    return {
+      fresh: Boolean(last && unfinished(last)),
+      error: reported?.error ?? undefined,
+    };
+  }
+
+  /**
    * Any execution gets the Work's input history. A Task gets it inside its own prompt: the inputs only, whole even
    * on a resumed session, without the results of other runs.
    */
@@ -130,7 +151,14 @@ export class ExecutionRunner extends SchedulerPart {
           0,
         );
         return {
-          text: this.tasks.context(work, task, plan, worktrees, request.text),
+          text: this.tasks.context(
+            work,
+            task,
+            plan,
+            worktrees,
+            request.text,
+            this.previousAttempt(execution).error,
+          ),
           omitted: request.omitted,
         };
       }
@@ -519,6 +547,7 @@ export class ExecutionRunner extends SchedulerPart {
                   .tasks.find((entry) => entry.id === execution.taskId)!,
                 execution.id,
                 signal,
+                this.previousAttempt(execution).fresh,
               ),
               signal,
             )
