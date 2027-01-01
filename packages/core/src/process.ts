@@ -1,4 +1,8 @@
 import { spawn } from "node:child_process";
+import { StringDecoder } from "node:string_decoder";
+
+/** Longer lines are not delivered to `onLine`. */
+const maxLineLength = 1024 * 1024;
 
 export interface CommandResult {
   exitCode: number;
@@ -27,46 +31,55 @@ export function run(
     });
     let output = "";
     let pending = "";
+    let oversized = false;
     let closed = false;
-
-    child.on("error", reject);
-    child.stdout.on("data", (chunk: Buffer) => {
-      const text = chunk.toString();
+    // One decoder per stream: a character may be split across two chunks.
+    const stdout = new StringDecoder("utf8");
+    const stderr = new StringDecoder("utf8");
+    const keep = (text: string) => {
       output = (output + text).slice(-65536);
+    };
+    const take = (text: string) => {
+      keep(text);
       pending += text;
       let end: number;
 
       while ((end = pending.indexOf("\n")) >= 0) {
-        try {
-          options.onLine?.(pending.slice(0, end));
-        } catch (error) {
-          closed = true;
-          child.kill();
-          reject(error);
-          return;
-        }
+        const line = pending.slice(0, end);
         pending = pending.slice(end + 1);
+        if (!oversized && line.length <= maxLineLength) options.onLine?.(line);
+        oversized = false;
       }
 
-      if (pending.length > 1024 * 1024) {
+      // Drop what has arrived so far; the rest is dropped up to the next newline.
+      if (pending.length > maxLineLength) {
+        oversized = true;
+        pending = "";
+      }
+    };
+
+    child.on("error", reject);
+    child.stdout.on("data", (chunk: Buffer) => {
+      if (closed) return;
+      try {
+        take(stdout.write(chunk));
+      } catch (error) {
         closed = true;
         child.kill();
-        reject(new Error(`${command} output line exceeds 1 MiB`));
+        reject(error);
       }
     });
-    child.stderr.on("data", (chunk: Buffer) => {
-      output = (output + chunk.toString()).slice(-65536);
-    });
+    child.stderr.on("data", (chunk: Buffer) => keep(stderr.write(chunk)));
     child.on("close", (code) => {
       if (closed) return;
       closed = true;
-      if (pending) {
-        try {
-          options.onLine?.(pending);
-        } catch (error) {
-          reject(error);
-          return;
-        }
+      try {
+        take(stdout.end());
+        keep(stderr.end());
+        if (!oversized && pending) options.onLine?.(pending);
+      } catch (error) {
+        reject(error);
+        return;
       }
       resolveRun({ exitCode: code ?? 1, output });
     });
