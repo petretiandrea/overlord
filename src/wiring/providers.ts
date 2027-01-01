@@ -1,6 +1,7 @@
 import type { ExternalActionPublisher, StepGate } from "@overlord/core/application";
 import { approvalCommandHandler } from "../approval/commands.js";
 import type { ProviderHost } from "@overlord/provider";
+import { registerIntegration } from "../providers/register-integration.js";
 import type { ProviderRegistry } from "../providers/registry.js";
 import { liveProfilePolicies } from "../work/task-execution.js";
 import type { UnifiedWorkService } from "../work/service.js";
@@ -25,6 +26,7 @@ export function createProviderHost(options: {
   return {
     execution: settings.execution,
     ingest: (event) => work().ingest(event, event.input),
+    register: (integration) => registerIntegration(settings.configuration, integration),
     followUp,
     signal: (id, event, alongside) => work().signal(id, event, alongside),
     work,

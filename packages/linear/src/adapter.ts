@@ -15,7 +15,8 @@ export interface LinearConfig {
   redirectUri: string;
 }
 export interface LinearIntake {
-  installed(organizationId: string): Promise<void>;
+  /** With `linear`, the organization can also be written to: its publisher is registered. */
+  installed(organizationId: string, linear?: Pick<LinearAdapter, "executionClient">): Promise<void>;
   ingest(payload: unknown, deliveryId: string, adapter: LinearAdapter): Promise<void>;
   cancel(organizationId: string, issueId: string): void | Promise<void>;
 }

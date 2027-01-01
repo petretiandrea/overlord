@@ -11,7 +11,9 @@ import {
 } from "@overlord/core/application";
 import { DirectoryWorkspaces } from "@overlord/core/adapters/directory-workspaces";
 import { DockerExecutionBackend } from "@overlord/docker";
-import { LinearStore } from "@overlord/linear";
+import { LinearStore, type LinearHost } from "@overlord/linear";
+import type { ProviderHost } from "@overlord/provider";
+import { registerIntegration } from "../../src/providers/register-integration.js";
 import { DatabaseConfigurationStore } from "../../src/config/orchestration-config-store.js";
 import { orchestrationConfigSchema } from "../../src/config/orchestration-config.js";
 import { BackendCatalog } from "../../src/backend-catalog.js";
@@ -122,7 +124,16 @@ export async function fixture(
     intake: service,
   });
   const gate = testGate({ autonomy: () => ({ plan: "auto" }) });
+  /** What the Linear intake gets from the controller. */
+  const linearHost = (approvals?: ProviderHost["approvals"]): LinearHost => ({
+    work: () => service,
+    execution: () => configuration.execution(),
+    register: (integration) => registerIntegration(configuration, integration),
+    publishers,
+    approvals,
+  });
   return {
+    linearHost,
     planView: (work: Work) => gate.describe(work),
     directory,
     database,

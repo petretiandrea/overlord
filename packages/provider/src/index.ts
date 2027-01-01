@@ -49,13 +49,6 @@ export interface OutboundIntegration {
 }
 export type OutboundIntegrations = OutboundIntegration[];
 
-/** The settings a provider reads and may change: the integrations it registers and the execution policy. */
-export interface RoutingSettings {
-  revision: number;
-  integrations: Integration[];
-  execution: ExecutionConfig;
-}
-
 /** The Work service as a provider that maps its own events onto Works sees it (e.g. Linear). */
 export interface ProviderWork {
   /** `alongside` runs in the event's transaction, only when it is new and routed. */
@@ -65,13 +58,6 @@ export interface ProviderWork {
     integrationId: string,
     resource: Pick<Work["resource"], "provider" | "type" | "id">,
   ): void;
-  readonly configuration: {
-    load(): Promise<RoutingSettings>;
-    updateRouting?(
-      change: (settings: RoutingSettings) => void,
-      expectedRevision: number,
-    ): Promise<RoutingSettings>;
-  };
 }
 
 /** What a pull request follower reads and writes. */
@@ -178,6 +164,11 @@ export interface ProviderHost {
   ingest: Ingest;
   /** The Work service, for providers that map their own events onto Work (e.g. Linear). */
   work(): ProviderWork;
+  /**
+   * Saves the integration a provider's requests arrive through, or completes one saved by an older release.
+   * For integrations the owner can see and change; those of channels like Slack are built in instead.
+   */
+  register(integration: Integration): Promise<void>;
   /** Adds a turn to an existing Work. */
   followUp(workId: string, prompt: string, key: string): Promise<unknown>;
   /** A pull request signal of a Work, through intake. */
