@@ -4,7 +4,11 @@ All protected routes require `Authorization: Bearer $OVERLORD_API_TOKEN` or, fro
 [OIDC session](auth-setup.md#console-sign-in-with-openid-connect). Errors have the
 form `{ "error": "..." }` (404 not found, 409 conflict, 422 invalid request, 502 GitHub failed,
 503 not available). A body that cannot be read is a 400 (not JSON) or a 413 (too large). Any other
-failure is a 500 `Internal server error`; the cause is only in the controller's log.
+failure is a 500 `Internal server error`; the cause is only in the controller's log. A write made with a
+console session must send the console's `Origin` (403 otherwise).
+
+`test/api-docs.test.ts` fails when a registered route is not named here, or a route named here does not exist.
+Name each one as `METHOD /path` in code.
 
 ## Pagination
 
@@ -15,31 +19,103 @@ pass it back as `?cursor=` to get the next page. An invalid `limit`, `cursor` or
 
 ## Works
 
-| Method and path                    | Purpose                                                                                                                                                                                                             |
-| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `POST /work`                       | Creates a Work: `{prompt, agentId, environmentId, workspaceId?, profileId?, idempotencyKey?, repositoryHints?}`. With the same `idempotencyKey` and the same body it returns the same Work; a different body → 409. |
-| `GET /work`                        | List of Works, paginated; `?state=open\|closed` (closed: completed or canceled).                                                                                                                                    |
-| `GET /work/:id`                    | Detail: inputs, executions (with `usage` and `timings`), outbox, workspace, `recovery`, `situation`.                                                                                                                |
-| `GET /work/:id/trace`              | Timed steps: `{spans: [{id, executionId, parentId, kind, name, detail?, status, startedAt, endedAt}]}`, times in epoch milliseconds, `endedAt` null while a step runs.                                              |
-| `GET /work/:id/events`             | SSE stream: sends the whole detail on every change (activity, plan, status). Heartbeat every 15 s. Use `curl -N` or `fetch` with an authorization header.                                                           |
-| `GET /work/:id/diff`               | Changes (`git status`/`diff`) of the workspace repositories, read-only. Only while an execution is in progress (409 otherwise).                                                                                     |
-| `POST /work/:id/turns`             | Next message `{prompt, idempotencyKey?}`. If the agent is working it is queued and read at the next turn (it does not interrupt the turn in progress).                                                              |
-| `GET /work/:id/plan`               | Tasks, requirements and what waits for the owner (plan, requirements, publishing).                                                                                                                                  |
-| `GET /work/:id/decisions`          | Approval decisions recorded for the Work.                                                                                                                                                                           |
-| `POST /work/:id/decisions`         | `{step, decision: "approve"                                                                                                                                                                                         | "reject", revision?, note?}`: the single approval event (ADR 0016); starts the next turn, except for `feedback`and an approved`plan`, whose Tasks the scheduler runs (a parked or closed Work is reopened). |
-| `PATCH /work/:id/requirements/:id` | Owner edit of a requirement: `{text?, status?: "open"                                                                                                                                                               | "done"                                                                                                                                                                                                      | "waived", evidence?}`. |
-| `POST /work/:id/tasks/:id/retry`   | Retry a Task that failed or is in conflict (409 for any other status).                                                                                                                                              |
-| `POST /work/:id/reconcile`         | Read-only check of external deliveries.                                                                                                                                                                             |
-| `GET /usage`                       | Tokens, cost and time per Work (paginated), per agent and totals; see below.                                                                                                                                                   |
-| `GET/POST/DELETE /knowledge`       | Per-repository notes (`{repository?, text}`), see below.                                                                                                                                                            |
-| `GET /health`                      | `{ok, engine}`; 503 if the engine is not healthy. No token.                                                                                                                                                         |
-| `GET /health/live`                 | `{ok}` as long as the process answers. No token.                                                                                                                                                                    |
-| `GET /metrics`                     | Prometheus metrics. API token or `OVERLORD_METRICS_TOKEN`.                                                                                                                                                          |
+| Method and path                    | Purpose                                                                                                                                                                                                                                                                                          |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `POST /work`                       | Creates a Work: `{prompt, agentId, environmentId, workspaceId?, profileId?, idempotencyKey?, repositoryHints?}`. With the same `idempotencyKey` and the same body it returns the same Work; a different body → 409.                                                                              |
+| `GET /work`                        | List of Works, paginated; `?state=open\|closed` (closed: completed or canceled).                                                                                                                                                                                                                 |
+| `GET /work/:id`                    | Detail: inputs, executions (with `usage` and `timings`), outbox, workspace, `recovery`, `situation`.                                                                                                                                                                                             |
+| `GET /work/:id/trace`              | Timed steps: `{spans: [{id, executionId, parentId, kind, name, detail?, status, startedAt, endedAt}]}`, times in epoch milliseconds, `endedAt` null while a step runs.                                                                                                                           |
+| `GET /work/:id/events`             | SSE stream: sends the whole detail on every change (activity, plan, status). Heartbeat every 15 s. Use `curl -N` or `fetch` with an authorization header.                                                                                                                                        |
+| `GET /work/:id/diff`               | Changes (`git status`/`diff`) of the workspace repositories, read-only. Only while an execution is in progress (409 otherwise).                                                                                                                                                                  |
+| `POST /work/:id/turns`             | Next message `{prompt, idempotencyKey?}`. If the agent is working it is queued and read at the next turn (it does not interrupt the turn in progress).                                                                                                                                           |
+| `GET /work/:id/plan`               | Tasks, requirements and what waits for the owner (plan, requirements, publishing).                                                                                                                                                                                                               |
+| `GET /work/:id/decisions`          | Approval decisions recorded for the Work.                                                                                                                                                                                                                                                        |
+| `POST /work/:id/decisions`         | `{step, decision: "approve"\|"reject", target?, revision?, note?}`: the single approval event (ADR 0016); starts the next turn, except for `feedback` and an approved `plan`, whose Tasks the scheduler runs (a parked or closed Work is reopened). A repeat answers with the decision in force. |
+| `PATCH /work/:id/requirements/:id` | Owner edit of a requirement: `{text?, status?: "open"\|"done"\|"waived", evidence?}`.                                                                                                                                                                                                            |
+| `POST /work/:id/tasks/:id/retry`   | Retry a Task that failed or is in conflict (409 for any other status).                                                                                                                                                                                                                           |
+| `POST /work/:id/reconcile`         | Read-only check of external deliveries.                                                                                                                                                                                                                                                          |
+| `GET /usage`                       | Tokens, cost and time per Work (paginated), per agent and totals; see below.                                                                                                                                                                                                                     |
+| `GET/POST /knowledge`              | Per-repository notes (`{repository?, text}`), see below.                                                                                                                                                                                                                                         |
+| `GET /health`                      | `{ok, engine}`; 503 if the engine is not healthy. No token.                                                                                                                                                                                                                                      |
+| `GET /health/live`                 | `{ok}` as long as the process answers. No token.                                                                                                                                                                                                                                                 |
+| `GET /metrics`                     | Prometheus metrics. API token or `OVERLORD_METRICS_TOKEN`.                                                                                                                                                                                                                                       |
+| `GET /board`                       | One entry per Work with its stage and what it waits for, paginated; `?state=open\|closed`.                                                                                                                                                                                                       |
+| `GET /work/:id/repositories`       | The repositories attached to the Work, with paths and branches.                                                                                                                                                                                                                                  |
+| `GET /repositories`                | Repositories the GitHub App can reach; `?query=` filters them.                                                                                                                                                                                                                                   |
+| `GET /workspaces`                  | Workspace inventory, paginated.                                                                                                                                                                                                                                                                  |
+| `GET /execution-tool-catalog`      | See [Overlord tools](#overlord-tools).                                                                                                                                                                                                                                                           |
 
 `situation` is what is going on with the Work, derived by the server so that clients only render it: the Board `stage`,
 `state` (`label`, `description`, `tone`, `activityAt?`), `next` (`who`: `you` or `nobody`, `title`, `text`), the progress
 `steps`, the decisions `awaiting` the owner and the Task `progress`. The response types are exported by
 `@overlord/core/domain` (`WorkDetail`, `WorkSituation`, `BoardEntry`, `PlanView`, `CheckoutDiff`).
+
+## Work commands
+
+What the owner asks of an existing Work, besides the routes above.
+
+| Method and path                         | Purpose                                                                                                                                                                                   |
+| --------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `POST /orchestration/works/:id/cancel`  | Stops the Work as canceled: what has not run or been delivered is dropped, what runs is asked to stop. 202.                                                                               |
+| `POST /orchestration/works/:id/close`   | Same, and the Work ends as completed. 202.                                                                                                                                                |
+| `POST /orchestration/works/:id/retry`   | Reopens a parked or closed Work and runs what failed again, on the current version of its environment when it can be migrated. 202; 409 while the Work is open or an execution is active. |
+| `POST /orchestration/works/:id/migrate` | `{profileId}`: re-snapshots the Work from that Profile of the current configuration. 409 while executions or compute are active.                                                          |
+
+## Orchestration: state and environments
+
+The read side of the engine and the manual operations on compute and storage.
+
+| Method and path                                        | Purpose                                                                                                              |
+| ------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------- |
+| `GET /orchestration/configuration`                     | `{configuration, editable}`: the settings in force, with the `revision` that writes expect.                          |
+| `GET /orchestration/status`                            | `{phase, executionEnabled, environmentManagementEnabled, scheduler?}`.                                               |
+| `GET /orchestration/works`                             | Raw Work records, paginated; `?state=open\|closed`.                                                                  |
+| `GET /orchestration/works/:id`                         | The Work's stored records: inputs, session, executions, outbox, migrations, workspace, environments and their audit. |
+| `GET /orchestration/events`                            | Inbound events, paginated.                                                                                           |
+| `GET /orchestration/executions`                        | Executions, paginated.                                                                                               |
+| `GET /orchestration/outbox`                            | External actions, paginated.                                                                                         |
+| `POST /orchestration/outbox/:id/retry`                 | Retries an action that failed or needs attention (409 otherwise). 202.                                               |
+| `GET /orchestration/environments`                      | Environments, paginated.                                                                                             |
+| `POST /orchestration/environments/:id/terminate`       | `{force?}`: terminates it; with an active allocation, 409 unless `force` is true.                                    |
+| `GET /orchestration/scopes`                            | Persistent scopes, paginated.                                                                                        |
+| `POST /orchestration/scopes/release`                   | `{key, principalId, tenantId}`: releases a scope of a closed Work whose compute is terminated.                       |
+| `GET /orchestration/workspaces`                        | Workspace inventory, paginated.                                                                                      |
+| `POST /orchestration/works/:id/archive`                | Archives the workspace of a closed Work now; 503 when workspace retention is disabled.                               |
+| `POST /orchestration/works/:id/free-space`             | Archives the workspace of a closed Work if needed, then frees its storage. A reopened Work gets a new, empty one.    |
+| `POST /orchestration/works/:id/allocations`            | `{executionId}`: allocates compute by hand. 409 while the scheduler owns allocations.                                |
+| `POST /orchestration/allocations/:executionId/release` | Releases such an allocation. 409 while the scheduler owns allocations.                                               |
+| `POST /orchestration/reconcile`                        | Reconciles stored environments with the backends and returns the report.                                             |
+
+## Engine, backends and definitions
+
+| Method and path                       | Purpose                                                                                                                                                                                                                                                                     |
+| ------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /engine/status`                  | `{engine, draining, active, enabled, pending, unroutable}`.                                                                                                                                                                                                                 |
+| `POST /engine/drain`                  | Stops starting new executions; those running finish. `{draining, active}`.                                                                                                                                                                                                  |
+| `POST /engine/resume`                 | Ends the drain. `{draining, active}`.                                                                                                                                                                                                                                       |
+| `GET /backends`                       | The execution backends: `[{key, capabilities, workspaceProvider}]`.                                                                                                                                                                                                         |
+| `PUT /definitions/:collection/:id`    | `{expectedRevision, definition}`: creates or replaces an entry of `workspaces` or `environments` (the collection) with its next version. `definition.id` must match.                                                                                                        |
+| `DELETE /definitions/:collection/:id` | `{expectedRevision}`: removes it.                                                                                                                                                                                                                                           |
+| `GET /spawn-check`                    | `?environmentId=` (required), `agentId?`, `build=1`: whether an agent could start there, as `{ready, checks: [{id, label, status, detail, fix?}]}`; `status` is `ok`, `warning`, `problem` or `building`. `build=1` also builds a missing or stale image in the background. |
+
+Both `PUT` and `DELETE` on definitions answer `{configuration, editable}`; a stale revision is a 409.
+
+## Teams, intake and automation
+
+A Team is called a Profile in the API ([ADR 0017](adr/0017-profilo-e-regola-di-ingresso.md)). Every `PUT`
+creates the next version.
+
+| Method and path                  | Purpose                                                                                                                                                                     |
+| -------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /profiles`                  | `{profiles}`: the latest version of each.                                                                                                                                   |
+| `GET /profiles/:id`              | One Profile; `?version=` for an earlier one.                                                                                                                                |
+| `PUT /profiles/:id`              | Saves a Profile: `{name, autonomy, coordinator, defaultEnvironment, allowedAgents, ...}` (`Profile` in `@overlord/core/domain`). A `version` sent by the client is ignored. |
+| `GET /intake-rules`              | `{rules}`.                                                                                                                                                                  |
+| `PUT /intake-rules/:id`          | `{enabled, integrationId, match: {project?, team?, attributes?}, priority, profileId, repositoryHints?}`. The Profile must exist.                                           |
+| `GET /routing/unassigned`        | Requests no rule could route, paginated.                                                                                                                                    |
+| `POST /routing/events/:id/retry` | Reprocesses one after the rules changed: 202, or `{workId}` when its resource already has a Work; 409 when it still cannot be routed.                                       |
+| `GET /automation`                | `{revision, channels, webhooks, schedules, providers}`: what starts Work, and each provider's status.                                                                       |
+| `PUT /automation`                | `{expectedRevision, channels, webhooks, schedules}`: replaces all three. A stale revision is a 409.                                                                         |
 
 ## Usage and budgets
 
@@ -133,13 +209,18 @@ instructions.
 
 The registry is the only agent catalog ([ADR 0030](adr/0030-catalogo-agenti-unico.md)).
 
-- `GET /registry/agents`: every version, plus `usage` per id (`profiles`, `works`).
+- `GET /registry/:collection`: every version in `agents`, `skills` or `tools`; `?state=draft|active|retired`.
+  `GET /registry/agents` also returns `usage` per id (`profiles`, `works`).
+- `GET /registry/:collection/:id`: one definition; `?version=` for an earlier one.
+- `GET /registry/agents/find`: agents filtered by `?role=`, `capability=` and `runtime=`.
 - `POST /registry/agents` `{ name, role, runtime, instructions?, model?, effort?, settings?, skills?, enabled? }`: a
   new agent, active at once.
 - `PUT /registry/agents/:id`, same body: publishes the next version (none when nothing changed). With
   `enabled: false` the agent is disabled.
 - `DELETE /registry/agents/:id`: only an agent that no Profile, Work or Task names; otherwise 409.
-- Files (`POST /registry/import`, `GET /registry/agents/:id/export`) still create drafts to activate.
+- Files: `GET /registry/:collection/:id/export` is the definition as YAML (`?version=`), `POST /registry/import`
+  `{ yaml }` creates drafts from such documents, all or none.
+- `POST /registry/:collection/:id/:version/state` `{ state: "active"|"retired" }`: activates or retires a version.
 
 ## Overlord tools
 
@@ -165,8 +246,9 @@ An agent's `runtime`, `model` and `effort` are validated against the runtime's d
 - **Playbooks**: a registry skill with a `match` (case-insensitive regex, at most 300 characters). Every active
   skill that has one is offered on demand to every agent, and flagged as relevant when the regex matches the Work's
   first request. The newest active version of each id counts; import it on the Registry page.
-- **Notes** (`/knowledge`): global or per repository (`owner/name`); a Work receives them if its
+- **Notes** (`GET/POST /knowledge`): global or per repository (`owner/name`); a Work receives them if its
   `repositoryHints` contains the repository. Those from administrators are project instructions.
+  `PATCH /knowledge/:id` `{ obsolete?, expiresAt? }` retires or dates one.
 - **Agent memory**: the `remember_note` tool saves short facts for future Works. They are
   shown as _unverified hints_, never as instructions, reject obvious secrets and are
   limited to 30 per scope. Delete them with `DELETE /knowledge/:id`.
@@ -207,6 +289,56 @@ reprocessed.
 
 `trigger` (`github.issue`, `slack.mention`, `webhook`, `schedule`) is an attribute of all of them.
 `POST /work` uses no rule: it names the Team (`profileId`), agent and environment itself.
+
+## Integration setup and inbound deliveries
+
+Deliveries take no API token: each is checked against its signature.
+
+| Method and path                   | Purpose                                                                                                            |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `POST /github/webhook`            | GitHub events, see [Following PRs](#following-prs-github-webhook) and [Entry channels](#entry-channels).           |
+| `POST /slack/events`              | Slack Events API; served only when `SLACK_SIGNING_SECRET` is set.                                                  |
+| `POST /webhooks/:id`              | A source of `execution.webhooks`; 404 for an unknown one or one without its secret.                                |
+| `POST /linear/webhook`            | Linear events; 503 until Linear is configured, as are the callback, status, install URL and trigger catalog below. |
+| `GET /linear/callback`            | End of the Linear app installation (no token).                                                                     |
+| `GET /linear/config`              | Whether Linear is configured, its `publicUrl` and `clientId`; secrets are only reported as present.                |
+| `POST /linear/config`             | `{publicUrl, clientId, clientSecret, webhookSecret}`.                                                              |
+| `GET /linear/manifest-url`        | `?publicUrl=`: the link that creates the Linear app.                                                               |
+| `GET /linear/install-url`         | The link that installs it in a Linear organization.                                                                |
+| `GET /linear/status`              | `{organizations}` that installed it.                                                                               |
+| `GET /linear/trigger-catalog`     | Per organization, what an intake rule can match.                                                                   |
+| `POST /github/app/manifest`       | `{origin, name?, owner?}`: `{action, manifest}` to create the GitHub App.                                          |
+| `GET /github/app/callback/:state` | Where GitHub returns after creating it (no token; `state` is single use).                                          |
+| `POST /github/app/config`         | `{appId, privateKey}` of an existing App.                                                                          |
+| `GET /github/app/status`          | The configured App.                                                                                                |
+| `GET /github/app/install-url`     | The link that installs it on repositories.                                                                         |
+| `GET /github/app/projects`        | The App's repositories, each with `installed`.                                                                     |
+| `GET /github/app/webhook`         | `?origin=`: the webhook as GitHub has it.                                                                          |
+| `POST /github/app/webhook`        | `{origin}`: sets its address and secret on GitHub.                                                                 |
+
+## Console and sign-in
+
+No token is needed for these.
+
+| Method and path              | Purpose                                                                                         |
+| ---------------------------- | ----------------------------------------------------------------------------------------------- |
+| `GET /` and `GET /app/:page` | The console; its files are under `/assets`.                                                     |
+| `GET /auth/config`           | `{oidc}`: whether OpenID Connect sign-in is configured. The three routes below exist only then. |
+| `GET /auth/login`            | Starts the sign-in; `?returnTo=` is where to come back.                                         |
+| `GET /auth/callback`         | The identity provider's redirect; opens the session.                                            |
+| `POST /auth/logout`          | Ends the session.                                                                               |
+
+## Execution routes
+
+Used by running agents, with the token of their execution and never the API token. With
+`OVERLORD_EXECUTION_PORT` set they are served only on that listener (ADR 0010).
+
+| Method and path                      | Purpose                                                                   |
+| ------------------------------------ | ------------------------------------------------------------------------- |
+| `POST /execution-tools`              | The Overlord tools, as MCP over JSON-RPC.                                 |
+| `GET /execution-tools`               | 405: there is no server stream.                                           |
+| `ALL /execution-mcp/:name`           | Relay to the MCP server of the Work's provider (`POST`, `GET`, `DELETE`). |
+| `POST /execution-github-credentials` | `{repository}`: a short-lived token scoped to an attached repository.     |
 
 ## Controller settings (admin token)
 
