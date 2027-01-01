@@ -44,6 +44,7 @@ test("every section declares a schema and whether it needs a restart", () => {
   );
   assert.deepEqual([...editableSections].sort(), [
     "backends",
+    "dataRetention",
     "environmentManagement",
     "execution",
     "outboundIntegrations",

@@ -7,6 +7,7 @@ import { providerPlugins } from "./provider-plugins.js";
 import { KnowledgeStore } from "./knowledge.js";
 import { acquireControllerLock } from "./controller-lock.js";
 import { createEngineLoop } from "./engine-loop.js";
+import { createDataRetention } from "./data-retention.js";
 import { createOrchestrationIntegration } from "./orchestration.js";
 import { githubPermissionPolicy } from "./permission-policy.js";
 import { ProviderRegistry } from "./providers/registry.js";
@@ -109,6 +110,14 @@ const engine = createEngineLoop({
   resources,
   scheduler,
   retentionEnabled: () => settings.configuration.retention().enabled,
+  pruneData: createDataRetention({
+    settings: () => settings.configuration.current().dataRetention,
+    history: storage.history,
+    inboxes: [(before) => storage.linearStore.prunePayloads(before)],
+    works: storage.stores.works,
+    environments: () => settings.configuration.current().environments,
+    catalog: compute.catalog,
+  }),
 });
 await prebuildImages(settings, compute.catalog);
 const { server, executionServer, close, host, port, executionPort } = await createHttp({

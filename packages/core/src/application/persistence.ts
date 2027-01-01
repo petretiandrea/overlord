@@ -26,6 +26,19 @@ export interface UnitOfWork {
   transaction<T>(operation: () => T): T;
 }
 
+/** Rows removed by one pass of history retention. */
+export interface PrunedHistory {
+  traces: number;
+  outputs: number;
+  auditRows: number;
+  environments: number;
+  payloads: number;
+}
+export interface HistoryRetention {
+  /** Prunes the history of Works closed, and of events without a Work received, before `before` (ISO). */
+  pruneHistory(before: string): PrunedHistory;
+}
+
 /** A slice of a list, newest first: at most `limit` records older than the `before` cursor. */
 export interface PageRequest {
   limit: number;

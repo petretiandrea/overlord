@@ -37,3 +37,4 @@ One short page per decision: context, decision, consequences. New decisions: a n
 - [0033 A Provider declares its config, what its Works get and how the console shows it](0033-provider-contratto-completo.md)
 - [0034 Execution backends are registered plugins](0034-backend-registrati.md)
 - [0035 Every external write passes one policy](0035-scritture-esterne.md)
+- [0036 Old history, images and caches are pruned on request](0036-retention-dei-dati.md)

@@ -33,6 +33,7 @@ export const dockerBackend: BackendPlugin<{ remote?: RemoteWorker }> = {
       workspaceProvider: "directory",
       images: {
         check: (blueprint, tools, signal) => backend.checkImage(blueprint, tools, signal),
+        prune: (keep, signal) => backend.pruneImages(keep, signal),
         prepare: async (blueprint, signal, options) => {
           await prepareBundledImage(blueprint, context.bundledImage, command);
           await backend.prepareImage(blueprint, signal, options);

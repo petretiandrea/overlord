@@ -93,6 +93,11 @@ export interface EnvironmentImages {
     signal: AbortSignal,
     options?: { refresh?: boolean },
   ): Promise<void>;
+  /**
+   * Removes the images Overlord derived, with their caches, that none of the `keep` blueprints uses. What is in
+   * use stays. Returns the removed images; absent when the backend keeps nothing to remove.
+   */
+  prune?(keep: readonly EnvironmentBlueprint[], signal: AbortSignal): Promise<string[]>;
 }
 
 /** Administrator-authored procedure the agent loads on demand (never repository content). */

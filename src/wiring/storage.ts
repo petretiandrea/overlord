@@ -5,6 +5,7 @@ import { SqliteDatabase } from "@overlord/core/adapters/sqlite-database";
 import { SqliteProfileRepository } from "@overlord/core/adapters/sqlite-profiles";
 import { SqliteRegistryRepository } from "@overlord/core/adapters/sqlite-registry";
 import { SqliteRequirementRepository } from "@overlord/core/adapters/sqlite-requirements";
+import { SqliteHistoryRetention } from "@overlord/core/adapters/sqlite-retention";
 import { sqliteStores } from "@overlord/core/adapters/sqlite-stores";
 import { SqliteTaskRepository } from "@overlord/core/adapters/sqlite-tasks";
 import { LinearStore } from "@overlord/linear";
@@ -23,6 +24,7 @@ export function openStorage(dataDir: string) {
     stores,
     linearStore,
     registry,
+    history: new SqliteHistoryRetention(database),
     profiles: new SqliteProfileRepository(database),
     plans: new SqliteTaskRepository(database),
     approvals: new SqliteApprovalRepository(database),

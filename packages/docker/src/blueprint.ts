@@ -20,6 +20,12 @@ export function blueprintTag(blueprint: Buildable): string {
   return `overlord-blueprint:${hash.slice(0, 12)}`;
 }
 
+/** The cache volume of one owner's environments built from the image `tag`. */
+export function cacheVolumeName(owner: string, tag: string): string {
+  const key = `${owner}:${tag}`;
+  return `overlord-cache-${createHash("sha256").update(key).digest("hex").slice(0, 16)}`;
+}
+
 /** Package-manager caches pointed at the shared /cache volume. */
 const cacheEnvironment = {
   NPM_CONFIG_CACHE: "/cache/npm",
@@ -45,8 +51,7 @@ export function blueprintCreateArguments(
   const env = { ...(blueprint.cache ? cacheEnvironment : {}), ...blueprint.env };
   const args = Object.entries(env).flatMap(([key, value]) => ["--env", `${key}=${value}`]);
   if (blueprint.cache) {
-    const key = `${owner}:${blueprintTag(blueprint)}`;
-    const volume = `overlord-cache-${createHash("sha256").update(key).digest("hex").slice(0, 16)}`;
+    const volume = cacheVolumeName(owner, blueprintTag(blueprint));
     args.push("--mount", `type=volume,src=${volume},dst=/cache`);
   }
   return args;

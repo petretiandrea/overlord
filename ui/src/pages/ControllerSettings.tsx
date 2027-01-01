@@ -29,6 +29,7 @@ interface SettingsView {
     execution: ExecutionSettings;
     environmentManagement: { enabled: boolean };
     workspaceRetention: { enabled: boolean; archiveAfterMs: number; releaseAfterMs: number };
+    dataRetention: { enabled: boolean; afterMs: number };
     backends: Record<string, { enabled: boolean }>;
     sshBackends: unknown[];
     outboundIntegrations: unknown[];
@@ -348,6 +349,7 @@ export function LimitsSettings() {
     archiveAfterMs: 172800000,
     releaseAfterMs: 604800000,
   });
+  const [data, setData] = useState({ enabled: false, afterMs: 2592000000 });
   const [management, setManagement] = useState(false);
   const [backends, setBackends] = useState<Record<string, { enabled: boolean }>>({});
   const [ssh, setSsh] = useState("[]");
@@ -357,6 +359,7 @@ export function LimitsSettings() {
     if (!view) return;
     setLimits(view.sections.execution);
     setRetention(view.sections.workspaceRetention);
+    setData(view.sections.dataRetention);
     setManagement(view.sections.environmentManagement.enabled);
     setBackends(view.sections.backends);
     setSsh(JSON.stringify(view.sections.sshBackends, null, 2));
@@ -478,6 +481,7 @@ export function LimitsSettings() {
             disabled={busy}
             onClick={() => {
               void save("workspaceRetention", retention, "Saved.")
+                .then(() => save("dataRetention", data, "Saved."))
                 .then(() => save("environmentManagement", { enabled: management }, "Saved."))
                 .then(() => save("backends", backends, "Saved."));
             }}
@@ -533,6 +537,27 @@ export function LimitsSettings() {
             value={Math.round(retention.releaseAfterMs / 3600000)}
             onChange={(event) =>
               setRetention({ ...retention, releaseAfterMs: Number(event.target.value) * 3600000 })
+            }
+          />
+        </label>
+        <label className="checkbox-row">
+          <input
+            type="checkbox"
+            checked={data.enabled}
+            onChange={(event) => setData({ ...data, enabled: event.target.checked })}
+          />
+          <span>
+            Delete old logs and traces of finished Works, and unused environment images and caches
+          </span>
+        </label>
+        <label>
+          <span>Delete them this many days after the Work ends</span>
+          <input
+            type="number"
+            min={1}
+            value={Math.round(data.afterMs / 86400000)}
+            onChange={(event) =>
+              setData({ ...data, afterMs: Number(event.target.value) * 86400000 })
             }
           />
         </label>
