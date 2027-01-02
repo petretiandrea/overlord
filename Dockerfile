@@ -7,6 +7,8 @@ RUN npm ci
 COPY tsconfig.json tsconfig.*.json eslint.config.js ./
 COPY src ./src
 COPY ui ./ui
+# The console bundles the manual at build time; without these files its pages are silently empty.
+COPY docs/manual ./docs/manual
 RUN npm run build
 
 FROM docker:29-cli AS docker-cli

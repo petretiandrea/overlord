@@ -53,3 +53,9 @@ test("every page of the manual is in the console's table of contents", async () 
     [],
   );
 });
+
+// Vite bundles whatever the glob finds, so a build without the manual succeeds with empty pages.
+test("the image build has the manual before it builds the console", () => {
+  const [build] = text(join(root, "Dockerfile")).split("RUN npm run build");
+  assert.match(build, /^COPY docs\/manual \.\/docs\/manual$/m);
+});
